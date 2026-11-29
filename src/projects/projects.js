@@ -1428,6 +1428,12 @@ function deleteProjectSessions(projectPath, backendIds, { quiet = false } = {}) 
       ? backendIds
       : [...new Set(rows.map(r => r.backendId))];
 
+    // A transcript removed outside Switchboard can leave a cached row behind. The ordinary Remove
+    // dialog must clear that row too, even while the project directory still exists; otherwise the
+    // backend removes zero files and the stale row blocks the whole removal forever.
+    dropRowsWithoutTranscript(projectPath, wanted);
+    try { rows = ctx.db.getCachedByProjectPath(projectPath) || []; } catch { rows = []; }
+
     const deleted = {};
     // What was NOT deleted, and WHY (#580). It used to be a bare list of labels for the one case that
     // was known before the act — a backend that cannot hand over its history at all — while the two

@@ -1539,7 +1539,9 @@ test('#580: a backend whose delete THREW reaches the caller as a refusal, not as
   const t = makeCtx();
   try {
     const projectPath = 'D:\\p';
-    t.setCachedRows([{ sessionId: 'x', folder: 'f', projectPath, filePath: 'D:\\p\\x.jsonl', backendId: 'demo' }]);
+    const transcript = path.join(t.store, 'x.jsonl');
+    fs.writeFileSync(transcript, 'x');
+    t.setCachedRows([{ sessionId: 'x', folder: 'f', projectPath, filePath: transcript, backendId: 'demo' }]);
     withFakeBackends(t, {
       demo: fakeBackend('demo', 'Demo', () => {
         const err = new Error('EACCES: permission denied, unlink \'D:\\p\\x.jsonl\'');
@@ -1566,7 +1568,9 @@ test('#580: a backend that removed NOTHING is a refusal too', () => {
   const t = makeCtx();
   try {
     const projectPath = 'D:\\p';
-    t.setCachedRows([{ sessionId: 'x', folder: 'f', projectPath, filePath: 'D:\\p\\x.jsonl', backendId: 'demo' }]);
+    const transcript = path.join(t.store, 'x.jsonl');
+    fs.writeFileSync(transcript, 'x');
+    t.setCachedRows([{ sessionId: 'x', folder: 'f', projectPath, filePath: transcript, backendId: 'demo' }]);
     withFakeBackends(t, { demo: fakeBackend('demo', 'Demo', () => ({ removed: 0 })) });
 
     const res = projects.deleteProjectSessions(projectPath, ['demo']);
@@ -1574,6 +1578,21 @@ test('#580: a backend that removed NOTHING is a refusal too', () => {
     assert.strictEqual(res.refused[0].kind, 'empty');
     assert.match(res.refused[0].reason, /still on disk/, 'and the user is told what that means');
     assert.deepStrictEqual(t.calls.prunedProjects, [], 'nothing was forgotten on the strength of it');
+  } finally { t.cleanup(); }
+});
+
+test('a missing Claude transcript does not block removal of an existing project', () => {
+  const t = makeCtx();
+  try {
+    const projectPath = 'D:\\p';
+    const folder = encodeProjectPath(projectPath);
+    t.setCachedRows([{ sessionId: 'gone', folder, projectPath, filePath: null, backendId: 'claude' }]);
+
+    const res = projects.deleteProjectSessions(projectPath, ['claude']);
+    assert.strictEqual(res.ok, true);
+    assert.deepStrictEqual(res.refused, [], 'there is no history left to keep');
+    assert.deepStrictEqual(t.calls.deletedSessions, ['gone'], 'the stale cache row is cleared');
+    assert.deepStrictEqual(t.calls.deletedSearchSessions, ['gone'], 'the search row is cleared too');
   } finally { t.cleanup(); }
 });
 
@@ -1597,9 +1616,13 @@ test('#580: one backend deleting does not cover for another one keeping', () => 
   const t = makeCtx();
   try {
     const projectPath = 'D:\\p';
+    const wentFile = path.join(t.store, 'x.jsonl');
+    const keptFile = path.join(t.store, 'y.jsonl');
+    fs.writeFileSync(wentFile, 'x');
+    fs.writeFileSync(keptFile, 'y');
     t.setCachedRows([
-      { sessionId: 'x', folder: 'f', projectPath, filePath: 'D:\\p\\x.jsonl', backendId: 'went' },
-      { sessionId: 'y', folder: 'f', projectPath, filePath: 'D:\\p\\y.jsonl', backendId: 'kept' },
+      { sessionId: 'x', folder: 'f', projectPath, filePath: wentFile, backendId: 'went' },
+      { sessionId: 'y', folder: 'f', projectPath, filePath: keptFile, backendId: 'kept' },
     ]);
     withFakeBackends(t, {
       went: fakeBackend('went', 'Went', () => ({ removed: 1 })),
