@@ -335,7 +335,21 @@ stand-in client and session), `test/task-tools.test.js` (schemas, pass-through, 
 - **Not restored.** The session restore skips every started child (since T6).
 
 Tests: `test/sidebar-review-nesting.test.js` (task nesting, depth, the pill, the buttons, the shared rule, the session id),
-`test/task-actions.test.js` (the removal by session id, the refusals, `dirty` and `force`).
+`test/task-actions.test.js` (the removal by session id, the refusals, `dirty` and `force`), and
+`test/sidebar-task-row-vm.test.js` (#891: the row built by the real `buildSessionItem` and clicked through the real
+`dispatchSidebarActivation` in jsdom: the Task pill and both buttons, the caller's "N tasks" pill, the reveal through a
+closed worktrees fold, a collapsed block and a deferred "N older" fold, the header Delete taking the task's door with
+"Remove Anyway", and a caller re-keyed while its task runs).
+
+Clicked in the demo instance (#891, claude-native caller and task, Haiku): Stop on a task that waits on its question ends
+the task (`[task] … stopped`), the row stays and its worktree moves into the closed fold; the caller's "1 task" pill
+reveals it there; the worktree header's Delete on a dirty task worktree asks "Remove Task Worktree", then "Uncommitted
+Changes", and "Remove Anyway" removes the folder and keeps the branch; the row's own remove button does the same for a
+clean one; quitting with a task running names the task's worktree in the quit question, stops both processes, keeps the
+worktree, and the next start restores the caller but not the task, whose row and link stay. Seen and not yet decided:
+the row and the attention inbox keep "Needs You" after that Stop; the quit writes no `[task] … stopped` line; once its
+worktree is removed the task row and the caller's pill are gone from the sidebar; the reveal does not open a collapsed
+project header.
 
 ## Probes not run
 
