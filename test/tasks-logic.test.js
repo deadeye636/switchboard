@@ -224,3 +224,32 @@ test('the sidebar order sorts issues by their own dates like tasks', () => {
   assert.deepStrictEqual(logic.sortTasks(rows, 'updated').map((r) => r.number), [1, 2]);
   assert.deepStrictEqual(logic.ISSUE_SORT_MODES, ['newest', 'oldest', 'updated', 'updated_oldest']);
 });
+
+// #897: the forge's own search, beside the issues read.
+test('the forge searches only when the list read was capped and the text is long enough', () => {
+  const { forgeSearchText } = require('../src/renderer/views/tasks-logic');
+  const capped = { ok: true, issues: new Array(100).fill({}), limit: 100 };
+  assert.equal(forgeSearchText(capped, '  crash '), 'crash');
+  assert.equal(forgeSearchText(capped, 'c'), '', 'one character starts nothing');
+  assert.equal(forgeSearchText({ ...capped, issues: new Array(99).fill({}) }, 'crash'), '', 'below the cap the list is complete');
+  assert.equal(forgeSearchText({ ok: false }, 'crash'), '');
+  assert.equal(forgeSearchText(null, 'crash'), '');
+});
+
+test('what the forge found joins what was read, once each, by label only', () => {
+  const { issueRowsWithSearch, issueSearchNote } = require('../src/renderer/views/tasks-logic');
+  const loaded = [{ number: 1, title: 'Crash on start', labels: ['bug'] }, { number: 2, title: 'Idea', labels: [] }];
+  const found = [{ number: 1, title: 'Crash on start', labels: ['bug'] }, { number: 300, title: 'crashes later', labels: ['bug'] }, { number: 301, title: 'crash', labels: [] }];
+  assert.deepEqual(issueRowsWithSearch(loaded, found, { text: 'crash' }).map((i) => i.number), [1, 300, 301]);
+  assert.deepEqual(issueRowsWithSearch(loaded, found, { text: 'crash', label: 'bug' }).map((i) => i.number), [1, 300]);
+  assert.deepEqual(issueRowsWithSearch(loaded, null, { text: 'idea' }).map((i) => i.number), [2]);
+  // Another repository's #1 (a `repo:` qualifier in the text) is its own issue, told apart by its address.
+  const mine = [{ number: 1, title: 'Crash', labels: [], url: 'https://example.org/o/r/issues/1' }];
+  const foreign = [{ number: 1, title: 'Crash elsewhere', labels: [], url: 'https://example.org/x/y/issues/1' }];
+  assert.deepEqual(issueRowsWithSearch(mine, foreign, { text: 'crash' }).map((i) => i.url), [mine[0].url, foreign[0].url]);
+  assert.equal(issueSearchNote(null, 0, 'GitHub'), '');
+  assert.equal(issueSearchNote({ loading: true }, 0, 'GitHub'), ' · searching GitHub…');
+  assert.equal(issueSearchNote({ ok: true }, 2, 'GitHub'), ' · 2 more found on GitHub');
+  assert.equal(issueSearchNote({ ok: true }, 0, 'GitLab'), ' · nothing more on GitLab');
+  assert.equal(issueSearchNote({ ok: false }, 0, 'GitHub'), ' · the search on GitHub failed');
+});

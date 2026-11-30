@@ -39,13 +39,24 @@ const timeOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t :
 const userName = (v) => (typeof v === 'string' && /^[\w.][\w.-]*$/.test(v) ? v : '');
 
 const STATES = ['open', 'closed', 'all'];
+// A search the forge runs itself (#897): the window's free text when the list it read reached the cap. One argument,
+// written as `--search=<text>` so a text that starts with a dash is never read as a flag; control characters are
+// dropped and the length is capped. No shell is involved (`execFile`).
+const SEARCH_MAX = 200;
+function searchOf(v) {
+  if (typeof v !== 'string') return '';
+  // eslint-disable-next-line no-control-regex
+  return v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, SEARCH_MAX).trim();
+}
 // What the window may ask for. Anything else is the default, so a stale or foreign value never reaches an argument.
 function normalizeQuery(query) {
   const q = query && typeof query === 'object' ? query : {};
+  const search = searchOf(q.search);
   return {
     state: STATES.includes(q.state) ? q.state : 'open',
     assignee: q.assignee === true,
     author: q.author === true,
+    ...(search ? { search } : {}),
   };
 }
 
@@ -71,6 +82,7 @@ const FORGES = {
       'issue', 'list', '-R', repo, '--state', query.state, '-L', String(LIST_LIMIT),
       ...(query.assignee ? ['--assignee', '@me'] : []),
       ...(query.author ? ['--author', '@me'] : []),
+      ...(query.search ? [`--search=${query.search}`] : []),
       '--json', 'number,title,labels,author,createdAt,updatedAt,url,body,state',
     ],
     // One issue with its comments (#874).
@@ -113,6 +125,8 @@ const FORGES = {
       ...(query.state === 'closed' ? ['--closed'] : query.state === 'all' ? ['--all'] : []),
       ...(query.assignee ? ['--assignee=@me'] : []),
       ...(query.author && userName(me) ? [`--author=${me}`] : []),
+      // Title and description, glab's own default for `--in`, said out loud so a changed default does not change this.
+      ...(query.search ? [`--search=${query.search}`, '--in=title,description'] : []),
     ],
     // One issue and its notes through the REST API (#874): `glab issue view --output json` documents no comments in
     // its JSON. System notes ("changed the label") are left out. Not yet measured against a live GitLab.
@@ -313,7 +327,7 @@ async function listIssues(projectPath, query, options) {
   // Read now: the await below can outlast the database at quit.
   const globalSettings = ctx.getSetting('global') || {};
   const key = JSON.stringify([projectPath, settings.forgeRemote, settings.forgeProvider,
-    globalSettings.forgeGhPath, globalSettings.forgeGlabPath, q.state, q.assignee, q.author]);
+    globalSettings.forgeGhPath, globalSettings.forgeGlabPath, q.state, q.assignee, q.author, q.search || '']);
   const now = nowMs();
   const held = answers.get(key);
   if (held && !(options && options.force === true) && now - held.at < CACHE_MS) return held.promise;

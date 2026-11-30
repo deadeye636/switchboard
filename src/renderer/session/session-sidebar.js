@@ -16,7 +16,8 @@
 // SESSION_SIDEBAR_GROUP_NAMES, hiddenSidebarGroups, withSidebarGroupHidden (lib/sidebar-groups.js, #835),
 // and for the issue filters (#830) settingsOwnerPath (shared/worktree-path.js), filterIssues, normalizeIssueFilter,
 // issueQueryOf, issueLabels, issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT, and since #874
-// filterTasks, sortTasks, issuePreviewMarkdown (views/tasks-logic.js, loaded after this file: every reference is inside a
+// filterTasks, sortTasks, issuePreviewMarkdown, and since #897 forgeSearchText, issueRowsWithSearch, issueSearchNote
+// (views/tasks-logic.js, loaded after this file: every reference is inside a
 // function; the window listener spells the event name itself), and openTextInPanel (views/file-panel.js, #874).
 // The Changes group (#870, spec 47) reads changesHeadFigure, changesRowModel, changesRowIndex, changesModelHtml and
 // changesClearedText (lib/session-changes-rows.js, loaded before this file).
@@ -494,9 +495,13 @@ function sidebarIssueListParts(entry) {
   const filter = entry.sidebarIssueFilter || normalizeIssueFilter(null);
   if (!answer) return { count: '', list: sidebarNote('Loading…') };
   if (!answer.ok) return { count: '', list: sidebarNote(answer.message || 'The issues could not be read.') };
-  const rows = sortTasks(filterIssues(answer.issues, { text: entry.sidebarIssueText || '', label: filter.label }), filter.sort);
+  const textFilter = { text: entry.sidebarIssueText || '', label: filter.label };
+  const local = filterIssues(answer.issues, textFilter);
+  const search = sidebarHeldIssueSearch(entry);
+  const rows = sortTasks(search && search.ok === true ? issueRowsWithSearch(answer.issues, search.issues, textFilter) : local, filter.sort);
   const word = filter.state === 'all' ? '' : ` ${filter.state}`;
-  const count = issueCountLabel(rows.length, answer.issues.length, answer.limit) + word;
+  const count = issueCountLabel(rows.length, answer.issues.length, answer.limit) + word
+    + issueSearchNote(search, rows.length - local.length, answer.provider);
   const none = filter.state === 'closed' ? 'No closed issues.' : filter.state === 'all' ? 'No issues.' : 'No open issues.';
   const list = rows.length
     ? rows.slice(0, SESSION_SIDEBAR_ROWS).map((i) => sidebarItem(entry, 'issue', i, i.state === 'closed' && filter.state !== 'open' ? 'closed' : '')).join('')
@@ -570,7 +575,49 @@ function sidebarTasksGroupHtml(entry) {
     + (entry.sidebarIssuesOn === true ? sidebarIssuesBlockHtml(entry) : '');
 }
 
+// The forge's own search of the free text when the list read reached its cap (#897): asked once per text after a pause
+// in typing, never followed by main's refresh timer. `entry.sidebarIssueSearch` is `{ text, loading }`, then the text
+// with the answer, under the key of the project, the list's query and the text. A re-read of the same list (a refresh tick,
+// a background read) keeps it: only another project, query or text asks the forge again.
+const SIDEBAR_ISSUE_SEARCH_DELAY_MS = 400;
+function sidebarIssueSearchKey(entry, want) {
+  return JSON.stringify([sidebarSessionOf(entry).projectPath || '', issueQueryOf(entry.sidebarIssueFilter), want]);
+}
+// The held search, when it still answers what is on screen.
+function sidebarHeldIssueSearch(entry) {
+  const held = entry.sidebarIssueSearch;
+  const want = forgeSearchText(entry.sidebarIssueAnswer, entry.sidebarIssueText || '');
+  return held && want && held.key === sidebarIssueSearchKey(entry, want) ? held : null;
+}
+function sidebarScheduleIssueSearch(entry) {
+  clearTimeout(entry.sidebarIssueSearchTimer);
+  const want = entry.sidebarIssuesOn === true ? forgeSearchText(entry.sidebarIssueAnswer, entry.sidebarIssueText || '') : '';
+  if (!want) {
+    entry.sidebarIssueSearchToken = (entry.sidebarIssueSearchToken || 0) + 1;
+    if (entry.sidebarIssueSearch) { entry.sidebarIssueSearch = null; sidebarRedrawIssueList(entry); }
+    return;
+  }
+  if (sidebarHeldIssueSearch(entry)) return;
+  entry.sidebarIssueSearchTimer = setTimeout(() => { sidebarRunIssueSearch(entry, want); }, SIDEBAR_ISSUE_SEARCH_DELAY_MS);
+}
+async function sidebarRunIssueSearch(entry, want) {
+  if (!entry.sidebar || forgeSearchText(entry.sidebarIssueAnswer, entry.sidebarIssueText || '') !== want) return;
+  const projectPath = sidebarSessionOf(entry).projectPath;
+  if (!projectPath) return;
+  const token = (entry.sidebarIssueSearchToken || 0) + 1;
+  entry.sidebarIssueSearchToken = token;
+  const key = sidebarIssueSearchKey(entry, want);
+  entry.sidebarIssueSearch = { key, text: want, loading: true };
+  sidebarRedrawIssueList(entry);
+  let answer = null;
+  try { answer = await window.api.forgeIssuesList(projectPath, { ...issueQueryOf(entry.sidebarIssueFilter), search: want }, {}); } catch { answer = null; }
+  if (entry.sidebarIssueSearchToken !== token || !entry.sidebar) return;
+  entry.sidebarIssueSearch = { key, text: want, ...(answer && answer.enabled ? answer : { ok: false }) };
+  sidebarRedrawIssueList(entry);
+}
+
 // The tasks and the issues after a keystroke or another order, without the bar (it holds the caret).
+
 function sidebarRedrawIssueList(entry) {
   const root = entry.sidebar;
   const tasks = root && root.querySelector('.ssb-task-list');
@@ -691,6 +738,7 @@ async function sidebarReadIssues(entry, force, background = false) {
   entry.sidebarIssueAnswer = issues && issues.enabled ? issues : { ok: false, message: 'The issues could not be read.' };
   if (entry.sidebarIssueAnswer.ok && entry.sidebarIssueAnswer.supports) entry.sidebarIssueSupports = entry.sidebarIssueAnswer.supports;
   entry.sidebarIssuesReadAt = heldOnly ? readAtBefore : Date.now();
+  sidebarScheduleIssueSearch(entry);
   const root = entry.sidebar;
   const head = root.querySelector('.ssb-issue-head');
   const list = root.querySelector('.ssb-issue-list');
@@ -1243,6 +1291,8 @@ const SESSION_SIDEBAR_GROUPS = [
         if (!current()) return html;
         entry.sidebarIssueAnswer = issues && issues.enabled ? issues : { ok: false, message: 'The issues could not be read.' };
         entry.sidebarIssuesReadAt = Date.now();
+        // After this group is drawn: the search redraws the list it finds on screen.
+        sidebarScheduleIssueSearch(entry);
         html = sidebarTasksGroupHtml(entry);
       }
       return html;
@@ -1938,6 +1988,7 @@ function buildSidebar(entry) {
     if (!e.target.classList || !e.target.classList.contains('ssb-issue-search')) return;
     entry.sidebarIssueText = e.target.value;
     sidebarRedrawIssueList(entry);
+    sidebarScheduleIssueSearch(entry);
   });
   root.addEventListener('change', (e) => {
     const t = e.target;

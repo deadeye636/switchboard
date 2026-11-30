@@ -114,6 +114,8 @@ function createFollowers({
   function follow(id, sender, projectPath, query, tier) {
     if (typeof id !== 'string' || !id || id.length > 300 || typeof projectPath !== 'string' || !projectPath || !sender || quitting()) return { ok: false };
     const q = normalizeQuery(query);
+    // A forge search (#897) is asked once per text and never followed: a timer per typed text would start a CLI per word.
+    if (q.search) return { ok: false };
     const key = groupKeyOf(projectPath, q);
     const fkey = followerKeyOf(sender, id);
     const before = byFollower.get(fkey);
@@ -146,7 +148,10 @@ function createFollowers({
 
   /** The list was really read (a timer, a Reload, a window's own ask past the cache): the clock starts over. */
   function noteRead(projectPath, query, ok) {
-    const g = groups.get(groupKeyOf(projectPath, normalizeQuery(query)));
+    const q = normalizeQuery(query);
+    // A forge search (#897) is a different read of the same list: it refreshes nothing a follower shows.
+    if (q.search) return;
+    const g = groups.get(groupKeyOf(projectPath, q));
     if (!g) return;
     g.lastRead = now();
     g.noted = true;

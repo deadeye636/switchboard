@@ -230,3 +230,49 @@ test('a filter change that moves the query follows under the new query', async (
   const last = h.calls.issueFollows.filter((f) => f.op === 'follow').at(-1);
   assert.equal(last.query.state, 'closed');
 });
+
+// #897: past the cap, the text is searched by the forge too, once per text, and the finds join the list.
+function capped(projectPath, query) {
+  const base = { enabled: true, ok: true, provider: 'GitHub', limit: 100, query, supports: { state: true, assignee: true, author: true } };
+  if (query && query.search) return { ...base, issues: [{ number: 500, title: 'A crash far back', labels: [], author: 'a', state: 'open' }] };
+  return { ...base, issues: Array.from({ length: 100 }, (_, i) => ({ number: i + 1, title: `Issue ${i + 1}`, labels: [], author: 'a', state: 'open' })) };
+}
+const typeIssueText = (h, text) => {
+  const input = h.root().querySelector('.ssb-issue-search');
+  input.value = text;
+  input.dispatchEvent(new h.w.Event('input', { bubbles: true }));
+};
+
+test('a capped list asks the forge to search the text after a pause, and shows what it found', async () => {
+  const h = await open({ issues: { list: capped } });
+  const base = h.calls.issueLists.length;
+  typeIssueText(h, 'cr');
+  typeIssueText(h, 'crash');
+  await settle();
+  assert.equal(h.calls.issueLists.length, base, 'nothing while typing');
+  await new Promise((r) => setTimeout(r, 500));
+  await settle();
+  const searches = h.calls.issueLists.slice(base);
+  assert.deepEqual(searches.map((c) => c.query.search), ['crash'], 'one search, for the last text');
+  assert.equal(searches[0].query.state, 'open', 'with the list\'s own query');
+  assert.ok(h.root().querySelector('.ssb-issue-list').textContent.includes('A crash far back'));
+  assert.match(h.root().querySelector('.ssb-issue-count').textContent, /1 more found on GitHub/);
+
+  // A refresh of the same list (main's timer told the window) keeps the search: it is not followed.
+  const before = h.calls.issueLists.length;
+  h.calls.issuesListener({ projectPath: '/p', query: QUERY });
+  await new Promise((r) => setTimeout(r, 500));
+  await settle();
+  const after = h.calls.issueLists.slice(before);
+  assert.ok(after.length >= 1 && after.every((c) => !c.query.search), 'the list is read again, the search is not');
+  assert.match(h.root().querySelector('.ssb-issue-count').textContent, /1 more found on GitHub/, 'and its finds stay');
+});
+
+test('a list below the cap is searched here only', async () => {
+  const h = await open();
+  const base = h.calls.issueLists.length;
+  typeIssueText(h, 'first');
+  await new Promise((r) => setTimeout(r, 500));
+  await settle();
+  assert.equal(h.calls.issueLists.length, base);
+});

@@ -62,6 +62,16 @@ Decisions are on the issue (three comments of 2026-11-09). What was built:
 - **Hybrid.** The state (open, closed, all) and the two toggles "Assigned to me" and "Opened by me" go to the CLI as
   arguments, because the list is capped and a closed issue or someone else's would never reach a local filter. The
   free text and the label filter what was read, in the window.
+- **Past the cap, the forge searches the text too (#897).** When the list read reached its 100 and the free text holds two
+  characters or more, the Tasks view and the session sidebar ask main once per text, 400 ms after the last keystroke,
+  for the same query plus `search`. gh gets `--search=<text>`, glab `--search=<text> --in=title,description`: one
+  argument each, joined to its flag so a text that starts with a dash stays a value; control characters are dropped and
+  the text is capped at 200 characters (`normalizeQuery`). The loaded issues are filtered at once as before; what the
+  forge found and was not among them joins the list, filtered by the label only, because the forge matched the text by
+  its own rules (GitHub search syntax, GitLab's word search). The count then says `· searching GitHub…`, `· N more found
+  on GitHub`, `· nothing more on GitHub` or that the search failed. A search is its own answer in main's cache, is never
+  followed by the refresh timer and does not restart a followed list's clock. Below the cap nothing extra runs. Nothing
+  is stored (the rejected alternative was a local store of every issue).
 - **Each toggle is one argument.** gh takes `--assignee @me` and `--author @me`. glab takes `--assignee=@me`, but its
   `--author` documents a user name only, so "Opened by me" first reads the name with `glab api user --hostname
   <host>`, once per binary and host. Without a name the answer says `supports.author: false`, no `--author` is sent,

@@ -394,3 +394,32 @@ test('a refused list after the remote was read still names the forge pages', asy
   assert.equal(r.ok, false);
   assert.deepEqual(r.web, { issues: 'https://github.com/o/r/issues', newIssue: 'https://github.com/o/r/issues/new' });
 });
+
+// #897: the free text searched by the forge itself when the list read reached its cap.
+test('a search is one argument for either CLI, never a flag, cleaned and capped', () => {
+  const q = normalizeQuery({ search: '  crash\n on\tstart  ' });
+  assert.equal(q.search, 'crash  on start', 'a control character becomes a space, the ends are trimmed');
+  assert.ok(!/[\u0000-\u001f]/.test(q.search), 'no control characters reach an argument');
+  const gh = FORGES.github.listArgs('o/r', q);
+  assert.ok(gh.includes(`--search=${q.search}`), 'joined to its flag, so a leading dash is a value');
+  assert.deepEqual(FORGES.github.listArgs('o/r', normalizeQuery({ search: '--repo=x' })).filter((a) => a.startsWith('--repo')), [], 'a text that reads as a flag stays inside --search=');
+  const gl = FORGES.gitlab.listArgs('o/r', q, '');
+  assert.ok(gl.includes(`--search=${q.search}`));
+  assert.ok(gl.includes('--in=title,description'));
+  assert.equal(normalizeQuery({ search: 'x'.repeat(500) }).search.length, 200);
+  assert.deepEqual(normalizeQuery({ search: '   ' }), { state: 'open', assignee: false, author: false }, 'an empty search is no search');
+  assert.deepEqual(normalizeQuery({ search: 42 }), { state: 'open', assignee: false, author: false });
+  assert.doesNotMatch(FORGES.github.listArgs('o/r', normalizeQuery({})).join(' '), /--search/);
+});
+
+test('a search is its own answer in the cache, beside the list it searches', async () => {
+  const calls = fake({ answers: { gh: { stdout: JSON.stringify([{ number: 1, title: 'T', state: 'OPEN' }]) } } });
+  const lists = () => calls.filter((c) => c.file === 'gh');
+  await forgeIssues.listIssues('<project>', { state: 'all' }, { force: true });
+  await forgeIssues.listIssues('<project>', { state: 'all', search: 'crash' });
+  await forgeIssues.listIssues('<project>', { state: 'all', search: 'crash' });
+  await forgeIssues.listIssues('<project>', { state: 'all', search: 'other' });
+  assert.equal(lists().length, 3, 'the list, then each text once');
+  assert.ok(lists()[1].args.includes('--search=crash'));
+  assert.ok(lists()[1].args.includes('all'), 'with the state the list asked for');
+});

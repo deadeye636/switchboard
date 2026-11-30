@@ -341,3 +341,18 @@ test('the two IPC channels are registered', () => {
   assert.ok(handled.includes('forge-issues-follow'));
   assert.deepEqual(listened, ['forge-issues-unfollow']);
 });
+
+// #897: a forge search is asked once per text and is never followed, nor does it reset a followed list's clock.
+test('a search is never followed and leaves the followed list\'s clock alone', async () => {
+  const { clk, state } = setup();
+  const a = sender(1);
+  assert.deepEqual(forgeIssues.follow('s1', a, '<project>', { ...Q, search: 'crash' }, 'focused'), { ok: false });
+  forgeIssues.follow('s2', a, '<project>', Q, 'focused');
+  await clk.advance(FOCUSED_MS - 2000);
+  await forgeIssues.listIssues('<project>', { ...Q, search: 'crash' });
+  assert.equal(state.reads.length, 1, 'the search itself');
+  await clk.advance(2000);
+  assert.equal(state.reads.length, 2, 'the followed list is still read on its own clock');
+  assert.doesNotMatch(state.reads[1], /--search/);
+  forgeIssues.stop();
+});

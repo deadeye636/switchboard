@@ -8,7 +8,8 @@
 // returnToTerminal (app.js), showControlToast (control-dialogs.js),
 // filterTasks, filterIssues, sortTasks, nextTaskStatus, taskStatusLabel, taskScopeLabel,
 // TASK_STATUS_ORDER, and for the issue filters (#830) normalizeIssueFilter, issueQueryOf, issueLabels,
-// issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT (tasks-logic.js), settingsOwnerPath
+// issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT, and for the forge search (#897)
+// forgeSearchText, issueRowsWithSearch, issueSearchNote (tasks-logic.js), settingsOwnerPath
 // (shared/worktree-path.js), window.bookmarksTags.openSessionAt (bookmarks-tags.js), window.api (preload).
 
 (function () {
@@ -32,6 +33,12 @@
   let issueFilter = normalizeIssueFilter(null);
   let issueText = '';
   let issueSupports = null;
+  // The forge's own search of the free text when the list read reached its cap (#897): `{ text, loading }`, then the
+  // text with the list's answer. Asked once per text after a pause in typing; a newer text or a new list drops it.
+  let issueSearch = null;
+  let issueSearchTimer = null;
+  let issueSearchAsked = 0;
+  const ISSUE_SEARCH_DELAY_MS = 400;
 
   // Open task counts (open + in_progress) for the sidebar: per session (card
   // badge) and per project (project-header icon highlight).
@@ -272,9 +279,14 @@
   function issueListParts() {
     if (!issues || issues.loading) return { count: '', list: '<div class="tv-empty">Loading issues…</div>' };
     if (!issues.ok) return { count: '', list: `<div class="tv-empty">${escapeHtml(issues.message || 'The issues could not be read.')}</div>` };
-    const rows = filterIssues(issues.issues, { text: issueText, label: issueFilter.label });
+    const filter = { text: issueText, label: issueFilter.label };
+    const local = filterIssues(issues.issues, filter);
+    const search = issueSearch && issueSearch.text === forgeSearchText(issues, issueText) ? issueSearch : null;
+    // The finds join in the list's own order, newest first, as the forge answers the list.
+    const rows = search && search.ok === true ? sortTasks(issueRowsWithSearch(issues.issues, search.issues, filter), 'newest') : local;
     const word = ISSUE_STATE_WORDS[issueFilter.state] || '';
-    const count = issueCountLabel(rows.length, issues.issues.length, issues.limit) + (word ? ` ${word}` : '');
+    const count = issueCountLabel(rows.length, issues.issues.length, issues.limit) + (word ? ` ${word}` : '')
+      + issueSearchNote(search, rows.length - local.length, issues.provider);
     const none = issueFilter.state === 'closed' ? 'No closed issues.' : issueFilter.state === 'all' ? 'No issues.' : 'No open issues.';
     const list = rows.length ? rows.map(issueCardHtml).join('')
       : `<div class="tv-empty">${issues.issues.length ? 'No issues match the filter.' : none}</div>`;
@@ -312,6 +324,32 @@
       </details>`;
   }
 
+  // Ask the forge to search the free text too, once per text after a pause (#897). Nothing when the list read was not
+  // capped, or the text is too short: the issues read are then all there is to filter.
+  function scheduleIssueSearch() {
+    clearTimeout(issueSearchTimer);
+    const want = forgeSearchText(issues, issueText);
+    if (!want) {
+      issueSearchAsked++;
+      if (issueSearch) { issueSearch = null; refreshIssueList(); }
+      return;
+    }
+    if (issueSearch && issueSearch.text === want) return;
+    issueSearchTimer = setTimeout(() => { runIssueSearch(want); }, ISSUE_SEARCH_DELAY_MS);
+  }
+  async function runIssueSearch(want) {
+    const projectPath = scopeFilter.projectPath;
+    if (!projectPath || !window.api.forgeIssuesList || forgeSearchText(issues, issueText) !== want) return;
+    const asked = ++issueSearchAsked;
+    issueSearch = { text: want, loading: true };
+    refreshIssueList();
+    let answer = null;
+    try { answer = await window.api.forgeIssuesList(projectPath, { ...issueQueryOf(issueFilter), search: want }, {}); } catch { answer = null; }
+    if (asked !== issueSearchAsked) return;
+    issueSearch = { text: want, ...(answer && answer.enabled ? answer : { ok: false }) };
+    refreshIssueList();
+  }
+
   function refreshIssueList() {
     const list = viewer.querySelector('.tv-issues-list');
     if (!list) { refreshBody(); return; }
@@ -347,6 +385,10 @@
     const projectPath = scopeFilter.projectPath;
     const asked = ++issuesAsked;
     if (!keepFilter) issues = null;
+    // A new list is a new question for the forge's search as well.
+    clearTimeout(issueSearchTimer);
+    issueSearchAsked++;
+    issueSearch = null;
     if (!projectPath || !window.api.forgeIssuesList) { issues = null; return; }
     let answer = null;
     try {
@@ -368,6 +410,7 @@
     issues = answer && answer.enabled ? answer : null;
     if (issues && issues.ok && issues.supports) issueSupports = issues.supports;
     refreshBody();
+    scheduleIssueSearch();
   }
 
   function statusOptions() {
@@ -544,6 +587,7 @@
     if (!e.target.matches || !e.target.matches('.tv-issues-search')) return;
     issueText = e.target.value;
     refreshIssueList();
+    scheduleIssueSearch();
   });
   viewer.addEventListener('change', (e) => {
     if (!e.target.matches) return;
@@ -589,6 +633,9 @@
     sortMode = 'newest';
     issueText = '';
     issueSupports = null;
+    clearTimeout(issueSearchTimer);
+    issueSearchAsked++;
+    issueSearch = null;
     if (typeof hideAllViewers === 'function') hideAllViewers();
     // hideAllViewers restores terminalArea; hide it (and the placeholder) so this
     // overlay isn't covered by the later-in-DOM #terminal-area, which would also

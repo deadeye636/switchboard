@@ -127,6 +127,44 @@ function issueCountLabel(shown, read, limit) {
   return `${shown} of ${read}${capped ? '+' : ''}`;
 }
 
+// The free text the forge should search as well (#897), or ''. Only when the list read reached its cap: below it the
+// issues read are all there are, and the local filter has already seen every one. Two characters at least, so one
+// keystroke does not start a CLI.
+const FORGE_SEARCH_MIN = 2;
+function forgeSearchText(answer, text) {
+  const t = typeof text === 'string' ? text.trim() : '';
+  if (t.length < FORGE_SEARCH_MIN || !answer || answer.ok !== true || !Array.isArray(answer.issues)) return '';
+  const capped = Number.isFinite(answer.limit) && answer.limit > 0 && answer.issues.length >= answer.limit;
+  return capped ? t : '';
+}
+
+// The issues to show: those read, filtered here by text and label, then what the forge's own search found that is not
+// among them, by label only (the forge matched the text by its own rules, words rather than a substring). Each issue once,
+// told apart by its web address: a GitHub search may carry a qualifier such as `repo:` and bring another repository's #12,
+// which must not stand in for this one's.
+function issueRowsWithSearch(loaded, found, filter) {
+  const f = filter && typeof filter === 'object' ? filter : { text: filter };
+  const keyOf = (i) => i.url || `#${i.number}`;
+  const rows = filterIssues(loaded, f);
+  const seen = new Set(rows.map(keyOf));
+  for (const i of filterIssues(found || [], { label: f.label })) {
+    if (seen.has(keyOf(i))) continue;
+    seen.add(keyOf(i));
+    rows.push(i);
+  }
+  return rows;
+}
+
+// What the count says about a forge search beside the issues read: under way, how many it added, or that it failed.
+// `search` is `{ loading }` or the list's answer; `provider` names the forge ("GitHub").
+function issueSearchNote(search, added, provider) {
+  if (!search) return '';
+  const where = provider || 'the forge';
+  if (search.loading) return ` · searching ${where}…`;
+  if (search.ok !== true) return ` · the search on ${where} failed`;
+  return added ? ` · ${added} more found on ${where}` : ` · nothing more on ${where}`;
+}
+
 // Filter by status ('all' or a specific status) and a case-insensitive text
 // substring over title, note, quote, project and session names.
 function filterTasks(tasks, opts) {
@@ -210,6 +248,9 @@ if (typeof module !== 'undefined' && module.exports) {
     issueQueryOf,
     issueLabels,
     issueCountLabel,
+    forgeSearchText,
+    issueRowsWithSearch,
+    issueSearchNote,
     readIssueFilter,
     issueFilterPatch,
     patchIssueFilter,
