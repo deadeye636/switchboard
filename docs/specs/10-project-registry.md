@@ -832,6 +832,14 @@ worktree row, in the manager or in the sidebar, for one entry. Both open the sam
 `cleanupMissing`. Each entry runs on its own. A refused entry (a running session, a delete that removed
 nothing, a directory that has come back) is skipped with its reason, and the others still run.
 
+**A row under a missing folder reads, and starts nothing (#902, owner's decision for every such row).** A session
+row under a missing project or a missing worktree is dimmed and cannot resume, fork, archive or take any other
+action, because its directory is gone. A click on the row, or Enter and Space on it, opens its transcript
+read-only (a subagent's in the subagent viewer, without its "Resume in terminal anyway" button), and its
+transcript, timeline and copy-id buttons work; the lineage toggle still folds, so the older sessions of a chain are
+reachable. The row is not dragged onto a pane, whose Launch would resume it. `sessionUnderMissingFolder` in
+`src/renderer/shell/sidebar-events.js` is the one answer, and `dispatchSidebarActivation` the one branch.
+
 **A cached row whose transcript is already gone is dropped before the delete.** Measured in the demo: a
 store folder deleted by hand kept its rows through rescans, and the delete answered "nothing was removed"
 for them. That stopped the entry (#580), so no act could ever clear the row.

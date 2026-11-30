@@ -45,19 +45,18 @@ function rebindSidebarEvents(projects) {
   sidebarProjects = projects;
   ensureSidebarDelegation();
 
-  // Sessions under a missing project can't be opened — the path no longer exists. This is DOM state
-  // (a class + a title), not an event, so it is applied per render; the open dispatch also bails on it.
+  // Sessions under a missing project can't be started — the path no longer exists. This is DOM state
+  // (a class + a title), not an event, so it is applied per render; the open dispatch reads it too.
   // A worktree whose checkout is gone the same way (#679): its sessions cannot start where they ran either.
+  // The row still opens its transcript read-only (#902), so it keeps the role and the keyboard reach the builder gave it.
   sidebarContent.querySelectorAll('.project-group.missing .session-item, .worktree-group.missing .session-item').forEach(item => {
     item.classList.add('disabled');
     item.title = item.closest('.worktree-group.missing')
-      ? 'The worktree checkout no longer exists — its Delete button cleans it up'
-      : 'Project path no longer exists — use "Change path" to fix';
-    // Not an actionable button — the old code left missing rows without role/tabindex/aria (it never ran
-    // makeButtonLike on them), so strip what the builder set unconditionally.
-    item.removeAttribute('role');
-    item.removeAttribute('tabindex');
-    item.removeAttribute('aria-label');
+      ? 'The worktree checkout no longer exists — click to read the transcript; its Delete button cleans it up'
+      : 'Project path no longer exists — click to read the transcript; use "Change path" to fix';
+    // What the row does now, for a screen reader: the builder's "Open …" would promise a resume.
+    const name = item.querySelector(':scope > .session-row .session-summary');
+    item.setAttribute('aria-label', `Read the transcript of ${(name && name.textContent.trim()) || 'this session'}`);
   });
 
   syncTitleToAriaLabel(sidebarContent);
@@ -133,9 +132,24 @@ function ensureSidebarDelegation() {
  * terminal inserts a text payload, so a plain-text copy would type the session id at the CLI prompt
  * the first time a drag missed a pane.
  */
+// Whether a session row sits under a missing project or a missing worktree (#679, #902): its folder is gone, so it
+// can be read and never started. Takes the row element, or a session, whose own row or its parent's (a subagent's
+// rows are often not built) answers.
+function sessionUnderMissingFolder(target) {
+  const MISSING = '.project-group.missing, .worktree-group.missing';
+  if (!target) return false;
+  if (typeof target.closest === 'function') return !!target.closest(MISSING);
+  if (typeof canonicalSessionRow !== 'function' || typeof sidebarContent === 'undefined' || !sidebarContent) return false;
+  const row = canonicalSessionRow(target.sessionId, sidebarContent)
+    || (target.parentSessionId ? canonicalSessionRow(target.parentSessionId, sidebarContent) : null);
+  return !!(row && row.closest(MISSING));
+}
+
 function handleSessionDragStart(e) {
   const item = e.target && e.target.closest ? e.target.closest('.session-item[data-session-id]') : null;
   if (!item) return;
+  // A row whose folder is gone is not dropped on a pane (#902): the pane's Launch would resume it where nothing is.
+  if (sessionUnderMissingFolder(item)) { e.preventDefault(); return; }
   // Renaming in place puts a text input in this row, and a draggable ancestor makes selecting inside
   // it a drag. The rename wins — it is the gesture already in progress.
   if (item.querySelector('.session-rename-input')) { e.preventDefault(); return; }
@@ -262,11 +276,6 @@ function dispatchSidebarActivation(e) {
   if (sessionEl) {
     const session = sessionMap.get(sessionEl.dataset.sessionId);
     if (!session) return;
-    // A row under a missing project is inert — the path is gone. The old code bound NO handlers on such a
-    // row (it early-returned before any), so no action fires here either, not just the open.
-    // A worktree whose checkout is gone the same way (#679): it sits inside a PRESENT project's group, so the
-    // project's class alone let its rows through to `openSession` in a directory that does not exist.
-    if (sessionEl.closest('.project-group.missing, .worktree-group.missing')) return;
 
     // Lineage thread (#193): the "N earlier" toggle folds/unfolds the ancestors. It sits inside the item,
     // so it is checked before the row-open.
@@ -284,6 +293,26 @@ function dispatchSidebarActivation(e) {
         // event after which the thread must still be open. The builder re-applies it.
         setLineageExpanded(lineageToggle.dataset.lineageRoot, !showing);
       }
+      return;
+    }
+
+    // A row under a missing project starts nothing — the path is gone. A worktree whose checkout is gone the same
+    // way (#679): it sits inside a PRESENT project's group, so the project's class alone let its rows through to
+    // `openSession` in a directory that does not exist. What the session SAID can still be read (#902, owner's
+    // decision for every such row): the transcript, the timeline and the id; a click on the row opens the
+    // transcript. Resume, fork and every other action stay refused. The lineage toggle above only folds, so it is
+    // answered first: the older sessions of a chain are rows to read as well.
+    if (sessionUnderMissingFolder(sessionEl)) {
+      e.stopPropagation();
+      if (t.closest('.session-timeline-btn')) { showTimelineViewer(session); return; }
+      if (t.closest('.session-copy-id-btn')) { copySessionId(session); return; }
+      // The thread's own gutter belongs to the head row and opens nothing, as on any other row.
+      const gutter = t.closest('.session-lineage-thread');
+      const refused = t.closest('.session-actions, .session-pin, .session-health-chip, .session-tasks-link-chip')
+        || (gutter && sessionEl.contains(gutter) && !t.closest('.session-lineage-thread .session-item'));
+      if (refused && !t.closest('.session-jsonl-btn')) return;
+      if (session.parentSessionId && typeof showSubagentTranscript === 'function') showSubagentTranscript(session);
+      else showJsonlViewer(session);
       return;
     }
     // Ancestor rows are now full `.session-item`s inside the thread — their actions and open route through

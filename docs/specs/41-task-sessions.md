@@ -359,7 +359,7 @@ and how each was answered:
   (`buildProjectsFromCache` in `src/index/projects-view.js`) keeps one that holds a task row, read off `spawnKind`. It is
   drawn as the missing worktree block of #679: the caller's pill counts it, the reveal finds it, and the block's Delete
   is the clean-up of the history (`cleanupMissingEntry`), never the task door again. A task folder deleted by hand stays
-  the same way. Rows under a missing worktree are inert (#679), so the task's conversation is not opened from there.
+  the same way. A click on the kept row opens its transcript read-only (#902, spec 10); it cannot be resumed.
 - **The reveal opens a collapsed project (#901)**, through the stored state the header's own toggle writes.
 
 ## Probes not run

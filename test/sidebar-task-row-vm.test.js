@@ -442,3 +442,54 @@ test('a removed task worktree stays reachable: the pill counts it, the reveal fi
   assert.deepEqual(JSON.parse(JSON.stringify(s.calls.remove)), [], 'not the task door: the checkout is already gone');
   assert.equal(s.calls.loads, 1);
 });
+
+// #902: a row under a missing folder reads, and starts nothing. The owner's decision covers every such row.
+test('a row under a missing worktree opens its transcript read-only; resume, fork and archive stay refused', () => {
+  const s = setup();
+  s.load([{ projectPath: PROJECT, sessions: [caller()] }, { projectPath: WT, missing: true, sessions: [task()] }]);
+  drawSidebar(s, { deferred: false, missing: true });
+  const viewed = [];
+  const timelines = [];
+  s.window.showJsonlViewer = (x) => viewed.push(x.sessionId);
+  s.window.showTimelineViewer = (x) => timelines.push(x.sessionId);
+  s.window.forkSessionFromRow = () => { throw new Error('a fork in a folder that is gone'); };
+  s.window.archiveSessionFromRow = () => { throw new Error('no action but reading'); };
+  const row = s.window.canonicalSessionRow('task-1');
+  s.click(row.querySelector('.session-summary'));
+  assert.deepEqual(viewed, ['task-1'], 'the row click reads the transcript');
+  assert.deepEqual([...s.calls.open], [], 'and resumes nothing');
+  s.click(row.querySelector('.session-timeline-btn'));
+  assert.deepEqual(timelines, ['task-1']);
+  s.click(row.querySelector('.session-archive-btn'));
+  s.click(row.querySelector('.session-task-remove-wt-btn'));
+  assert.deepEqual(JSON.parse(JSON.stringify(s.calls.remove)), [], 'the task door is refused there too');
+  assert.deepEqual(viewed, ['task-1'], 'an action button is not a read');
+});
+
+test('under a missing folder the lineage toggle still folds, the gutter opens nothing, a drag is refused', () => {
+  const s = setup();
+  s.load([{ projectPath: PROJECT, sessions: [caller()] }, { projectPath: WT, missing: true, sessions: [task()] }]);
+  drawSidebar(s, { deferred: false, missing: true });
+  const viewed = [];
+  s.window.showJsonlViewer = (x) => viewed.push(x.sessionId);
+  s.window.setLineageExpanded = () => {};
+  const row = s.window.canonicalSessionRow('task-1');
+  // The thread shape sidebar-lineage.js builds: a toggle and a closed list inside the head row.
+  const thread = s.el('session-lineage-thread', row);
+  const toggle = s.el('session-lineage-toggle sidebar-children-caret', thread);
+  const list = s.el('session-lineage-ancestors', thread);
+  list.style.display = 'none';
+  s.click(toggle);
+  assert.equal(list.style.display, '', 'the older sessions of the chain can be shown');
+  s.click(thread);
+  assert.deepEqual(viewed, [], 'neither the toggle nor the gutter is a read');
+  assert.equal(s.window.sessionUnderMissingFolder(row), true);
+  assert.equal(s.window.sessionUnderMissingFolder({ sessionId: 'x', parentSessionId: 'task-1' }), true, 'a subagent answers through its parent row');
+  assert.equal(s.window.sessionUnderMissingFolder(s.window.canonicalSessionRow('caller')), false);
+  // In panes mode, where a row can be dropped on a pane.
+  s.window.panesView = { active: () => true };
+  let refused = false;
+  s.window.handleSessionDragStart({ target: row.querySelector('.session-summary'), preventDefault: () => { refused = true; }, dataTransfer: null });
+  assert.equal(refused, true, 'not dropped on a pane, whose Launch would resume it where nothing is');
+  assert.equal(s.window.__sessionDragId, undefined);
+});

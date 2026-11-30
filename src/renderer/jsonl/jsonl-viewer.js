@@ -1,7 +1,8 @@
 // --- JSONL Message History Viewer ---
 // Depends on globals: escapeHtml (utils.js), hideAllViewers, placeholder,
 // terminalArea, jsonlViewer, jsonlViewerTitle, jsonlViewerSessionId, jsonlViewerBody (app.js);
-// at call time, guarded: openDocumentViewer (jsonl/document-viewer.js, loaded after this file) for `openAgentOverlay`.
+// at call time, guarded: openDocumentViewer (jsonl/document-viewer.js, loaded after this file) for `openAgentOverlay`,
+// and sessionUnderMissingFolder (shell/sidebar-events.js, loaded after this file) for the subagent viewer's resume (#902).
 
 // Current viewer session — set once per showJsonlViewer call, read by Agent renderer
 let currentViewerSessionId = null;
@@ -1501,11 +1502,14 @@ async function showSubagentTranscript(session) {
   const escapeBanner = document.createElement('div');
   escapeBanner.className = 'jsonl-subagent-escape-banner';
   escapeBanner.innerHTML = '<span class="jsonl-subagent-escape-label">Read-only transcript — subagents cannot be re-entered.</span>';
-  const resumeBtn = document.createElement('button');
-  resumeBtn.className = 'jsonl-subagent-resume-btn';
-  resumeBtn.textContent = 'Resume in terminal anyway';
-  resumeBtn.addEventListener('click', () => openSession(session));
-  escapeBanner.appendChild(resumeBtn);
+  // Not for a session whose folder is gone (#902): it is read, never started there.
+  if (!(typeof sessionUnderMissingFolder === 'function' && sessionUnderMissingFolder(session))) {
+    const resumeBtn = document.createElement('button');
+    resumeBtn.className = 'jsonl-subagent-resume-btn';
+    resumeBtn.textContent = 'Resume in terminal anyway';
+    resumeBtn.addEventListener('click', () => openSession(session));
+    escapeBanner.appendChild(resumeBtn);
+  }
   jsonlViewerBody.appendChild(escapeBanner);
 
   if (result.error) {

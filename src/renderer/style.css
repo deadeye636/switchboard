@@ -1632,8 +1632,9 @@ body.pixel-session-icon .sidebar-tab.pi-phase-work .pi-work .pi-frame-b { animat
 .project-remap-btn:hover {
   background: rgba(232, 168, 56, 0.15);
 }
+/* Under a missing folder: nothing starts, but a click reads the transcript (#902). */
 .session-item.disabled {
-  cursor: not-allowed;
+  cursor: default;
 }
 /* On the row, not the item: `opacity` cascades, and a missing project marks EVERY nested row disabled
    too, so an item-level 0.4 was applied twice over a lineage ancestor (#288). */

@@ -2690,9 +2690,11 @@ test('#679: a missing project whose history was kept keeps its tombstone even wh
   } finally { t.cleanup(); }
 });
 
-// Verifier finding on #679: a missing worktree sits inside a PRESENT project's group, so the click bail that
-// named only `.project-group.missing` let its rows through to `openSession`. A wiring guard over the source.
-test('#679: the sidebar click bails on a row under a missing worktree too', () => {
+// Verifier finding on #679: a missing worktree sits inside a PRESENT project's group, so the click branch that
+// named only `.project-group.missing` let its rows through to `openSession`. A wiring guard over the source; the
+// behaviour (a click reads the transcript and starts nothing, #902) is clicked in test/sidebar-task-row-vm.test.js.
+test('#679: the sidebar click branch for a missing folder covers a missing worktree too', () => {
   const src = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'shell', 'sidebar-events.js'), 'utf8'));
-  assert.match(src, /sessionEl\.closest\('\.project-group\.missing, \.worktree-group\.missing'\)\) return;/);
+  assert.match(src, /const MISSING = '\.project-group\.missing, \.worktree-group\.missing';/);
+  assert.match(src, /if \(sessionUnderMissingFolder\(sessionEl\)\) \{/);
 });
