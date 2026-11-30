@@ -91,6 +91,7 @@ function loadSessionIpc(state = {}) {
     setLiveOwners: () => {},
     setStoreRecordNotices: () => {},
     addTimelineEvent: () => {},
+    refreshSessionStatusViews: () => { calls.statusViews = (calls.statusViews || 0) + 1; },
     document: { querySelectorAll: () => [] },
     console,
   };
@@ -128,6 +129,36 @@ test('process-exited takes the session out of activePtyIds without waiting for t
   // one set. Before #514 it stayed populated until `getActiveSessions` answered, so anything that
   // repainted in between disagreed with the tab that had just drawn its Launch button.
   assert.equal(sandbox.activePtyIds.has('sess-1'), false);
+});
+
+test('#898: a session the user stopped while it asked loses "Needs You", and keeps its unread reply', () => {
+  const { sandbox, handlers, calls } = loadSessionIpc();
+  pendingSession(sandbox, 'sess-1');
+  sandbox.attentionSessions.add('sess-1');
+  sandbox.attentionReason.set('sess-1', 'Waiting for you to choose');
+  sandbox.responseReadySessions.add('sess-1');
+  sandbox.finishedAt.set('sess-1', 1);
+  sandbox.userStoppedSessions.add('sess-1');
+
+  handlers.onProcessExited('sess-1', 0);
+
+  assert.equal(sandbox.attentionSessions.has('sess-1'), false, 'the question died with the process');
+  assert.equal(sandbox.attentionReason.has('sess-1'), false);
+  assert.equal(sandbox.responseReadySessions.has('sess-1'), true, 'what it said stays unread until opened');
+  assert.equal(sandbox.finishedAt.has('sess-1'), true);
+  assert.equal(calls.statusViews, 1, 'the row, the tab and the inbox repaint');
+});
+
+test('#259 stands: a session that ended on its own while it asked keeps "Needs You"', () => {
+  const { sandbox, handlers } = loadSessionIpc();
+  pendingSession(sandbox, 'sess-1');
+  sandbox.attentionSessions.add('sess-1');
+  sandbox.attentionReason.set('sess-1', 'Waiting for you to choose');
+
+  handlers.onProcessExited('sess-1', 1);
+
+  assert.equal(sandbox.attentionSessions.has('sess-1'), true, 'a crash nobody saw is still flagged');
+  assert.equal(sandbox.attentionReason.get('sess-1'), 'Waiting for you to choose');
 });
 
 test('a relaunch is still the poll’s to restore — the exit only retracts the id it was told about', () => {

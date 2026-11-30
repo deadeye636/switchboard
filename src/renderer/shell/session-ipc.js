@@ -362,6 +362,15 @@ window.api.onProcessExited((sessionId, exitCode) => {
   // CLI session keeps its terminal mounted with the exit banner on purpose, so nothing else on the way
   // would take the caption down; it would sit over the banner until the user re-launched.
   if (typeof clearTerminalAttentionNotice === 'function') clearTerminalAttentionNotice(sessionId);
+  // …and the "Needs You" flag, when the USER stopped the session (#898). #259 keeps the flag of a session that crashed
+  // or ended while nobody was looking; a Stop is the user acting on this very session, and the question it was asking
+  // died with its process. Only the flag and its reason: an unread reply and the finish stamp are about what the
+  // session said, not about what it asked, and stay until the user opens it.
+  if (userStopped && attentionSessions.delete(sessionId)) {
+    attentionReason.delete(sessionId);
+    for (const item of sessionRowEls(sessionId)) item.classList.remove('needs-attention');
+    refreshSessionStatusViews();
+  }
   // A view switch (#670, `switchSessionView` in dialogs.js) stopped this process to open the session again in
   // the other view, in the same tab or pane. It takes the exit from here: no banner, no "session ended", and
   // none of the tab closing a stop brings below. The closed entry is replaced by the reopen.
