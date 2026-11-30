@@ -346,10 +346,21 @@ the task (`[task] … stopped`), the row stays and its worktree moves into the c
 reveals it there; the worktree header's Delete on a dirty task worktree asks "Remove Task Worktree", then "Uncommitted
 Changes", and "Remove Anyway" removes the folder and keeps the branch; the row's own remove button does the same for a
 clean one; quitting with a task running names the task's worktree in the quit question, stops both processes, keeps the
-worktree, and the next start restores the caller but not the task, whose row and link stay. Seen and not yet decided:
-the row and the attention inbox keep "Needs You" after that Stop (#898); the quit writes no `[task] … stopped` line
-(#899); once its worktree is removed the task row and the caller's pill are gone from the sidebar (#900); the reveal does
-not open a collapsed project header (#901).
+worktree, and the next start restores the caller but not the task, whose row and link stay. What that click test found,
+and how each was answered:
+
+- **A Stop clears "Needs You" (#898).** A session the user stopped while it asked loses the flag and its reason at the
+  exit (`onProcessExited` in `src/renderer/shell/session-ipc.js`); its unread reply and finish stamp stay. A session that
+  ended on its own keeps the flag, as #259 decided.
+- **A quit ends the task, logged (#899).** `killAll` in `src/app/session-shutdown.js`, the one module both kill sites use,
+  releases each live session's MCP injection before the kill. That is what ends a task or review the session started
+  (E8); it used to run only in the exit handler, which a quit does not wait for.
+- **A removed task worktree stays (#900, owner's choice).** The #757 rule that drops a worktree whose checkout is gone
+  (`buildProjectsFromCache` in `src/index/projects-view.js`) keeps one that holds a task row, read off `spawnKind`. It is
+  drawn as the missing worktree block of #679: the caller's pill counts it, the reveal finds it, and the block's Delete
+  is the clean-up of the history (`cleanupMissingEntry`), never the task door again. A task folder deleted by hand stays
+  the same way. Rows under a missing worktree are inert (#679), so the task's conversation is not opened from there.
+- **The reveal opens a collapsed project (#901)**, through the stored state the header's own toggle writes.
 
 ## Probes not run
 

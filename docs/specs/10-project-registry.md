@@ -849,7 +849,8 @@ see, plus the leftovers of test runs. Most of those folders no longer existed.
 
 **A worktree whose checkout is missing is left out of the sidebar.** Derived on every build in
 `buildProjectsFromCache`, nothing stored: the row is a worktree (`worktreeRootOf`), `missing`, its project
-exists, and no session in it runs (the #598 rule — a fold must not hide something running). Its transcripts,
+exists, no session in it runs (the #598 rule — a fold must not hide something running), and no row in it is a task
+the app started (#900, spec 41: a removed task worktree stays as a missing block, so its caller can still reach it). Its transcripts,
 config entry and display name stay; the project manager keeps the row, marked missing, with a tooltip saying
 the sidebar leaves it out; "Clean up missing" removes it for good, and it comes back by itself when the
 folder does. A project that is missing too keeps everything visible: an unplugged drive is the likelier

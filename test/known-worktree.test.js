@@ -205,6 +205,40 @@ test('…but not while a session in it runs, and not when the project is missing
   assert.ok(view.buildProjectsFromCache(false).some(p => p.projectPath === goneToo), 'an unplugged drive is likelier');
 });
 
+// #900: a task's removed worktree is the end of a task, not a leftover; its row is what the caller's pill leads to.
+test('a gone worktree that held a task stays, marked missing and nested under its project', () => {
+  const project = tmp();
+  const gone = path.join(project, '.worktrees', 'aaaa1111');
+  view.init({
+    PROJECTS_DIR: path.join(os.tmpdir(), 'sb-nope'),
+    activeSessions: new Map(),
+    db: {
+      getAllMeta: () => new Map([['t', { sessionId: 't', spawnedBy: 'p', spawnKind: 'task' }]]),
+      getAllCached: () => [row('p', project), row('t', gone)],
+      getAllFolderMeta: () => new Map(), setFolderMeta: () => {}, getFavoritedProjects: () => new Set(),
+      getProjectDisplayNames: () => new Map(), getProjectStates: () => new Map([[project, { registered: 1 }]]),
+    },
+  });
+  const kept = view.buildProjectsFromCache(false).find(p => p.projectPath === gone);
+  assert.ok(kept, 'the task\'s block stays');
+  assert.equal(kept.missing, true, 'drawn as a missing worktree, whose Delete cleans up the history (#679)');
+  assert.equal(kept.nestUnder, project);
+  assert.deepEqual(kept.sessions.map(s => [s.sessionId, s.spawnKind, s.spawnedBy]), [['t', 'task', 'p']]);
+
+  // A review row is no reason to stay: only a task's worktree is its own.
+  view.init({
+    PROJECTS_DIR: path.join(os.tmpdir(), 'sb-nope'),
+    activeSessions: new Map(),
+    db: {
+      getAllMeta: () => new Map([['r', { sessionId: 'r', spawnedBy: 'p', spawnKind: 'review' }]]),
+      getAllCached: () => [row('p', project), row('r', gone)],
+      getAllFolderMeta: () => new Map(), setFolderMeta: () => {}, getFavoritedProjects: () => new Set(),
+      getProjectDisplayNames: () => new Map(), getProjectStates: () => new Map([[project, { registered: 1 }]]),
+    },
+  });
+  assert.equal(view.buildProjectsFromCache(false).some(p => p.projectPath === gone), false);
+});
+
 test('a new sibling worktree is recognised before the first payload, so it never goes out as a project', () => {
   // A group that changes parent between two renders makes morphdom throw (`insertBefore`), so the first
   // payload that carries the worktree must already nest it.

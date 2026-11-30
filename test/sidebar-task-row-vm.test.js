@@ -87,6 +87,8 @@ function setup() {
   // Everything the clicks under test reach outside these two files, recorded.
   const calls = { open: [], changes: [], remove: [], plainDelete: [], dialogs: [], messages: [], loads: 0, refreshes: 0, scrolled: [] };
   window.openSession = (s) => calls.open.push(s.sessionId);
+  calls.projectCollapsed = [];
+  window.setProjectCollapsed = (p, collapsed) => calls.projectCollapsed.push([p, collapsed]);
   window.loadProjects = () => { calls.loads++; return Promise.resolve(); };
   window.refreshSidebar = () => { calls.refreshes++; if (typeof window.onRefresh === 'function') window.onRefresh(); };
   window.dialogAnswers = [];
@@ -121,29 +123,31 @@ function setup() {
     return n;
   };
   const click = (node) => node.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  return { window, doc, calls, build, load, el, click };
+  const reveal = (id) => vm.runInContext('revealStartedTask', ctx)(window.sessionMap.get(id));
+  return { window, doc, calls, build, load, el, click, reveal };
 }
 
 // The sidebar's shape around a task's worktree (shell/sidebar.js): the project's list, its caller row, the closed
 // "1 worktree" fold, the worktree's collapsed block, and that block's "N older" fold. `deferred` leaves the task row unbuilt
 // behind that fold (#516); otherwise it is built straight into the worktree's list.
-function drawSidebar(s, { deferred }) {
+function drawSidebar(s, { deferred, collapsedProject = false, missing = false }) {
   const projectGroup = s.el('project-group', s.window.sidebarContent);
   projectGroup.dataset.projectPath = PROJECT;
+  const projectHeader = s.el('project-header' + (collapsedProject ? ' collapsed' : ''), projectGroup);
   const list = s.el('project-sessions', projectGroup);
   list.appendChild(s.build(s.window.sessionMap.get('caller')));
   const wtToggle = s.el('sidebar-children-caret worktree-fold-toggle', list);
   wtToggle.setAttribute('aria-expanded', 'false');
   const wtList = s.el('worktree-fold-list', list);
   wtList.style.display = 'none';
-  const wtGroup = s.el('worktree-group', wtList);
+  const wtGroup = s.el('worktree-group' + (missing ? ' missing' : ''), wtList);
   wtGroup.dataset.projectPath = WT;
   const header = s.el('worktree-header collapsed', wtGroup);
   s.el('worktree-delete-btn', header, 'button');
   const wtSessions = s.el('worktree-sessions', wtGroup);
   if (!deferred) {
     wtSessions.appendChild(s.build(s.window.sessionMap.get('task-1')));
-    return { wtToggle, wtList, header };
+    return { wtToggle, wtList, header, projectHeader };
   }
   const more = s.el('sidebar-children-caret sessions-more-toggle', wtSessions);
   more.dataset.olderCount = '1';
@@ -160,7 +164,7 @@ function drawSidebar(s, { deferred }) {
     delete older.dataset.deferred;
     older.appendChild(s.build(s.window.sessionMap.get('task-1')));
   };
-  return { wtToggle, wtList, header, more, older };
+  return { wtToggle, wtList, header, more, older, projectHeader };
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -261,7 +265,8 @@ test('the reveal opens a deferred "N older" fold through its own toggle, looks a
   assert.equal(older.style.display, '');
   assert.equal(s.calls.refreshes, 1, 'which asked for the render that builds a deferred fold');
 
-  await wait(250);
+  // The second look is a 100 ms timer; under the suite's load it can come later, so wait for it with a deadline.
+  for (let t = 0; t < 50 && !s.window.canonicalSessionRow('task-1')?.classList.contains('task-revealed'); t++) await wait(100);
   const row = s.window.canonicalSessionRow('task-1');
   assert.ok(row, 'the row is built');
   assert.ok(row.classList.contains('task-revealed'), 'and marked on the second look');
@@ -270,6 +275,24 @@ test('the reveal opens a deferred "N older" fold through its own toggle, looks a
   assert.equal(header.classList.contains('collapsed'), false);
   assert.deepEqual([...s.calls.scrolled], ['task-1']);
   assert.deepEqual([...s.calls.open], []);
+});
+
+test('the reveal opens a collapsed project above the task and keeps it open (#901); an open project is left alone', () => {
+  const s = setup();
+  s.load([{ projectPath: PROJECT, sessions: [caller()] }, { projectPath: WT, sessions: [task()] }]);
+  const { projectHeader } = drawSidebar(s, { deferred: false, collapsedProject: true });
+  // A real click cannot reach a pill under a collapsed header, but the inbox and the keyboard reach the caller's row, and
+  // the caller may sit in another project than its task. The reveal is driven directly here.
+  s.reveal('caller');
+  assert.equal(projectHeader.classList.contains('collapsed'), false, 'the project is open');
+  assert.deepEqual(JSON.parse(JSON.stringify(s.calls.projectCollapsed)), [[PROJECT, false]], 'through the stored state its toggle writes');
+  assert.ok(s.window.canonicalSessionRow('task-1').classList.contains('task-revealed'));
+
+  const open = setup();
+  open.load([{ projectPath: PROJECT, sessions: [caller()] }, { projectPath: WT, sessions: [task()] }]);
+  drawSidebar(open, { deferred: false });
+  open.click(open.window.sidebarContent.querySelector('.session-tasks-link-chip'));
+  assert.deepEqual(JSON.parse(JSON.stringify(open.calls.projectCollapsed)), [], 'nothing written for a project that was open');
 });
 
 test('the reveal gives up after ten looks when the row never comes, and does not click an open fold shut', async () => {
@@ -281,11 +304,13 @@ test('the reveal gives up after ten looks when the row never comes, and does not
   let looks = 0;
   const lookup = s.window.canonicalSessionRow;
   s.window.canonicalSessionRow = (...args) => { looks++; return lookup(...args); };
+  // The retries are timers; they are run here by hand, so the count does not depend on how loaded the machine is.
+  const pending = [];
+  s.window.setTimeout = (fn) => { pending.push(fn); return pending.length; };
   s.click(s.window.sidebarContent.querySelector('.session-tasks-link-chip'));
-  await wait(1300);
+  for (let n = 0; pending.length && n < 50; n++) pending.shift()();
   assert.equal(looks, 11, 'bounded: the first look and ten more');
-  await wait(300);
-  assert.equal(looks, 11, 'and nothing after the last');
+  assert.equal(pending.length, 0, 'and nothing after the last');
   assert.ok(more.classList.contains('expanded'), 'opened once and left open: a later look does not toggle it again');
   assert.equal(s.calls.refreshes, 1);
   assert.deepEqual([...s.calls.scrolled], [], 'nothing to scroll to');
@@ -397,4 +422,23 @@ test('a caller re-keyed while its task runs: the link follows, the payload carri
   s.click(pill);
   assert.ok(s.window.canonicalSessionRow('task-1').classList.contains('task-revealed'));
   assert.deepEqual([...s.calls.open], []);
+});
+
+// #900: a task whose worktree was removed stays as a missing worktree block; the pill still counts it, the reveal still
+// finds it, and that block's Delete is the clean-up of the history, never the task's removal door again.
+test('a removed task worktree stays reachable: the pill counts it, the reveal finds it, Delete cleans up', async () => {
+  const s = setup();
+  s.load([{ projectPath: PROJECT, sessions: [caller()] }, { projectPath: WT, missing: true, sessions: [task()] }]);
+  const { header } = drawSidebar(s, { deferred: false, missing: true });
+  const pill = s.window.sidebarContent.querySelector('.session-tasks-link-chip');
+  assert.equal(pill && pill.textContent, '1 task');
+  s.click(pill);
+  assert.ok(s.window.canonicalSessionRow('task-1').classList.contains('task-revealed'));
+  const cleaned = [];
+  s.window.cleanupMissingEntry = async (p) => { cleaned.push(p); };
+  s.click(header.querySelector('.worktree-delete-btn'));
+  await wait(20);
+  assert.deepEqual(cleaned, [WT]);
+  assert.deepEqual(JSON.parse(JSON.stringify(s.calls.remove)), [], 'not the task door: the checkout is already gone');
+  assert.equal(s.calls.loads, 1);
 });

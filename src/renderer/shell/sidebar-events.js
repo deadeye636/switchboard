@@ -613,7 +613,8 @@ async function archiveProjectGroup(project) {
 }
 
 // Show the newest task a session started (spec 41 E24): its row is in its worktree's block, which may sit in the closed
-// "N worktrees" fold or be collapsed itself. Both are opened the way their own toggles open them, then the row is scrolled
+// "N worktrees" fold or be collapsed itself, in a project that may be collapsed too (#901). Each is opened the way its own
+// toggle opens it, then the row is scrolled
 // to and marked for a moment. Nothing is moved and no session is opened: a click on the row does that.
 function revealStartedTask(session, attempt = 0) {
   const tasks = typeof sidebarTaskChildIndex !== 'undefined' ? sidebarTaskChildIndex.get(session.sessionId) : null;
@@ -634,6 +635,15 @@ function revealStartedTask(session, attempt = 0) {
     if (el.classList.contains('worktree-group')) {
       const header = el.querySelector(':scope > .worktree-header');
       if (header) header.classList.remove('collapsed');
+    }
+    // A collapsed project hides everything after its header (`.project-header.collapsed ~ *`, #744), the task's worktree
+    // block included (#901). Opened the way its own toggle opens it, which persists the state.
+    if (el.classList.contains('project-group')) {
+      const header = el.querySelector(':scope > .project-header');
+      if (header && header.classList.contains('collapsed')) {
+        header.classList.remove('collapsed');
+        if (el.dataset.projectPath && typeof setProjectCollapsed === 'function') setProjectCollapsed(el.dataset.projectPath, false);
+      }
     }
     if (el.classList.contains('worktree-fold-list') && el.style.display === 'none') {
       el.style.display = '';

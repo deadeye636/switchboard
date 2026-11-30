@@ -485,7 +485,11 @@ function buildProjectsFromCache(showArchived) {
       const live = activeSessions && activeSessions.get(s.sessionId);
       return live && !live.exited;
     });
-    if (!running) projects.splice(i, 1);
+    // A task's worktree stays, as a missing block (#900, spec 41): removing the checkout is the end of a task's life,
+    // not a leftover, and its row is what the caller's "N tasks" pill and the reveal lead to. The block's Delete is the
+    // clean-up of the history (#679). Read off the stamped field, so no path layout is named here.
+    const taskRow = proj.sessions.some(s => s && s.spawnKind === 'task');
+    if (!running && !taskRow) projects.splice(i, 1);
   }
 
   const byKey = new Map(projects.map(p => [normPath(p.projectPath), p.projectPath]));
