@@ -347,9 +347,9 @@ reveals it there; the worktree header's Delete on a dirty task worktree asks "Re
 Changes", and "Remove Anyway" removes the folder and keeps the branch; the row's own remove button does the same for a
 clean one; quitting with a task running names the task's worktree in the quit question, stops both processes, keeps the
 worktree, and the next start restores the caller but not the task, whose row and link stay. Seen and not yet decided:
-the row and the attention inbox keep "Needs You" after that Stop; the quit writes no `[task] … stopped` line; once its
-worktree is removed the task row and the caller's pill are gone from the sidebar; the reveal does not open a collapsed
-project header.
+the row and the attention inbox keep "Needs You" after that Stop (#898); the quit writes no `[task] … stopped` line
+(#899); once its worktree is removed the task row and the caller's pill are gone from the sidebar (#900); the reveal does
+not open a collapsed project header (#901).
 
 ## Probes not run
 

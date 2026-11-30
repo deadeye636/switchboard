@@ -20,6 +20,7 @@ node scripts/drive-app.js shot [out.png]              # screenshot the window (d
 node scripts/drive-app.js --target=settings shot s.png  # …a SECOND window, by title or URL
 node scripts/ax-names.js "<selector>"                 # what a screen reader is told: role + accessible name (AX tree)
 pwsh -NoProfile -File scripts/demo-window.ps1 -Action move -Width 1567 -Height 902  # place/size the dev or demo window (Windows)
+pwsh -NoProfile -File scripts/demo-window.ps1 -Action close -ProcessId <pid>         # close it the way a user does (WM_CLOSE)
 ```
 
 `ax-names.js` reads the accessible name Chromium computes, from the accessibility tree over CDP: a jsdom test sees the
@@ -194,16 +195,16 @@ window teardown, `detach.closeAll()`, the final bounds write. What is left behin
 broken teardown — the main window gone, its detached windows still standing, the app alive with no way
 back to them — and reading it that way cost most of an afternoon in #371.
 
-To close it the way a user does, send `WM_CLOSE` to the window itself. There used to be a
-`close-main-window.ps1` in the scratchpad; that tree is gitignored and has since been emptied, so treat
-the two rules below as the recipe rather than the file as the artifact — they are the whole of it, and a
-script written from them is a few lines. Both matter:
+To close it the way a user does, send `WM_CLOSE` to the window itself:
+`pwsh -NoProfile -File scripts/demo-window.ps1 -Action close -ProcessId <pid>` (#891). The two rules it
+follows, and why both matter:
 
 - **Enumerate top-level windows**, not `Process.MainWindowTitle`. Every Electron window belongs to one
   process, and that property names exactly one of them, arbitrarily.
 - **Filter by process.** Two windows can be titled `Switchboard` — the demo instance and the user's
   *installed* app. The installed build runs as `Switchboard.exe`, a dev run as `electron.exe` from the
-  checkout, so the command line tells them apart. Closing the wrong one throws away someone's work.
+  checkout, so the command line tells them apart. Closing the wrong one throws away someone's work. A dev
+  run and a demo run are both this checkout's `electron.exe`, which is what `-ProcessId` is for.
 
 Expect the close to be **held**, not performed, while a session is running: that is the quit guard, the
 answer comes from the renderer, and `window.api.confirmCloseResult(true)` is what a click on "Close and
