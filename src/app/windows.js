@@ -483,7 +483,7 @@ function createWindow() {
     // by the time `before-quit` runs there is no session list left to check that any of them actually
     // died. The pid list is what survives that, and it is what the wait and the tree-kill escalation
     // work from.
-    sessionShutdown.killAll(ctx.activeSessions);
+    sessionShutdown.killAll(ctx.activeSessions, ctx.log);
     for (const [id] of ctx.activeSessions) ctx.activeSessions.delete(id);
     // Release all subagent file watchers
     for (const [, entry] of ctx.subagentWatchers) {

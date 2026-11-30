@@ -99,11 +99,36 @@ function killSession(session) {
   return true;
 }
 
-/** Ask every live session in a map to stop. Returns how many kills were attempted. */
-function killAll(activeSessions) {
+/**
+ * Ask every live session in a map to stop. Returns how many kills were attempted.
+ *
+ * Each live session's MCP injection is released first (#899). That is what ends a review or a task the session
+ * started (spec 41 E8) and drops its registration, and it normally runs in the exit handler, which a quit does not
+ * wait for: the processes end after the app has gone, so a running task was killed without ever being finished or
+ * logged. Released over a copy of the map, because ending a child may stop its session and change the map. Once per
+ * session: the release is idempotent, and a later exit handler finds it released.
+ *
+ * The live sessions are taken BEFORE the release, with their pids. Ending a child stops it through the ordinary stop
+ * path, which kills its pty and marks it exited, so `killSession` would skip it afterwards and its pid would never be
+ * waited on or tree-killed (#424). Such a session's pid is remembered here instead.
+ */
+function killAll(activeSessions, log) {
+  const sessions = [...((activeSessions && activeSessions.values()) || [])];
+  const live = sessions.filter((s) => s && !s.exited && s.pty);
+  for (const session of sessions) {
+    if (!session || typeof session._mcpInjectionRelease !== 'function') continue;
+    try { session._mcpInjectionRelease(log); } catch { /* best effort: the kill below still runs */ }
+  }
   let killed = 0;
-  for (const [, session] of activeSessions || []) {
-    if (killSession(session)) killed++;
+  for (const session of live) {
+    if (killSession(session)) { killed++; continue; }
+    // Stopped by the release just now (a task or review child): its process was asked to end, so it is waited for too.
+    const pid = session.pty.pid;
+    if (session.exited && Number.isInteger(pid) && pid > 0) {
+      pendingPids.add(pid);
+      if (session.sharedDescendants) soloPids.add(pid);
+      killed++;
+    }
   }
   return killed;
 }

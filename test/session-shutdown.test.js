@@ -190,6 +190,37 @@ test('#424: killAll walks the session map and counts what it asked to stop', () 
   assert.deepEqual([...shutdown._pendingPids].sort((x, y) => x - y), [11, 13]);
 });
 
+test('#899: killAll releases each live session\'s MCP injection before the kill, so a task it started is ended', () => {
+  reset();
+  const order = [];
+  const withRelease = (pid, over = {}) => {
+    const s = fakeSession(pid, over);
+    const kill = s.pty.kill;
+    s.pty.kill = () => { order.push(`kill ${pid}`); kill(); };
+    s._mcpInjectionRelease = (log) => { order.push(`release ${pid}${log ? ' with log' : ''}`); };
+    return s;
+  };
+  const caller = withRelease(31);
+  const child = withRelease(32);
+  const gone = withRelease(33, { exited: true });
+  const sessions = new Map([['caller', caller], ['child', child], ['gone', gone]]);
+  // Ending the caller's task stops the child, which can take it out of the map while the walk is under way.
+  caller._mcpInjectionRelease = () => { order.push('release 31'); sessions.delete('child'); child.exited = true; };
+  assert.equal(shutdown.killAll(sessions, { info() {} }), 2, 'the caller killed here, the child stopped by its release');
+  assert.deepEqual(order, ['release 31', 'release 32 with log', 'release 33 with log', 'kill 31'],
+    'every session released first, an exited one too (its exit handler will not run on a quit); a stopped child is not killed twice');
+  assert.deepEqual([...shutdown._pendingPids].sort((x, y) => x - y), [31, 32],
+    '#424: the child its release stopped is still waited for and tree-killed if it lingers');
+});
+
+test('#899: a release that throws does not keep the session from being killed', () => {
+  reset();
+  const s = fakeSession(41);
+  s._mcpInjectionRelease = () => { throw new Error('registration already gone'); };
+  assert.equal(shutdown.killAll(new Map([['a', s]])), 1);
+  assert.equal(s.calls.killed, 1);
+});
+
 test('#424: the pid list survives the map being emptied — that is the whole point', () => {
   reset();
   const sessions = new Map([['a', fakeSession(21)]]);

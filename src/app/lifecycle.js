@@ -313,7 +313,7 @@ function registerQuitHandlers(ctx) {
     // Ask every PTY still running to stop. The WAIT for them is below, after the rest of the teardown —
     // this used to be the whole of it, and a kill that had not landed by the time the process exited
     // never landed at all (#424).
-    const asked = sessionShutdown.killAll(ctx.activeSessions);
+    const asked = sessionShutdown.killAll(ctx.activeSessions, ctx.log);
     // Both numbers, because they usually differ and the difference is not a defect: the main window's
     // `closed` handler kills first and empties `activeSessions`, so a normal quit asks for NOTHING here
     // and still has pids to wait for. Logging only the first number reads like a teardown that skipped
