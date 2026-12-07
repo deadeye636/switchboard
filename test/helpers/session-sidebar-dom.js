@@ -29,7 +29,8 @@ const windows = [];
  *   and fired through `calls.issuesListener`. `issues.list` may be a function (projectPath, query, options) giving the answer.
  */
 function setupSessionSidebar({ hidden = [], mergeFails = false, processUsage, openGroups = ALL_GROUPS, changesAnswer, followAnswer, issues } = {}) {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
+  // jsdom's own vm context: since jsdom 31 a window made a context from outside is no EventTarget inside it.
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/', runScripts: 'outside-only' });
   windows.push(dom.window);
   const w = dom.window;
   // A window in view: jsdom reports `document.hidden` unless told otherwise. A test of a hidden window redefines it.
@@ -77,7 +78,7 @@ function setupSessionSidebar({ hidden = [], mergeFails = false, processUsage, op
   w.showControlToast = (m) => calls.toasts.push(m);
   w.ResizeObserver = class { observe() {} disconnect() {} };
   w.localStorage.setItem('sessionSidebar', JSON.stringify({ s1: { open: true, width: 280, groups: openGroups, at: 1 } }));
-  const ctx = vm.createContext(w);
+  const ctx = dom.getInternalVMContext();
   ctx.__hidden = hidden;
   vm.runInContext(`
     var openSessions = new Map();

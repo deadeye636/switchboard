@@ -112,7 +112,7 @@ function patchArgsOfScript(script) {
       const id = /^[A-Za-z_$][\w$]*/.exec(script.slice(at, at + 128));
       if (id) {
         if (!declared.has(id[0])) {
-          const decl = new RegExp('\\b(?:const|let|var)\\s+' + id[0].replace(/\$/g, '\\$') + '\\s*=\\s*').exec(script);
+          const decl = new RegExp('\\b(?:const|let|var)\\s+' + id[0].replace(/[\\$]/g, '\\$&') + '\\s*=\\s*').exec(script);
           declared.set(id[0], decl ? literalAt(script, decl.index + decl[0].length) : null);
         }
         lit = declared.get(id[0]);

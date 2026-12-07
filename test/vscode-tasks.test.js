@@ -162,10 +162,12 @@ test('a .vscode linked to a folder outside the project is not read (reflex 13)',
 });
 
 test('a network path is refused before anything touches it', async () => {
+  // Forward slashes: absolute on every platform. A backslash share is a relative name on POSIX, refused before the guard.
+  const share = '//host/share/project';
   let asked = null;
   const guard = (p) => { asked = p; return true; };
-  assert.deepEqual(await readVscodeTasks('\\\\host\\share\\project', { isForeignNetworkFile: guard }), []);
+  assert.deepEqual(await readVscodeTasks(share, { isForeignNetworkFile: guard }), []);
   assert.match(asked, /tasks\.json$/, 'the guard is asked about the file');
   // Without main's guard every share counts as foreign — still nothing read.
-  assert.deepEqual(await readVscodeTasks('\\\\host\\share\\project'), []);
+  assert.deepEqual(await readVscodeTasks(share), []);
 });

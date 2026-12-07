@@ -215,7 +215,7 @@ test('CRLF line ends, a multi-byte path and an invalid-UTF-8 line before the res
   const edit = JSON.stringify({ type: 'assistant', uuid: 'u-x1', timestamp: '2026-01-01T12:00:00.000Z', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_x1', name: 'Edit', input: { file_path: '/work/<project>/src/ünï/文.js', old_string: 'a', new_string: 'b' } }] } });
   const result = JSON.stringify({ type: 'user', uuid: 'r-x1', timestamp: '2026-01-01T12:00:01.000Z', message: { role: 'user', content: [{ tool_use_id: 'toolu_x1', type: 'tool_result', content: 'updated ✓' }] } });
   const bytes = Buffer.concat([
-    Buffer.from(PROMPT.replace('\n', '\r\n'), 'utf8'),
+    Buffer.from(PROMPT.replaceAll('\n', '\r\n'), 'utf8'),
     Buffer.from(edit + '\r\n', 'utf8'),
     Buffer.from([0xff, 0xfe, 0x7b, 0xc3, 0x28, 0x0d, 0x0a]), // not valid UTF-8, not JSON
     Buffer.from('\r\n', 'utf8'),                                // a blank line
