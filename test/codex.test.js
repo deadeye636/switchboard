@@ -559,6 +559,38 @@ test('#492 a rollout with no subagent marker is still a session', () => {
   assert.strictEqual(row.sessionId, 'USER-1');
 });
 
+// --- #734: the marker that says a thread was started over app-server
+
+const userHeader = (source) => ({
+  timestamp: '2026-11-24T10:00:00.000Z',
+  type: 'session_meta',
+  payload: { id: 'NATIVE-1', cwd: 'D:\\Example\\demo', timestamp: '2026-11-24T10:00:00.000Z', originator: 'x', source: 'vscode', ...(source === undefined ? {} : { thread_source: source }) },
+});
+
+test('#734 a rollout started over app-server carries its transport; every other one carries none', () => {
+  const { THREAD_SOURCE, TRANSPORT } = require('../src/backends/codex/transport-marker');
+  const of = (source) => parser.parseSession({ kind: 'file', path: writeRollout('rollout-native.jsonl', userHeader(source)) }).transport;
+  assert.strictEqual(of(THREAD_SOURCE), TRANSPORT);
+  for (const other of ['user', 'Switchboard', { custom: THREAD_SOURCE }, null, undefined]) {
+    assert.strictEqual(of(other), null, `thread_source ${JSON.stringify(other)}`);
+  }
+});
+
+test('#734 the marker does not make an internal rollout a session', () => {
+  const p = writeRollout('rollout-native-sub.jsonl', guardianHeader({ thread_source: 'switchboard' }));
+  assert.strictEqual(parser.parseSession({ kind: 'file', path: p }), null);
+});
+
+test('#734 an append keeps the transport', () => {
+  const p = writeRollout('rollout-native-inc.jsonl', userHeader('switchboard'));
+  const first = parser.parseSessionIncremental({ kind: 'file', path: p });
+  assert.strictEqual(first.row.transport, 'rpc');
+  fs.appendFileSync(p, JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: 'in the terminal' }] } }) + '\n');
+  const next = parser.parseSessionIncremental({ kind: 'file', path: p }, {}, first.parseState);
+  assert.strictEqual(next.row.messageCount, 3);
+  assert.strictEqual(next.row.transport, 'rpc');
+});
+
 test('#492 the incremental read declares the file internal, so an indexed row can be reconciled away', () => {
   const p = writeRollout('rollout-inc.jsonl', guardianHeader());
   const res = parser.parseSessionIncremental({ kind: 'file', path: p });

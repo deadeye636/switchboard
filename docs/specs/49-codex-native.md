@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` is built (T2, T3), nothing of Codex yet. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3) and the marker in the Codex row (T4) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -76,10 +76,9 @@ Planner (reversible; each is argued where it is used):
    (`src/backends/claude-native/index.js:364`, `src/backends/pi-native/index.js:271`); the Codex descriptor declares none (no
    hit in `src/backends/codex/`). The conversation view draws Claude-shaped entries (text, `tool_use`, `tool_result`;
    `src/backends/pi/transcript-view.js:1`), so the ThreadItem mapper is new work in the codex-native folder, not reuse.
-8. **The parser does not yet record how a thread was driven.** `src/backends/codex/parser.js` reads `thread_source` only to drop
-   a guardian review or a subagent rollout (`src/backends/codex/parser.js:193`); an unfamiliar value passes, which is what the
-   marker relies on. No `transport` field is on the Codex row, and `PARSER_SCHEMA_VERSION` is 11
-   (`src/backends/codex/parser.js:45`). `backends.openerFor` hands a row to a driver whose `transcriptsOf` is the owner and whose
+8. **The parser did not record how a thread was driven** (it does since T4). `src/backends/codex/parser.js` read `thread_source` only to drop
+   a guardian review or a subagent rollout; an unfamiliar value passes, which is what the
+   marker relies on. No `transport` field was on the Codex row. `backends.openerFor` hands a row to a driver whose `transcriptsOf` is the owner and whose
    `transport` equals `row.transport` (`src/backends/index.js:426`).
 9. **The executable.** The spawn path starts a pipe child without a shell and refuses what it cannot start directly
    (`src/app/terminal/spawn.js:1509`; `resolveArgvExecutable` answers `null` for an npm `.cmd` shim, `src/main.js:1476`).

@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const { bucketFromIso, bucketKey } = require('../metrics-bucket');
 const { threadName } = require('./thread-names');
 const { isTurnEvent } = require('./state');
+const { transportFromHeader } = require('./transport-marker');
 const { createCodexChangeExtractor } = require('./change-events');
 const { createLineCursor } = require('../change-events');
 
@@ -42,7 +43,8 @@ const { createLineCursor } = require('../change-events');
 //   v9: the row says whether a compaction came after the last usage report (#703), as Claude's does (#698)
 //   v10: emits the session changes aggregate (#870)
 //   v11: push events carry the pushed SHA (#870)
-const PARSER_SCHEMA_VERSION = 11;
+//   v12: the row says whether the thread was started over app-server (`transport`, #734)
+const PARSER_SCHEMA_VERSION = 12;
 
 // Bytes of the already-consumed tail we fingerprint to detect a rewritten/truncated file.
 const FINGERPRINT_BYTES = 64;
@@ -92,6 +94,9 @@ function createParseState() {
     // The session this rollout was forked from, verbatim from the header (#229). The descriptor's
     // `resolveLineage` turns it into lineageParentId at the neutral sink.
     lineageParentRef: null,
+
+    // How the thread was started (#734, transport-marker.js): 'rpc' over app-server by this app, else null.
+    transport: null,
 
     // Per-(date, hour, model) metrics — what the Stats charts are built from (#154, #159). Codex
     // re-emits RUNNING totals, so a bucket gets the DELTA since the previous token_count, attributed to
@@ -210,6 +215,7 @@ function applyEntry(st, entry) {
       if (!st.internal && typeof payload.forked_from_id === 'string' && payload.forked_from_id) {
         st.lineageParentRef = payload.forked_from_id;
       }
+      st.transport = transportFromHeader(payload);
       if (typeof payload.cwd === 'string') st.cwd = payload.cwd;
       if (typeof payload.timestamp === 'string') st.startedAt = payload.timestamp;
       if (typeof payload.cli_version === 'string') st.cliVersion = payload.cli_version;
@@ -384,6 +390,7 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
     textContent: st.textParts.join('\n'),   // FTS5 body
     slug: null, customTitle: null, aiTitle: null,
     lineageParentRef: st.lineageParentRef || null,
+    transport: st.transport || null,
     startedAt: st.startedAt,
     lastEntryAt: st.lastEntryAt,
     activeMinutes,
