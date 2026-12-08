@@ -1,8 +1,8 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10), the backend itself (T11: selectable in the app), the plan-mode switch (T11a) and images (T12) are built, clicked through with a real Codex (T13), with idle maintenance (T14). This file is the design record written before the build: the requirement, the
-owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
-local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
+Issue #734. Status: **built**. This file is the design record written before the build (the requirement, the owner's decisions,
+what the code forced at the time, the protocol mapping), and each "As built" paragraph says what came out of a step and where it
+differs. What is left out is in "Known limitations" and in the open points O4, O10 and O11.
 
 What was measured about the protocol is in `docs/backend-formats.md`, Codex section: "Driving a thread over app-server (#734)",
 "The app-server daemon and a held thread (#759)", "Agents, approvals and compaction in the rollout (#826)" and "How long Codex'
@@ -51,7 +51,7 @@ Planner (reversible; each is argued where it is used):
 | P4 | The busy edge is `turn/started` and the idle edge is `turn/completed` (which carries the status and the error), not `thread/status/changed`. **Measured (T1, O3): holds** for plain, interrupted, steered, failed and compaction turns; `thread/status/changed` (`active`) comes just before `turn/started` and (`idle`) just before `turn/completed`. | A compaction's measured order puts `thread/status/changed` (idle) before `turn/completed`; the turn's outcome (`completed`, `interrupted`, `failed`) is only on the latter. |
 | P5 | The core's held queue (#702) holds a follow-up; a steer is `turn/steer`. | The core already holds prompts sent while a turn runs; app-server has no follow-up request. **Measured (T1, O3): stands** — no `thread/queue/changed` was sent in any run, and a steer lands inside the running turn. |
 
-## What the existing code forces (verified for this spec)
+## What the existing code forced (as it was before the build)
 
 1. **The `rpc` half is a static object shared by every spawn, and its commands are stateless functions.** `start()` calls
    `rpc.createDecoder({ cwd })` once per session (`src/app/agent-rpc.js:280`) and every request builder is called with an id
@@ -86,10 +86,9 @@ Planner (reversible; each is argued where it is used):
 9. **The executable.** The spawn path starts a pipe child without a shell and refuses what it cannot start directly
    (`src/app/terminal/spawn.js:1509`; `resolveArgvExecutable` answers `null` for an npm `.cmd` shim, `src/main.js:1476`).
    Codex installed through npm on Windows is exactly that shim (`codex.cmd` → a Node entry → the native `codex.exe` inside a
-   platform package). claude-native refuses a shim for the same reason (`src/backends/claude-native/index.js:93`). This is
-   unsolved for Codex (O1); T1 measured that the native binary and the Node entry both start `app-server` directly.
-10. **Idle maintenance is declined today** (`idleMaintenance: () => null`, `src/backends/codex/index.js:333`; capability row
-    `src/backends/codex/index.js:381`). The hook and the `rpc` half's `maintenanceCommand` and `usageOf` are spec 45's.
+   platform package). claude-native refuses a shim for the same reason (`src/backends/claude-native/index.js:93`). O1 is
+   how it was solved for Codex.
+10. **The terminal Codex declines idle maintenance**, and still does. The hook and the `rpc` half's `maintenanceCommand` and `usageOf` are spec 45's.
 
 ## Row ownership and reopening
 
@@ -119,12 +118,12 @@ Wire facts measured on 0.171.0 (`docs/backend-formats.md`): no `jsonrpc` member,
 
 | Core operation (neutral) | Codex app-server |
 |---|---|
-| Start of the child | `codex app-server` (plain; on Windows through whatever O1 decides) |
+| Start of the child | `codex app-server` (the native program on Windows, O1) |
 | Bootstrap | `initialize` with `clientInfo`, then the `initialized` notification, then `thread/start` or `thread/resume` (`excludeTurns: true`) or `thread/fork`; answers the thread id for the `identity` op |
-| New thread | `thread/start { cwd, model?, approvalPolicy?, sandbox?, threadSource: "switchboard", config? }` |
-| Resume | `thread/resume { threadId, excludeTurns: true, model?, approvalPolicy?, sandbox? }`; the answer's `thread.path` can carry the `\\?\` prefix and is normalised before any comparison |
+| New thread | `thread/start { cwd, model?, approvalPolicy?, sandbox?, threadSource: "switchboard" }` |
+| Resume | `thread/resume { threadId, excludeTurns: true, model?, approvalPolicy?, sandbox? }` |
 | Fork | `thread/fork { threadId, threadSource: "switchboard", excludeTurns: true }` |
-| Send a prompt | `turn/start { threadId, input: [{type:'text'|'localImage'...}], model?, effort? }`; the answer is the turn, the stream carries the rest |
+| Send a prompt | `turn/start { threadId, input: [{type:'text'}, {type:'image'}...], effort? }`; the answer is the turn, the stream carries the rest |
 | Steer | `turn/steer { threadId, expectedTurnId, input }` with the turn id the instance holds |
 | Follow-up while busy | held by the core (P5), sent as a `turn/start` when idle |
 | Stop | `turn/interrupt { threadId, turnId }`; the turn ends `interrupted` and the decoder marks `outcome: 'stopped'` |
@@ -137,7 +136,7 @@ Wire facts measured on 0.171.0 (`docs/backend-formats.md`): no `jsonrpc` member,
 | User question | `item/tool/requestUserInput` → a questions ask; `serverRequest/resolved` closes an ask answered elsewhere. Sent only on a plan-mode turn, which needs `capabilities.experimentalApi` at `initialize` (measured, O6) |
 | Unsupported server request | `account/chatgptAuthTokens/refresh`, `attestation/generate`, `item/tool/call`, legacy approvals: answered with a JSON-RPC error so Codex does not hang; the backend touches no login |
 | Compaction | `thread/compact/start` answers `{}`, then a turn (`turn/started`, a `contextCompaction` item, `turn/completed`) |
-| Models | `model/list` for the picker |
+| Models | not used: the launch's picker asks `codex debug models` (#878), and a running session has none |
 | Notices | `warning`, `deprecationNotice`, `configWarning`, `error` become notices; a refused turn's error becomes the readable message of E3 |
 
 As built (T7, `src/backends/codex-native/rpc-protocol.js`), where it adds to the table:
@@ -193,7 +192,8 @@ As built (T9, `src/backends/codex-native/approvals.js`): every request of Codex'
   asked about, which the button says. A lasting rule (`acceptWithExecpolicyAmendment`) is
   not offered.
 - What Codex would remember for a server's tool (`_meta.persist`) is not offered; how the answer says so was not measured.
-- A request that cannot be read, an answer that cannot be made, and an approval that does not say what it is for, is a no.
+- A request that cannot be read, an answer that cannot be made, and an approval that does not say what it is for, or asks for a permission the card has no
+  words for, is a no.
 - A question of an agent Codex started is asked in this session, says so, and stays open when this session's turn ends. Its patch
   is on the card, because it is nowhere else in this conversation.
 - `serverRequest/resolved` closes a question Codex no longer waits for.
@@ -266,7 +266,7 @@ What the seam must not change is shown by the existing suites: `test/agent-rpc*.
 
 ## Launch, version and fallback
 
-- **Executable.** O1. Whatever it decides, the start path starts something it can stop with the process-tree kill, and the
+- **Executable.** The native program (O1). The start path starts something it can stop with the process-tree kill, and the
   quit path reaches it. A bare program name never goes with a project as `cwd` (CLAUDE.md reflex 10,
   `test/no-bare-exe-in-cwd.test.js`).
 - **Version gate.** As claude-native's (both are `src/backends/cli-version.js` with a floor of their own): checked only when a session is about to start
@@ -279,7 +279,7 @@ What the seam must not change is shown by the existing suites: `test/agent-rpc*.
   (`src/backends/claude-native/index.js:256`). App-server silently ignores a project's own Codex configuration in a folder the
   home's config does not mark trusted (measured, O2), so the backend declares the gate, which fails closed.
 - **One writer per thread (#759).** App-server refuses a resume of a thread another client holds (`already has an active
-  writer`). The backend words that for the user ("This conversation is open in another app") and offers a retry; it never
+  writer`). The backend words that for the user (O8); it never
   starts a daemon of its own. The hold is short after a TUI ends (measured).
 
 As built (T11, `src/backends/codex-native/index.js`), where it adds to the above:
@@ -328,11 +328,11 @@ not folded, and the reply behind it is not folded when read back.
 
 ## Deliberate differences from the TUI
 
-Stated now, confirmed at the end of the build: no TUI-only commands or key handling; approvals are cards, not the TUI's
+Confirmed at the end of the build: no TUI-only commands or key handling; approvals are cards, not the TUI's
 dialogs; no `/resume` picker inside the session; the app's own held queue stands in for the TUI's input buffering; an agent
 spawned by Codex shows as the parent's tool activity (the child rollouts stay dropped from the sidebar, `docs/backend-formats.md`);
 no auto-review (`approvals_reviewer`) card for the guardian's verdict unless the protocol sends one (O3); skills, slash commands
-and the `!` shell line are not in the first stage (O10, O11). Each limitation found while building is added here at the line.
+and the `!` shell line are not in the first stage (O10, O11).
 
 ## Regression coverage against the version-specific schema
 
@@ -359,7 +359,7 @@ capability, and a message that uses such a thing without asking for it is an err
 
 ## Open
 
-Numbered and stable; none is decided by this spec.
+Numbered and stable. O4, O10 and O11 are open; the others are answered at the line.
 
 - **O1 — launching on Windows.** The default npm install is a shim the spawn path cannot start. Options: resolve the native
   binary inside the platform package from the shim's location (skips the wrapper's environment handling and may miss its PATH
@@ -429,8 +429,20 @@ Numbered and stable; none is decided by this spec.
 
 (O5 was the owner's deferred item and is D1 above.)
 
-## Known limitations (to carry into the as-built record)
+## Known limitations
 
-The floor is a fixed number against a server that retires models, so it will rise. The cache bound is one sample per gap on one
-model. A native thread continued in the TUI is a thread two clients take turns on, never at once (one writer). History through
-app-server depends on the paging requests of the installed version, so the floor also bounds them.
+- **Not there:** Codex' `/` commands and skills (O10), the `!` line (O11), every Codex option besides model, effort, approval and
+  sandbox, the project's MCP servers and Switchboard's own tool groups (O4). A `/` or `!` line goes to the model as it is. This
+  backend is not a target for a review or a task.
+- **The model and the effort of a running session cannot be switched** (Claude (GUI) and Pi (GUI) can, #865): they are the launch's.
+- **Questions need plan mode**, which is an experimental part of Codex' protocol (E4, E5). An answered question leaves no entry.
+- **A plan has no "carry it out" button:** switch back to the default mode and say so.
+- **One program at a time.** A conversation open in another client cannot be opened here until that one lets go.
+- **The floor of 0.151.0 will rise:** the server decides which versions get which models. Below it a session is refused and not
+  moved to the terminal.
+- **A fork runs on the model set in Switchboard, else on Codex' default one,** not on its parent's.
+- **The cache bound is one sample per gap on one model** (idle maintenance).
+- **An agent Codex started** shows as the call that started it; only its approvals are asked here. One that runs on after the turn
+  does not hold idle maintenance back, as Claude's background tasks do not.
+- **Unmeasured:** Codex installed through bun, Volta or Scoop on Windows; a real turn on 0.151.0 (its schema is checked); an MCP
+  tool's question and a `writeStdin` approval on screen; the backend on macOS and Linux.

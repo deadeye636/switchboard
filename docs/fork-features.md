@@ -433,7 +433,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   and handles no token. Its sessions stay Claude's rows; the marker is the `entrypoint` Claude Code writes
   itself, and Claude's own `/resume` picker does not list them. Off by default. Spec:
   [`specs/32-claude-native.md`](specs/32-claude-native.md).
-- **Codex driven through app-server (#734, in progress)** — `Codex (GUI)` starts the installed Codex as `codex app-server`
+- **Codex driven through app-server (#734)** — `Codex (GUI)` starts the installed Codex as `codex app-server`
   and draws the conversation in the same view: messages and reasoning as they are written, commands, file changes, tool
   calls and agents with their results, and Codex' approvals as cards with "for this session" where Codex offers it. Turns
   are sent, held, steered and stopped from the text field; sessions are resumed and forked. It needs Codex 0.151.0 or newer, starts only in a project Codex trusts, and handles no login. The sessions stay Codex' rows: a marker in the rollout says where one was
