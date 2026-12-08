@@ -46,26 +46,41 @@ is no "last state" option and no per-project override. `sidebarStateOf` takes th
 only when there is no row; a write passes it too, so a width change in a session that was showing open by default stores
 `open`.
 
-### One state for every session (#892)
+### Where the state applies (#892, #893)
 
-The global setting `sessionSidebarShared` (default off) makes every session show one state instead of its own row: open
-or closed, the width and the open groups. The state is the global setting `sessionSidebarSharedState`, not
-`localStorage`, so every window applies a change live through the settings broadcast, as it does the order (#829).
+The global setting `sessionSidebarScope` says whose state a session shows: open or closed, the width and the open groups.
 
-- **A write while it is on goes to the shared state only.** The session's own row is left as it was, so switching the
-  setting off brings each session's own state back.
+| Scope | Where the state is | Why there |
+|---|---|---|
+| `session` (default) | the session's own row in `localStorage` | as it always was |
+| `project` | the settings row `sessionSidebarState:<owner>`, `<owner>` from `settingsOwnerPath` | not in the project blob: the project settings window replaces that blob on Save and would erase it |
+| `global` | the global setting `sessionSidebarSharedState` | every window hears a change through the settings broadcast, as it does the order (#829) |
+
+It replaced the switch `sessionSidebarShared` of #892. A blob that has only that one, on, reads as `global`
+(`sessionSidebarScopeOf` in `src/renderer/lib/sidebar-groups.js`, which both pages load); the next Save drops it.
+
+- **A write goes to the scope's state only.** The session's own row is left as it was, so going back to `session` brings
+  each session's own state back on screen, in every window that drew a shared one.
 - **The window that made the change applies it to its other sidebars itself**, because the broadcast skips the sender.
   Nothing is rebuilt: a sidebar opens or closes, takes the width, and its groups are set open or closed. A group set
   that way is marked, so its `toggle` writes nothing back; an unchanged state is not written at all, because a sidebar
   drawn with groups open reports them once by itself and every write is a broadcast.
-- **Switching it on starts the shared state from the active session.** The settings screen clears
-  `sessionSidebarSharedState` when its Save turns the setting on; the main window then fills it from what its active
-  session shows on screen (`sidebarShownState`; its own row's width and groups while its sidebar is closed, and closed
-  when no session is active), so nothing moves in the session the user is looking at. A detached window waits for that write instead of starting one. Until a
-  state exists, a session shows its own row.
-- **Switching it off puts each session's own row back on screen** at once, in every window that drew the shared state.
-- **Order and hidden sections are not part of it.** They are global already (#829, #835). A choice of scope (global, per
-  project, per session, a session that keeps its own) is #893.
+- **A new scope starts from the active session.** The settings screen clears `sessionSidebarSharedState` when its Save
+  changes the scope; the main window then fills it from what its active session shows (`sidebarShownState`; the last
+  width and groups while its sidebar is closed, and closed when no session is active), so nothing moves in the session
+  the user is looking at. A detached window waits for that write instead of starting one. In the scope `project` the
+  active session's project starts from it too, a project that has a row keeps it, and any other project shows
+  `sessionSidebarSharedState` until something is changed in it.
+- **A project's row is read asynchronously**, when its first session mounts and again on every settings broadcast, and
+  nothing is drawn or started for a project before its row was read: a state drawn first would be reported by its own
+  groups and overwrite the row. A read that a write of the same window overtook is dropped. For the same reason a report
+  that equals what the session shows is not written, or drawing a sidebar would give its project a row.
+- **A session can keep its own state** (E4 of #893): "Keep own sidebar state" in its tab's menu and in the sidebar's
+  right-click list, offered while the scope is not `session`. It marks the session's own row `own`, starting from what
+  the session shows, so a re-key moves it along and the cap of 300 rows neither counts nor drops it. Released, the session
+  shows the scope's state again. The row it keeps is the one the scope `session` uses, so keeping replaces what the session
+  had there. Nothing cleans up a project's row when the project is removed or remapped, as with `forgeIssueFilter`.
+- **Order and hidden sections are not part of it** (E1 of #893). They are global (#829, #835): a preference, not a state.
 
 ## Choices worth keeping
 

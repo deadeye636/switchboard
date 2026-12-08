@@ -57,7 +57,7 @@
       handoffReadPromptValue, help, isMacPlatform, isWinPlatform, logLevelValue, maxAgeValue,
       mouseModeValue, nextAttentionShortcutLabel, notifyEnabledValue, notifyOnReadyValue,
       pixelSessionIconValue, sidebarProjectSecondLineValue, contextFillHandoffPercentValue, showContextFillValue, showBackgroundTasksValue,
-      projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, sessionSidebarDefaultValue, sessionSidebarSharedValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
+      projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
       runningInboxMinutesValue, runningInboxModeValue, scIsMac, scShortcuts, secretRefCleanupValue,
       secretRefSweepValue, shellProfileValue, shellProfiles,
       awaySummaryValue,
@@ -244,11 +244,15 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">One session sidebar state for all sessions</span>
-                    <div class="settings-description">Whether the sidebar is open, its width and which sections are expanded apply to every session at once. Switched on, all sessions start from the active session in the main window. Switched off, each session gets its own state back.</div>
+                    <span class="settings-label">Session sidebar state applies to</span>
+                    <div class="settings-description">Whether the sidebar is open, its width and which sections are expanded: for each session on its own, for all sessions of a project, or for every session. A shared state starts from the active session in the main window. To leave it for one session, right-click its tab or its sidebar's heading and choose Keep own sidebar state.</div>
                   </div>
                   <div class="settings-field-control">
-                    <label class="settings-toggle"><input type="checkbox" id="sv-session-sidebar-shared" ${sessionSidebarSharedValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
+                    <select id="sv-session-sidebar-scope" class="settings-select">
+                      <option value="session" ${sessionSidebarScopeValue === 'session' ? 'selected' : ''}>Each session</option>
+                      <option value="project" ${sessionSidebarScopeValue === 'project' ? 'selected' : ''}>Each project</option>
+                      <option value="global" ${sessionSidebarScopeValue === 'global' ? 'selected' : ''}>All sessions</option>
+                    </select>
                   </div>
                 </div>
                 <div class="settings-field">

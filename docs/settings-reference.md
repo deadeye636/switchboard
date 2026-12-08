@@ -51,8 +51,8 @@ back on Save.
 | `expandToolOutput` | Show tool calls expanded | bool | `false` | global |
 | `conversationEnterWhileBusy` | Enter while a turn runs | `hold` \| `steer` | `hold` | global |
 | `sessionSidebarDefault` | Session sidebar on a new session: whether it starts open in a session with no stored state (#831, spec 43) | `open` \| `closed` | `closed` | global |
-| `sessionSidebarShared` | One session sidebar state for all sessions: open or closed, width and expanded sections apply to every session at once instead of per session (#892, spec 43) | bool | `false` | global |
-| `sessionSidebarSharedState` | The shared state itself, written by the sidebar while `sessionSidebarShared` is on; cleared by the settings screen when the setting is switched on (#892, spec 43). Not shown in the UI | `{ open, width, groups }` \| `null` | none | global |
+| `sessionSidebarScope` | Where the session sidebar's state (open or closed, width, expanded sections) applies: each session, each project (a worktree follows its project) or all sessions. It replaced the switch `sessionSidebarShared` (#892); a blob that has only that one, on, reads as `global` (#893, spec 43) | `session` \| `project` \| `global` | `session` | global |
+| `sessionSidebarSharedState` | The state every session shows in the scope `global`, and the one a project without a state of its own shows in the scope `project`. Written by the sidebar; cleared by the settings screen when the scope changes (#892, #893, spec 43). Not shown in the UI | `{ open, width, groups }` \| `null` | none | global |
 | `spellCheck` | Check spelling | bool | `true` | global |
 | `spellCheckLanguages` | Spelling languages | language codes separated by commas; empty means `de-DE, en-US`; hidden on macOS, where the OS decides | empty | global |
 | `documentPreview` | Documents in the conversation | `card` \| `inline` | `card` | global |
@@ -316,6 +316,7 @@ written by the issue list in Tasks & notes and in the session sidebar, with no c
 
 | Key | Holds | Default |
 |---|---|---|
+| `sessionSidebarState:<project>` | `{ open, width, groups }`, the session sidebar's state of one project while `sessionSidebarScope` is `project` (#893). `<project>` is the owner path (`settingsOwnerPath`). Not part of a settings export. | absent = `sessionSidebarSharedState` |
 | `forgeIssueFilter:<project>` | `{ state: open \| closed \| all, assignee: bool, author: bool, label: string, sort: newest \| oldest \| updated \| updated_oldest }`. `sort` (#874) is the session sidebar's order of its tasks and issues. `<project>` is the owner path (`settingsOwnerPath`), so a worktree shares its project's filter. The free text is never stored. Not part of a settings export. | absent = open issues, no toggles, no label, newest first |
 
 It sits outside the `project:<path>` blob on purpose: the project settings window replaces that blob on Save, so a

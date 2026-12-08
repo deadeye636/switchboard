@@ -45,5 +45,14 @@
     return SESSION_SIDEBAR_GROUP_NAMES.map((g) => g.id).filter((g) => current.has(g));
   }
 
-  return { SESSION_SIDEBAR_GROUP_NAMES, hiddenSidebarGroups, withSidebarGroupHidden };
+  // Where the sidebar's state applies (#893), read from the global settings. The scope replaced a switch (#892): a blob
+  // saved before it has only `sessionSidebarShared`, and on there means global.
+  const SESSION_SIDEBAR_SCOPES = Object.freeze(['session', 'project', 'global']);
+  function sessionSidebarScopeOf(settings) {
+    const g = settings && typeof settings === 'object' ? settings : {};
+    if (SESSION_SIDEBAR_SCOPES.includes(g.sessionSidebarScope)) return g.sessionSidebarScope;
+    return g.sessionSidebarShared === true ? 'global' : 'session';
+  }
+
+  return { SESSION_SIDEBAR_GROUP_NAMES, hiddenSidebarGroups, withSidebarGroupHidden, sessionSidebarScopeOf };
 });

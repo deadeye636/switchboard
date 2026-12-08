@@ -13,7 +13,7 @@
 // openTasksView (views/tasks-view.js), sessionBackendId (backends/backend-registry.js), openFileInPanel
 // (views/file-panel.js), openSessionServers (session/servers-dialog.js), skillInsertText (the skill picker), window.showControlToast, window.api,
 // appGlobalSettings (app.js), moveVariableInOrder, stepVariableInOrder, sameVariableOrder (lib/variable-order.js),
-// SESSION_SIDEBAR_GROUP_NAMES, hiddenSidebarGroups, withSidebarGroupHidden (lib/sidebar-groups.js, #835),
+// SESSION_SIDEBAR_GROUP_NAMES, hiddenSidebarGroups, withSidebarGroupHidden, sessionSidebarScopeOf (lib/sidebar-groups.js, #835),
 // and for the issue filters (#830) settingsOwnerPath (shared/worktree-path.js), filterIssues, normalizeIssueFilter,
 // issueQueryOf, issueLabels, issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT, and since #874
 // filterTasks, sortTasks, issuePreviewMarkdown, and since #897 forgeSearchText, issueRowsWithSearch, issueSearchNote
@@ -30,7 +30,8 @@
 // toolbars (`sessionSidebarToggle`, `sessionSidebarIsOpen`), the re-key (`rekeySessionSidebar`), the conversation
 // view's `context` op (`sessionSidebarContextChanged`), its session line's tooltip (`contextLineDetails`) and
 // `reapplyGlobalSettings` in app.js (`sessionSidebarOrderChanged`, #829; `sessionSidebarHiddenChanged`, #835;
-// `sessionSidebarSharedChanged`, #892) and
+// `sessionSidebarSharedChanged`, #892, #893), the session tab's menu in views/panes-view.js (`sessionSidebarOffersOwn`,
+// `sessionSidebarKeepsOwn`, `sessionSidebarSetKeepsOwn`, `SESSION_SIDEBAR_KEEP_OWN`, #893) and
 // `loadProjects` in app.js after it refreshed the session objects (`sessionSidebarSessionsChanged`, #840).
 
 const SESSION_SIDEBAR_KEY = 'sessionSidebar';
@@ -40,6 +41,8 @@ const SESSION_SIDEBAR_KEEP = 300;
 // The repository costs a filesystem walk and, when the poller does not hold the directory, one status run (#821).
 const SESSION_SIDEBAR_OPEN_GROUPS = ['repository', 'tasks', 'context'];
 const SESSION_SIDEBAR_ROWS = 30;
+// The one wording of #893's choice: this file's right-click list and the session tab's menu (views/panes-view.js).
+const SESSION_SIDEBAR_KEEP_OWN = 'Keep own sidebar state';
 
 // --- The stored state: pure, and exported at the end for the tests. ---
 
@@ -63,7 +66,8 @@ function clampSidebarWidth(width) {
 // The newest stay: this is one row per session anyone ever opened a sidebar in, and nothing else removes one.
 function withSidebarState(map, sessionId, state, now) {
   const next = { ...(map || {}), [sessionId]: { ...state, at: now } };
-  const ids = Object.keys(next);
+  // A session that keeps its own state (#893) keeps it until it is released, so its row is neither counted nor dropped.
+  const ids = Object.keys(next).filter((id) => !(next[id] && next[id].own === true));
   if (ids.length > SESSION_SIDEBAR_KEEP) {
     ids.sort((a, b) => (next[b].at || 0) - (next[a].at || 0));
     for (const id of ids.slice(SESSION_SIDEBAR_KEEP)) delete next[id];
@@ -74,18 +78,23 @@ function withSidebarState(map, sessionId, state, now) {
 // One write: the session's state as it reads now, the default included (#831), with the patch on top. Without the
 // default, a width or section change in a session the default opened would store it closed.
 function patchSidebarState(map, sessionId, patch, defaultOpen, now) {
-  return withSidebarState(map, sessionId, { ...sidebarStateOf(map, sessionId, defaultOpen), ...patch }, now);
+  return withSidebarState(map, sessionId, { ...sidebarStateOf(map, sessionId, defaultOpen), ...(sidebarKeepsOwn(map, sessionId) ? { own: true } : {}), ...patch }, now);
+}
+
+// Does this session keep its own state whatever the scope says (#893)? A mark on its row, so a re-key moves it along.
+function sidebarKeepsOwn(map, sessionId) {
+  return !!(map && map[sessionId] && map[sessionId].own === true);
 }
 
 function rekeySidebarState(map, oldId, newId) {
   if (!map || !map[oldId]) return map;
-  const next = { ...map, [newId]: map[newId] || map[oldId] };
+  const row = map[newId] || map[oldId];
+  const next = { ...map, [newId]: sidebarKeepsOwn(map, oldId) ? map[oldId] : row };
   delete next[oldId];
   return next;
 }
 
-// The shared state (#892): one row for every session while `sessionSidebarShared` is on, kept as the global setting
-// `sessionSidebarSharedState`. Anything that is not an object is no state yet (null), so a caller knows to fall back to
+// A shared state (#892, #893), every session's or one project's: one row, kept in the settings store. Anything that is not an object is no state yet (null), so a caller knows to fall back to
 // the session's own row until one is written. A stored one reads like a stored row: its own `open`, never the default.
 function sidebarSharedStateOf(shared) {
   if (!shared || typeof shared !== 'object' || Array.isArray(shared)) return null;
@@ -386,7 +395,7 @@ function contextHeadBarHtml(figures, breakdown) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
-    sidebarStateOf, sidebarSharedStateOf, sameSidebarState, sidebarToggleAction, clampSidebarWidth, withSidebarState, patchSidebarState, rekeySidebarState, orderSidebarGroups, openTaskRows, sidebarContextFigures, sidebarServerRows, sidebarShownWidth,
+    sidebarStateOf, sidebarSharedStateOf, sidebarKeepsOwn, sameSidebarState, sidebarToggleAction, clampSidebarWidth, withSidebarState, patchSidebarState, rekeySidebarState, orderSidebarGroups, openTaskRows, sidebarContextFigures, sidebarServerRows, sidebarShownWidth,
     instructionGroups, instructionRow, repositoryRows, repositorySignature, repositoryRowHtml, processRows, sidebarCpu, sidebarBytes, processHeadFigure, contextHeadFigure,
     contextHeadBarHtml, sidebarRowActions, sidebarRowModel, sidebarInsertText, sidebarCopyText, sidebarItemHtml,
     sidebarTokens, sidebarCategoryShare, sidebarBarSegments, contextLineDetails,
@@ -403,29 +412,69 @@ function readSidebarStates() {
 function sidebarDefaultOpen() {
   return typeof appGlobalSettings !== 'undefined' && !!appGlobalSettings && appGlobalSettings.sessionSidebarDefault === 'open';
 }
-// #892: is one state shared by every session, and that state when one has been written (null until then).
-function sidebarSharedOn() {
-  return typeof appGlobalSettings !== 'undefined' && !!appGlobalSettings && appGlobalSettings.sessionSidebarShared === true;
+// --- Where the state applies (#892, #893). ---
+// `sessionSidebarScope` picks it: one row per session (`localStorage`), one per project (the settings row
+// `sessionSidebarState:<owner>`, outside the project blob because the project settings window replaces that blob on
+// Save), or one for every session (`sessionSidebarSharedState` in the global settings). A session marked `own` on its
+// row stays on that row in any scope.
+const SIDEBAR_PROJECT_STATE_PREFIX = 'sessionSidebarState:';
+// The project rows this window has read: owner path -> state, or null for a project with none. A project not in here has
+// not been read. A read that a write overtook is dropped (`sidebarProjectWrites` counts them).
+const sidebarProjectStates = new Map();
+const sidebarProjectWrites = new Map();
+
+function sidebarScope() {
+  return sessionSidebarScopeOf(typeof appGlobalSettings !== 'undefined' ? appGlobalSettings : null);
 }
+function sidebarSessionById(sessionId) {
+  const entry = openSessions.get(sessionId);
+  return (entry && entry.session) || (typeof sessionMap !== 'undefined' && sessionMap.get(sessionId)) || { sessionId };
+}
+function sidebarOwnerOf(session) {
+  if (!session || !session.projectPath) return '';
+  return typeof settingsOwnerPath === 'function' ? settingsOwnerPath(session.projectPath) : session.projectPath;
+}
+// Which state this session reads and writes: 'session', 'project' or 'global'. One without a project has only its own.
+function sidebarScopeFor(session) {
+  const scope = sidebarScope();
+  if (scope === 'session' || sidebarKeepsOwn(readSidebarStates(), session.sessionId)) return 'session';
+  return scope === 'project' && !sidebarOwnerOf(session) ? 'session' : scope;
+}
+// The state every session shows in the global scope, and the one a project with none of its own starts from. Null until
+// one is written.
 function sidebarSharedState() {
-  return sidebarSharedOn() ? sidebarSharedStateOf(appGlobalSettings.sessionSidebarSharedState) : null;
+  return sidebarScope() === 'session' ? null : sidebarSharedStateOf(appGlobalSettings.sessionSidebarSharedState);
 }
-// What a session shows now: the shared state while it is on and written, else the session's own row.
-function currentSidebarState(sessionId) {
-  const shared = sidebarSharedState();
-  if (shared) sidebarSharedApplied = true;
-  return shared || sidebarStateOf(readSidebarStates(), sessionId, sidebarDefaultOpen());
-}
-// Read fresh on every write: a detached window shares this storage and writes its own session's row. While the state is
-// shared, the write goes to the shared state instead and the session's own row is left as it was, so switching the
-// setting off brings each session's own state back.
-function writeSidebarState(sessionId, patch) {
-  if (sidebarSharedOn()) {
-    commitSidebarSharedState({ ...currentSidebarState(sessionId), ...patch }, openSessions.get(sessionId));
-    return;
+// What a session shows now: its scope's state when one has been written, else its own row.
+function sidebarStateFor(session) {
+  const scope = sidebarScopeFor(session);
+  if (scope !== 'session') {
+    const shared = (scope === 'project' && sidebarProjectStates.get(sidebarOwnerOf(session))) || sidebarSharedState();
+    if (shared) { sidebarSharedApplied = true; return shared; }
   }
-  const map = readSidebarStates();
-  const next = patchSidebarState(map, sessionId, patch, sidebarDefaultOpen(), Date.now());
+  return sidebarStateOf(readSidebarStates(), session.sessionId, sidebarDefaultOpen());
+}
+function currentSidebarState(sessionId) {
+  return sidebarStateFor(sidebarSessionById(sessionId));
+}
+// One change. A session's own row is left as it was while it follows a wider state, so going back to its own brings it
+// back. The own row is read fresh: a detached window shares this storage and writes its own session's row.
+function writeSidebarState(sessionId, patch) {
+  const session = sidebarSessionById(sessionId);
+  const entry = openSessions.get(sessionId);
+  const scope = sidebarScopeFor(session);
+  const before = sidebarStateFor(session);
+  const state = { ...before, ...patch };
+  if (entry) entry.sidebarState = state;
+  // A sidebar drawn with groups open reports them by itself. That is no change, and written it would give a project that
+  // only shows the shared state a row of its own.
+  if (scope !== 'session' && sameSidebarState(state, sidebarSharedStateOf(before))) return;
+  if (scope === 'global') { commitSidebarSharedState(state, entry); return; }
+  if (scope === 'project') { commitSidebarProjectState(sidebarOwnerOf(session), state, entry); return; }
+  writeOwnSidebarRow(sessionId, patch);
+}
+function writeOwnSidebarRow(sessionId, patch) {
+  const next = patchSidebarState(readSidebarStates(), sessionId, patch, sidebarDefaultOpen(), Date.now());
   try { localStorage.setItem(SESSION_SIDEBAR_KEY, JSON.stringify(next)); } catch { /* the state is a convenience */ }
 }
 
@@ -441,18 +490,71 @@ function commitSidebarSharedState(state, except) {
   const previous = cache.sessionSidebarSharedState;
   cache.sessionSidebarSharedState = next;
   sessionSidebarApplyShared(except);
+  saveSharedSidebar('global', { sessionSidebarSharedState: next }, () => {
+    // Only while nothing newer replaced it, so a later write that worked is not undone.
+    if (cache.sessionSidebarSharedState !== next) return;
+    cache.sessionSidebarSharedState = previous;
+    sessionSidebarApplyShared(null);
+  });
+}
+// The same for one project's row.
+function commitSidebarProjectState(owner, state, except) {
+  const next = sidebarSharedStateOf(state);
+  const previous = sidebarProjectStates.get(owner);
+  if (sameSidebarState(next, previous)) return;
+  sidebarProjectStates.set(owner, next);
+  sidebarProjectWrites.set(owner, (sidebarProjectWrites.get(owner) || 0) + 1);
+  sessionSidebarApplyShared(except);
+  saveSharedSidebar(SIDEBAR_PROJECT_STATE_PREFIX + owner, next, () => {
+    if (sidebarProjectStates.get(owner) !== next) return;
+    sidebarProjectStates.set(owner, previous || null);
+    sessionSidebarApplyShared(null);
+  });
+}
+function saveSharedSidebar(key, value, undo) {
   const api = window.api;
   if (!api || typeof api.mergeSetting !== 'function') return;
-  Promise.resolve(api.mergeSetting('global', { sessionSidebarSharedState: next }))
+  Promise.resolve(api.mergeSetting(key, value))
     .then(() => { if (typeof api.notifySettingsChanged === 'function') api.notifySettingsChanged(); })
     .catch(() => {
-      // Only while nothing newer replaced it, so a later write that worked is not undone.
-      if (cache.sessionSidebarSharedState === next) {
-        cache.sessionSidebarSharedState = previous;
-        sessionSidebarApplyShared(null);
-      }
+      undo();
       window.showControlToast?.('The session sidebar state could not be saved.');
     });
+}
+
+// Read the project rows of these owners. A write here may land while one is on its way: that answer is older than what
+// this window shows, so it is dropped. A row that cannot be read counts as none, or its sessions would never be drawn.
+async function loadSidebarProjectStates(owners) {
+  const api = window.api;
+  if (!api || typeof api.getSetting !== 'function') return;
+  await Promise.all([...new Set(owners)].filter(Boolean).map(async (owner) => {
+    const writes = sidebarProjectWrites.get(owner);
+    let row = null;
+    try { row = sidebarSharedStateOf(await api.getSetting(SIDEBAR_PROJECT_STATE_PREFIX + owner)); } catch {
+      row = sidebarProjectStates.get(owner) || null;
+    }
+    if (sidebarProjectWrites.get(owner) === writes) sidebarProjectStates.set(owner, row);
+  }));
+}
+function sidebarOpenOwners() {
+  return [...openSessions.values()].map((e) => e && e.session && sidebarOwnerOf(e.session)).filter(Boolean);
+}
+function sidebarLoadAndApply(owners) {
+  return loadSidebarProjectStates(owners).then(() => { if (sidebarScope() === 'project') sessionSidebarApplyShared(null); });
+}
+
+// A session that keeps its own state (#893): offered in its tab's menu and in the sidebar's right-click list, while there
+// is a wider state to leave. Keeping starts from what it shows; releasing puts the wider state back on screen.
+function sessionSidebarOffersOwn() {
+  return sidebarScope() !== 'session';
+}
+function sessionSidebarKeepsOwn(sessionId) {
+  return sidebarKeepsOwn(readSidebarStates(), sessionId);
+}
+function sessionSidebarSetKeepsOwn(sessionId, keep) {
+  writeOwnSidebarRow(sessionId, keep ? { ...currentSidebarState(sessionId), own: true } : { own: false });
+  const entry = openSessions.get(sessionId);
+  if (entry) applySidebarState(entry, currentSidebarState(sessionId));
 }
 
 // In view and able to show it: a grid card holds the session but hides its sidebar.
@@ -1717,7 +1819,7 @@ function closeSidebarGroupsPop(refocus) {
   (back || fallback)?.focus();
 }
 
-function openSidebarGroupsPop(root, x, y, returnTo) {
+function openSidebarGroupsPop(root, x, y, returnTo, sessionId) {
   closeSidebarGroupsPop(false);
   const menu = document.createElement('div');
   menu.className = 'popover terminal-context-menu ssb-groups-pop';
@@ -1745,8 +1847,30 @@ function openSidebarGroupsPop(root, x, y, returnTo) {
     });
     menu.appendChild(btn);
   }
+  // #893: below the sections, because it is about this session and they are about every one.
+  if (sessionId && sessionSidebarOffersOwn()) {
+    const sep = document.createElement('div');
+    sep.className = 'popover-separator';
+    sep.setAttribute('role', 'separator');
+    const keeps = sessionSidebarKeepsOwn(sessionId);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'popover-option';
+    btn.setAttribute('role', 'menuitemcheckbox');
+    btn.setAttribute('aria-checked', String(keeps));
+    btn.dataset.keepOwn = '1';
+    const mark = document.createElement('span');
+    mark.className = 'popover-option-icon';
+    mark.setAttribute('aria-hidden', 'true');
+    mark.textContent = keeps ? '✓' : '';
+    const label = document.createElement('span');
+    label.textContent = SESSION_SIDEBAR_KEEP_OWN;
+    btn.append(mark, label);
+    btn.addEventListener('click', () => { closeSidebarGroupsPop(true); sessionSidebarSetKeepsOwn(sessionId, !keeps); });
+    menu.append(sep, btn);
+  }
   menu.addEventListener('keydown', (e) => {
-    const items = [...menu.querySelectorAll('[data-group-toggle]')];
+    const items = [...menu.querySelectorAll('[role="menuitemcheckbox"]')];
     const at = items.indexOf(document.activeElement);
     let next = null;
     if (e.key === 'ArrowDown') next = items[(at + 1) % items.length];
@@ -1880,7 +2004,7 @@ function wireSidebarGroupOrder(root) {
 
 function buildSidebar(entry) {
   const sessionId = () => entry.session.sessionId;
-  const state = currentSidebarState(sessionId());
+  const state = sidebarStateFor(entry.session);
   const hidden = sessionSidebarHiddenIds();
   const root = document.createElement('aside');
   root.className = 'session-sidebar';
@@ -1920,7 +2044,7 @@ function buildSidebar(entry) {
       y = r.bottom;
     }
     const focusable = e.target.closest('summary, button');
-    openSidebarGroupsPop(root, x, y, focusable || at);
+    openSidebarGroupsPop(root, x, y, focusable || at, sessionId());
   });
 
   root.addEventListener('toggle', (e) => {
@@ -2100,7 +2224,11 @@ function hideSidebar(entry) {
 // A session that had it open comes back with it open.
 function sessionSidebarMount(entry) {
   if (!entry || !entry.session) return;
-  const state = currentSidebarState(entry.session.sessionId);
+  // The first session of a project waits for the project's row rather than drawing another state for a moment.
+  const owner = sidebarScopeFor(entry.session) === 'project' ? sidebarOwnerOf(entry.session) : '';
+  if (owner && !sidebarProjectStates.has(owner)) { sidebarLoadAndApply([owner]); return; }
+  const state = sidebarStateFor(entry.session);
+  entry.sidebarState = state;
   if (state.open) showSidebar(entry, state.width);
 }
 
@@ -2128,15 +2256,17 @@ function sidebarMarkButtons(sessionId, open) {
   for (const btn of document.querySelectorAll(`[data-sidebar-session="${CSS.escape(sessionId)}"]`)) btn.classList.toggle('active', open);
 }
 
-// #892: the shared state onto every sidebar this window holds but `except`: open or closed, the width, the open groups.
-// Nothing is rebuilt: a group keeps what it has read, and one opened here reads through its own toggle. A group set here
-// is marked, so its toggle writes nothing back. A close takes no caret: the user is working in another session.
+// #892: each session's state onto every sidebar this window holds but `except`: open or closed, the width, the open
+// groups. Nothing is rebuilt: a group keeps what it has read, and one opened here reads through its own toggle. A group
+// set here is marked, so its toggle writes nothing back. A close takes no caret: the user is working in another session.
+// A session that follows no wider state is left alone: what it shows is its own already. So is one whose project's row has
+// not been read yet: drawn with another state first, it would report that one as a change.
 function sessionSidebarApplyShared(except) {
-  const state = sidebarSharedState();
-  if (!state) return;
-  sidebarSharedApplied = true;
   for (const entry of openSessions.values()) {
-    if (entry && entry !== except) applySidebarState(entry, state);
+    if (!entry || !entry.session || entry === except) continue;
+    const scope = sidebarScopeFor(entry.session);
+    if (scope === 'session' || (scope === 'project' && !sidebarProjectStates.has(sidebarOwnerOf(entry.session)))) continue;
+    applySidebarState(entry, sidebarStateFor(entry.session));
   }
 }
 
@@ -2145,6 +2275,7 @@ let sidebarSharedApplied = false;
 
 function applySidebarState(entry, state) {
   if (!entry || !entry.session || !entry.element) return;
+  entry.sidebarState = state;
   const isOpen = entry.element.classList.contains('sidebar-open');
   if (state.open !== isOpen) {
     if (state.open) showSidebar(entry, state.width);
@@ -2165,44 +2296,59 @@ function applySidebarState(entry, state) {
   }
 }
 
-// What a session shows on screen right now, which is what the shared state starts from: its own row's width and groups
-// while its sidebar is closed, since a closed sidebar shows neither.
+// What a session shows on screen right now, which is what a new scope starts from. A closed sidebar shows neither width
+// nor groups, so those come from the state it last had (`entry.sidebarState`), not from a scope that has just changed.
 function sidebarShownState(entry) {
   // No session in view: nothing is shown, so nothing opens, whatever `sessionSidebarDefault` says.
   if (!entry || !entry.session) return { ...sidebarStateOf({}, null), open: false };
-  const own =sidebarStateOf(readSidebarStates(), entry && entry.session ? entry.session.sessionId : null, sidebarDefaultOpen());
-  if (!entry || !entry.element) return own;
+  const last = entry.sidebarState || sidebarStateOf(readSidebarStates(), entry.session.sessionId, sidebarDefaultOpen());
+  if (!entry.element) return last;
   const open = entry.element.classList.contains('sidebar-open');
-  if (!open || !entry.sidebar) return { ...own, open };
+  if (!open || !entry.sidebar) return { ...last, open };
   const groups = [...entry.sidebar.querySelectorAll('.ssb-group')].filter((s) => s.open).map((s) => s.dataset.group);
   return { open, width: clampSidebarWidth(entry.sidebarWidth), groups };
 }
 
-// A settings change from another window (`reapplyGlobalSettings`, app.js): the setting switched on or off, or the shared
-// state moved. The settings screen clears the state when it switches the setting on, and the main window then starts it
-// from what its active session shows; a detached window waits for that write rather than starting one of its own.
+// A settings change from another window (`reapplyGlobalSettings`, app.js): the scope changed, or a state moved. The
+// settings screen clears the shared state when it changes the scope, and the main window then starts it from what its
+// active session shows; a detached window waits for that write rather than starting one of its own. In the project scope
+// the active session's project starts from the same, a project with a row keeps it, and any other shows the shared state.
 function sessionSidebarSharedChanged() {
-  if (!sidebarSharedOn()) {
+  const scope = sidebarScope();
+  if (scope === 'session') {
     if (!sidebarSharedApplied) return;
     sidebarSharedApplied = false;
-    const map = readSidebarStates();
     for (const entry of openSessions.values()) {
-      if (entry && entry.session) applySidebarState(entry, sidebarStateOf(map, entry.session.sessionId, sidebarDefaultOpen()));
+      if (entry && entry.session) applySidebarState(entry, sidebarStateFor(entry.session));
     }
     return;
   }
-  if (!sidebarSharedState()) {
-    if (typeof window.isDetachedWindow === 'function' && window.isDetachedWindow()) return;
-    const id = typeof activeSessionId !== 'undefined' ? activeSessionId : null;
-    commitSidebarSharedState(sidebarShownState(id ? openSessions.get(id) : null), null);
-    return;
-  }
-  sessionSidebarApplyShared(null);
+  const id = typeof activeSessionId !== 'undefined' ? activeSessionId : null;
+  const entry = id ? openSessions.get(id) : null;
+  // Read now: what is on screen when the scope changes, before anything below moves it.
+  const shown = sidebarSharedState() ? null : sidebarShownState(entry);
+  const apply = () => {
+    if (sidebarScope() !== scope) return;
+    if (sidebarSharedState()) { sessionSidebarApplyShared(null); return; }
+    if (!shown || (typeof window.isDetachedWindow === 'function' && window.isDetachedWindow())) return;
+    commitSidebarSharedState(shown, entry);
+    if (entry && entry.session && sidebarScopeFor(entry.session) === 'project') {
+      commitSidebarProjectState(sidebarOwnerOf(entry.session), shown, entry);
+    }
+  };
+  // The rows first: a state started before they are known would be drawn over one a project already has.
+  if (scope === 'project') loadSidebarProjectStates(sidebarOpenOwners()).then(apply);
+  else apply();
 }
 
 // The index's session objects were refreshed (`loadProjects`): a terminal session's `contextFill` moves with each turn
 // only there, so every sidebar's Context header follows it (#840). No read: it is the object the header reads anyway.
 function sessionSidebarSessionsChanged() {
+  // #893: the list this refresh brought may name a worktree's project that was not known when its session mounted (#757).
+  if (sidebarScope() === 'project') {
+    const unread = sidebarOpenOwners().filter((owner) => !sidebarProjectStates.has(owner));
+    if (unread.length) sidebarLoadAndApply(unread);
+  }
   for (const entry of openSessions.values()) {
     if (entry && entry.sidebar) { sidebarUpdateContextHead(entry); sidebarUpdateChangesHead(entry); }
   }

@@ -282,17 +282,12 @@ test('the shared state is written only when it changed (#892)', () => {
   assert.equal(sameSidebarState(a, null), false, 'no stored state is always a change');
 });
 
-// Source checks for the wiring #892 rests on: each one is a line a refactor could drop with every pure test still green.
-test('the shared state is wired (#892): settings broadcast, Save transition, no own-row write while shared, main seeds', () => {
+// Source checks for the wiring #892 and #893 rest on: each one is a line a refactor could drop with every other test
+// still green. What the scopes do is test/session-sidebar-scope.test.js.
+test('the sidebar scope is wired: settings broadcast, Save transition, the tab menu', () => {
   assert.match(read('src', 'renderer', 'app.js'), /sessionSidebarSharedChanged\(\)/, 'reapplyGlobalSettings applies it in every window');
   assert.match(read('src', 'renderer', 'panels', 'settings-panel.js'),
-    /settings\.sessionSidebarShared === true && existing\.sessionSidebarShared !== true\) settings\.sessionSidebarSharedState = null/,
-    'switching it on clears the state, judged against the fresh blob');
-  const sidebar = read('src', 'renderer', 'session', 'session-sidebar.js');
-  const write = sidebar.slice(sidebar.indexOf('function writeSidebarState('), sidebar.indexOf('function commitSidebarSharedState('));
-  assert.ok(write.indexOf('return;') > -1 && write.indexOf('return;') < write.indexOf('localStorage.setItem'),
-    'while shared, a write returns before the session row is touched');
-  const changed = sidebar.slice(sidebar.indexOf('function sessionSidebarSharedChanged('));
-  assert.ok(changed.indexOf('isDetachedWindow()') > -1 && changed.indexOf('isDetachedWindow()') < changed.indexOf('commitSidebarSharedState('),
-    'a detached window does not seed the state');
+    /settings\.sessionSidebarScope !== sessionSidebarScopeOf\(existing\)\) settings\.sessionSidebarSharedState = null/,
+    'a changed scope clears the state, judged against the fresh blob');
+  assert.match(read('src', 'renderer', 'views', 'panes-view.js'), /sessionSidebarSetKeepsOwn\(subjectId, !keeps\)/);
 });

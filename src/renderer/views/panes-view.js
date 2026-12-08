@@ -2595,6 +2595,11 @@ window.__sessionDragId = null;
       window.appendWindowItems(subjectId, item, () => activeMenu === pop);
       // …and the other view of it, Terminal or GUI (#670), for a session that has one.
       if (typeof window.appendViewSwitchItem === 'function') window.appendViewSwitchItem(subjectId, item);
+      // …and whether its sidebar leaves the state it shares with other sessions (#893).
+      if (openSessions.has(subjectId) && typeof sessionSidebarOffersOwn === 'function' && sessionSidebarOffersOwn()) {
+        const keeps = sessionSidebarKeepsOwn(subjectId);
+        item((keeps ? '✓ ' : '') + SESSION_SIDEBAR_KEEP_OWN, () => sessionSidebarSetKeepsOwn(subjectId, !keeps));
+      }
     }
 
     // A view named by a right-click can go to another window too (#364), or to one of its own
