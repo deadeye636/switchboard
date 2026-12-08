@@ -605,7 +605,9 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
 - **Launch options (T1).** `-c key=value` placed before `app-server` takes effect (`-c model=…` changed the model a
   `thread/start` without `model` reported).
 - **Images (T1).** `{ type: "localImage", path }` and `{ type: "image", url: "data:image/png;base64,…" }` were both accepted
-  in a turn. How each is stored and listed back was not measured.
+  in a turn. A `data:` URL (T12, 0.174.0): PNG, JPEG, GIF and WebP are taken, a picture of 5 MB in base64 as well, with or
+  without a text, by `turn/start` and `turn/steer`. `thread/items/list` answers it as it was sent, the whole URL, after a resume
+  in another process too. How a `localImage` is listed was not measured.
 - **Starting it without the npm shim (T1).** Read from the 0.171.0 source: the npm package's `bin/codex.js` resolves
   `@openai/codex-<platform>/vendor/<target triple>/bin/codex.exe` (falling back to its own `vendor/`) and runs it with
   `CODEX_MANAGED_PACKAGE_ROOT` and `CODEX_MANAGED_BY_<package manager>` (`NPM` for npm) added; it does not touch `PATH`. Started directly without a shell, the native binary and the Node

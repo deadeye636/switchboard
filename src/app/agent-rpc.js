@@ -1191,16 +1191,21 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
 
   // Strict JSONL: records end at LF and nothing else. Node's readline also splits on U+2028/U+2029, which are
   // legal inside a JSON string, so it is not used — Pi's own RPC document says the same.
-  let buf = '';
+  // A line can be megabytes of images (#734), so the pieces of one under way are joined once, at its end, and only what
+  // just came is searched for that end.
+  let pieces = [];
+  let unread = ''; // the lines behind one whose handling threw
   child.stdout.setEncoding('utf8');
   // Measured (#707): every line of a turn is parsed and translated here, on main.
   child.stdout.on('data', measured('agent-rpc:output', (chunk) => {
     if (ctx.getAppQuitting && ctx.getAppQuitting()) return;
-    buf += chunk;
+    let rest = unread + chunk;
     let nl;
-    while ((nl = buf.indexOf('\n')) !== -1) {
-      let line = buf.slice(0, nl);
-      buf = buf.slice(nl + 1);
+    while ((nl = rest.indexOf('\n')) !== -1) {
+      pieces.push(rest.slice(0, nl));
+      rest = unread = rest.slice(nl + 1);
+      let line = pieces.join('');
+      pieces = [];
       if (line.endsWith('\r')) line = line.slice(0, -1);
       if (!line.trim()) continue;
       let msg;
@@ -1232,6 +1237,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
       try { ops = state.decoder.decode(msg) || []; } catch (err) { ctx.log.warn(`[agent-rpc] decode failed: ${err.message}`); }
       for (const op of ops) handleOp(op);
     }
+    unread = '';
+    if (rest) pieces.push(rest);
   }));
 
   // Kept for the log only. Stderr is the child's own voice and can name any path on the machine, so it is
@@ -1988,9 +1995,10 @@ async function sendTurn(sessionId, payload) {
   }
   // A prompt while a turn runs is held (#702) — and so is one behind prompts already waiting, so they keep their
   // order. A queue paused by a Stop does not hold a new one: sending while idle means "now". A shell line is not
-  // a turn and runs beside one, so it is never held.
+  // a turn and runs beside one, so it is never held; where no `!` line runs it is a prompt like any other.
   // The same for a prompt in the gap before a turn begins, and during maintenance: Pi refuses both (spec 45).
-  if (mode === 'prompt' && !/^\s*!/.test(text) && (state.busy || state.turnInFlight || state.maintenance || (state.held.length && !state.heldPaused))) {
+  const shellLine = /^\s*!/.test(text) && (typeof state.rpc.shellCommand === 'function' || typeof state.rpc.shellLineResult === 'function');
+  if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || (state.held.length && !state.heldPaused))) {
     const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, at: Date.now() };
     state.held.push(item);
     state.tellHeld();

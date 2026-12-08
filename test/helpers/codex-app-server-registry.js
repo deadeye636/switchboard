@@ -11,6 +11,7 @@ const { launchInit } = require('../../src/backends/codex-native/launch-init');
 
 const { calls, NOTIFICATIONS } = protocol;
 const full = { model: 'm', effort: 'high', approvalMode: 'on-request', sandbox: 'workspace-write' };
+const images = [{ mimeType: 'image/png', data: 'QUJD' }];
 const turn = { threadId: 't', turnId: 'u', text: 'hi' };
 
 // A request of the server's, what a user may answer to the card it becomes, and so every answer that can go out.
@@ -49,6 +50,9 @@ module.exports = {
     ...protocol.MODE_CYCLE.flatMap((mode) => [null, 'high'].map((effort) => (
       { name: `a switch to ${mode}, effort ${effort}`, message: calls.settingsUpdate({ threadId: 't', mode, model: 'm', effort }) }))),
     { name: 'a steer', message: calls.turnSteer(turn) },
+    { name: 'a prompt with images', message: calls.turnStart({ ...turn, images }) },
+    { name: 'an image alone', message: calls.turnStart({ ...turn, text: '', images }) },
+    { name: 'a steer with images', message: calls.turnSteer({ ...turn, images }) },
     { name: 'the conversation so far', message: calls.itemsList({ threadId: 't', cursor: null }) },
     { name: 'its next page', message: calls.itemsList({ threadId: 't', cursor: 'c' }) },
     { name: 'a stop', message: calls.turnInterrupt(turn) },

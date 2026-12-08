@@ -50,8 +50,8 @@ const calls = {
   threadResume: (init) => ({ method: 'thread/resume', params: given({ ...threadOptions(init), threadId: init.resume, excludeTurns: true }) }),
   // A fork does not inherit the marker (measured).
   threadFork: (init) => ({ method: 'thread/fork', params: given({ ...threadOptions(init), threadId: init.forkFrom, excludeTurns: true, threadSource: THREAD_SOURCE }) }),
-  turnStart: ({ threadId, text, effort }) => ({ method: 'turn/start', params: given({ threadId, input: inputOf(text), effort }) }),
-  turnSteer: ({ threadId, turnId, text }) => ({ method: 'turn/steer', params: { threadId, expectedTurnId: turnId, input: inputOf(text) } }),
+  turnStart: ({ threadId, text, images, effort }) => ({ method: 'turn/start', params: given({ threadId, input: inputOf(text, images), effort }) }),
+  turnSteer: ({ threadId, turnId, text, images }) => ({ method: 'turn/steer', params: { threadId, expectedTurnId: turnId, input: inputOf(text, images) } }),
   // Newest first, so a long conversation's end is what is read when it is not read whole.
   itemsList: ({ threadId, cursor }) => ({ method: 'thread/items/list', params: given({ threadId, cursor, limit: PAGE_ITEMS, sortDirection: 'desc' }) }),
   // The thread's mode from its next turn on. It comes with a model and an effort and sets both, so they are the ones the
@@ -64,8 +64,10 @@ const calls = {
   turnInterrupt: ({ threadId, turnId }) => ({ method: 'turn/interrupt', params: { threadId, turnId: turnId || '' } }),
 };
 
-function inputOf(text) {
-  return [{ type: 'text', text }];
+// The text, then the images in their order: the text names the n-th as `[Image #n]`. An image goes along whole, and Codex
+// lists it again the same way (measured), so no file is written for it. One sent without a word has no text part.
+function inputOf(text, images = []) {
+  return [...(text || !images.length ? [{ type: 'text', text }] : []), ...images.map(({ mimeType, data }) => ({ type: 'image', url: `data:${mimeType};base64,${data}` }))];
 }
 
 function openCall(init) {
@@ -177,11 +179,11 @@ function createInstance({ init, link }) {
 
   // A prompt to a session that works goes into the running turn. Codex does the same with a second `turn/start`
   // (measured), so one sent in the moment before the turn's id is known is not lost either.
-  function sendCommand({ id, text, busy }) {
-    if (busy && s.turnId) return { id, ...calls.turnSteer({ threadId: s.threadId, turnId: s.turnId, text }) };
+  function sendCommand({ id, text, images, busy }) {
+    if (busy && s.turnId) return { id, ...calls.turnSteer({ threadId: s.threadId, turnId: s.turnId, text, images }) };
     s.stopAtStart = false; // a Stop was about what came before it
     s.starts.add(id);
-    return { id, ...calls.turnStart({ threadId: s.threadId, text, effort: opts.effort }) };
+    return { id, ...calls.turnStart({ threadId: s.threadId, text, images, effort: opts.effort }) };
   }
 
   // A turn that runs keeps the mode it began in (measured).

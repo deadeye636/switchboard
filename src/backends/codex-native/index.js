@@ -25,6 +25,7 @@ const { installedVersion, refusalFor } = require('./version');
 const { launchInit } = require('./launch-init');
 const protocol = require('./rpc-protocol');
 const items = require('./items');
+const { IMAGE_INPUT } = require('../rpc-shared');
 
 // Codex' own declarations, so a list or a caveat changed there reaches this dialog too, and the values are stored once for
 // both modes (src/shared/backend-modes.js). Each of these has a field in app-server's protocol; the terminal's other options
@@ -104,6 +105,7 @@ module.exports = {
     answerStartsTurn: protocol.answerStartsTurn,
     answerCommand: protocol.answerCommand,
     entryKey: items.entryKey,
+    imageInput: IMAGE_INPUT,
     modeCycle: protocol.MODE_CYCLE,
     modeInfo: protocol.modeInfo,
     // The text of an assistant entry, for a core observer (spec 39).

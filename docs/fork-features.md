@@ -438,7 +438,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   calls and agents with their results, and Codex' approvals as cards with "for this session" where Codex offers it. Turns
   are sent, held, steered and stopped from the text field; sessions are resumed and forked. It needs Codex 0.151.0 or newer, starts only in a project Codex trusts, and handles no login. The sessions stay Codex' rows: a marker in the rollout says where one was
   started, and switched off they open in the terminal. Off by default. Shift+Tab switches Codex' plan mode, in which
-  its questions to the user arrive as a card. Not built yet: images, idle maintenance.
+  its questions to the user arrive as a card. Images pasted or dropped go out with the next turn. Not built yet: `/` commands, the `!` line, idle maintenance.
   Spec: [`specs/49-codex-native.md`](specs/49-codex-native.md).
 - **One row per CLI (#761)** — a CLI and its GUI mode (`Claude` / `Claude (GUI)`, `Codex` / `Codex (GUI)`, `Pi` / `Pi (GUI)`) are one row,
   one launch-defaults page and one project pane, with a mode badge (Terminal, GUI or Both; a click opens the choices) that

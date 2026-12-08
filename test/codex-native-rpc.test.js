@@ -94,11 +94,33 @@ test('a steer names the running turn', async (t) => {
   assert.deepEqual(last.params, { threadId: 'new-thread', expectedTurnId: 'turn-1', input: [{ type: 'text', text: 'now this' }] });
 });
 
+test('images go along behind the text, with a prompt, a steer and a held prompt', async (t) => {
+  const h = await opened(t);
+  const img = (type, data) => ({ mimeType: `image/${type}`, data });
+  const sendWith = (text, images, mode = 'prompt') => agentRpc.sendTurn(h.id, { text, images, mode });
+  const inputs = async () => (await log(h)).filter((m) => m.params && m.params.input).map((m) => m.params.input.map((i) => i.text ?? i.url));
+  assert.deepEqual(await sendWith('long', [img('png', 'QUJD'), img('jpeg', 'REVG')]), { ok: true });
+  await busy(h);
+  assert.ok((await sendWith('later', [img('gif', 'R0hJ')])).held);
+  assert.deepEqual(await sendWith('now', [img('webp', 'SktM')], 'steer'), { ok: true });
+  await idle(h, 2);
+  await sendWith('', [img('png', 'QUJD')]);
+  await idle(h, 3);
+  assert.deepEqual(await inputs(), [
+    ['long', 'data:image/png;base64,QUJD', 'data:image/jpeg;base64,REVG'],
+    ['now', 'data:image/webp;base64,SktM'],
+    ['later', 'data:image/gif;base64,R0hJ'],
+    ['data:image/png;base64,QUJD'],
+  ]);
+  assert.equal((await sendWith('x', [img('tiff', 'QUJD')])).ok, false);
+  assert.equal((await inputs()).length, 4, 'what Codex does not take is not sent');
+});
+
 test('a prompt sent while a turn runs is held by the app and becomes the next turn', async (t) => {
   const h = await opened(t);
   await send(h, 'long');
   await busy(h);
-  assert.ok((await send(h, 'next')).held);
+  assert.ok((await send(h, '!next')).held, 'a `!` is nothing special here');
   await send(h, 'enough', 'steer');
   await idle(h, 2);
   assert.deepEqual((await log(h)).slice(3).map((m) => m.method), ['turn/start', 'turn/steer', 'turn/start']);

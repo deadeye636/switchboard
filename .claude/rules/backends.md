@@ -563,9 +563,9 @@ answers instead of the core learning its format:
 - `imageInput: { types, maxBytes }` — the images a turn may carry (#662). `sendCommand` then receives
   `images: [{ mimeType, data }]` beside the text and puts them into its own protocol's shape. The core refuses
   anything outside the declaration before it writes, and `backends-list` carries it to the conversation view,
-  which refuses it before it attaches. A half that declares nothing takes no images. Two runtime-driven
+  which refuses it before it attaches. A half that declares nothing takes no images. All three runtime-driven
   backends declare it, with the one `IMAGE_INPUT` in `src/backends/rpc-shared.js` (#656): claude-native
-  sends image content blocks, pi-native Pi's `images` field.
+  sends image content blocks, pi-native Pi's `images` field, codex-native `data:` URLs.
 - `createInstance(spawn)` — optional (#734, spec 49). A half that keeps state per session — a runtime that hands out
   turn and request ids, so a stop has to name the turn that runs — answers an object per start, and the core lays it
   over the half (`instanceOf` in `agent-rpc.js`): the instance's members win, every other key still reads the half.

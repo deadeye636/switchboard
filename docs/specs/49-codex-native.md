@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10), the backend itself (T11: selectable in the app) and the plan-mode switch (T11a) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10), the backend itself (T11: selectable in the app), the plan-mode switch (T11a) and images (T12) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -217,6 +217,10 @@ through the hooks claude-native's permission modes use (`modeCycle`, `modeInfo`,
 - It counts from the next turn on; a running turn, and what is steered into it, stays in the mode it began in.
 - A plan Codex proposes is drawn as text. There is no "carry it out" button: switch back and say so.
 
+As built (T12): a prompt, a held prompt and a steer carry images (PNG, JPEG, GIF, WebP, up to 5 MB each), as `data:` URLs behind
+the text. No file is written, and a conversation read back has its images. Any other file is named in the text as `@path`, which
+Codex reads itself. Codex' own commands (`/`) and the `!` line are not offered (O10, O11): such a line goes to the model as it is.
+
 ## The seam in agent-rpc (neutral, first, on its own)
 
 Everything here is added to `src/app/agent-rpc.js` and read there before any backend declares it
@@ -406,7 +410,7 @@ Numbered and stable; none is decided by this spec.
 - **O12 — image input form.** A `localImage` path needs a per-turn temporary file (an ephemeral per-spawn file, CLAUDE.md
   reflex 11 exemption); `image` may take a URL form. Measure which the server accepts.
   **Measured (T1):** both. A turn with `{ type: "localImage", path }` and one with `{ type: "image", url: "data:image/png;base64,…" }`
-  each completed on a 1x1 PNG. How each is stored in the rollout and returned by `thread/items/list` was not measured (T8/T12).
+  each completed on a 1x1 PNG. **Answered (T12):** the `data:` URL, which `thread/items/list` gives back whole.
 
 (O5 was the owner's deferred item and is D1 above.)
 

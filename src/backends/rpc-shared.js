@@ -43,7 +43,7 @@ const NOTICES = Object.freeze({
 // The images a turn may carry, for a runtime that takes them (`rpc.imageInput`, #662/#656): the formats and the
 // per-image size Anthropic's Messages API documents for an image content block. Claude Code sends to that API
 // directly; Pi hands an image to whichever provider the session uses, and Anthropic's limits are the strictest
-// of the common ones, so the same declaration is the safe one for both. The core refuses anything else before
+// of the common ones, so the same declaration is the safe one for both, and Codex takes all of it (measured). The core refuses anything else before
 // it is written (counting the encoded size, `imagesFor` in `src/app/agent-rpc.js`), and the view before it is
 // attached.
 const IMAGE_INPUT = Object.freeze({
