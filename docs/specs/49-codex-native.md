@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop) and the items (T8) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8) and the questions (T9) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -175,6 +175,28 @@ As built (T8, `src/backends/codex-native/items.js`): one mapping from an item to
 - No `document` element: nothing in an item says that a result is a file that was read.
 - `turn/plan/updated` is not drawn. No turn has sent one here yet.
 - A call Codex rejects before it runs does not show, because Codex does not report it.
+
+As built (T9, `src/backends/codex-native/approvals.js`): every request of Codex' is answered, by the user or with an error.
+
+| Codex asks | Card | Answers |
+|---|---|---|
+| to run a command | approval, with the line that runs and its folder below the command | once, for this session (where Codex offers it), refuse |
+| to change files | approval, every file named in full | once, for this session, refuse |
+| for more permissions | a choice, with what they reach | for this turn, for this session, refuse |
+| the user a question | the questions card; a single secret in a masked field | the answers, a note with each |
+| to use a server's tool (an elicitation, measured) | approval, with what the tool is called with | once, refuse |
+| what a tool server asks (elicitation) | yes or no for a form without fields; a link and yes or no for a page. A form with fields is declined with a notice: no card takes every kind of field | accept, decline, cancel |
+
+- The app remembers none of these answers; "for this session" is Codex' own, and reaches only the command or the files it was
+  asked about, which the button says. A lasting rule (`acceptWithExecpolicyAmendment`) is
+  not offered.
+- What Codex would remember for a server's tool (`_meta.persist`) is not offered; how the answer says so was not measured.
+- A request that cannot be read, an answer that cannot be made, and an approval that does not say what it is for, is a no.
+- A question of an agent Codex started is asked in this session, says so, and stays open when this session's turn ends. Its patch
+  is on the card, because it is nowhere else in this conversation.
+- `serverRequest/resolved` closes a question Codex no longer waits for.
+- A question Codex asks the user needs a turn in plan mode (O6). The backend does not start one yet, so that card is built and
+  unreachable.
 
 ## The seam in agent-rpc (neutral, first, on its own)
 

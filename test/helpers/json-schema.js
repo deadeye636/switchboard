@@ -28,7 +28,7 @@ function validate(schema, value, definitions) {
   // One schema against one value. `seen` collects the field names the schema (and whatever it refers to) knows, so the
   // unknown ones are judged once per VALUE: a union's branch does not know its siblings' fields.
   function check(s, v, at, seen, name) {
-    if (s === true) { seen.all = true; return []; }
+    if (s === true || Object.keys(s).length === 0) { seen.all = true; return []; } // anything goes
     if (s === false) return [`${at}: not allowed`];
     for (const key of Object.keys(s)) {
       if (!KNOWN.has(key)) throw new Error(`the schema uses "${key}", which test/helpers/json-schema.js does not know`);

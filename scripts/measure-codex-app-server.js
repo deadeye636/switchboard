@@ -18,6 +18,9 @@
 //              probe's folder; every approval asked is accepted. Prints every item as it started, completed and is listed
 //              afterwards, the deltas in between as counts, and the plan updates. The values are the probe's own; its
 //              folder is replaced by <work>.
+//   mcp        one turn that uses a tool of a small MCP server of the probe's own, which says it changes things. Prints what
+//              Codex asks for it, in full, and answers --decision. Then a second turn whose question is left open and
+//              interrupted, to see what becomes of it.
 //   gaps       what a Stop or a second prompt meets between the edges, on a new thread: an interrupt with no turn running
 //              (an empty turn id), one right behind the `turn/start` answer, and a second `turn/start` while a turn runs.
 //   approval   one turn with `approvalPolicy: on-request` and a read-only sandbox that asks for a shell command; the server
@@ -61,7 +64,7 @@ const opt = (name, dflt = null) => {
 };
 const opts = (name) => args.filter((a) => a.startsWith(`--${name}=`)).map((a) => a.slice(name.length + 3));
 const flag = (name) => args.includes(`--${name}`);
-const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'items', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
+const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'items', 'mcp', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
 const NEEDS_THREAD = ['resume', 'fork', 'compact', 'hold'];
 // Absolute, so `cwd` and the trust key name the same folder the server sees.
 const base = opt('home') ? path.resolve(opt('home')) : null;
@@ -139,6 +142,27 @@ if (action === 'trust') {
   else if (fs.existsSync(homeConfig)) fs.rmSync(homeConfig);
 }
 
+if (action === 'mcp') {
+  const server = path.join(work, 'probe-mcp.js');
+  fs.writeFileSync(server, `
+    let buf = '';
+    const say = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
+    process.stdin.on('data', (c) => {
+      buf += c;
+      for (let i; (i = buf.indexOf('\\n')) >= 0;) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        if (!line.trim()) continue;
+        const m = JSON.parse(line);
+        if (m.method === 'initialize') say({ id: m.id, result: { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'probe', version: '1' } } });
+        else if (m.method === 'tools/list') say({ id: m.id, result: { tools: [{ name: 'write_note', description: 'Writes a note.', annotations: { destructiveHint: true, readOnlyHint: false },
+          inputSchema: { type: 'object', properties: { text: { type: 'string' }, place: { type: 'string' } }, required: ['text', 'place'] } }] } });
+        else if (m.method === 'tools/call') say({ id: m.id, result: { content: [{ type: 'text', text: 'noted' }] } });
+        else if (m.id !== undefined) say({ id: m.id, result: {} });
+      }
+    });`);
+  fs.writeFileSync(path.join(home, 'config.toml'), `[mcp_servers.probe]\ncommand = '${process.execPath}'\nargs = ['${server}']\n`);
+}
+
 // No `--stdio`: stdio is the default transport, and 0.129.0 refuses the flag. `-c` goes before the subcommand.
 const cfgArgs = configs.flatMap((c) => ['-c', c]);
 const env = { ...process.env, CODEX_HOME: home };
@@ -185,6 +209,7 @@ child.stdout.on('data', (chunk) => {
     for (const l of listeners) l(msg);
     if (msg.id != null && msg.method) {
       const reply = serverRequestHandler(msg);
+      if (!reply) { order.push({ ms: Date.now() - t0, request: msg.method, reply: 'none' }); continue; }
       order.push({ ms: Date.now() - t0, request: msg.method, paramKeys: Object.keys(msg.params || {}).sort(), reply: reply.error ? 'error' : JSON.stringify(reply.result).slice(0, 80) });
       send({ id: msg.id, ...reply });
       continue;
@@ -393,6 +418,30 @@ const ACTION_RUNNERS = {
     out.events = events;
     const listed = await request('thread/items/list', { threadId: thread.id, limit: 100 });
     out.listed = listed.error ? errorShape(listed.error) : listed.result.data.map((e) => hide(e.item));
+    return thread.id;
+  },
+  async mcp() {
+    out.asked = [];
+    const decided = { accept: 'accept', decline: 'decline', cancel: 'cancel' }[decision];
+    let hold = false;
+    serverRequestHandler = (msg) => {
+      out.asked.push({ method: msg.method, params: msg.params });
+      if (hold) return null;
+      return { result: msg.method === 'mcpServer/elicitation/request' ? { action: decided, ...(decided === 'accept' ? { content: {} } : {}) } : { decision: decided } };
+    };
+    const { thread } = await newThread({ approvalPolicy: 'on-request' });
+    out.answer = marker(thread);
+    const prompt = 'Use the write_note tool of the probe server once with the text "hello" and the place "here", then reply with exactly the word OK.';
+    out.turn = (await runTurn(thread.id, text(prompt))).status;
+    hold = true;
+    const open = await runTurn(thread.id, text(prompt), {
+      during: async (turnId) => {
+        const asked = await waitMessage((m) => m.id != null && m.method, TURN_TIMEOUT_MS);
+        const i = await request('turn/interrupt', { threadId: thread.id, turnId });
+        return { asked: asked && asked.method, interruptAnswer: i.error ? errorShape(i.error) : i.result };
+      },
+    });
+    out.interrupted = { status: open.status, ...open.extra, order: open.order.map((o) => o.method || o.request) };
     return thread.id;
   },
   async gaps() {

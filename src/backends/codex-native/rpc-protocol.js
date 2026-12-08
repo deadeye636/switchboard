@@ -21,6 +21,7 @@ const { parseVersion } = require('../cli-version');
 const { THREAD_SOURCE } = require('../codex/transport-marker');
 const { NOTICES } = require('../rpc-shared');
 const items = require('./items');
+const approvals = require('./approvals');
 const { version: APP_VERSION } = require('../../../package.json');
 
 // --- What is sent ---
@@ -102,7 +103,7 @@ function contextOf(usage, model) {
 /** The notifications the decoder reads; the others are not about anything the view draws. */
 const NOTIFICATIONS = ['turn/started', 'turn/completed', 'thread/tokenUsage/updated', 'error', 'warning', 'configWarning',
   'item/started', 'item/completed', 'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta',
-  'item/reasoning/textDelta', 'item/commandExecution/outputDelta'];
+  'item/reasoning/textDelta', 'item/commandExecution/outputDelta', 'serverRequest/resolved'];
 
 // What a running command shows is its last lines, so the rest of a long output is not carried along with every piece.
 const LIVE_OUTPUT_CAP = 4000;
@@ -127,7 +128,8 @@ function createInstance({ init, link }) {
     retryTold: false,    // this turn has said that Codex is trying again
     turnError: null,     // what the turn's last error was, for an end that does not repeat it
     streams: new Map(),  // item id -> { kind, text, part } of what is being written, in the order it began
-    running: new Map(),  // item id -> the output so far of a call that has started
+    patches: new Map(),  // item id -> a patch of an agent's, which is not drawn and may still be asked about
+    running: new Map(),  // item id -> { item, output } of a call that has started: what it is, and its output so far
   };
   const opts = init || {};
   // The core's own bound on a start ends a handshake that hangs; a shorter one per request would only word it worse.
@@ -235,16 +237,16 @@ function createInstance({ init, link }) {
   function itemStarted(item, times) {
     const entry = items.callOf(item, times);
     if (!entry || s.running.has(item.id)) return [];
-    s.running.set(item.id, '');
+    s.running.set(item.id, { item, output: '' });
     return [{ op: 'append', entry }, { op: 'tool', id: item.id, status: 'running', output: '' }];
   }
 
   function itemOutput(itemId, delta) {
     if (!s.running.has(itemId) || typeof delta !== 'string') return [];
-    const output = (s.running.get(itemId) + delta).slice(-LIVE_OUTPUT_CAP);
-    s.running.set(itemId, output);
+    const call = s.running.get(itemId);
+    call.output = (call.output + delta).slice(-LIVE_OUTPUT_CAP);
     // The view's running line belongs to a turn; after it, nothing would take the line away again.
-    return s.turnId ? [{ op: 'tool', id: itemId, status: 'running', output }] : [];
+    return s.turnId ? [{ op: 'tool', id: itemId, status: 'running', output: call.output }] : [];
   }
 
   function itemCompleted(item, times) {
@@ -274,6 +276,28 @@ function createInstance({ init, link }) {
     return [...ops, { op: 'notice', level: 'warning', text: said ? `Codex is trying again: ${said}` : 'Codex is trying again.' }];
   }
 
+  // --- Questions of Codex' own ---
+
+  function noteForeign(method, item) {
+    if (!item || item.type !== 'fileChange') return;
+    if (method === 'item/started') s.patches.set(item.id, item);
+    if (method === 'item/completed') s.patches.delete(item.id);
+  }
+
+  function asked(msg) {
+    const p = msg.params || {};
+    const foreign = !!s.threadId && !!p.threadId && p.threadId !== s.threadId;
+    const call = foreign ? null : s.running.get(p.itemId);
+    const request = approvals.askFor(msg, { item: foreign ? s.patches.get(p.itemId) : call && call.item, foreign });
+    if (!request) {
+      link.write(approvals.refusal(msg));
+      const told = approvals.refusalNotice(msg);
+      return told ? [{ op: 'notice', level: 'warning', text: told }] : [];
+    }
+    const page = request.link ? [{ op: 'notice', level: 'info', text: request.title, links: [request.link] }] : [];
+    return [...page, { op: 'ask', request }];
+  }
+
   function decode(msg) {
     const ops = read(msg);
     if (!s.opening) return ops;
@@ -284,12 +308,13 @@ function createInstance({ init, link }) {
   function read(msg) {
     if (!msg || typeof msg.method !== 'string') return [];
     if (msg.id !== undefined && msg.id !== null) {
-      link.write({ id: msg.id, error: { code: -32601, message: 'Switchboard does not support this request.' } });
-      return [];
+      return asked(msg);
     }
     if (!NOTIFICATIONS.includes(msg.method)) return [];
     const p = msg.params || {};
-    if (p.threadId && p.threadId !== s.threadId) return [];
+    // A question is closed whoever it was asked by: an agent's own questions come to this session too.
+    if (msg.method === 'serverRequest/resolved') return [{ op: 'answered', id: approvals.askId(p.requestId) }];
+    if (p.threadId && p.threadId !== s.threadId) { noteForeign(msg.method, p.item); return []; }
     switch (msg.method) {
       case 'turn/started': return p.turn ? turnStarted(p.turn) : [];
       case 'turn/completed': return p.turn ? turnCompleted(p.turn) : [];
@@ -326,4 +351,9 @@ function answerStartsTurn(res) {
   return res && res.data && res.data.turn ? true : null;
 }
 
-module.exports = { createInstance, responseOf, answerStartsTurn, calls, NOTIFICATIONS };
+/** The line that answers a question, from the question itself. */
+function answerCommand(id, answer, ask) {
+  return approvals.answerLine(ask, answer);
+}
+
+module.exports = { createInstance, responseOf, answerStartsTurn, answerCommand, calls, NOTIFICATIONS };

@@ -6,10 +6,31 @@
 // Filled from the backend's own builders, never typed by hand, so the list cannot agree with itself while the backend
 // does something else.
 const { calls, NOTIFICATIONS } = require('../../src/backends/codex-native/rpc-protocol');
+const { askFor, answerLine, refusal, ASKED, REFUSED } = require('../../src/backends/codex-native/approvals');
 const { launchInit } = require('../../src/backends/codex-native/launch-init');
 
 const full = { model: 'm', effort: 'high', approvalMode: 'on-request', sandbox: 'workspace-write' };
 const turn = { threadId: 't', turnId: 'u', text: 'hi' };
+
+// A request of the server's, what a user may answer to the card it becomes, and so every answer that can go out.
+const about = { threadId: 't', turnId: 'u', itemId: 'i', startedAtMs: 1 };
+const form = { properties: {}, type: 'object' };
+const NO = { cancelled: true };
+const REQUESTS = [
+  ['item/commandExecution/requestApproval', { ...about, command: 'x', cwd: '/x' }, [{ value: 'accept' }, { value: 'acceptForSession' }, { value: 'decline' }, { value: 'nonsense' }, NO]],
+  ['item/fileChange/requestApproval', about, [{ value: 'accept' }, { value: 'acceptForSession' }, { value: 'decline' }, NO]],
+  ['item/permissions/requestApproval', { ...about, cwd: '/x', permissions: { network: { enabled: true }, fileSystem: { write: ['/y'] } } },
+    [{ value: 'Allow for this turn' }, { value: 'Allow for this session' }, { value: 'Refuse' }, NO]],
+  ['item/tool/requestUserInput', { ...about, startedAtMs: undefined, isBlocking: true, questions: [{ id: 'q', header: 'H', question: 'Which?', options: [{ label: 'A', description: '' }] }] },
+    [{ answers: { 'Which?': 'A' }, notes: { 'Which?': 'because' } }, { answers: {}, chat: 'first tell me' }, NO]],
+  ['item/tool/requestUserInput', { ...about, startedAtMs: undefined, isBlocking: true, questions: [{ id: 'q', header: 'H', question: 'Key?', isSecret: true }] }, [{ value: 'k' }, NO]],
+  ['mcpServer/elicitation/request', { threadId: 't', serverName: 's', mode: 'form', message: 'm', requestedSchema: form, _meta: { codex_approval_kind: 'mcp_tool_call', tool_name: 'x', tool_params: {} } },
+    [{ value: 'accept' }, { value: 'decline' }, NO]],
+  ['mcpServer/elicitation/request', { threadId: 't', serverName: 's', mode: 'form', message: 'm', requestedSchema: form }, [{ confirmed: true }, { confirmed: false }, NO]],
+  ['mcpServer/elicitation/request', { threadId: 't', serverName: 's', mode: 'url', message: 'm', elicitationId: 'e', url: 'https://example.org' }, [{ confirmed: true }, NO]],
+];
+const requests = REQUESTS.map(([method, params]) => ({ id: 1, method, params }));
+const item = { changes: [{ path: 'a', kind: { type: 'add' }, diff: '' }] }; // what a patch is asked about
 
 module.exports = {
   // { name, message: { method, params } } per request or notification the backend sends, at every shape it takes. Whether
@@ -29,10 +50,18 @@ module.exports = {
     { name: 'a stop with nothing running', message: calls.turnInterrupt({ threadId: 't', turnId: null }) },
   ],
   // { name, method, result } per answer to a request of the server's: `method` is the server's.
-  answered: [],
+  answered: [
+    ...REQUESTS.flatMap(([method, params, answers]) => answers.map((answer) => ({
+      name: `${method}, answered ${JSON.stringify(answer)}`, method, result: answerLine(askFor({ id: 1, method, params }, { item }), answer).result,
+    }))),
+    ...ASKED.map((method) => ({ name: `${method}, with no card for it`, method, result: refusal({ id: 1, method }).result })),
+  ],
+  // The requests those answers were made from, so the test can see that Codex really asks this way.
+  requests,
+  item,
   // The notifications the decoder reads.
   notifications: NOTIFICATIONS,
   // The server's requests: `{ asked, refused }`, the ones that become a question and the ones answered with an error.
-  // Null until both exist; from then on every request of every schema has to be in one of the two.
-  serverRequests: null,
+  // Every request of every schema has to be in one of the two.
+  serverRequests: { asked: ASKED, refused: REFUSED },
 };

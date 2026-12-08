@@ -53,6 +53,10 @@ function problemsWith(extracted, list) {
   const out = missingFrom(extracted).map(m => `missing ${m}`);
   for (const { name, message } of list.sent) out.push(...problemsOfSent(extracted, message, asksExperimental(list)).map(p => `${name}: ${p}`));
   for (const entry of list.answered) out.push(...problemsOfAnswer(extracted, entry).map(p => `${entry.name}: ${p}`));
+  for (const { method, params } of list.requests || []) {
+    const known = extracted.serverRequests[method];
+    if (known) out.push(...validate({ $ref: known.params }, wire(params), extracted.definitions).errors.map(e => `the server's ${method}: ${e}`));
+  }
   for (const n of list.notifications) if (!NEEDED.notifications.includes(n)) out.push(`the notification ${n} is read but NEEDED does not name it`);
   if (list.serverRequests) {
     const { asked, refused } = list.serverRequests;

@@ -567,7 +567,9 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   `availableDecisions`, `command`, `commandActions`, `cwd`, `environmentId`, `itemId`, `kind`, `proposedExecpolicyAmendment`,
   `reason` (not always), `startedAtMs`, `threadId`, `turnId`. The answer is `{ decision }`: `accept` ran the command,
   `decline` did not and the turn completed, `cancel` did not and the turn ended `interrupted`. `serverRequest/resolved` follows
-  each answer. The schema's other decisions (`acceptForSession`, `acceptWithExecpolicyAmendment`) were not tried. While a
+  each answer. A file change is asked the same way (`item/fileChange/requestApproval`), and `acceptForSession` there reaches
+  only the files of that patch: the next file was asked again (T9, 0.174.0). A command did not offer it. `acceptWithExecpolicyAmendment`
+  was not tried. While a
   request waits the thread status is `active` with an `activeFlags` entry (`waitingOnApproval` or `waitingOnUserInput` in the
   schema; `waitingOnUserInput` observed).
 - **User questions (T1).** `item/tool/requestUserInput` came only on a turn sent with the experimental `collaborationMode:
@@ -623,6 +625,11 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   - A call Codex rejects itself, before anything runs (a patch that does not fit, a command the sandbox does not allow with
     `approvalPolicy: never`), is no item at all: the model hears about it, a client does not.
   - The item's own `startedAtMs` and `completedAtMs` are in it; older versions only have them beside it.
+- **A server's tool is asked for as an elicitation (T9, 0.174.0, `mcp`).** `mcpServer/elicitation/request` with `mode: "form"` and an
+  empty `requestedSchema`; `_meta` has `codex_approval_kind: "mcp_tool_call"`, `tool_name`, `tool_description`, `tool_params`,
+  `tool_annotations` and `persist` (`session`, `always`). It names no item. `{ action: "accept", content: {} }` ran the tool.
+- **An open question ends with its turn (T9).** After a `turn/interrupt` with one open came `turn/completed` (`interrupted`) and then
+  `serverRequest/resolved`; nothing had to be answered.
 - **`workspace-write` can run read-only (T8).** On Windows, in a home where Codex' sandbox was not set up, a thread started with
   it refused a patch ("writing is blocked by read-only sandbox").
 - **Codex starts turns by itself (T8).** A model that created a goal got a second turn nobody sent, right after the first.

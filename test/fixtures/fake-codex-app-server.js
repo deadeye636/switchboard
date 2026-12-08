@@ -10,6 +10,10 @@
 //   old model   fails as a model the server does not give to this version
 //   flaky       says three times that it is trying again, then completes
 //   helper      an agent's own thread runs a turn inside this one
+//   approve     asks for a command to be approved, under the id 7, and goes on with the answer
+//   approve and resolve  the same, and takes the question back by itself
+//   helper asks an agent's own thread asks for an approval, under the id 8, and this turn ends meanwhile
+//   helper patches  an agent's own thread asks for a patch
 //   ask         the server asks something under the id of the prompt's own request, and waits for an answer
 //   work        thinks, runs a command and says something, in the deltas and items a turn is made of
 //   leave running  a command that ends after its turn
@@ -120,6 +124,26 @@ function run(text, requestId) {
     case 'talk':
       begin();
       note('item/agentMessage/delta', { turnId, itemId: 'msg-2', delta: 'I was about to' });
+      return;
+    case 'approve': case 'approve and resolve':
+      begin();
+      note('item/started', { turnId, startedAtMs: 1, item: { type: 'commandExecution', id: 'cmd-9', command: 'x', commandActions: [], cwd: 'x', status: 'inProgress' } });
+      asked = 7;
+      emit({ id: 7, method: 'item/commandExecution/requestApproval', params: { threadId, turnId, itemId: 'cmd-9', startedAtMs: 1, command: 'x', cwd: 'x' } });
+      if (text !== 'approve') note('serverRequest/resolved', { requestId: 7 });
+      return;
+    case 'helper patches': {
+      const threadId = 'helper-thread';
+      const item = { type: 'fileChange', id: 'patch-h', status: 'inProgress', changes: [{ path: '/p/one', kind: { type: 'add' }, diff: 'new text' }, { path: '/p/two', kind: { type: 'delete' }, diff: '' }] };
+      begin();
+      note('item/started', { threadId, turnId: 'helper-turn', startedAtMs: 1, item });
+      emit({ id: 9, method: 'item/fileChange/requestApproval', params: { threadId, turnId: 'helper-turn', itemId: 'patch-h', startedAtMs: 1 } });
+      return;
+    }
+    case 'helper asks':
+      begin();
+      emit({ id: 8, method: 'item/commandExecution/requestApproval', params: { threadId: 'helper-thread', turnId: 'helper-turn', itemId: 'cmd-h', startedAtMs: 1, command: 'x' } });
+      end();
       return;
     case 'ask':
       begin();
