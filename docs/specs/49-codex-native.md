@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10), the backend itself (T11: selectable in the app), the plan-mode switch (T11a) and images (T12) are built, and clicked through with a real Codex (T13). This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10), the backend itself (T11: selectable in the app), the plan-mode switch (T11a) and images (T12) are built, clicked through with a real Codex (T13), with idle maintenance (T14). This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -38,7 +38,8 @@ Owner (2026-11-24, on #734):
 | E3 | **Fixed floor 0.151.0** (owner, 2026-12-08; it was 0.144.0). An older installed Codex falls back to the terminal backend with a clear message. A turn the server refuses (`model_not_found`, "requires a newer version of Codex") is shown as a readable message. | 0.151.0 is the first version whose history can be read in pages without the experimental capability (T6), and updating Codex is one command. Turns complete from 0.144.0 on, a bound the server sets through the models it gives a version, and that one rises by itself. |
 | E4 | **The handshake asks for `experimentalApi`, for the user questions alone** (owner, 2026-12-08). | A question needs it in every version. Nothing else may come to depend on it: `test/codex-app-server-schema.test.js` pins what does, so a Codex that changes its experimental half costs the questions and not the turns. |
 | E5 | **The session gets a switch for Codex' plan mode** (owner, 2026-12-08), a step of its own after T11. | A question to the user comes only on a plan-mode turn (O6), so without it the questions card is unreachable. |
-| D1 | Deferred to the build, decided in step T14 and recorded here: `maxRefreshMs` for `idleMaintenance()` (25 minutes fits one sample per gap: hit at 30 minutes, miss at 60) and whether to repeat the cache measurement. | Owner, on the measurement comment. |
+| E6 | **A tab whose start failed stays open** (owner, 2026-12-08), for every backend and whatever `tabAutoCloseMode` says. | The message in it is all the user learns about why. |
+| D1 | **`maxRefreshMs` is 25 minutes, and the cache measurement is not repeated** (owner, 2026-12-08, on T14). | One sample per gap: hit at 30 minutes, miss at 60. |
 
 Planner (reversible; each is argued where it is used):
 
@@ -227,7 +228,8 @@ terminal Codex left at its prompt beside a GUI turn in one project (it took its 
 (asked in this session, with its file), the backend switched off (the row opens in the terminal), and Codex 0.150.0 (refused with
 the sentence). An MCP tool's question and a `writeStdin` approval did not come up.
 
-- A start that fails is said in the tab, which the general "close a tab after its session ended" setting closes after five seconds.
+- A start that fails is said in the tab, and since E6 that tab stays open, for every backend: the general "close a tab after its
+  session ended" setting took it, and the message, away after five seconds.
 
 ## The seam in agent-rpc (neutral, first, on its own)
 
@@ -316,8 +318,13 @@ capability rows answer per backend, `limited` with a note where the driver chang
   folders. **The compaction** is `thread/compact/start`: it answers `{}` at once and then runs as a turn, so `endsBy: 'idle'`,
   `confirmedBy: 'compacted'` where the decoder sends that op when the `contextCompaction` item completes (the `thread/compacted`
   notification and `ContextCompactedNotification` exist in the schema and were not seen, so nothing depends on them).
-  `answerStartsTurn` answers true for both.
+  `answerStartsTurn` answers true for the warm turn; a compaction's empty answer says nothing, and the core waits for its turn.
 - Both go over the pipe through the core's maintenance gate; no PTY path exists.
+
+As built (T14): as above, with `maxRefreshMs` 25 minutes and `cacheClass` `30m` (D1; the owner did not ask for the measurement to be
+repeated). A compaction takes no instructions here. Codex gives its items their ids itself, so a
+warm turn read back is known by its words, as Pi's is. Where Codex wrote a summary of its reasoning before the `ok`, that summary is
+not folded, and the reply behind it is not folded when read back.
 
 ## Deliberate differences from the TUI
 

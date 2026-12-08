@@ -326,7 +326,8 @@ test('every backend answers the idle maintenance hook — a decline is () => nul
 test('only the pipe drivers offer idle maintenance, with their measured bounds', () => {
   // pi-native reads the installed Pi (#861): none found here, so the answer does not depend on this machine.
   const answers = Object.fromEntries(READY.map(b => [b.id, b.idleMaintenance({ exe: null })]));
-  const { 'claude-native': claude, 'pi-native': pi, ...rest } = answers;
+  const { 'claude-native': claude, 'pi-native': pi, 'codex-native': codex, ...rest } = answers;
+  assert.deepEqual(codex, { cacheClass: '30m', maxRefreshMs: 25 * 60 * 1000, warm: true, compact: true, callsCold: true });
   assert.deepEqual(claude, { cacheClass: '1h', maxRefreshMs: 50 * 60 * 1000, warm: true, compact: true, callsCold: false });
   assert.deepEqual(pi, { cacheClass: '5m', maxRefreshMs: 270 * 1000, warm: true, compact: true, callsCold: true });
   for (const [id, answer] of Object.entries(rest)) assert.equal(answer, null, id);

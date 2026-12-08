@@ -47,7 +47,6 @@ test('in plan mode Codex\' question is a card, and its answer goes back', async 
   const ask = [...h.proc._agent.asks.values()][0];
   assert.equal(ask.kind, 'questions');
   agentRpc.answerAsk(h.id, ask.id, { answers: { 'Which language?': 'Go' } });
-  await until(async () => (await log(h)).some((m) => m.id === 9));
   assert.deepEqual((await log(h)).find((m) => m.id === 9).result, { answers: { lang: { answers: ['Go'] } } });
 });
 

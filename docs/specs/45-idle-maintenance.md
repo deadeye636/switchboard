@@ -99,7 +99,7 @@ An action whose end does not say whether it ran names the op that proves it, `co
 hands `confirmed: true | false` to the schedule with the idle edge that ends it (`null` where nothing was named); `false`
 is recorded as "Compaction skipped" and ends the period as `refused`. Pi's compaction ends with its answer, which says so.
 Capability row `idleMaintenance` (group `live`): terminals `no`; claude-native `limited` ("cache hit not verified");
-pi-native `limited` ("verdict measured on small prompts only") until a real conversation is measured. A template does not inherit it (`NOT_INHERITED`:
+codex-native `limited` (one sample per gap); pi-native `limited` ("verdict measured on small prompts only") until a real conversation is measured. A template does not inherit it (`NOT_INHERITED`:
 the consumer asks the live pipe-driven session, and a template is never one).
 
 ### The turn gate (new, in `agent-rpc.js`)
@@ -231,9 +231,9 @@ cost real tokens and that compaction is lossy.
 
 ## Deferred (not in this stage)
 
-Terminal backends (E2: their pipe drivers are claude-native and pi-native; agy has none); Hermes, once it runs over a
-pipe (#778); Codex native (#734). Both issues carry the requirement since #828 was split into them: answer
-`idleMaintenance()` with a measured `maxRefreshMs` and say whether a cache miss can be called. Also deferred: any
+Terminal backends (E2: their pipe drivers are claude-native, pi-native and, since #734, codex-native; agy has none); Hermes, once
+it runs over a pipe (#778), which carries the requirement since #828: answer `idleMaintenance()` with a measured `maxRefreshMs`
+and say whether a cache miss can be called. codex-native answers 25 minutes and calls a miss (spec 49). Also deferred: any
 before-known-expiry mode (E3); a Claude cache-miss
 measurement (needs over an hour); keying the schedule on a backend-supplied expiry; per-backend interval defaults beyond
 the class bound; a "Warm now" button as its own feature (way B).

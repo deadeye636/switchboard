@@ -19,7 +19,7 @@
 const { cliComplaint } = require('../cli-probe');
 const { parseVersion } = require('../cli-version');
 const { THREAD_SOURCE } = require('../codex/transport-marker');
-const { NOTICES } = require('../rpc-shared');
+const { NOTICES, textOf } = require('../rpc-shared');
 const items = require('./items');
 const approvals = require('./approvals');
 const { version: APP_VERSION } = require('../../../package.json');
@@ -60,6 +60,8 @@ const calls = {
     method: 'thread/settings/update',
     params: { threadId, collaborationMode: { mode, settings: given({ model, reasoning_effort: effort }) } },
   }),
+  // Answered at once, and then it runs as a turn (measured). It takes no instructions.
+  compactStart: ({ threadId }) => ({ method: 'thread/compact/start', params: { threadId } }),
   // An empty turn id is answered and stops nothing (measured), which is what a Stop with no turn running should do.
   turnInterrupt: ({ threadId, turnId }) => ({ method: 'turn/interrupt', params: { threadId, turnId: turnId || '' } }),
 };
@@ -132,6 +134,14 @@ function modeInfo(id) {
   return Object.hasOwn(MODES, id) ? { id, ...MODES[id] } : { id, label: id, symbol: '', tone: '' };
 }
 
+// What the idle schedule sends to keep the cache warm (spec 45).
+const WARM_PROMPT = 'This is an automatic keep-alive from Switchboard. Reply with only the word: ok';
+
+/** The words of a prompt, by which a warm turn is known when it is read back: Codex gives its items their ids itself. */
+function promptTextOf(entry) {
+  return entry && entry.message ? textOf(entry.message.content) : null;
+}
+
 // What a running command shows is its last lines, so the rest of a long output is not carried along with every piece.
 const LIVE_OUTPUT_CAP = 4000;
 
@@ -184,6 +194,24 @@ function createInstance({ init, link }) {
     s.stopAtStart = false; // a Stop was about what came before it
     s.starts.add(id);
     return { id, ...calls.turnStart({ threadId: s.threadId, text, images, effort: opts.effort }) };
+  }
+
+  // The idle schedule's own turns (spec 45). Whether a compaction took place is said by its item, not by its turn's end.
+  function maintenanceCommand({ id, action } = {}) {
+    if (action !== 'warm' && action !== 'compact') return null;
+    s.stopAtStart = false;
+    s.starts.add(id);
+    if (action === 'compact') return { line: { id, ...calls.compactStart({ threadId: s.threadId }) }, endsBy: 'idle', key: null, text: null, confirmedBy: 'compacted' };
+    return { line: { id, ...calls.turnStart({ threadId: s.threadId, text: WARM_PROMPT, effort: opts.effort }) }, endsBy: 'idle', key: null, text: WARM_PROMPT };
+  }
+
+  // What one call of the model read: Codex counts the cached part into its input (measured), the core counts it apart.
+  function usageOf(msg) {
+    const p = msg && msg.method === 'thread/tokenUsage/updated' ? msg.params : null;
+    const last = p && p.threadId === s.threadId && p.tokenUsage ? p.tokenUsage.last : null;
+    if (!last) return null;
+    const read = Number(last.cachedInputTokens) || 0;
+    return { input: Math.max(0, (Number(last.inputTokens) || 0) - read), read, write: 0 };
   }
 
   // A turn that runs keeps the mode it began in (measured).
@@ -312,6 +340,7 @@ function createInstance({ init, link }) {
       if (entry) ops.push({ op: 'append', entry });
       return ops;
     }
+    if (item.type === 'contextCompaction') ops.push({ op: 'compacted' });
     return [...ops, ...items.entriesOf(item, times).map(entry => ({ op: 'append', entry }))];
   }
 
@@ -436,6 +465,8 @@ function createInstance({ init, link }) {
     responseOf: answer,
     sendCommand,
     abortCommand,
+    maintenanceCommand,
+    usageOf,
     setModeCommand,
     // Asked once the conversation is open.
     launchMode: () => s.mode,
@@ -453,4 +484,4 @@ function answerCommand(id, answer, ask) {
   return approvals.answerLine(ask, answer);
 }
 
-module.exports = { createInstance, responseOf, answerStartsTurn, answerCommand, modeInfo, MODE_CYCLE, calls, NOTIFICATIONS };
+module.exports = { createInstance, responseOf, answerStartsTurn, answerCommand, promptTextOf, modeInfo, MODE_CYCLE, calls, NOTIFICATIONS };

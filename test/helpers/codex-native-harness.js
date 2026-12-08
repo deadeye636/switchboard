@@ -12,7 +12,9 @@ const FIXTURE = path.join(__dirname, '..', 'fixtures', 'fake-codex-app-server.js
 const { rpc: half } = require('../../src/backends/codex-native');
 
 function start(t, launch = {}, env) {
-  const h = harness({ rpc: half, fixture: FIXTURE, init: launchInit({ cwd: '/project', ...launch }), env });
+  const maintenanceEdges = [];
+  const h = harness({ rpc: half, fixture: FIXTURE, init: launchInit({ cwd: '/project', ...launch }), env, onMaintenanceEdge: (e) => maintenanceEdges.push(e) });
+  h.maintenanceEdges = maintenanceEdges;
   t.after(() => stopped(h));
   h.exits = [];
   h.proc.onExit((e) => h.exits.push(e));

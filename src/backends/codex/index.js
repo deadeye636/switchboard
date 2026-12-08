@@ -381,7 +381,7 @@ description:
     mcpPrune: { state: 'no', note: 'declines; Codex hides a server only by its name, and Switchboard does not read Codex\'s config to learn them' },
     review: { state: 'no', note: 'a review runs on a pipe, and Codex (GUI) does not take one yet' },
     task: { state: 'no', note: 'a task runs on a pipe, and Codex (GUI) does not take one yet' },
-    idleMaintenance: { state: 'no', note: 'it needs a pipe, and Codex (GUI) does not do it yet' },
+    idleMaintenance: { state: 'no', note: 'it needs a pipe; Codex (GUI) does it' },
     sessionFlow: { state: 'limited', note: 'one lane with steps, an AGENTS.md block (not per file), context checkpoints, compactions and permission changes; one lane per spawned subagent, found by scanning later rollouts; risk marks are a built-in pattern list on the shell calls (heuristic) plus escalation requests and a policy without a sandbox, and the only approval read is the guardian\'s verdict on an escalated call (spec 46)' },
     usageWindows: { state: 'limited', note: 'read from the last rollout, so only as fresh as the last turn' },
     sessionChanges: { state: 'limited', note: 'edits only from apply-patch text (shell writes are not attributed); a script that catches a failed patch itself still reports success; commits and pushes only from a script or call holding exactly one command, and only the first when that command runs in a loop' },

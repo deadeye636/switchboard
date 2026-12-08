@@ -152,7 +152,7 @@ const PINNED = {
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
     review: 'no',     // spec 39: not measured over app-server yet
     task: 'no',     // spec 41: not measured over app-server yet
-    idleMaintenance: 'no', // spec 45: not built yet
+    idleMaintenance: 'limited', // spec 45: one sample per gap
     sessionFlow: 'limited', // spec 46: read through its owner Codex
     sessionChanges: 'limited', // spec 47: through its owner Codex
     usageWindows: 'no', // spec 48 V11: declined, see its descriptor

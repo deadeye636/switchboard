@@ -55,6 +55,7 @@ module.exports = {
     { name: 'a steer with images', message: calls.turnSteer({ ...turn, images }) },
     { name: 'the conversation so far', message: calls.itemsList({ threadId: 't', cursor: null }) },
     { name: 'its next page', message: calls.itemsList({ threadId: 't', cursor: 'c' }) },
+    { name: 'a compaction', message: calls.compactStart(turn) },
     { name: 'a stop', message: calls.turnInterrupt(turn) },
     { name: 'a stop with nothing running', message: calls.turnInterrupt({ threadId: 't', turnId: null }) },
   ],

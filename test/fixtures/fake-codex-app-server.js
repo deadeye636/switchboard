@@ -122,6 +122,15 @@ function run(text, requestId) {
       note('item/completed', { turnId: 'over', completedAtMs: 2, item: { ...item, status: 'completed', aggregatedOutput: 'late', exitCode: 0 } });
       return;
     }
+    case 'This is an automatic keep-alive from Switchboard. Reply with only the word: ok': {
+      const sum = { cachedInputTokens: Number(process.env.FAKE_CACHED) || 0, inputTokens: 20000, outputTokens: 1, reasoningOutputTokens: 0, totalTokens: 20001 };
+      begin();
+      note('item/completed', { turnId, completedAtMs: 1, item: { type: 'userMessage', id: `warm-${turns}`, content: [{ type: 'text', text }] } });
+      note('item/completed', { turnId, completedAtMs: 2, item: { type: 'agentMessage', id: `warm-ok-${turns}`, text: 'ok' } });
+      note('thread/tokenUsage/updated', { turnId, tokenUsage: { last: sum, total: sum, modelContextWindow: 200000 } });
+      end();
+      return;
+    }
     case 'which one':
       begin();
       if (!planning) { end(); return; } // Codex asks in plan mode alone
@@ -228,6 +237,18 @@ function handle(msg) {
       answer({ thread: { id: threadId }, model: p.model || 'default-model', reasoningEffort: process.env.FAKE_EFFORT || null,
         ...(process.env.FAKE_MODE ? { collaborationMode: { mode: process.env.FAKE_MODE, settings: { model: 'm' } } } : {}) });
       note('thread/started', { thread: { id: threadId } });
+      return;
+    case 'thread/compact/start':
+      if (process.env.FAKE_COMPACT_ERROR) { refuse(process.env.FAKE_COMPACT_ERROR); return; }
+      turnId = `turn-${++turns}`;
+      answer({});
+      setTimeout(() => {
+        begin();
+        if (process.env.FAKE_COMPACT_FAILS) { end('failed', { message: 'it did not work' }); return; }
+        for (const phase of ['started', 'completed']) note(`item/${phase}`, { turnId, item: { type: 'contextCompaction', id: `compact-${turns}` } });
+        usage(0);
+        end();
+      }, 100);
       return;
     case 'thread/settings/update': {
       if (process.env.FAKE_MODE_ERROR) { refuse(process.env.FAKE_MODE_ERROR); return; }

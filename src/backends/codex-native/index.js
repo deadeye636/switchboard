@@ -75,7 +75,7 @@ const capabilities = {
   mcpInject: { state: 'no', note: 'not measured over app-server yet; the servers of Codex\' own configuration are used' },
   review: { state: 'no', note: 'a review has not been measured over app-server yet' },
   task: { state: 'no', note: 'a task has not been measured over app-server yet' },
-  idleMaintenance: { state: 'no', note: 'not built yet' },
+  idleMaintenance: { state: 'limited', note: 'a cache hit is judged from the turn\'s own figures; how long the cache holds was measured once per gap, on one model' },
   viewportPaging: { state: 'no', note: 'no terminal — the conversation view scrolls itself' },
 };
 
@@ -104,6 +104,7 @@ module.exports = {
     responseOf: protocol.responseOf,
     answerStartsTurn: protocol.answerStartsTurn,
     answerCommand: protocol.answerCommand,
+    promptTextOf: protocol.promptTextOf,
     entryKey: items.entryKey,
     imageInput: IMAGE_INPUT,
     modeCycle: protocol.MODE_CYCLE,
@@ -125,8 +126,9 @@ module.exports = {
   // app-server has not been measured.
   reviewProfile: () => null,
   taskProfile: () => null,
-  // Idle maintenance (spec 45): not built yet (spec 49, "Idle maintenance").
-  idleMaintenance: () => null,
+  // Idle maintenance (spec 45). The cache held for 30 minutes and not for 60 (docs/backend-formats.md), so 25 is inside it; a
+  // miss read nothing at all, so it can be called.
+  idleMaintenance: () => ({ cacheClass: '30m', maxRefreshMs: 1500000, warm: true, compact: true, callsCold: true }),
   // The session's flow (spec 46): the rollout is Codex', read through its owner; this driver has no reader.
   sessionFlow: codex.sessionFlow,
   readSessionFlow: codex.readSessionFlow,
