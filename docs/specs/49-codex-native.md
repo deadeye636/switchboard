@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), and finding the program with its version floor (T5) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5) and the check against Codex' own schema (T6) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -242,6 +242,12 @@ The issue asks for it; the design is two layers, both in the suite.
    (with a stated reason) when none is installed or it is older than the floor. It is how a new Codex release is checked against
    the adapter before a user meets it.
 
+As built (T6): `scripts/extract-codex-app-server-schema.js` writes the extracts (`test/fixtures/codex-app-server/`, 0.144.0 and
+0.171.0) and holds the one list of what the backend uses; `test/codex-app-server-schema.test.js` runs both layers over
+`test/helpers/codex-app-server-registry.js`, which each later step fills from the backend's own builders. A field of ours the
+schema does not name is an error, because the server would ignore it in silence. Each extract says what takes the experimental
+capability, and a message that uses such a thing without asking for it is an error too.
+
 `scripts/measure-codex-app-server.js` stays the way to re-measure turns; a version that moves the floor is a re-run of both.
 
 ## Open
@@ -291,6 +297,9 @@ Numbered and stable; none is decided by this spec.
   turns on was not listed. The request carries `questions` (`id`, `header`, `question`, `options`, `isOther`, `isSecret`),
   `isBlocking`, `autoResolutionMs`, `itemId`, `threadId`, `turnId`; the thread status meanwhile is `active` with
   `waitingOnUserInput`; the answer `{ answers: { <id>: { answers: [<label>] } } }` was accepted.
+  **Found (T6):** the paged history needs it too, at the floor: `thread/turns/list`, `thread/items/list` and `excludeTurns` are
+  experimental up to 0.150.0 and plain from 0.151.0. So either the handshake asks for `experimentalApi`, or the floor of E3 rises
+  to 0.151.0, or an older Codex loads its history another way. Open, for T7.
 - **O7 — marker after a TUI fork** of a native thread (unmeasured; the documented limitation is that it opens in the terminal).
   **Measured (T1):** a TUI `codex fork` of a marked thread writes `thread_source: "user"`, with `forked_from_id` set and
   `originator` and `source` copied. It is not a native thread and opens in the terminal, as documented.

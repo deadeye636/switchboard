@@ -601,7 +601,13 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   the Node wrapper and a process-tree kill each left no `codex.exe` running.
 - **Schemas.** `codex app-server generate-json-schema --out <dir>` writes the protocol's JSON Schema without an account
   or a model turn. `scripts/measure-codex-app-server-schema.js` checks a list of versions against what the native
-  backend needs; with 0.129.0 to 0.171.0 nothing on that list was missing, only the type of `ThreadSource` changed.
+  backend needs (`NEEDED` in `scripts/extract-codex-app-server-schema.js`); with 0.129.0 to 0.171.0 nothing on the list of that
+  time was missing, only the type of `ThreadSource` changed.
+- **Paged history is experimental below 0.151.0 (2026-12-08).** The schema comes in two forms: the plain one, and one with
+  `--experimental` for what takes `capabilities.experimentalApi` at `initialize`. `thread/turns/list`, `thread/items/list` and
+  `excludeTurns` on `thread/resume` and `thread/fork` are only in the second up to 0.150.0 and in both from 0.151.0.
+  `collaborationMode` on `turn/start` (the plan mode user questions need) is experimental in every version up to 0.173.0. Read
+  from the schemas of 0.144.0, 0.150.0 to 0.155.0 and 0.173.0; no turn was run for it.
 
 ## Hermes — SQLite
 
