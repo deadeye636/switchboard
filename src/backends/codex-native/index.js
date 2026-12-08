@@ -104,6 +104,8 @@ module.exports = {
     answerStartsTurn: protocol.answerStartsTurn,
     answerCommand: protocol.answerCommand,
     entryKey: items.entryKey,
+    modeCycle: protocol.MODE_CYCLE,
+    modeInfo: protocol.modeInfo,
     // The text of an assistant entry, for a core observer (spec 39).
     assistantTextOf: items.assistantTextOf,
   },

@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10) and the backend itself (T11: selectable in the app) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10), the backend itself (T11: selectable in the app) and the plan-mode switch (T11a) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -196,8 +196,8 @@ As built (T9, `src/backends/codex-native/approvals.js`): every request of Codex'
 - A question of an agent Codex started is asked in this session, says so, and stays open when this session's turn ends. Its patch
   is on the card, because it is nowhere else in this conversation.
 - `serverRequest/resolved` closes a question Codex no longer waits for.
-- A question Codex asks the user needs a turn in plan mode (O6). The backend does not start one yet, so that card is built and
-  unreachable until E5 is.
+- A question Codex asks the user needs a turn in plan mode (O6, T11a below). Codex lists no item for it, so the answered
+  question leaves no entry in the conversation.
 
 As built (T10): a view that opens the conversation reads it with `thread/items/list` alone, newest first, 50 items a page and at
 most 2000; above that a note says that the start is missing. The items go through T8's mapping.
@@ -206,6 +206,16 @@ most 2000; above that a note says that the start is missing. The items go throug
 - A message a Stop cut off is not in Codex' list. It keeps its place behind the rest of its turn for as long as the process runs,
   and is gone after that. So does a call that still runs, should Codex not list it.
 - The list of an older Codex has no times (0.151.0 has none, 0.171.0 has), so its entries have none.
+
+As built (T11a): the session line shows Codex' mode, and Shift+Tab or a click switches between `default mode` and `plan mode`,
+through the hooks claude-native's permission modes use (`modeCycle`, `modeInfo`, `setModeCommand`, `launchMode`).
+
+- The switch is `thread/settings/update`, not a field of every turn: Codex keeps the mode with the thread, says so in
+  `thread/settings/updated`, and a resume answers it. A new thread and a fork start in the default mode; a resume on a Codex that
+  does not say (0.151.0) shows none until it is switched.
+- A switch has to name a model and an effort and sets both, so it names the ones the thread has.
+- It counts from the next turn on; a running turn, and what is steered into it, stays in the mode it began in.
+- A plan Codex proposes is drawn as text. There is no "carry it out" button: switch back and say so.
 
 ## The seam in agent-rpc (neutral, first, on its own)
 
@@ -389,7 +399,8 @@ Numbered and stable; none is decided by this spec.
   TUI's own hold at up to 15 s). **Answered (T7, T11):** "This conversation is open in another app or terminal. Close it there,
   then open it here again.", and no retry of the app's own.
 - **O9 — plans.** How a Codex plan item and its updates are drawn, with no approval step. (T1 found that a plan mode exists,
-  as the experimental `collaborationMode: plan` on `turn/start`; what it emits besides user questions was not measured.)
+  as the experimental `collaborationMode: plan` on `turn/start`.) **Answered (T8, T11a):** the proposed plan is an item of its own,
+  `plan`, with its text, and is drawn as text.
 - **O10 — skills and `/` commands in the composer** (`skills/list`), later stage.
 - **O11 — the `!` shell line** (`thread/shellCommand` exists in 0.171.0), later stage.
 - **O12 — image input form.** A `localImage` path needs a per-turn temporary file (an ephemeral per-spawn file, CLAUDE.md

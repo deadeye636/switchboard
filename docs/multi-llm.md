@@ -113,7 +113,8 @@ own view: streamed replies, commands and file changes with their output, and Cod
 It is off by default; switch it on under **Settings → Backends**. It needs Codex 0.151.0 or newer and starts only in a
 project Codex trusts; without a saved answer it asks you at launch. It has no login of its own and runs the `codex` you
 already signed in to. Its sessions are ordinary Codex sessions, so switching the backend off opens them in the
-terminal again. A session can be open in one program at a time. Images, plan mode and the `!` line are not there yet.
+terminal again. A session can be open in one program at a time. Shift+Tab, or a click on the mode below the input, switches Codex'
+plan mode, in which Codex may ask you questions. Images and the `!` line are not there yet.
 Details: [`specs/49-codex-native.md`](specs/49-codex-native.md).
 
 ## Pi: without a terminal, and with another CLI's setup

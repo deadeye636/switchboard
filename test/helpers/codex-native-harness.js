@@ -7,13 +7,9 @@ const path = require('node:path');
 const { harness, stopped, until, agentRpc } = require('./agent-rpc-harness');
 const protocol = require('../../src/backends/codex-native/rpc-protocol');
 const { launchInit } = require('../../src/backends/codex-native/launch-init');
-const items = require('../../src/backends/codex-native/items');
 
 const FIXTURE = path.join(__dirname, '..', 'fixtures', 'fake-codex-app-server.js');
-const half = {
-  createInstance: protocol.createInstance, responseOf: protocol.responseOf, answerStartsTurn: protocol.answerStartsTurn, answerCommand: protocol.answerCommand,
-  entryKey: items.entryKey, assistantTextOf: items.assistantTextOf,
-};
+const { rpc: half } = require('../../src/backends/codex-native');
 
 function start(t, launch = {}, env) {
   const h = harness({ rpc: half, fixture: FIXTURE, init: launchInit({ cwd: '/project', ...launch }), env });

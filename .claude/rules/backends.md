@@ -615,7 +615,8 @@ answers instead of the core learning its format:
   current mode as a `mode` op (`modeInfo`'s `{ id, label, symbol, tone }`), which the core keeps for a later
   attach. The switch is the session's; nothing writes the backend's stored option. pi-native declares none.
   **The mode before the runtime names one** (#730) is two more optional answers: `launchMode(options)` — the
-  mode `buildLaunch` put on the command line for those options, or `null` — and `configuredModeCommand` +
+  mode `buildLaunch` put on the command line for those options, or `null` (an instance may answer what its handshake
+  learned: codex-native, since it is asked after the bootstrap) — and `configuredModeCommand` +
   `configuredModeFromResponse` (a pair), asked only when the launch named none. Each answers a mode id; the
   core draws it through `modeInfo` and drops it once a mode is known otherwise — named by the runtime or
   switched by the user. A backend answers `null` where its answer would be a guess, and the line then stays

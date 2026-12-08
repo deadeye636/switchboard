@@ -32,6 +32,7 @@ let threadId = null;
 let turnId = null;
 let asked = null;
 let turns = 0;
+let planning = false;
 let ending = false;
 // What `thread/items/list` gives: FAKE_HISTORY=<n> items of earlier turns, two to a turn, and every item of this process.
 const history = Array.from({ length: Number(process.env.FAKE_HISTORY) || 0 }, (_, i) => ({
@@ -121,6 +122,16 @@ function run(text, requestId) {
       note('item/completed', { turnId: 'over', completedAtMs: 2, item: { ...item, status: 'completed', aggregatedOutput: 'late', exitCode: 0 } });
       return;
     }
+    case 'which one':
+      begin();
+      if (!planning) { end(); return; } // Codex asks in plan mode alone
+      emit({ id: 9, method: 'item/tool/requestUserInput', params: { threadId, turnId, itemId: 'q-1', isBlocking: true, questions: [{ id: 'lang', header: 'Language', question: 'Which language?', options: [{ label: 'Python', description: '' }, { label: 'Go', description: '' }] }] } });
+      return;
+    case 'other model':
+      begin();
+      note('thread/settings/updated', { threadSettings: { collaborationMode: { mode: planning ? 'plan' : 'default', settings: { model: 'other' } }, model: 'other', effort: 'high' } });
+      end();
+      return;
     case 'dev server':
       begin();
       note('item/completed', { turnId, completedAtMs: 1, item: { type: 'userMessage', id: 'user-3', content: [{ type: 'text', text }] } });
@@ -214,9 +225,18 @@ function handle(msg) {
         ].map((o) => JSON.stringify(o) + '\n').join(''));
         return;
       }
-      answer({ thread: { id: threadId }, model: p.model || 'default-model' });
+      answer({ thread: { id: threadId }, model: p.model || 'default-model', reasoningEffort: process.env.FAKE_EFFORT || null,
+        ...(process.env.FAKE_MODE ? { collaborationMode: { mode: process.env.FAKE_MODE, settings: { model: 'm' } } } : {}) });
       note('thread/started', { thread: { id: threadId } });
       return;
+    case 'thread/settings/update': {
+      if (process.env.FAKE_MODE_ERROR) { refuse(process.env.FAKE_MODE_ERROR); return; }
+      const { mode, settings } = p.collaborationMode;
+      planning = mode === 'plan';
+      answer({});
+      note('thread/settings/updated', { threadSettings: { collaborationMode: p.collaborationMode, model: settings.model, effort: settings.reasoning_effort || null } });
+      return;
+    }
     case 'thread/items/list': {
       if (process.env.FAKE_LIST_ERROR) { refuse(process.env.FAKE_LIST_ERROR); return; }
       if (!history.length) { refuse('thread/items/list is not supported yet'); return; }

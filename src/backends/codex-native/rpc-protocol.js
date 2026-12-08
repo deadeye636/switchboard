@@ -39,7 +39,7 @@ const MAX_PAGES = 40;
 const threadOptions = (init) => ({ cwd: init.cwd, model: init.model, approvalPolicy: init.approvalPolicy, sandbox: init.sandbox });
 
 const calls = {
-  // `experimentalApi` is for the user questions alone, which need it in every version (spec 49 E4).
+  // `experimentalApi` is for the plan mode and the questions asked in it, which need it in every version (spec 49 E4).
   initialize: () => ({
     method: 'initialize',
     params: { clientInfo: { name: THREAD_SOURCE, title: 'Switchboard', version: APP_VERSION }, capabilities: { experimentalApi: true } },
@@ -54,6 +54,12 @@ const calls = {
   turnSteer: ({ threadId, turnId, text }) => ({ method: 'turn/steer', params: { threadId, expectedTurnId: turnId, input: inputOf(text) } }),
   // Newest first, so a long conversation's end is what is read when it is not read whole.
   itemsList: ({ threadId, cursor }) => ({ method: 'thread/items/list', params: given({ threadId, cursor, limit: PAGE_ITEMS, sortDirection: 'desc' }) }),
+  // The thread's mode from its next turn on. It comes with a model and an effort and sets both, so they are the ones the
+  // thread has; no effort is Codex' own.
+  settingsUpdate: ({ threadId, mode, model, effort }) => ({
+    method: 'thread/settings/update',
+    params: { threadId, collaborationMode: { mode, settings: given({ model, reasoning_effort: effort }) } },
+  }),
   // An empty turn id is answered and stops nothing (measured), which is what a Stop with no turn running should do.
   turnInterrupt: ({ threadId, turnId }) => ({ method: 'turn/interrupt', params: { threadId, turnId: turnId || '' } }),
 };
@@ -110,7 +116,19 @@ function contextOf(usage, model) {
 /** The notifications the decoder reads; the others are not about anything the view draws. */
 const NOTIFICATIONS = ['turn/started', 'turn/completed', 'thread/tokenUsage/updated', 'error', 'warning', 'configWarning',
   'item/started', 'item/completed', 'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta',
-  'item/reasoning/textDelta', 'item/commandExecution/outputDelta', 'serverRequest/resolved'];
+  'item/reasoning/textDelta', 'item/commandExecution/outputDelta', 'serverRequest/resolved', 'thread/settings/updated'];
+
+// Codex' two modes, in the words of its terminal. In plan mode it looks, asks and proposes, and changes nothing; only there
+// does it put its questions to the user (measured). The mode is the thread's: a resume finds it as it was left.
+const MODE_CYCLE = ['default', 'plan'];
+const MODES = {
+  default: { label: 'default mode', symbol: '', tone: '' },
+  plan: { label: 'plan mode', symbol: '⏸', tone: 'plan' },
+};
+function modeInfo(id) {
+  if (typeof id !== 'string' || !id) return null;
+  return Object.hasOwn(MODES, id) ? { id, ...MODES[id] } : { id, label: id, symbol: '', tone: '' };
+}
 
 // What a running command shows is its last lines, so the rest of a long output is not carried along with every piece.
 const LIVE_OUTPUT_CAP = 4000;
@@ -130,6 +148,8 @@ function createInstance({ init, link }) {
     opening: true,       // until it is open, no view can hear a notice, so they are kept
     notices: [],
     model: '',
+    effort: null,
+    mode: null,          // the mode's id, null while Codex has not said
     context: null,
     codexVersion: null,
     retryTold: false,    // this turn has said that Codex is trying again
@@ -164,6 +184,21 @@ function createInstance({ init, link }) {
     return { id, ...calls.turnStart({ threadId: s.threadId, text, effort: opts.effort }) };
   }
 
+  // A turn that runs keeps the mode it began in (measured).
+  function setModeCommand(id, mode) {
+    return { id, ...calls.settingsUpdate({ threadId: s.threadId, mode, model: s.model, effort: opts.effort || s.effort }) };
+  }
+
+  // The model and the effort are kept for the next switch, which has to name them.
+  function settingsUpdated({ collaborationMode, model, effort }) {
+    if (typeof model === 'string' && model) s.model = model;
+    s.effort = effort || null;
+    const mode = modeInfo(collaborationMode && collaborationMode.mode);
+    if (!mode || mode.id === s.mode) return [];
+    s.mode = mode.id;
+    return [{ op: 'mode', mode }];
+  }
+
   // Between the answer to `turn/start` and `turn/started` Codex refuses an interrupt ("no active turn to interrupt") and
   // the turn runs on (measured). A Stop pressed there is kept and sent with the start.
   function abortCommand(id) {
@@ -182,6 +217,9 @@ function createInstance({ init, link }) {
     if (id === s.openId && !refused && payload.data.thread) {
       s.threadId = payload.data.thread.id || null;
       s.model = typeof payload.data.model === 'string' ? payload.data.model : '';
+      s.effort = payload.data.reasoningEffort || null;
+      // Only a resume is answered with the mode, and not by every version; a new thread and a fork start in the default one.
+      s.mode = (payload.data.collaborationMode && payload.data.collaborationMode.mode) || (opts.resume ? null : MODE_CYCLE[0]);
     }
     // A `turn/start` that was refused starts nothing, so there is nothing left to stop.
     if (refused && s.starts.delete(id) && !s.starts.size) s.stopAtStart = false;
@@ -379,6 +417,7 @@ function createInstance({ init, link }) {
       case 'error': return turnErrored(p);
       case 'warning': return p.message ? [{ op: 'notice', level: 'warning', text: String(p.message).slice(0, SAID_CAP) }] : [];
       case 'configWarning': return p.summary ? [{ op: 'notice', level: 'warning', text: String(p.summary).slice(0, SAID_CAP) }] : [];
+      case 'thread/settings/updated': return p.threadSettings ? settingsUpdated(p.threadSettings) : [];
       case 'thread/tokenUsage/updated': {
         const context = contextOf(p.tokenUsage, s.model);
         if (!context) return [];
@@ -395,6 +434,9 @@ function createInstance({ init, link }) {
     responseOf: answer,
     sendCommand,
     abortCommand,
+    setModeCommand,
+    // Asked once the conversation is open.
+    launchMode: () => s.mode,
     createDecoder: () => ({ decode, currentPartial }),
   };
 }
@@ -409,4 +451,4 @@ function answerCommand(id, answer, ask) {
   return approvals.answerLine(ask, answer);
 }
 
-module.exports = { createInstance, responseOf, answerStartsTurn, answerCommand, calls, NOTIFICATIONS };
+module.exports = { createInstance, responseOf, answerStartsTurn, answerCommand, modeInfo, MODE_CYCLE, calls, NOTIFICATIONS };

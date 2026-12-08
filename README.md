@@ -137,7 +137,8 @@ chart rather than a row of zeroes.
 - **Codex without a terminal** — a second Codex backend that drives the `codex` you installed over its app-server protocol
   and draws the conversation in the same view: streamed replies, commands and file changes with their output, and Codex'
   approval questions as cards. It needs Codex 0.151.0 or newer, starts only in a project Codex trusts, and has no login of its
-  own. Its sessions are ordinary Codex sessions and reopen where they were started. Images and plan mode are still to come.
+  own. Its sessions are ordinary Codex sessions and reopen where they were started. Shift+Tab
+  switches its plan mode. Images are still to come.
   → [`docs/specs/49-codex-native.md`](docs/specs/49-codex-native.md)
 - **Documents an agent reads are cards** — in the conversation view of Claude and Pi without a terminal, a
   PDF page range, an image, a Markdown or an HTML file the agent reads is one card with a first-page

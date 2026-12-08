@@ -29,6 +29,10 @@
    "params": "ThreadResumeParams",
    "response": "ThreadResumeResponse"
   },
+  "thread/settings/update": {
+   "params": "ThreadSettingsUpdateParams",
+   "response": "ThreadSettingsUpdateResponse"
+  },
   "thread/start": {
    "params": "ThreadStartParams",
    "response": "ThreadStartResponse"
@@ -131,6 +135,9 @@
   "serverRequest/resolved": {
    "params": "ServerRequestResolvedNotification"
   },
+  "thread/settings/updated": {
+   "params": "ThreadSettingsUpdatedNotification"
+  },
   "thread/started": {
    "params": "ThreadStartedNotification"
   },
@@ -154,7 +161,9 @@
   }
  },
  "experimental": {
-  "methods": [],
+  "methods": [
+   "thread/settings/update"
+  ],
   "fields": [
    "CommandExecutionRequestApprovalParams.additionalPermissions",
    "CommandExecutionRequestApprovalParams.availableDecisions",
@@ -187,6 +196,8 @@
    "ThreadResumeResponse.initialTurnsPage",
    "ThreadResumeResponse.multiAgentMode",
    "ThreadResumeResponse.runtimeWorkspaceRoots",
+   "ThreadSettings.environments",
+   "ThreadSettings.multiAgentMode",
    "ThreadStartParams.allowProviderModelFallback",
    "ThreadStartParams.daybreakEnabled",
    "ThreadStartParams.dynamicTools",
@@ -7739,6 +7750,260 @@
      ]
     }
    },
+   "type": "object"
+  },
+  "ThreadSettings": {
+   "properties": {
+    "activePermissionProfile": {
+     "anyOf": [
+      {
+       "$ref": "ActivePermissionProfile"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "approvalPolicy": {
+     "$ref": "AskForApproval"
+    },
+    "approvalsReviewer": {
+     "$ref": "ApprovalsReviewer"
+    },
+    "collaborationMode": {
+     "$ref": "CollaborationMode"
+    },
+    "cwd": {
+     "$ref": "AbsolutePathBuf"
+    },
+    "disabledPluginIds": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "effort": {
+     "anyOf": [
+      {
+       "$ref": "ReasoningEffort"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "environments": {
+     "items": {
+      "$ref": "ThreadEnvironment"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "model": {
+     "type": "string"
+    },
+    "modelProvider": {
+     "type": "string"
+    },
+    "multiAgentMode": {
+     "allOf": [
+      {
+       "$ref": "MultiAgentMode"
+      }
+     ]
+    },
+    "personality": {
+     "anyOf": [
+      {
+       "$ref": "Personality"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "sandboxPolicy": {
+     "$ref": "SandboxPolicy"
+    },
+    "serviceTier": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "summary": {
+     "anyOf": [
+      {
+       "$ref": "ReasoningSummary"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "required": [
+    "approvalPolicy",
+    "approvalsReviewer",
+    "collaborationMode",
+    "cwd",
+    "model",
+    "modelProvider",
+    "sandboxPolicy"
+   ],
+   "type": "object"
+  },
+  "ThreadSettingsUpdateParams": {
+   "properties": {
+    "approvalPolicy": {
+     "anyOf": [
+      {
+       "$ref": "AskForApproval"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "approvalsReviewer": {
+     "anyOf": [
+      {
+       "$ref": "ApprovalsReviewer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "collaborationMode": {
+     "anyOf": [
+      {
+       "$ref": "CollaborationMode"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "cwd": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "disabledPluginIds": {
+     "items": {
+      "type": "string"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "effort": {
+     "anyOf": [
+      {
+       "$ref": "ReasoningEffort"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "environments": {
+     "items": {
+      "$ref": "TurnEnvironmentParams"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
+    },
+    "model": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "multiAgentMode": {
+     "anyOf": [
+      {
+       "$ref": "MultiAgentMode"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "permissions": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "personality": {
+     "anyOf": [
+      {
+       "$ref": "Personality"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "sandboxPolicy": {
+     "anyOf": [
+      {
+       "$ref": "SandboxPolicy"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "serviceTier": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "summary": {
+     "anyOf": [
+      {
+       "$ref": "ReasoningSummary"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "threadId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "threadId"
+   ],
+   "type": "object"
+  },
+  "ThreadSettingsUpdateResponse": {
+   "type": "object"
+  },
+  "ThreadSettingsUpdatedNotification": {
+   "properties": {
+    "threadId": {
+     "type": "string"
+    },
+    "threadSettings": {
+     "$ref": "ThreadSettings"
+    }
+   },
+   "required": [
+    "threadId",
+    "threadSettings"
+   ],
    "type": "object"
   },
   "ThreadSource": {

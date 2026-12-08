@@ -5,10 +5,11 @@
 //
 // Filled from the backend's own builders, never typed by hand, so the list cannot agree with itself while the backend
 // does something else.
-const { calls, NOTIFICATIONS } = require('../../src/backends/codex-native/rpc-protocol');
+const protocol = require('../../src/backends/codex-native/rpc-protocol');
 const { askFor, answerLine, refusal, ASKED, REFUSED } = require('../../src/backends/codex-native/approvals');
 const { launchInit } = require('../../src/backends/codex-native/launch-init');
 
+const { calls, NOTIFICATIONS } = protocol;
 const full = { model: 'm', effort: 'high', approvalMode: 'on-request', sandbox: 'workspace-write' };
 const turn = { threadId: 't', turnId: 'u', text: 'hi' };
 
@@ -45,6 +46,8 @@ module.exports = {
     { name: 'its end', message: calls.initialized() },
     { name: 'a prompt', message: calls.turnStart(turn) },
     { name: 'a prompt with an effort', message: calls.turnStart({ ...turn, effort: 'high' }) },
+    ...protocol.MODE_CYCLE.flatMap((mode) => [null, 'high'].map((effort) => (
+      { name: `a switch to ${mode}, effort ${effort}`, message: calls.settingsUpdate({ threadId: 't', mode, model: 'm', effort }) }))),
     { name: 'a steer', message: calls.turnSteer(turn) },
     { name: 'the conversation so far', message: calls.itemsList({ threadId: 't', cursor: null }) },
     { name: 'its next page', message: calls.itemsList({ threadId: 't', cursor: 'c' }) },

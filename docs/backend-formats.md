@@ -573,13 +573,22 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   was not tried. While a
   request waits the thread status is `active` with an `activeFlags` entry (`waitingOnApproval` or `waitingOnUserInput` in the
   schema; `waitingOnUserInput` observed).
-- **User questions (T1).** `item/tool/requestUserInput` came only on a turn sent with the experimental `collaborationMode:
+- **User questions (T1).** `item/tool/requestUserInput` came only in plan mode (see below for the thread-wide switch), here on a turn sent with the experimental `collaborationMode:
   { mode: "plan", settings: { model, reasoning_effort } }`, which needs `capabilities.experimentalApi: true` at `initialize`
   ("turn/start.collaborationMode requires experimentalApi capability" otherwise). A plain turn asked nothing, with or without
   the capability. Params: `questions` (`id`, `header`, `question`, `options` of `{ label, description }` per the schema, `isOther`,
   `isSecret`), `isBlocking`, `autoResolutionMs`, `itemId`, `threadId`, `turnId`; the answer `{ answers: { <question id>:
   { answers: [<label>] } } }` was taken. By hand: `codex app-server generate-json-schema --experimental` lists the
   experimental fields.
+- **Plan mode is the thread's (T11a, 0.174.0).** `thread/settings/update` with `{ threadId, collaborationMode: { mode, settings:
+  { model, reasoning_effort } } }` (experimental; in the schema of 0.151.0 too) is answered `{}` and followed by
+  `thread/settings/updated` with the whole `threadSettings`. It works before the first turn and while one runs; that turn keeps its
+  mode. The mode holds for every later turn and over a `thread/resume` in another process, whose answer carries it as
+  `collaborationMode` (not in the 0.151.0 schema). A fork starts in `default`. `settings` without `model` is refused; the model in it
+  becomes the thread's, unchecked (a made-up name was taken), and `reasoning_effort: null` clears the effort. A `turn/start` whose `effort` differs
+  from the thread's sends `thread/settings/updated` as well. `request_user_input` came in a turn with no `collaborationMode` of its
+  own. A proposed plan arrives as an item of type `plan`. A fork without `model` came up on the account's default
+  model, not its parent's.
 - **History paging (T1).** `thread/turns/list` (`threadId`, `limit`, `cursor`) answers `{ data, nextCursor, backwardsCursor }`,
   newest turn first by default, each turn with `itemsView: "summary"`. `thread/items/list` answers the same keys, oldest item
   first; each entry is `{ item, turnId, startedAtMs, completedAtMs }`. `nextCursor` is a string while there is more and `null`
