@@ -21,6 +21,9 @@
 //   mcp        one turn that uses a tool of a small MCP server of the probe's own, which says it changes things. Prints what
 //              Codex asks for it, in full, and answers --decision. Then a second turn whose question is left open and
 //              interrupted, to see what becomes of it.
+//   list       without a turn, --thread=<id> resumes that thread and lists its items both ways, so an older --version can be
+//              asked about a thread a newer one wrote; without --thread, what listing answers at the awkward moments: a
+//              thread that has no turn yet, one whose turn is running, and a fork that has no turn yet.
 //   gaps       what a Stop or a second prompt meets between the edges, on a new thread: an interrupt with no turn running
 //              (an empty turn id), one right behind the `turn/start` answer, and a second `turn/start` while a turn runs.
 //   approval   one turn with `approvalPolicy: on-request` and a read-only sandbox that asks for a shell command; the server
@@ -64,7 +67,7 @@ const opt = (name, dflt = null) => {
 };
 const opts = (name) => args.filter((a) => a.startsWith(`--${name}=`)).map((a) => a.slice(name.length + 3));
 const flag = (name) => args.includes(`--${name}`);
-const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'items', 'mcp', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
+const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'items', 'mcp', 'list', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
 const NEEDS_THREAD = ['resume', 'fork', 'compact', 'hold'];
 // Absolute, so `cwd` and the trust key name the same folder the server sees.
 const base = opt('home') ? path.resolve(opt('home')) : null;
@@ -442,6 +445,40 @@ const ACTION_RUNNERS = {
       },
     });
     out.interrupted = { status: open.status, ...open.extra, order: open.order.map((o) => o.method || o.request) };
+    return thread.id;
+  },
+  async list() {
+    const items = async (threadId, params) => {
+      const x = await request('thread/items/list', { threadId, ...params });
+      if (x.error) return errorShape(x.error);
+      return { entryKeys: x.result.data[0] ? Object.keys(x.result.data[0]).sort() : [], nextCursor: typeof x.result.nextCursor,
+        items: x.result.data.map((e) => [e.item.type, e.item.status, e.item.text === undefined ? undefined : e.item.text.length, typeof (e.completedAtMs ?? e.item.completedAtMs)].filter((v) => v !== undefined).join(' ')) };
+    };
+    if (threadArg) {
+      const x = await request('thread/resume', { threadId: threadArg, excludeTurns: true });
+      if (x.error) throw new Error(`thread/resume: ${x.error.code ?? ''} ${x.error.message}`);
+      out.asc = await items(threadArg, { sortDirection: 'asc', limit: 3 });
+      out.desc = await items(threadArg, { sortDirection: 'desc', limit: 3 });
+      out.huge = await items(threadArg, { limit: 5000 });
+      const turns = await request('thread/turns/list', { threadId: threadArg, itemsView: 'full', limit: 3 });
+      out.turnsFull = turns.error ? errorShape(turns.error) : turns.result.data.map((t) => ({ items: t.items.map((i) => i.type), view: t.itemsView, startedAt: typeof t.startedAt }));
+      const whole = await request('thread/read', { threadId: threadArg, includeTurns: true });
+      out.readWhole = whole.error ? errorShape(whole.error) : whole.result.thread.turns.map((t) => t.items.map((i) => i.type));
+      return threadArg;
+    }
+    const { thread } = await newThread();
+    out.beforeAnyTurn = await items(thread.id, {});
+    out.duringTurn = (await runTurn(thread.id, text(LONG_PROMPT), {
+      during: async (turnId) => {
+        await firstDelta(turnId);
+        const got = await items(thread.id, { sortDirection: 'desc' });
+        await request('turn/interrupt', { threadId: thread.id, turnId });
+        return got;
+      },
+    })).extra;
+    out.afterInterrupt = await items(thread.id, {});
+    const f = await request('thread/fork', { threadId: thread.id, excludeTurns: true, threadSource: source });
+    out.forkBeforeTurn = f.error ? errorShape(f.error) : await items(f.result.thread.id, {});
     return thread.id;
   },
   async gaps() {

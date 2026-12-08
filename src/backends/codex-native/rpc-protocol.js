@@ -31,6 +31,11 @@ function given(params) {
   return Object.fromEntries(Object.entries(params).filter(([, v]) => v !== null && v !== undefined));
 }
 
+// How much of a conversation is read when a view opens it: pages of this many items, each one line on the pipe, and this
+// many pages.
+const PAGE_ITEMS = 50;
+const MAX_PAGES = 40;
+
 const threadOptions = (init) => ({ cwd: init.cwd, model: init.model, approvalPolicy: init.approvalPolicy, sandbox: init.sandbox });
 
 const calls = {
@@ -47,6 +52,8 @@ const calls = {
   threadFork: (init) => ({ method: 'thread/fork', params: given({ ...threadOptions(init), threadId: init.forkFrom, excludeTurns: true, threadSource: THREAD_SOURCE }) }),
   turnStart: ({ threadId, text, effort }) => ({ method: 'turn/start', params: given({ threadId, input: inputOf(text), effort }) }),
   turnSteer: ({ threadId, turnId, text }) => ({ method: 'turn/steer', params: { threadId, expectedTurnId: turnId, input: inputOf(text) } }),
+  // Newest first, so a long conversation's end is what is read when it is not read whole.
+  itemsList: ({ threadId, cursor }) => ({ method: 'thread/items/list', params: given({ threadId, cursor, limit: PAGE_ITEMS, sortDirection: 'desc' }) }),
   // An empty turn id is answered and stops nothing (measured), which is what a Stop with no turn running should do.
   turnInterrupt: ({ threadId, turnId }) => ({ method: 'turn/interrupt', params: { threadId, turnId: turnId || '' } }),
 };
@@ -65,7 +72,7 @@ function openCall(init) {
 /** The answer to a request of ours, or null. A question of the server's has an id too, and a `method`. */
 function responseOf(msg) {
   if (!msg || typeof msg !== 'object' || msg.id === undefined || msg.id === null || msg.method !== undefined) return null;
-  if (msg.error) return { id: msg.id, payload: { success: false, error: String(msg.error.message || 'Codex refused the request.') } };
+  if (msg.error) return { id: msg.id, payload: { success: false, refused: true, error: String(msg.error.message || 'Codex refused the request.') } };
   return { id: msg.id, payload: { success: true, data: msg.result || {} } };
 }
 
@@ -128,8 +135,10 @@ function createInstance({ init, link }) {
     retryTold: false,    // this turn has said that Codex is trying again
     turnError: null,     // what the turn's last error was, for an end that does not repeat it
     streams: new Map(),  // item id -> { kind, text, part } of what is being written, in the order it began
+    young: true,         // no turn of this process has ended: a new thread may have nothing Codex can list yet
+    cut: [],             // { entry, turnId } of messages a turn's end cut off, which Codex does not list
     patches: new Map(),  // item id -> a patch of an agent's, which is not drawn and may still be asked about
-    running: new Map(),  // item id -> { item, output } of a call that has started: what it is, and its output so far
+    running: new Map(),  // item id -> { item, output, turnId, times } of a call that has started: what it is, and its output so far
   };
   const opts = init || {};
   // The core's own bound on a start ends a handshake that hangs; a shorter one per request would only word it worse.
@@ -198,7 +207,8 @@ function createInstance({ init, link }) {
     s.starts.clear();
     s.stopAtStart = false;
     // A command can outlive the turn that started it, so `running` is not cleared: its end still finds its call drawn.
-    const ops = cutShort(turn.status);
+    s.young = false;
+    const ops = cutShort(turn);
     if (turn.status === 'failed') ops.push({ op: 'notice', level: 'error', text: turnFailure(turn.error || s.turnError, s.codexVersion) });
     if (turn.status === 'interrupted') ops.push({ op: 'notice', level: 'info', text: NOTICES.stopped });
     const outcome = OUTCOMES[turn.status];
@@ -212,12 +222,15 @@ function createInstance({ init, link }) {
   // A turn that is cut off while something is being written never finishes that item (measured), so what was written is
   // drawn as the entry it would have become. What a failure cut off is no reply. A turn that completed has finished all it
   // had to say, and anything left over is an attempt Codex gave up.
-  function cutShort(status) {
+  function cutShort({ id: turnId, status }) {
     if (!s.streams.size) return [];
     const ops = [{ op: 'partial', entry: null }];
     for (const [id, stream] of status === 'completed' ? [] : s.streams) {
-      const entry = items.partialEntry([stream]);
-      if (entry) ops.push({ op: 'append', entry: { ...entry, uuid: id, timestamp: new Date().toISOString(), ...(status === 'failed' ? { _failed: true } : {}) } });
+      const partial = items.partialEntry([stream]);
+      if (!partial) continue;
+      const entry = { ...partial, uuid: id, timestamp: new Date().toISOString(), ...(status === 'failed' ? { _failed: true } : {}) };
+      s.cut.push({ entry, turnId });
+      ops.push({ op: 'append', entry });
     }
     s.streams.clear();
     return ops;
@@ -237,7 +250,7 @@ function createInstance({ init, link }) {
   function itemStarted(item, times) {
     const entry = items.callOf(item, times);
     if (!entry || s.running.has(item.id)) return [];
-    s.running.set(item.id, { item, output: '' });
+    s.running.set(item.id, { item, output: '', turnId: times.turnId, times });
     return [{ op: 'append', entry }, { op: 'tool', id: item.id, status: 'running', output: '' }];
   }
 
@@ -274,6 +287,45 @@ function createInstance({ init, link }) {
     s.retryTold = true;
     const said = String((error && error.message) || '').trim().slice(0, SAID_CAP);
     return [...ops, { op: 'notice', level: 'warning', text: said ? `Codex is trying again: ${said}` : 'Codex is trying again.' }];
+  }
+
+  // --- The conversation so far ---
+
+  /** Every entry of the conversation, read in pages. Throws when a page does not come: half of one would look whole. */
+  async function loadEntries() {
+    const listed = [];
+    const known = new Set();
+    let cursor = null;
+    for (let page = 0; page === 0 || (cursor && page < MAX_PAGES); page++) {
+      const at = cursor;
+      const res = await link.request((id) => ({ id, ...calls.itemsList({ threadId: s.threadId, cursor: at }) }));
+      if (!res || res.success === false || !Array.isArray(res.data.data)) {
+        if (page === 0 && nothingToList(res)) break;
+        throw new Error((res && res.error) || 'no items');
+      }
+      // An item that comes in meanwhile may move the next page by one, and then an item is on both.
+      for (const l of res.data.data) if (l.item && !known.has(l.item.id)) { known.add(l.item.id); listed.push(l); }
+      cursor = res.data.nextCursor || null;
+    }
+    listed.reverse();
+
+    // What Codex may not list: a message a turn's end cut off, and a call that still runs. Each belongs behind the last of
+    // its turn.
+    const unlisted = [...s.cut, ...[...s.running.values()].map(c => ({ entry: items.callOf(c.item, c.times), turnId: c.turnId }))]
+      .filter(u => u.entry && !known.has(u.entry.uuid));
+    const entries = [];
+    listed.forEach((l, i) => {
+      entries.push(...items.entriesOf(l.item, l));
+      if (listed[i + 1] && listed[i + 1].turnId === l.turnId) return;
+      for (const u of unlisted) if (u.turnId === l.turnId) entries.push(u.entry);
+    });
+    return cursor ? [items.noteEntry('earlier', null, 'Earlier parts of this conversation are not shown'), ...entries] : entries;
+  }
+
+  // A thread that has not had a turn cannot be listed, and Codex refuses to (measured). Only a thread started here can be
+  // that, and only a refusal says so: an answer that did not come says nothing.
+  function nothingToList(res) {
+    return !!res && res.refused === true && !opts.resume && !opts.forkFrom && (s.young || /not supported yet/i.test(res.error));
   }
 
   // --- Questions of Codex' own ---
@@ -339,6 +391,7 @@ function createInstance({ init, link }) {
 
   return {
     bootstrap,
+    loadEntries,
     responseOf: answer,
     sendCommand,
     abortCommand,

@@ -165,6 +165,8 @@ function callStatus(item) {
  */
 function entriesOf(item, times = {}) {
   if (!item || !item.id) return [];
+  // Listed while it runs, or left behind by a process that ended in the middle of it: there is no result to draw.
+  if (item.status === 'inProgress') return [callOf(item, times)].filter(Boolean);
   const at = times.completedAtMs || item.completedAtMs;
   switch (item.type) {
     case 'userMessage': {
@@ -205,4 +207,4 @@ function assistantTextOf(entry) {
   return text || null;
 }
 
-module.exports = { entriesOf, callOf, resultOf, callStatus, partialEntry, entryKey, assistantTextOf };
+module.exports = { entriesOf, noteEntry, callOf, resultOf, callStatus, partialEntry, entryKey, assistantTextOf };

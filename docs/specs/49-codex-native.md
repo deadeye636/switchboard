@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8) and the questions (T9) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9) and the conversation so far (T10) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -37,13 +37,14 @@ Owner (2026-11-24, on #734):
 | E2 | **The marker is `threadSource: "switchboard"`**, persisted as `thread_source` in the rollout's `session_meta`. It records where a thread was *started*: a native thread continued in a terminal still reopens in the conversation view, and either view can open it. A fork sends `threadSource` again. | Measured: our own free-text value, in the first line the scanner already reads, kept by every resume path, not inherited by `thread/fork`. `source` is `vscode` for every app-server thread and `originator` names the creating client, so neither can be the marker. |
 | E3 | **Fixed floor 0.151.0** (owner, 2026-12-08; it was 0.144.0). An older installed Codex falls back to the terminal backend with a clear message. A turn the server refuses (`model_not_found`, "requires a newer version of Codex") is shown as a readable message. | 0.151.0 is the first version whose history can be read in pages without the experimental capability (T6), and updating Codex is one command. Turns complete from 0.144.0 on, a bound the server sets through the models it gives a version, and that one rises by itself. |
 | E4 | **The handshake asks for `experimentalApi`, for the user questions alone** (owner, 2026-12-08). | A question needs it in every version. Nothing else may come to depend on it: `test/codex-app-server-schema.test.js` pins what does, so a Codex that changes its experimental half costs the questions and not the turns. |
+| E5 | **The session gets a switch for Codex' plan mode** (owner, 2026-12-08), a step of its own after T11. | A question to the user comes only on a plan-mode turn (O6), so without it the questions card is unreachable. |
 | D1 | Deferred to the build, decided in step T14 and recorded here: `maxRefreshMs` for `idleMaintenance()` (25 minutes fits one sample per gap: hit at 30 minutes, miss at 60) and whether to repeat the cache measurement. | Owner, on the measurement comment. |
 
 Planner (reversible; each is argued where it is used):
 
 | | Choice | Why |
 |---|---|---|
-| P1 | History comes from app-server, not from the rollout: resume with `excludeTurns: true`, then page `thread/turns/list` and `thread/items/list`. One mapper turns a `ThreadItem` into a conversation entry, live and for history. | 0.171.0 marks full-history hydration deprecated. The rollout is a second grammar (`response_item`), and a second mapper is how a live session and its history start to differ. |
+| P1 | History comes from app-server, not from the rollout: resume with `excludeTurns: true`, then page `thread/items/list` (the plan paged `thread/turns/list` too; the items alone are enough, T10). One mapper turns a `ThreadItem` into a conversation entry, live and for history. | 0.171.0 marks full-history hydration deprecated. The rollout is a second grammar (`response_item`), and a second mapper is how a live session and its history start to differ. |
 | P2 | One `codex app-server` child per session, started with no daemon flags, and the backend never relies on or leaves a daemon. | The TUI's resume path uses a detached daemon (#759) that survives a quit; the native child is a plain pipe child the quit path already stops (`.claude/rules/main-process.md`, "Quitting WAITS"). |
 | P3 | The launch decision (resume, fork, session id, options) reaches the protocol instance through a neutral field of what `buildLaunch` answers, handed on by the spawn path. The core reads it as opaque. | `buildLaunch` has no place in its argv for a thread id: the protocol, not the command line, carries it. |
 | P4 | The busy edge is `turn/started` and the idle edge is `turn/completed` (which carries the status and the error), not `thread/status/changed`. **Measured (T1, O3): holds** for plain, interrupted, steered, failed and compaction turns; `thread/status/changed` (`active`) comes just before `turn/started` and (`idle`) just before `turn/completed`. | A compaction's measured order puts `thread/status/changed` (idle) before `turn/completed`; the turn's outcome (`completed`, `interrupted`, `failed`) is only on the latter. |
@@ -196,7 +197,15 @@ As built (T9, `src/backends/codex-native/approvals.js`): every request of Codex'
   is on the card, because it is nowhere else in this conversation.
 - `serverRequest/resolved` closes a question Codex no longer waits for.
 - A question Codex asks the user needs a turn in plan mode (O6). The backend does not start one yet, so that card is built and
-  unreachable.
+  unreachable until E5 is.
+
+As built (T10): a view that opens the conversation reads it with `thread/items/list` alone, newest first, 50 items a page and at
+most 2000; above that a note says that the start is missing. The items go through T8's mapping.
+
+- A new thread cannot be listed before its first turn, and is empty.
+- A message a Stop cut off is not in Codex' list. It keeps its place behind the rest of its turn for as long as the process runs,
+  and is gone after that. So does a call that still runs, should Codex not list it.
+- The list of an older Codex has no times (0.151.0 has none, 0.171.0 has), so its entries have none.
 
 ## The seam in agent-rpc (neutral, first, on its own)
 

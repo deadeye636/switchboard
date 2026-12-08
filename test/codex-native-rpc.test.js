@@ -3,39 +3,8 @@
 // `codex app-server` (#734, spec 49 T7): the handshake, opening a conversation, and the turns.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('node:path');
 
-const { harness, stopped, until, agentRpc } = require('./helpers/agent-rpc-harness');
-const protocol = require('../src/backends/codex-native/rpc-protocol');
-const { launchInit } = require('../src/backends/codex-native/launch-init');
-
-const FIXTURE = path.join(__dirname, 'fixtures', 'fake-codex-app-server.js');
-const items = require('../src/backends/codex-native/items');
-
-const half = {
-  createInstance: protocol.createInstance, responseOf: protocol.responseOf, answerStartsTurn: protocol.answerStartsTurn, answerCommand: protocol.answerCommand,
-  entryKey: items.entryKey, assistantTextOf: items.assistantTextOf,
-};
-
-function start(t, launch = {}, env) {
-  const h = harness({ rpc: half, fixture: FIXTURE, init: launchInit({ cwd: '/project', ...launch }), env });
-  t.after(() => stopped(h));
-  h.exits = [];
-  h.proc.onExit((e) => h.exits.push(e));
-  return h;
-}
-const opened = async (t, launch, env) => {
-  const h = start(t, launch, env);
-  await until(() => h.proc._agent.identitySettled);
-  h.id = h.proc._agent && [...h.activeSessions.keys()][0];
-  return h;
-};
-const ops = (h, name) => h.sent.filter((m) => m.ch === 'agent-event').map((m) => m.op).filter((o) => !name || o.op === name);
-const notices = (h) => ops(h, 'notice').map((o) => [o.level, o.text]);
-const log = async (h) => (await h.proc._agent.request((id) => ({ id, method: 'fake/log' }))).data.received.filter((m) => m.method !== 'fake/log');
-const send = (h, text, mode = 'prompt') => agentRpc.sendTurn(h.id, { text, mode });
-const idle = (h, n = 1) => until(() => h.signals.filter((s) => s.kind === 'idle').length >= n);
-const busy = (h) => until(() => h.proc._agent.busy);
+const { start, opened, ops, notices, log, send, idle, busy, until, agentRpc, protocol } = require('./helpers/codex-native-harness');
 
 // --- Opening ---
 
@@ -223,130 +192,11 @@ test('a question of the server\'s under the id of our own request is not taken f
   assert.equal(reply.error.code, -32601);
 });
 
-// --- What a turn says and does ---
-
-const appended = (h) => ops(h, 'append').map((o) => o.entry);
-const said = (e) => e.message.content.map((b) => b.text || b.thinking || b.name || b.tool_use_id);
-
-test('a turn with a command is drawn as it goes, and what streamed is gone once it is there', async (t) => {
-  const h = await opened(t);
-  const texts = [];
-  agentRpc.observe(h.id, { onEntry: (e, text) => { if (text) texts.push(text); } });
-  await send(h, 'work');
-  await idle(h);
-  assert.deepEqual(appended(h).map(said), [['work'], ['why'], ['Bash'], ['cmd-1'], ['All done.']]);
-  assert.equal(appended(h)[0].prompt, true);
-  assert.deepEqual(ops(h, 'append').map((o) => o.key), ['user-1', 'think-1', 'cmd-1', 'cmd-1:result', 'msg-1']);
-  assert.deepEqual(ops(h, 'tool').map((o) => [o.status, o.output]), [['running', ''], ['running', 'hel'], ['running', 'hello\n'], ['done', '']]);
-  assert.deepEqual(ops(h, 'partial').at(-1).entry, null);
-  const order = ops(h).map((o) => o.op);
-  assert.ok(order.lastIndexOf('partial') < order.lastIndexOf('append'), 'the streamed copy goes before the entry comes');
-  assert.deepEqual(texts, ['All done.'], 'the core\'s observer hears what the agent said and nothing else');
-});
-
-test('what a stopped turn had written so far stays', async (t) => {
-  const h = await opened(t);
-  await send(h, 'talk');
-  await until(() => h.proc._agent.decoder.currentPartial());
-  await agentRpc.abortTurn(h.id);
-  await idle(h);
-  assert.deepEqual(appended(h).map(said), [['I was about to']]);
-  assert.equal(h.proc._agent.decoder.currentPartial(), null);
-});
-
-test('a command that outlives its turn gets its result, and its call is not drawn again', async (t) => {
-  const h = await opened(t);
-  await send(h, 'leave running');
-  await until(() => appended(h).length === 2);
-  assert.deepEqual(ops(h, 'append').map((o) => o.key), ['cmd-2', 'cmd-2:result']);
-  assert.ok(ops(h, 'tool').every((o) => o.output !== 'late'));
-});
-
-test('a message Codex gave up and wrote again is there once', async (t) => {
-  const h = await opened(t);
-  await send(h, 'lost');
-  await idle(h);
-  assert.deepEqual(appended(h).map(said), [['The answer is 4.']]);
-  assert.equal(h.proc._agent.decoder.currentPartial(), null);
-});
-
-test('a message a failure cut off is on screen and is no reply', async (t) => {
-  const h = await opened(t);
-  const texts = [];
-  agentRpc.observe(h.id, { onEntry: (e, text) => { if (text) texts.push(text); } });
-  await send(h, 'break off');
-  await idle(h);
-  assert.deepEqual(appended(h).map(said), [['The ans']]);
-  assert.deepEqual(texts, []);
-});
-
-// --- Questions ---
-
-const openAsk = async (h) => { await until(() => h.proc._agent.asks.size === 1); return [...h.proc._agent.asks.values()][0]; };
-
-test('an approval: the session waits, the answer goes back under Codex\' own id, and the turn goes on', async (t) => {
-  const h = await opened(t);
-  await send(h, 'approve');
-  const ask = await openAsk(h);
-  assert.equal(ask.kind, 'approval');
-  assert.equal(ask.toolCallId, 'cmd-9');
-  assert.ok(h.signals.some((s) => s.kind === 'waiting'));
-  assert.deepEqual(agentRpc.answerAsk(h.id, ask.id, { value: ask.answers.once }), { ok: true });
-  await idle(h);
-  assert.deepEqual((await log(h)).find((m) => m.method === undefined), { id: 7, result: { decision: 'accept' } });
-});
-
-test('a question answered elsewhere is closed here', async (t) => {
-  const h = await opened(t);
-  await send(h, 'approve and resolve');
-  await until(() => ops(h, 'answered').length === 1);
-  assert.equal(h.proc._agent.asks.size, 0);
-  assert.equal(ops(h, 'answered')[0].id, '7');
-});
-
-test('a stop while a question is open closes it and answers nothing', async (t) => {
-  const h = await opened(t);
-  await send(h, 'approve');
-  await openAsk(h);
-  assert.deepEqual(await agentRpc.abortTurn(h.id), { ok: true });
-  await idle(h);
-  await until(() => h.proc._agent.asks.size === 0);
-  assert.deepEqual((await log(h)).filter((m) => m.method === undefined), []);
-});
-
-test('an agent\'s question outlives this session\'s turn and can still be answered', async (t) => {
-  const h = await opened(t);
-  await send(h, 'helper asks');
-  await until(() => ops(h, 'busy').some((o) => !o.busy));
-  const ask = await openAsk(h);
-  assert.match(ask.message, /^Asked by an agent Codex started\./);
-  assert.deepEqual(agentRpc.answerAsk(h.id, ask.id, { value: 'decline' }), { ok: true });
-  await until(() => h.proc._agent.asks.size === 0);
-  assert.deepEqual((await log(h)).find((m) => m.method === undefined), { id: 8, result: { decision: 'decline' } });
-});
-
-test('an agent\'s patch is asked about with its files', async (t) => {
-  const h = await opened(t);
-  await send(h, 'helper patches');
-  const ask = await openAsk(h);
-  assert.equal(ask.message, 'Asked by an agent Codex started.\nAdd: /p/one\nDelete: /p/two\n/p/one: new text');
-  assert.deepEqual(ops(h, 'append'), [], 'and is not drawn in this conversation');
-});
-
-test('a core observer that refuses every question is heard (a review)', async (t) => {
-  const h = await opened(t);
-  agentRpc.observe(h.id, { onAsk: () => ({ cancelled: true }) });
-  await send(h, 'approve');
-  await idle(h);
-  assert.deepEqual((await log(h)).find((m) => m.method === undefined), { id: 7, result: { decision: 'decline' } });
-  assert.deepEqual(ops(h, 'ask'), []);
-});
-
 // --- The reader on its own ---
 
 test('what is a response and what is not', () => {
   assert.deepEqual(protocol.responseOf({ id: 'a', result: { x: 1 } }), { id: 'a', payload: { success: true, data: { x: 1 } } });
-  assert.deepEqual(protocol.responseOf({ id: 'a', error: { code: 1, message: 'no' } }), { id: 'a', payload: { success: false, error: 'no' } });
+  assert.deepEqual(protocol.responseOf({ id: 'a', error: { code: 1, message: 'no' } }), { id: 'a', payload: { success: false, refused: true, error: 'no' } });
   for (const not of [null, {}, { method: 'turn/started' }, { id: 'a', method: 'x' }, { id: null, result: {} }]) assert.equal(protocol.responseOf(not), null);
 });
 

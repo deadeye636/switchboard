@@ -46,6 +46,8 @@ module.exports = {
     { name: 'a prompt', message: calls.turnStart(turn) },
     { name: 'a prompt with an effort', message: calls.turnStart({ ...turn, effort: 'high' }) },
     { name: 'a steer', message: calls.turnSteer(turn) },
+    { name: 'the conversation so far', message: calls.itemsList({ threadId: 't', cursor: null }) },
+    { name: 'its next page', message: calls.itemsList({ threadId: 't', cursor: 'c' }) },
     { name: 'a stop', message: calls.turnInterrupt(turn) },
     { name: 'a stop with nothing running', message: calls.turnInterrupt({ threadId: 't', turnId: null }) },
   ],

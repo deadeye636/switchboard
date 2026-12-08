@@ -17,6 +17,7 @@
 //   ask         the server asks something under the id of the prompt's own request, and waits for an answer
 //   work        thinks, runs a command and says something, in the deltas and items a turn is made of
 //   leave running  a command that ends after its turn
+//   dev server  a command that goes on running after its turn
 //   lost        loses its connection in the middle of a message and says it again
 //   break off   fails in the middle of a message
 //   talk        starts to say something and runs until it is interrupted
@@ -32,9 +33,22 @@ let turnId = null;
 let asked = null;
 let turns = 0;
 let ending = false;
+// What `thread/items/list` gives: FAKE_HISTORY=<n> items of earlier turns, two to a turn, and every item of this process.
+const history = Array.from({ length: Number(process.env.FAKE_HISTORY) || 0 }, (_, i) => ({
+  turnId: `old-${Math.floor(i / 2)}`,
+  startedAtMs: 1000 + i,
+  completedAtMs: 1000 + i,
+  item: i % 2 ? { type: 'agentMessage', id: `h${i}`, text: `answer ${i}` } : { type: 'userMessage', id: `h${i}`, content: [{ type: 'text', text: `question ${i}` }] },
+}));
 
 const emit = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
-const note = (method, params) => emit({ method, params: { threadId, ...params } });
+const note = (method, params) => {
+  emit({ method, params: { threadId, ...params } });
+  if (method === 'item/completed' && !params.threadId) {
+    const { item, startedAtMs, completedAtMs } = params;
+    history.push({ turnId: params.turnId, item, startedAtMs, completedAtMs });
+  }
+};
 const turn = (status, extra) => ({ id: turnId, items: [], status, ...extra });
 
 function usage(inputTokens) {
@@ -107,6 +121,12 @@ function run(text, requestId) {
       note('item/completed', { turnId: 'over', completedAtMs: 2, item: { ...item, status: 'completed', aggregatedOutput: 'late', exitCode: 0 } });
       return;
     }
+    case 'dev server':
+      begin();
+      note('item/completed', { turnId, completedAtMs: 1, item: { type: 'userMessage', id: 'user-3', content: [{ type: 'text', text }] } });
+      note('item/started', { turnId, startedAtMs: 1, item: { type: 'commandExecution', id: 'cmd-3', command: 'x', commandActions: [], cwd: 'x', status: 'inProgress' } });
+      end();
+      return;
     case 'lost':
       begin();
       note('item/agentMessage/delta', { turnId, itemId: 'msg-3', delta: 'The ans' });
@@ -123,6 +143,7 @@ function run(text, requestId) {
       return;
     case 'talk':
       begin();
+      note('item/completed', { turnId, completedAtMs: 3, item: { type: 'userMessage', id: 'user-2', content: [{ type: 'text', text }] } });
       note('item/agentMessage/delta', { turnId, itemId: 'msg-2', delta: 'I was about to' });
       return;
     case 'approve': case 'approve and resolve':
@@ -196,6 +217,20 @@ function handle(msg) {
       answer({ thread: { id: threadId }, model: p.model || 'default-model' });
       note('thread/started', { thread: { id: threadId } });
       return;
+    case 'thread/items/list': {
+      if (process.env.FAKE_LIST_ERROR) { refuse(process.env.FAKE_LIST_ERROR); return; }
+      if (!history.length) { refuse('thread/items/list is not supported yet'); return; }
+      const newest = history.slice().reverse();
+      const from = Number(p.cursor) || 0;
+      if (process.env.FAKE_LIST_ERROR_FROM && from >= Number(process.env.FAKE_LIST_ERROR_FROM)) { refuse('gone'); return; }
+      const data = newest.slice(from, from + p.limit);
+      if (process.env.FAKE_LIVE_WHILE_LISTING && from === 0) {
+        // Finished after this page was taken and before it is answered.
+        note('item/completed', { turnId: 'now', completedAtMs: 5000, item: { type: 'agentMessage', id: 'live', text: 'meanwhile' } });
+      }
+      answer({ data, nextCursor: process.env.FAKE_LIST_FOREVER ? '0' : from + p.limit < newest.length ? String(from + p.limit) : null });
+      return;
+    }
     case 'turn/start': {
       const text = p.input[0].text;
       if (text === 'refuse me') { refuse('the server is busy'); return; }

@@ -131,6 +131,10 @@ test('a tool of a server: its arguments whatever they are, its result, its error
   assert.deepEqual([failed.content, failed.is_error], ['no', true]);
 });
 
+test('a call that is still running is a call without a result', () => {
+  assert.deepEqual(of(command({ status: 'inProgress', aggregatedOutput: null, exitCode: null })), [callOf(command(), TIMES)]);
+});
+
 test('an item the view has nothing for, and one that is not one, are drawn as nothing', () => {
   for (const item of [null, {}, { type: 'sleep', id: 's', durationMs: 1 }, { type: 'neverSeen', id: 'n' }, { type: 'agentMessage', id: 'a', text: '' },
     { type: 'reasoning', id: 'r', summary: [], content: [] }]) assert.deepEqual(entriesOf(item), []);

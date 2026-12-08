@@ -628,6 +628,10 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
 - **A server's tool is asked for as an elicitation (T9, 0.174.0, `mcp`).** `mcpServer/elicitation/request` with `mode: "form"` and an
   empty `requestedSchema`; `_meta` has `codex_approval_kind: "mcp_tool_call"`, `tool_name`, `tool_description`, `tool_params`,
   `tool_annotations` and `persist` (`session`, `always`). It names no item. `{ action: "accept", content: {} }` ran the tool.
+- **Listing a thread (T10, 0.174.0, `list`).** `thread/items/list` takes `sortDirection: "desc"`. Before the thread's first turn it is
+  refused ("thread/items/list is not supported yet"). A fork without a turn lists its parent's items. A message being written is
+  not listed, and one a Stop cut off never is. Threads of `codex exec` and of 0.160.0 listed as well. 0.151.0 listed the same
+  thread without `startedAtMs` and `completedAtMs`.
 - **An open question ends with its turn (T9).** After a `turn/interrupt` with one open came `turn/completed` (`interrupted`) and then
   `serverRequest/resolved`; nothing had to be answered.
 - **`workspace-write` can run read-only (T8).** On Windows, in a home where Codex' sandbox was not set up, a thread started with
