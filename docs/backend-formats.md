@@ -589,6 +589,11 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   from the thread's sends `thread/settings/updated` as well. `request_user_input` came in a turn with no `collaborationMode` of its
   own. A proposed plan arrives as an item of type `plan`. A fork without `model` came up on the account's default
   model, not its parent's.
+- **The model and the effort of a thread (#909, 0.174.0).** `thread/settings/update` takes `model` and `effort` each on its own or
+  together, before a turn, between two and during one, in either mode, and leaves the mode alone; `thread/settings/updated` follows.
+  Neither is checked against the list at once (an effort `nonsense` was taken). An effort the model lacks was turned into another by Codex
+  (`ultra` on gpt-6-luna became `medium`). `turn/start`'s own `effort` overrides it and becomes the thread's. `model/list` answers the account's models with `model`, `displayName`, `description`,
+  `hidden`, `isDefault`, `defaultReasoningEffort` and `supportedReasoningEfforts`, all on one page.
 - **History paging (T1).** `thread/turns/list` (`threadId`, `limit`, `cursor`) answers `{ data, nextCursor, backwardsCursor }`,
   newest turn first by default, each turn with `itemsView: "summary"`. `thread/items/list` answers the same keys, oldest item
   first; each entry is `{ item, turnId, startedAtMs, completedAtMs }`. `nextCursor` is a string while there is more and `null`

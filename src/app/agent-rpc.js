@@ -2312,13 +2312,15 @@ async function listModels(sessionId, { reuse = false } = {}) {
 
 // Whether the running session's effort and fast mode can be read and set: the half declares the read, its answer and
 // the write, all three or none. A backend that declares none offers neither row, and the picker shows models only.
+// A runtime that announces them instead of being asked declares `tuningNow()` for the read (#909).
 function canTune(state) {
   const rpc = state.rpc;
-  return typeof rpc.tuningCommand === 'function' && typeof rpc.tuningFromResponse === 'function'
-    && typeof rpc.setTuningCommand === 'function';
+  return typeof rpc.setTuningCommand === 'function' && (typeof rpc.tuningNow === 'function'
+    || (typeof rpc.tuningCommand === 'function' && typeof rpc.tuningFromResponse === 'function'));
 }
 // `{ effort, fast }` as the runtime reports them now, or null when it does not answer.
 async function readTuning(state) {
+  if (typeof state.rpc.tuningNow === 'function') return state.rpc.tuningNow() || null;
   const res = await state.request(state.rpc.tuningCommand);
   if (!res || res.success === false) return null;
   try { return state.rpc.tuningFromResponse(res) || null; } catch { return null; }

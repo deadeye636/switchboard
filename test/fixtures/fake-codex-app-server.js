@@ -33,6 +33,7 @@ let turnId = null;
 let asked = null;
 let turns = 0;
 let planning = false;
+let current = { model: 'm-big', effort: null };
 let ending = false;
 // What `thread/items/list` gives: FAKE_HISTORY=<n> items of earlier turns, two to a turn, and every item of this process.
 const history = Array.from({ length: Number(process.env.FAKE_HISTORY) || 0 }, (_, i) => ({
@@ -250,8 +251,23 @@ function handle(msg) {
         end();
       }, 100);
       return;
+    case 'model/list': {
+      const efforts = (...list) => list.map((reasoningEffort) => ({ reasoningEffort, description: '' }));
+      const row = (model, more) => ({ id: model, model, displayName: model.toUpperCase(), description: `about\n${model}`, hidden: false, isDefault: false, defaultReasoningEffort: 'medium', ...more });
+      answer({ data: [row('m-big', { isDefault: true, supportedReasoningEfforts: efforts('low', 'medium', 'ultra') }),
+        row('m-small', { defaultReasoningEffort: 'low', supportedReasoningEfforts: efforts('low', 'medium') }),
+        row('m-gone', { supportedReasoningEfforts: [] }), row('m-secret', { hidden: true, supportedReasoningEfforts: [] })], nextCursor: null });
+      return;
+    }
     case 'thread/settings/update': {
       if (process.env.FAKE_MODE_ERROR) { refuse(process.env.FAKE_MODE_ERROR); return; }
+      if (!p.collaborationMode) {
+        if (p.model === 'm-gone') { refuse('no such model'); return; }
+        current = { model: p.model || current.model, effort: p.effort || current.effort };
+        answer({});
+        note('thread/settings/updated', { threadSettings: { collaborationMode: { mode: planning ? 'plan' : 'default', settings: { model: current.model } }, ...current } });
+        return;
+      }
       const { mode, settings } = p.collaborationMode;
       planning = mode === 'plan';
       answer({});
@@ -284,6 +300,7 @@ function handle(msg) {
     case 'turn/steer':
       if (p.expectedTurnId !== turnId) { refuse(turnId ? `expected active turn id \`${p.expectedTurnId}\` but found \`${turnId}\`` : 'no active turn to steer'); return; }
       answer({ turnId });
+      if (p.input[0].text === 'figures') usage(40000);
       end();
       return;
     case 'turn/interrupt':

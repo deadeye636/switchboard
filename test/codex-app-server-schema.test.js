@@ -106,8 +106,8 @@ test('every request the backend refuses is one some version sends', () => {
   assert.deepEqual((registry.serverRequests?.refused || []).filter(m => !sent.has(m)), []);
 });
 
-// What the handshake has to ask for `experimentalApi` to get, pinned per version (spec 49 E4): the switch to the plan mode a
-// user question takes, and nothing else. Anything that joins it here makes more than the questions depend on it.
+// What the handshake has to ask for `experimentalApi` to get, pinned per version (spec 49 E4): the switch to the plan mode and to
+// another model, one request, and nothing a turn needs.
 test('what takes the experimental capability', () => {
   for (const f of files) assert.deepEqual(experimentalNeeds(load(f)), ['thread/settings/update'], f);
 });

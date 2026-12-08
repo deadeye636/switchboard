@@ -609,6 +609,10 @@ answers instead of the core learning its format:
   its `id`). `contextDuringTurn: true`
   asks it inside a turn too, once per burst of finished entries (#697) — only for a runtime MEASURED to answer
   mid-turn; claude-native declares it, pi-native does not.
+- `modelsCommand` + `modelsFromResponse` + `setModelCommand` — optional, together (#865): the running session's model, picked
+  from the line; `modelFromSwitch` names it where the fill does not. `setTuningCommand` beside `tuningCommand` +
+  `tuningFromResponse` (#872), or beside `tuningNow()` for a runtime that announces its settings (#909, codex-native), is its
+  effort and fast mode.
 - `modeCycle` + `setModeCommand(id, mode)` + `modeInfo(mode)` — optional, together (#696). The session's
   permission mode, switched from the view: `agentRpc.cycleMode` walks `modeCycle` from the mode last named and
   SKIPS a mode the runtime refuses, so what the session can enter is the runtime's answer. The decoder names the

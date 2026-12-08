@@ -36,7 +36,7 @@ Owner (2026-11-24, on #734):
 | E1 | **Route A.** `agent-rpc.js` gains backend-declared bootstrap hooks and a per-spawn protocol instance; the Codex adapter performs `initialize`/`initialized`, `thread/start`, `thread/resume`, `thread/fork` and maps app-server requests and notifications onto the existing neutral operations. Codex grammar only in the codex-native folder. No separate driver. | One conversation implementation (queue, attach, approvals, busy state, shutdown) instead of a third transport contract. |
 | E2 | **The marker is `threadSource: "switchboard"`**, persisted as `thread_source` in the rollout's `session_meta`. It records where a thread was *started*: a native thread continued in a terminal still reopens in the conversation view, and either view can open it. A fork sends `threadSource` again. | Measured: our own free-text value, in the first line the scanner already reads, kept by every resume path, not inherited by `thread/fork`. `source` is `vscode` for every app-server thread and `originator` names the creating client, so neither can be the marker. |
 | E3 | **Fixed floor 0.151.0** (owner, 2026-12-08; it was 0.144.0). An older installed Codex is refused with a clear message, and the user opens the session in the terminal (E7, owner, 2026-12-08; it was to move there by itself). A turn the server refuses (`model_not_found`, "requires a newer version of Codex") is shown as a readable message. | 0.151.0 is the first version whose history can be read in pages without the experimental capability (T6), and updating Codex is one command. Turns complete from 0.144.0 on, a bound the server sets through the models it gives a version, and that one rises by itself. |
-| E4 | **The handshake asks for `experimentalApi`, for the user questions alone** (owner, 2026-12-08). | A question needs it in every version. Nothing else may come to depend on it: `test/codex-app-server-schema.test.js` pins what does, so a Codex that changes its experimental half costs the questions and not the turns. |
+| E4 | **The handshake asks for `experimentalApi`, for the user questions alone** (owner, 2026-12-08; since #909 also the running session's model). | A question needs it in every version. No turn may come to depend on it: `test/codex-app-server-schema.test.js` pins what does, so a Codex that changes its experimental half costs the questions and not the turns. |
 | E5 | **The session gets a switch for Codex' plan mode** (owner, 2026-12-08), a step of its own after T11. | A question to the user comes only on a plan-mode turn (O6), so without it the questions card is unreachable. |
 | E6 | **A tab whose start failed stays open** (owner, 2026-12-08), for every backend and whatever `tabAutoCloseMode` says. | The message in it is all the user learns about why. |
 | D1 | **`maxRefreshMs` is 25 minutes, and the cache measurement is not repeated** (owner, 2026-12-08, on T14). | One sample per gap: hit at 30 minutes, miss at 60. |
@@ -136,7 +136,7 @@ Wire facts measured on 0.171.0 (`docs/backend-formats.md`): no `jsonrpc` member,
 | User question | `item/tool/requestUserInput` → a questions ask; `serverRequest/resolved` closes an ask answered elsewhere. Sent only on a plan-mode turn, which needs `capabilities.experimentalApi` at `initialize` (measured, O6) |
 | Unsupported server request | `account/chatgptAuthTokens/refresh`, `attestation/generate`, `item/tool/call`, legacy approvals: answered with a JSON-RPC error so Codex does not hang; the backend touches no login |
 | Compaction | `thread/compact/start` answers `{}`, then a turn (`turn/started`, a `contextCompaction` item, `turn/completed`) |
-| Models | not used: the launch's picker asks `codex debug models` (#878), and a running session has none |
+| Models | `model/list` for the running session's picker (#909); the launch's picker asks `codex debug models` (#878) |
 | Notices | `warning`, `deprecationNotice`, `configWarning`, `error` become notices; a refused turn's error becomes the readable message of E3 |
 
 As built (T7, `src/backends/codex-native/rpc-protocol.js`), where it adds to the table:
@@ -221,6 +221,17 @@ through the hooks claude-native's permission modes use (`modeCycle`, `modeInfo`,
 As built (T12): a prompt, a held prompt and a steer carry images (PNG, JPEG, GIF, WebP, up to 5 MB each), as `data:` URLs behind
 the text. No file is written, and a conversation read back has its images. Any other file is named in the text as `@path`, which
 Codex reads itself. Codex' own commands (`/`) and the `!` line are not offered (O10, O11): such a line goes to the model as it is.
+
+As built (#909): the model on the session line opens the picker Claude (GUI) has (spec 32, E22 and E23), with the models
+`model/list` gives for the account and the efforts of the model in use. A pick is `thread/settings/update { model?, effort? }`, which
+Codex keeps with the thread, in either mode, from its next turn on; no setting is written.
+
+- Every turn is sent with an effort where the launch named one, so an effort picked since takes its place.
+- An effort the new model does not take gives way to the one that model starts with, in the same request.
+- The line shows the new model without figures until a turn of its own reports some; what a turn still running reports is the old
+  model's and is dropped.
+- The request is experimental, like the plan mode's, so E4's "for the questions alone" became "for the plan mode and the running
+  session's model": a Codex that changes it costs those and not the turns.
 
 Clicked through (T13, demo instance, Codex 0.174.0 on gpt-6-luna): a file change refused and allowed, a steer, a Stop, a fork (marked
 again, named after its parent), a running session switched to the terminal and back, a conversation held by another client, a
@@ -434,7 +445,7 @@ Numbered and stable. O4, O10 and O11 are open; the others are answered at the li
 - **Not there:** Codex' `/` commands and skills (O10), the `!` line (O11), every Codex option besides model, effort, approval and
   sandbox, the project's MCP servers and Switchboard's own tool groups (O4). A `/` or `!` line goes to the model as it is. This
   backend is not a target for a review or a task.
-- **The model and the effort of a running session cannot be switched** (Claude (GUI) and Pi (GUI) can, #865): they are the launch's.
+- **Fast mode** (Codex' service tiers) is not offered.
 - **Questions need plan mode**, which is an experimental part of Codex' protocol (E4, E5). An answered question leaves no entry.
 - **A plan has no "carry it out" button:** switch back to the default mode and say so.
 - **One program at a time.** A conversation open in another client cannot be opened here until that one lets go.

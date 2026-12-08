@@ -19,7 +19,7 @@
 const { cliComplaint } = require('../cli-probe');
 const { parseVersion } = require('../cli-version');
 const { THREAD_SOURCE } = require('../codex/transport-marker');
-const { NOTICES, textOf } = require('../rpc-shared');
+const { NOTICES, textOf, oneLineDescription } = require('../rpc-shared');
 const items = require('./items');
 const approvals = require('./approvals');
 const { version: APP_VERSION } = require('../../../package.json');
@@ -60,6 +60,9 @@ const calls = {
     method: 'thread/settings/update',
     params: { threadId, collaborationMode: { mode, settings: given({ model, reasoning_effort: effort }) } },
   }),
+  // The model and the effort from the next turn on, in whichever mode the thread is (measured, #909).
+  modelUpdate: ({ threadId, model, effort }) => ({ method: 'thread/settings/update', params: given({ threadId, model, effort }) }),
+  modelList: () => ({ method: 'model/list', params: {} }),
   // Answered at once, and then it runs as a turn (measured). It takes no instructions.
   compactStart: ({ threadId }) => ({ method: 'thread/compact/start', params: { threadId } }),
   // An empty turn id is answered and stops nothing (measured), which is what a Stop with no turn running should do.
@@ -142,6 +145,8 @@ function promptTextOf(entry) {
   return entry && entry.message ? textOf(entry.message.content) : null;
 }
 
+const effortsOf = (model) => (model.supportedReasoningEfforts || []).map(e => e && e.reasoningEffort).filter(Boolean);
+
 // What a running command shows is its last lines, so the rest of a long output is not carried along with every piece.
 const LIVE_OUTPUT_CAP = 4000;
 
@@ -160,7 +165,12 @@ function createInstance({ init, link }) {
     opening: true,       // until it is open, no view can hear a notice, so they are kept
     notices: [],
     model: '',
-    effort: null,
+    effort: null,        // what the thread has
+    wanted: (init && init.effort) || null, // what every turn is sent with: the launch's, or what was picked since
+    models: [],          // what Codex last listed
+    changes: new Map(),  // request id -> { model, effort } of a switch Codex has not answered, in their order
+    stale: null,         // a turn that runs on a model the session has left
+    staleNext: false,    // the turn about to start is one
     mode: null,          // the mode's id, null while Codex has not said
     context: null,
     codexVersion: null,
@@ -193,7 +203,7 @@ function createInstance({ init, link }) {
     if (busy && s.turnId) return { id, ...calls.turnSteer({ threadId: s.threadId, turnId: s.turnId, text, images }) };
     s.stopAtStart = false; // a Stop was about what came before it
     s.starts.add(id);
-    return { id, ...calls.turnStart({ threadId: s.threadId, text, images, effort: opts.effort }) };
+    return { id, ...calls.turnStart({ threadId: s.threadId, text, images, effort: coming('effort') || s.wanted }) };
   }
 
   // The idle schedule's own turns (spec 45). Whether a compaction took place is said by its item, not by its turn's end.
@@ -202,7 +212,7 @@ function createInstance({ init, link }) {
     s.stopAtStart = false;
     s.starts.add(id);
     if (action === 'compact') return { line: { id, ...calls.compactStart({ threadId: s.threadId }) }, endsBy: 'idle', key: null, text: null, confirmedBy: 'compacted' };
-    return { line: { id, ...calls.turnStart({ threadId: s.threadId, text: WARM_PROMPT, effort: opts.effort }) }, endsBy: 'idle', key: null, text: WARM_PROMPT };
+    return { line: { id, ...calls.turnStart({ threadId: s.threadId, text: WARM_PROMPT, effort: s.wanted }) }, endsBy: 'idle', key: null, text: WARM_PROMPT };
   }
 
   // What one call of the model read: Codex counts the cached part into its input (measured), the core counts it apart.
@@ -216,17 +226,70 @@ function createInstance({ init, link }) {
 
   // A turn that runs keeps the mode it began in (measured).
   function setModeCommand(id, mode) {
-    return { id, ...calls.settingsUpdate({ threadId: s.threadId, mode, model: s.model, effort: opts.effort || s.effort }) };
+    return { id, ...calls.settingsUpdate({ threadId: s.threadId, mode, model: coming('model') || s.model, effort: coming('effort') || effortNow() }) };
+  }
+
+  // --- The model and the effort of the running session (#909) ---
+
+  const effortNow = () => s.wanted || s.effort;
+  // What is said while a switch is under way reaches Codex behind it, so it counts as made.
+  const coming = (what) => [...s.changes.values()].map(c => c[what]).filter(Boolean).at(-1) || null;
+
+  function modelsFromResponse(res) {
+    const listed = res && res.success !== false && Array.isArray(res.data.data) ? res.data.data : [];
+    s.models = listed.filter(m => m && m.model && !m.hidden);
+    return s.models.map(m => ({
+      value: m.model,
+      label: m.displayName || m.model,
+      description: oneLineDescription(m.description),
+      current: m.model === s.model,
+      isDefault: m.isDefault === true,
+      effortLevels: effortsOf(m).map(value => ({ value, label: value === 'xhigh' ? 'Extra high' : value.charAt(0).toUpperCase() + value.slice(1) })),
+    }));
+  }
+
+  // An effort the new model does not take goes with the switch, as the one that model starts with: Codex checks neither.
+  function setModelCommand(id, model) {
+    const row = s.models.find(m => m.model === model);
+    const keeps = !effortNow() || !row || effortsOf(row).includes(effortNow());
+    const change = { model, effort: keeps ? null : row.defaultReasoningEffort };
+    s.changes.set(id, change);
+    return { id, ...calls.modelUpdate({ threadId: s.threadId, ...change }) };
+  }
+
+  function setTuningCommand(id, { effort } = {}) {
+    s.changes.set(id, { effort: effort || null });
+    return { id, ...calls.modelUpdate({ threadId: s.threadId, effort }) };
+  }
+
+  function changed({ model, effort }) {
+    if (effort) s.effort = s.wanted = effort;
+    if (model) modelIs(model);
+  }
+
+  function modelIs(model) {
+    if (model === s.model) return false;
+    s.stale = s.turnId;
+    s.staleNext = !s.turnId && s.starts.size > 0;
+    s.model = model;
+    return true;
+  }
+
+  function tuningNow() {
+    const row = s.models.find(m => m.model === s.model);
+    // An effort the model does not take is not what it runs on, whoever asked for it.
+    const takes = (effort) => effort && (!row || effortsOf(row).includes(effort));
+    return { effort: [s.wanted, s.effort].find(takes) || (row && row.defaultReasoningEffort) || null, fast: false };
   }
 
   // The model and the effort are kept for the next switch, which has to name them.
   function settingsUpdated({ collaborationMode, model, effort }) {
-    if (typeof model === 'string' && model) s.model = model;
+    const ops = typeof model === 'string' && model && modelIs(model) ? [{ op: 'context', context: { model } }] : [];
     s.effort = effort || null;
     const mode = modeInfo(collaborationMode && collaborationMode.mode);
-    if (!mode || mode.id === s.mode) return [];
+    if (!mode || mode.id === s.mode) return ops;
     s.mode = mode.id;
-    return [{ op: 'mode', mode }];
+    return [...ops, { op: 'mode', mode }];
   }
 
   // Between the answer to `turn/start` and `turn/started` Codex refuses an interrupt ("no active turn to interrupt") and
@@ -251,6 +314,11 @@ function createInstance({ init, link }) {
       // Only a resume is answered with the mode, and not by every version; a new thread and a fork start in the default one.
       s.mode = (payload.data.collaborationMode && payload.data.collaborationMode.mode) || (opts.resume ? null : MODE_CYCLE[0]);
     }
+    const change = s.changes.get(id);
+    if (change) {
+      s.changes.delete(id);
+      if (!refused) changed(change);
+    }
     // A `turn/start` that was refused starts nothing, so there is nothing left to stop.
     if (refused && s.starts.delete(id) && !s.starts.size) s.stopAtStart = false;
     // A Stop that met the turn's own end is refused ("no active turn to interrupt"), and what it wanted is so.
@@ -260,6 +328,8 @@ function createInstance({ init, link }) {
 
   function turnStarted(turn) {
     s.turnId = turn.id;
+    if (s.staleNext) s.stale = turn.id;
+    s.staleNext = false;
     s.starts.clear();
     s.retryTold = false;
     s.turnError = null;
@@ -450,7 +520,8 @@ function createInstance({ init, link }) {
       case 'configWarning': return p.summary ? [{ op: 'notice', level: 'warning', text: String(p.summary).slice(0, SAID_CAP) }] : [];
       case 'thread/settings/updated': return p.threadSettings ? settingsUpdated(p.threadSettings) : [];
       case 'thread/tokenUsage/updated': {
-        const context = contextOf(p.tokenUsage, s.model);
+        // The figures of the model before, under the name of the one now, would be nobody's.
+        const context = s.stale && p.turnId === s.stale ? null : contextOf(p.tokenUsage, s.model);
         if (!context) return [];
         s.context = context;
         return [{ op: 'context', context }];
@@ -468,6 +539,13 @@ function createInstance({ init, link }) {
     maintenanceCommand,
     usageOf,
     setModeCommand,
+    modelsCommand: (id) => ({ id, ...calls.modelList() }),
+    modelsFromResponse,
+    setModelCommand,
+    // Codex' answer names no model; what it answered is in force by then.
+    modelFromSwitch: () => s.model,
+    setTuningCommand,
+    tuningNow,
     // Asked once the conversation is open.
     launchMode: () => s.mode,
     createDecoder: () => ({ decode, currentPartial }),
