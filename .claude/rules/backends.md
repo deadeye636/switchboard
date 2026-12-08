@@ -576,6 +576,14 @@ answers instead of the core learning its format:
   a class instance keeps its methods where the copy does not reach, so it is refused, as is a non-object, before the
   child runs. Capability keys the view reads off the declared half (`imageInput`, `shellLines`, …) stay the half's and
   are not overridden by an instance. claude-native and pi-native declare none.
+- `bootstrap(link)` — optional (#734, spec 49), a Promise: the handshake of a runtime that takes nothing before it. Every
+  request of the core waits for it, its line built only then; the handshake's own go through `link`, which does not wait.
+  It answers `{ sessionId, notices }` (both optional) or `{ error }`, a sentence for the user. A refusal, a throw (worded
+  by the core, never shown) or the startup bound puts up an error notice and ends the child through the ordinary `kill`.
+- `loadEntries(link, { cwd })` — optional (#734), a Promise of the conversation so far, for a runtime that answers it in
+  several requests. It wins over `messagesCommand` and `entriesFromTranscript` and is merged like a transcript read, so
+  declare `entryKey` beside it. A throw refuses the attach; a partial answer must throw, not return.
+- A request the RUNTIME makes that the half does not support is answered through `link.write`, from the decoder.
 - `gracefulStopMs` — a runtime that still writes on the way out: stdin closes first, the tree is killed
   after that long, and nothing more is written to it meanwhile. Pi declares none (#653 E14: a wait only
   where the CLI needs one). Its session manager writes each entry synchronously once the session has an

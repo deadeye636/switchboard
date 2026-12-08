@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **planned**, nothing built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` is built (T2, T3), nothing of Codex yet. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -158,14 +158,18 @@ declares none of it behaves byte for byte as before.
 - **A bootstrap.** The instance may declare `bootstrap(link)`, a Promise. Until it settles, `request()` waits; the handshake's
   own requests use the link and bypass the gate. A refusal or a timeout ends the session with a notice in the backend's words
   (the child is stopped through the ordinary kill, so the exit handler and the tab's end-of-session path run unchanged). What it
-  answers may carry `{ sessionId, notices }`: the id goes through `adoptIdentity`.
+  answers may carry `{ sessionId, notices }`: the id goes through `adoptIdentity`. As built (T3): a refusal is answered as
+  `{ error }`, the sentence for the user; a throw is logged and worded by the core, because its text was not written for a
+  reader. The link never waits for the gate, in the handshake or after it. A turn that was waiting when the handshake failed
+  goes back to the input, and idle maintenance stays closed until it is over.
 - **Opaque launch data.** `buildLaunch` may answer an `init` object the spawn path hands to `startAgentProcess` and the core
   hands to `createInstance`. The core reads nothing in it (P3).
 - **Server requests.** The instance may write a reply through `link.write` (an error for an unsupported request); an ask is
   answered through the existing `answerCommand(id, answer, ask)`, which receives the ask and writes under the server's id.
 - **Paged history.** A third form beside `messagesCommand` and `entriesFromTranscript`: `loadEntries(link, { cwd })`, a Promise
   of the entries, called by `attach` (`src/app/agent-rpc.js:1594`). The sequence contract of `attachFromTranscript` applies
-  (entries sent recently that the history lacks, and keys for ops the snapshot already holds).
+  (entries sent recently that the history lacks, and keys for ops the snapshot already holds). As built (T3): it wins over the
+  other two forms, waits for the bootstrap, and a throw refuses the attach.
 
 What the seam must not change is shown by the existing suites: `test/agent-rpc*.test.js`, `test/claude-native-rpc.test.js` and
 `test/runtime-backends.test.js`, and a real turn on claude-native (Haiku) and pi-native (Haiku 4.5) after the step.

@@ -272,11 +272,12 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // The link is the instance's way back into this session (#734): the same `write` and `request` the core uses. Both are
   // declared further down and read `state`, so until the session runs (`linked`, set once `state` exists) the link
   // answers as for a stopped session — a call while the instance is built, or from a timer it set when the spawn then
-  // failed, gets "not running" instead of throwing on the main process.
+  // failed, gets "not running" instead of throwing on the main process. Its request does not wait for the bootstrap,
+  // because the bootstrap is made of them.
   let linked = false;
   const link = {
     write: (obj) => (linked ? write(obj) : false),
-    request: (build, opts) => (linked ? request(build, opts) : Promise.resolve({ success: false, error: 'not running' })),
+    request: (build, opts) => (linked ? requestNow(build, opts) : Promise.resolve({ success: false, error: 'not running' })),
   };
   const rpc = instanceOf(declared, { cwd, env, options, appliedOptions, forkFrom, init: launchInit, link });
   if (!rpc || typeof rpc.createDecoder !== 'function' || typeof rpc.responseOf !== 'function') {
@@ -374,6 +375,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // What a backend offers per launch (`modesOffered`) is read from the options the spawn-applied hooks got.
     appliedOptions: appliedOptions || options || {},
     backendId: backendId || null, // whose approvals are remembered (#731)
+    boot: null,              // the half's handshake while it runs, a Promise of whether it succeeded — see `startBootstrap`
+    bootError: null,         // the sentence a failed handshake ended this session with
     identitySettled: false,  // has the runtime named its session once — see `adoptIdentity`
     observer: null,          // a core caller following this session without a view — see `observe` (spec 39)
   };
@@ -450,7 +453,14 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // A request sent before the runtime has answered anything waits out its start as well (#647), and one that
   // still finds it silent then resolves as `not started` rather than `no answer`: a runtime that never
   // began reading is a different failure from one that stopped answering, and the view says which.
-  function request(build, { id: fixedId, timeoutMs = responseMs } = {}) {
+  //
+  // While the half's handshake runs (`startBootstrap`) a request waits for it, and its line is built and its timeout
+  // starts only then: what it names (a thread, a turn) may be what the handshake learns.
+  function request(build, opts) {
+    if (!state.boot) return requestNow(build, opts);
+    return state.boot.then(ok => (ok ? requestNow(build, opts) : { success: false, error: 'not running' }));
+  }
+  function requestNow(build, { id: fixedId, timeoutMs = responseMs } = {}) {
     const id = fixedId || crypto.randomUUID();
     return new Promise((resolve) => {
       const wait = timeoutMs > 0 && !state.answered
@@ -471,6 +481,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   }
   state.request = request;
   state.write = write;
+  state.link = link;
   linked = true;
 
   // A command the backend says the app answers itself (`appCommandOp`, #719): drawn as the user's line and
@@ -730,7 +741,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   function deliverShellCarry() {
     if (!state.shellCarry.length) return;
     if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length) return;
-    if (state.turnInFlight || state.maintenance) return;
+    if (state.turnInFlight || state.maintenance || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     send({ text: '', mode: 'prompt', carryOnly: true }).then((res) => {
       if (state.exited || (res && res.success !== false)) return;
@@ -1224,6 +1235,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   child.on('exit', (code, signal) => {
     if (state.exited) return;
     state.exited = true;
+    if (state.endBootstrap) state.endBootstrap(false);
     maintenanceEdge('exit');
     flushPartial();
     if (state.contextTimer) { clearTimeout(state.contextTimer); state.contextTimer = null; }
@@ -1289,6 +1301,10 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // is written — or, for a runtime that answers, once it took it. `carryOnly` is the turn that carries nothing
   // else (`deliverShellCarry`, #788).
   function send({ text, mode, images, carryOnly }) {
+    // A line nobody answers is written, not requested, so it waits for the handshake here rather than in `request`.
+    if (state.boot && rpc.sendAcknowledged === false) {
+      return state.boot.then(ok => (ok ? send({ text, mode, images, carryOnly }) : { success: false, error: 'not running' }));
+    }
     // A line from anyone else entering a warm turn (a steer, a trigger) makes the turn theirs, so it is no longer quiet.
     takeOverWarmTurn();
     state.linesSent = (state.linesSent || 0) + 1;
@@ -1379,7 +1395,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // never goes through `sendTurn` or `send`: it must not be held and sent later as if the user had typed it, and it must
   // not take the user's finished shell lines with it. What the action is, and how it ends, is the backend's answer.
   function maintenanceOpen() {
-    if (state.exited || state.stopping || state.busy || state.maintenance || state.turnInFlight) return false;
+    if (state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.turnInFlight) return false;
     // A review follows its one turn through the edges (spec 39), and a warm turn's edge would end the review.
     if (state.observer) return false;
     if (state.heldPaused || state.heldInFlight || state.held.length || state.asks.size) return false;
@@ -1500,7 +1516,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   //     instead of the rest sitting there with nothing to move them.
   function flushHeld() {
     if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || !state.held.length) return;
-    if (state.turnInFlight || state.maintenance) return;
+    if (state.turnInFlight || state.maintenance || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     const item = state.held.shift();
     state.heldInFlight = true;
@@ -1565,11 +1581,73 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     }
   }
 
-  followIdentity();
-  followStartMode(followContext());
-  if (typeof rpc.contextCommand === 'function' && typeof rpc.serversCommand === 'function' && typeof rpc.serversSettled === 'function') {
-    followContextSettled(contextSettleMs, CONTEXT_SETTLE_TRIES);
+  // Something to tell the user that is not a turn, said at the start. Kept as well: no view has attached yet, and the
+  // attach's reset clears every notice it finds (#654) — so the attach hands them back to be drawn after the snapshot.
+  function startNotice(level, text) {
+    if (state.startNotices.length < START_NOTICES_CAP) state.startNotices.push({ level, text });
+    sendOp(state, { op: 'notice', level, text });
   }
+
+  // THE HANDSHAKE (#734, spec 49). A runtime that must be initialised before it takes anything declares
+  // `bootstrap(link)`, a Promise. Until it settles every request of the core waits (`request`); the handshake's own go
+  // through the link. It answers `{ sessionId, notices }`, both optional, or `{ error }`: a sentence for the user in the
+  // backend's words. A throw is logged and worded here, because its text was not written for a reader (#444). A failure
+  // ends the child through the ordinary `kill`, so the exit path runs as for any session. The bound is the one on a
+  // runtime that is alive and silent, STARTUP_TIMEOUT_MS from the start.
+  function startBootstrap() {
+    let settle;
+    state.boot = new Promise((resolve) => { settle = resolve; });
+    const tooLong = `${state.label} did not finish starting.`;
+    const timer = setTimeout(() => failBootstrap(tooLong), startupMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    let over = false;
+    // The gate stays up after a failure: no request or turn of the core reaches a runtime that was never initialised.
+    state.endBootstrap = (ok) => {
+      if (over) return false;
+      over = true;
+      clearTimeout(timer);
+      if (ok) state.boot = null;
+      settle(ok);
+      return true;
+    };
+    function failBootstrap(text) {
+      // A session being stopped, or already gone, says so itself.
+      if (over) return;
+      if (state.stopping || state.exited) { state.endBootstrap(false); return; }
+      // Before the waiters run, so none of them takes the failure for a moment to send the next thing.
+      state.bootError = text;
+      state.endBootstrap(false);
+      ctx.log.info(`[agent-rpc] the handshake failed ${Date.now() - state.startedAt} ms after the start; stopping the session`);
+      flushPartial();
+      startNotice('error', text);
+      kill();
+    }
+    Promise.resolve().then(() => rpc.bootstrap(link)).then((res) => {
+      if (over) return;
+      const answer = res && typeof res === 'object' ? res : {};
+      // A request of the handshake runs out at the same bound as the timer above, whichever fires first, and the half
+      // would word it from the core's own "not started".
+      if (answer.error) { failBootstrap(Date.now() - state.startedAt >= startupMs ? tooLong : String(answer.error)); return; }
+      // The id first, so what was waiting runs under the session the runtime is on.
+      adoptIdentity(answer.sessionId);
+      for (const n of Array.isArray(answer.notices) ? answer.notices : []) if (n && n.text) startNotice(n.level || 'info', n.text);
+      state.endBootstrap(true);
+      followStart();
+    }).catch((err) => {
+      ctx.log.warn(`[agent-rpc] the handshake threw: ${err && err.message}`);
+      failBootstrap(`${state.label} could not be started.`);
+    });
+  }
+
+  function followStart() {
+    followIdentity();
+    followStartMode(followContext());
+    if (typeof rpc.contextCommand === 'function' && typeof rpc.serversCommand === 'function' && typeof rpc.serversSettled === 'function') {
+      followContextSettled(contextSettleMs, CONTEXT_SETTLE_TRIES);
+    }
+  }
+  if (typeof rpc.bootstrap === 'function') startBootstrap();
+  else followStart();
 
   return {
     pid: child.pid,
@@ -1577,13 +1655,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     _isDisposed: false,
     write: writeKeys,
     kill,
-    // Something to tell the user that is not a turn — the spawn path's "started a new one instead", "resumed on
-    // <model>" (#754). Kept as well: these are said at the start, before a view has attached, and the attach's
-    // reset clears every notice it finds (#654) — so the attach hands them back to be drawn after the snapshot.
-    notice: (level, text) => {
-      if (state.startNotices.length < START_NOTICES_CAP) state.startNotices.push({ level, text });
-      sendOp(state, { op: 'notice', level, text });
-    },
+    // The spawn path's "started a new one instead", "resumed on <model>" (#754).
+    notice: startNotice,
     onData() { /* ops go out on `agent-event`, not as terminal bytes */ },
     onExit(handler) { if (typeof handler === 'function') exitHandlers.push(handler); },
     resize() {},
@@ -1624,10 +1697,18 @@ function turnQueueOf(sessionId, sinceMs = 0) {
 //
 // Where the conversation so far comes from is the backend's. A runtime that can be ASKED for it
 // (`messagesCommand` + `entriesFromMessages`) answers from what it holds. One that cannot has its
-// conversation read from its own transcript file instead (`entriesFromTranscript`, see below).
+// conversation read from its own transcript file instead (`entriesFromTranscript`, see below). One whose answer takes
+// several requests declares `loadEntries(link, { cwd })`, a Promise of the entries (#734): those requests are not one
+// moment either, so it is merged the way a file is.
 async function attach(sessionId) {
   const state = stateFor(sessionId);
   if (!state) return { ok: false, error: 'This session is not running.' };
+  // A handshake that failed has ended the session; a view mounting before the child is gone gets the reason.
+  if (state.bootError) return { ok: false, error: state.bootError };
+  if (typeof state.rpc.loadEntries === 'function') {
+    if (state.boot && !(await state.boot)) return { ok: false, error: attachFailure('not running') };
+    return attachFromRead(sessionId, state, () => state.rpc.loadEntries(state.link, { cwd: state.cwd }));
+  }
   if (typeof state.rpc.messagesCommand !== 'function' || typeof state.rpc.entriesFromMessages !== 'function') {
     return attachFromTranscript(sessionId, state);
   }
@@ -1679,7 +1760,7 @@ async function attach(sessionId) {
 //     the snapshot's and would be drawn a second time. So the snapshot answers the `keys` it holds, every
 //     `append` op carries its `key`, and the view skips an op for an entry it already has.
 //
-// A backend without `entryKey` gets the file alone: without a key there is no telling a repeat from a new
+// A backend without `entryKey` gets the snapshot alone: without a key there is no telling a repeat from a new
 // entry. An entry the runtime sends but never writes to its file (a reply the CLI makes up itself) is added
 // from `recentAppends` on every attach while it is among the last ones sent, and is gone after that.
 //
@@ -1694,14 +1775,20 @@ async function attachFromTranscript(sessionId, state) {
   if (typeof rpc.entriesFromTranscript !== 'function') {
     return { ok: false, error: 'This session cannot load its conversation.' };
   }
+  return attachFromRead(sessionId, state, () => rpc.entriesFromTranscript({ sessionId, cwd: state.cwd, forkFrom: state.forkFrom }));
+}
+
+// Both reads that are not one moment, the file and the pages: `read` answers the entries, sync or a Promise.
+async function attachFromRead(sessionId, state, read) {
+  const rpc = state.rpc;
   let entries;
   let settled = false;
   for (let attempt = 0; attempt < 2 && !settled; attempt++) {
     const resetsBefore = state.resets;
     try {
-      entries = await rpc.entriesFromTranscript({ sessionId, cwd: state.cwd, forkFrom: state.forkFrom });
+      entries = await read();
     } catch (err) {
-      ctx.log.info(`[agent-rpc] attach ${sessionId}: the transcript was not read (${err.code || err.message})`);
+      ctx.log.info(`[agent-rpc] attach ${sessionId}: the conversation was not read (${err.code || err.message})`);
       return { ok: false, error: 'The session could not load its conversation.' };
     }
     // A task notice read back names its output file; whether there is output to offer is decided here, the
