@@ -14,6 +14,10 @@
 //   edges      four turns on a new thread: plain, interrupted after its first delta, steered after its first delta, and
 //              one on a model the server refuses (--refused-model, default gpt-5.4-mini). Prints each turn's notification
 //              order, status and error keys.
+//   items      one turn that runs a command, a failing one, and creates, edits, renames and deletes a file by patch in the
+//              probe's folder; every approval asked is accepted. Prints every item as it started, completed and is listed
+//              afterwards, the deltas in between as counts, and the plan updates. The values are the probe's own; its
+//              folder is replaced by <work>.
 //   gaps       what a Stop or a second prompt meets between the edges, on a new thread: an interrupt with no turn running
 //              (an empty turn id), one right behind the `turn/start` answer, and a second `turn/start` while a turn runs.
 //   approval   one turn with `approvalPolicy: on-request` and a read-only sandbox that asks for a shell command; the server
@@ -57,7 +61,7 @@ const opt = (name, dflt = null) => {
 };
 const opts = (name) => args.filter((a) => a.startsWith(`--${name}=`)).map((a) => a.slice(name.length + 3));
 const flag = (name) => args.includes(`--${name}`);
-const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
+const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'items', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
 const NEEDS_THREAD = ['resume', 'fork', 'compact', 'hold'];
 // Absolute, so `cwd` and the trust key name the same folder the server sees.
 const base = opt('home') ? path.resolve(opt('home')) : null;
@@ -104,6 +108,14 @@ const LONG_PROMPT = 'Write the whole numbers from 1 to 400, one per line, and no
 const STEER_TEXT = 'Stop counting now and reply with exactly the word STEERED.';
 const APPROVAL_PROMPT = 'Run exactly this shell command in the current directory and nothing else: echo probe > probe.txt';
 const QUESTION_PROMPT = 'Before answering, use your request_user_input tool to ask me one multiple-choice question with two options about which colour I prefer. Then reply with exactly the word DONE.';
+const ITEMS_PROMPT = ['Do exactly these steps in this order, each as a tool call of its own, and nothing else.',
+  '1. Run the shell command: echo hello',
+  '2. Run the shell command: exit 3',
+  '3. With apply_patch, create the file a.txt with the two lines "one" and "two".',
+  '4. With apply_patch, change the line "two" in a.txt to "three".',
+  '5. With apply_patch, move a.txt to b.txt and change "one" to "zero" in the same patch.',
+  '6. With apply_patch, delete b.txt.',
+  '7. Reply with exactly the word DONE.'].join('\n');
 const IMAGE_PROMPT = 'What is the main colour of this image? Reply with one word.';
 // A 1x1 red PNG.
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
@@ -359,6 +371,28 @@ const ACTION_RUNNERS = {
     });
     out.steerIdle = await request('turn/steer', { threadId: thread.id, expectedTurnId: 'none', input: text(STEER_TEXT) }).then((r) => (r.error ? errorShape(r.error) : r.result));
     out.failed = await runTurn(thread.id, text(PROMPT), { turnModel: refusedModel });
+    return thread.id;
+  },
+  async items() {
+    // Asked and accepted rather than `workspace-write`: without the Windows sandbox set up that runs read-only (measured).
+    serverRequestHandler = (msg) => (/requestApproval$/.test(msg.method) ? { result: { decision: 'accept' } } : { error: { code: -32601, message: 'not handled' } });
+    const { thread } = await newThread({ approvalPolicy: 'on-request', sandbox: 'read-only' });
+    out.answer = marker(thread);
+    const hide = (x) => JSON.parse(JSON.stringify(x, (k, v) => (typeof v === 'string' ? v.split(work).join('<work>').split(work.replace(/\\/g, '/')).join('<work>') : v)));
+    const events = [];
+    listeners.add((m) => {
+      const p = m.params || {};
+      if (m.method === 'item/started' || m.method === 'item/completed') { events.push({ [m.method.slice(5)]: hide(p.item) }); return; }
+      if (m.method === 'turn/plan/updated') { events.push({ planUpdated: { explanation: p.explanation, plan: p.plan } }); return; }
+      if (!/^item\/.*(delta|updated)$/i.test(m.method || '')) return;
+      const last = events[events.length - 1];
+      if (last && last.deltas === m.method) last.count += 1;
+      else events.push({ deltas: m.method, count: 1 });
+    });
+    out.turn = (await runTurn(thread.id, text(ITEMS_PROMPT))).status;
+    out.events = events;
+    const listed = await request('thread/items/list', { threadId: thread.id, limit: 100 });
+    out.listed = listed.error ? errorShape(listed.error) : listed.result.data.map((e) => hide(e.item));
     return thread.id;
   },
   async gaps() {

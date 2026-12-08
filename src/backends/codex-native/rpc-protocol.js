@@ -20,6 +20,7 @@ const { cliComplaint } = require('../cli-probe');
 const { parseVersion } = require('../cli-version');
 const { THREAD_SOURCE } = require('../codex/transport-marker');
 const { NOTICES } = require('../rpc-shared');
+const items = require('./items');
 const { version: APP_VERSION } = require('../../../package.json');
 
 // --- What is sent ---
@@ -99,7 +100,12 @@ function contextOf(usage, model) {
 }
 
 /** The notifications the decoder reads; the others are not about anything the view draws. */
-const NOTIFICATIONS = ['turn/started', 'turn/completed', 'thread/tokenUsage/updated', 'error', 'warning', 'configWarning'];
+const NOTIFICATIONS = ['turn/started', 'turn/completed', 'thread/tokenUsage/updated', 'error', 'warning', 'configWarning',
+  'item/started', 'item/completed', 'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta',
+  'item/reasoning/textDelta', 'item/commandExecution/outputDelta'];
+
+// What a running command shows is its last lines, so the rest of a long output is not carried along with every piece.
+const LIVE_OUTPUT_CAP = 4000;
 
 const OUTCOMES = { interrupted: 'stopped', failed: 'failed' };
 
@@ -120,6 +126,8 @@ function createInstance({ init, link }) {
     codexVersion: null,
     retryTold: false,    // this turn has said that Codex is trying again
     turnError: null,     // what the turn's last error was, for an end that does not repeat it
+    streams: new Map(),  // item id -> { kind, text, part } of what is being written, in the order it began
+    running: new Map(),  // item id -> the output so far of a call that has started
   };
   const opts = init || {};
   // The core's own bound on a start ends a handshake that hangs; a shorter one per request would only word it worse.
@@ -187,21 +195,83 @@ function createInstance({ init, link }) {
     s.turnId = null;
     s.starts.clear();
     s.stopAtStart = false;
-    const ops = [];
+    // A command can outlive the turn that started it, so `running` is not cleared: its end still finds its call drawn.
+    const ops = cutShort(turn.status);
     if (turn.status === 'failed') ops.push({ op: 'notice', level: 'error', text: turnFailure(turn.error || s.turnError, s.codexVersion) });
     if (turn.status === 'interrupted') ops.push({ op: 'notice', level: 'info', text: NOTICES.stopped });
     const outcome = OUTCOMES[turn.status];
     return [...ops, { op: 'busy', busy: false, ...(outcome ? { outcome } : {}) }];
   }
 
+  // --- Items ---
+
+  const currentPartial = () => items.partialEntry([...s.streams.values()]);
+
+  // A turn that is cut off while something is being written never finishes that item (measured), so what was written is
+  // drawn as the entry it would have become. What a failure cut off is no reply. A turn that completed has finished all it
+  // had to say, and anything left over is an attempt Codex gave up.
+  function cutShort(status) {
+    if (!s.streams.size) return [];
+    const ops = [{ op: 'partial', entry: null }];
+    for (const [id, stream] of status === 'completed' ? [] : s.streams) {
+      const entry = items.partialEntry([stream]);
+      if (entry) ops.push({ op: 'append', entry: { ...entry, uuid: id, timestamp: new Date().toISOString(), ...(status === 'failed' ? { _failed: true } : {}) } });
+    }
+    s.streams.clear();
+    return ops;
+  }
+
+  // `part` is which of an item's paragraphs a piece belongs to, for a kind that writes several.
+  function streamed(itemId, kind, delta, part = 0) {
+    if (!itemId || typeof delta !== 'string') return [];
+    const stream = s.streams.get(itemId) || { kind, text: '', part };
+    if (stream.part !== part && stream.text) stream.text += '\n\n';
+    stream.part = part;
+    stream.text += delta;
+    s.streams.set(itemId, stream);
+    return [{ op: 'partial', entry: currentPartial() }];
+  }
+
+  function itemStarted(item, times) {
+    const entry = items.callOf(item, times);
+    if (!entry || s.running.has(item.id)) return [];
+    s.running.set(item.id, '');
+    return [{ op: 'append', entry }, { op: 'tool', id: item.id, status: 'running', output: '' }];
+  }
+
+  function itemOutput(itemId, delta) {
+    if (!s.running.has(itemId) || typeof delta !== 'string') return [];
+    const output = (s.running.get(itemId) + delta).slice(-LIVE_OUTPUT_CAP);
+    s.running.set(itemId, output);
+    // The view's running line belongs to a turn; after it, nothing would take the line away again.
+    return s.turnId ? [{ op: 'tool', id: itemId, status: 'running', output }] : [];
+  }
+
+  function itemCompleted(item, times) {
+    const ops = [];
+    // Before the finished entry: the same text must not be on screen twice, not even for a frame.
+    if (s.streams.delete(item.id)) ops.push({ op: 'partial', entry: currentPartial() });
+    if (s.running.delete(item.id)) {
+      const entry = items.resultOf(item, times);
+      ops.push({ op: 'tool', id: item.id, status: items.callStatus(item), output: '' }); // its output is the entry's
+      if (entry) ops.push({ op: 'append', entry });
+      return ops;
+    }
+    return [...ops, ...items.entriesOf(item, times).map(entry => ({ op: 'append', entry }))];
+  }
+
   function turnErrored({ error, willRetry }) {
     s.turnError = error || null;
-    // Without a retry the turn ends next, and its end carries the error. With one, Codex counts its attempts, one
-    // notification each: saying it once is enough.
-    if (!willRetry || s.retryTold) return [];
+    // Without a retry the turn ends next, and its end carries the error.
+    if (!willRetry) return [];
+    // What the lost attempt had written is written again.
+    const ops = s.streams.size ? [{ op: 'partial', entry: null }] : [];
+    s.streams.clear();
+    // Codex counts its attempts, one notification each: saying it once is enough.
+    if (s.retryTold) return ops;
     s.retryTold = true;
     const said = String((error && error.message) || '').trim().slice(0, SAID_CAP);
-    return [{ op: 'notice', level: 'warning', text: said ? `Codex is trying again: ${said}` : 'Codex is trying again.' }];
+    return [...ops, { op: 'notice', level: 'warning', text: said ? `Codex is trying again: ${said}` : 'Codex is trying again.' }];
   }
 
   function decode(msg) {
@@ -223,6 +293,12 @@ function createInstance({ init, link }) {
     switch (msg.method) {
       case 'turn/started': return p.turn ? turnStarted(p.turn) : [];
       case 'turn/completed': return p.turn ? turnCompleted(p.turn) : [];
+      case 'item/started': return p.item ? itemStarted(p.item, p) : [];
+      case 'item/completed': return p.item ? itemCompleted(p.item, p) : [];
+      case 'item/agentMessage/delta': case 'item/plan/delta': return streamed(p.itemId, 'text', p.delta);
+      case 'item/reasoning/summaryTextDelta': return streamed(p.itemId, 'thinking', p.delta, p.summaryIndex);
+      case 'item/reasoning/textDelta': return streamed(p.itemId, 'thinking', p.delta, p.contentIndex);
+      case 'item/commandExecution/outputDelta': return itemOutput(p.itemId, p.delta);
       case 'error': return turnErrored(p);
       case 'warning': return p.message ? [{ op: 'notice', level: 'warning', text: String(p.message).slice(0, SAID_CAP) }] : [];
       case 'configWarning': return p.summary ? [{ op: 'notice', level: 'warning', text: String(p.summary).slice(0, SAID_CAP) }] : [];
@@ -241,7 +317,7 @@ function createInstance({ init, link }) {
     responseOf: answer,
     sendCommand,
     abortCommand,
-    createDecoder: () => ({ decode, currentPartial: () => null }),
+    createDecoder: () => ({ decode, currentPartial }),
   };
 }
 

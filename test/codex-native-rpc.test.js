@@ -10,7 +10,12 @@ const protocol = require('../src/backends/codex-native/rpc-protocol');
 const { launchInit } = require('../src/backends/codex-native/launch-init');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'fake-codex-app-server.js');
-const half = { createInstance: protocol.createInstance, responseOf: protocol.responseOf, answerStartsTurn: protocol.answerStartsTurn };
+const items = require('../src/backends/codex-native/items');
+
+const half = {
+  createInstance: protocol.createInstance, responseOf: protocol.responseOf, answerStartsTurn: protocol.answerStartsTurn,
+  entryKey: items.entryKey, assistantTextOf: items.assistantTextOf,
+};
 
 function start(t, launch = {}, env) {
   const h = harness({ rpc: half, fixture: FIXTURE, init: launchInit({ cwd: '/project', ...launch }), env });
@@ -218,6 +223,63 @@ test('a question of the server\'s under the id of our own request is not taken f
   assert.equal(reply.error.code, -32601);
 });
 
+// --- What a turn says and does ---
+
+const appended = (h) => ops(h, 'append').map((o) => o.entry);
+const said = (e) => e.message.content.map((b) => b.text || b.thinking || b.name || b.tool_use_id);
+
+test('a turn with a command is drawn as it goes, and what streamed is gone once it is there', async (t) => {
+  const h = await opened(t);
+  const texts = [];
+  agentRpc.observe(h.id, { onEntry: (e, text) => { if (text) texts.push(text); } });
+  await send(h, 'work');
+  await idle(h);
+  assert.deepEqual(appended(h).map(said), [['work'], ['why'], ['Bash'], ['cmd-1'], ['All done.']]);
+  assert.equal(appended(h)[0].prompt, true);
+  assert.deepEqual(ops(h, 'append').map((o) => o.key), ['user-1', 'think-1', 'cmd-1', 'cmd-1:result', 'msg-1']);
+  assert.deepEqual(ops(h, 'tool').map((o) => [o.status, o.output]), [['running', ''], ['running', 'hel'], ['running', 'hello\n'], ['done', '']]);
+  assert.deepEqual(ops(h, 'partial').at(-1).entry, null);
+  const order = ops(h).map((o) => o.op);
+  assert.ok(order.lastIndexOf('partial') < order.lastIndexOf('append'), 'the streamed copy goes before the entry comes');
+  assert.deepEqual(texts, ['All done.'], 'the core\'s observer hears what the agent said and nothing else');
+});
+
+test('what a stopped turn had written so far stays', async (t) => {
+  const h = await opened(t);
+  await send(h, 'talk');
+  await until(() => h.proc._agent.decoder.currentPartial());
+  await agentRpc.abortTurn(h.id);
+  await idle(h);
+  assert.deepEqual(appended(h).map(said), [['I was about to']]);
+  assert.equal(h.proc._agent.decoder.currentPartial(), null);
+});
+
+test('a command that outlives its turn gets its result, and its call is not drawn again', async (t) => {
+  const h = await opened(t);
+  await send(h, 'leave running');
+  await until(() => appended(h).length === 2);
+  assert.deepEqual(ops(h, 'append').map((o) => o.key), ['cmd-2', 'cmd-2:result']);
+  assert.ok(ops(h, 'tool').every((o) => o.output !== 'late'));
+});
+
+test('a message Codex gave up and wrote again is there once', async (t) => {
+  const h = await opened(t);
+  await send(h, 'lost');
+  await idle(h);
+  assert.deepEqual(appended(h).map(said), [['The answer is 4.']]);
+  assert.equal(h.proc._agent.decoder.currentPartial(), null);
+});
+
+test('a message a failure cut off is on screen and is no reply', async (t) => {
+  const h = await opened(t);
+  const texts = [];
+  agentRpc.observe(h.id, { onEntry: (e, text) => { if (text) texts.push(text); } });
+  await send(h, 'break off');
+  await idle(h);
+  assert.deepEqual(appended(h).map(said), [['The ans']]);
+  assert.deepEqual(texts, []);
+});
+
 // --- The reader on its own ---
 
 test('what is a response and what is not', () => {
@@ -229,7 +291,8 @@ test('what is a response and what is not', () => {
 test('the decoder takes anything and answers ops', () => {
   const { createDecoder } = protocol.createInstance({ init: null, link: { write: () => true, request: async () => ({}) } });
   const d = createDecoder();
-  for (const odd of [null, {}, { method: 1 }, { method: 'turn/started' }, { method: 'turn/completed', params: {} }, { method: 'error', params: {} },
+  for (const odd of [{ method: 'item/started', params: {} }, { method: 'item/completed', params: { item: {} } }, { method: 'item/agentMessage/delta', params: {} },
+    { method: 'item/commandExecution/outputDelta', params: { itemId: 'x', delta: 'y' } }, null, {}, { method: 1 }, { method: 'turn/started' }, { method: 'turn/completed', params: {} }, { method: 'error', params: {} },
     { method: 'thread/tokenUsage/updated', params: { tokenUsage: { last: { inputTokens: 0 }, modelContextWindow: 10 } } }]) {
     assert.deepEqual(d.decode(odd), []);
   }

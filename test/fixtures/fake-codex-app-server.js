@@ -11,6 +11,11 @@
 //   flaky       says three times that it is trying again, then completes
 //   helper      an agent's own thread runs a turn inside this one
 //   ask         the server asks something under the id of the prompt's own request, and waits for an answer
+//   work        thinks, runs a command and says something, in the deltas and items a turn is made of
+//   leave running  a command that ends after its turn
+//   lost        loses its connection in the middle of a message and says it again
+//   break off   fails in the middle of a message
+//   talk        starts to say something and runs until it is interrupted
 //   anything else completes at once
 //
 // Environment: FAKE_OPEN_ERROR, the message opening a thread is refused with; FAKE_HELLO_ERROR, the same for `initialize`.
@@ -67,6 +72,54 @@ function run(text, requestId) {
       note('turn/completed', { threadId: 'helper-thread', turn: { id: 'helper-turn', items: [], status: 'failed', error: { message: 'not yours' } } });
       usage(20000);
       end();
+      return;
+    case 'work': {
+      const at = { startedAtMs: 1000, completedAtMs: 2000 };
+      const item = (phase, it) => note(`item/${phase}`, { turnId, ...at, item: it });
+      const delta = (kind, itemId, text, extra) => note(`item/${kind}`, { turnId, itemId, delta: text, ...extra });
+      const command = { type: 'commandExecution', id: 'cmd-1', command: '"pwsh.exe" -Command \'echo hello\'', commandActions: [{ type: 'unknown', command: 'echo hello' }], cwd: 'x' };
+      begin();
+      for (const phase of ['started', 'completed']) item(phase, { type: 'userMessage', id: 'user-1', content: [{ type: 'text', text }] });
+      item('started', { type: 'reasoning', id: 'think-1', summary: [], content: [] });
+      delta('reasoning/summaryTextDelta', 'think-1', 'why', { summaryIndex: 0 });
+      item('completed', { type: 'reasoning', id: 'think-1', summary: ['why'], content: [] });
+      item('started', { ...command, status: 'inProgress', aggregatedOutput: null });
+      delta('commandExecution/outputDelta', 'cmd-1', 'hel');
+      delta('commandExecution/outputDelta', 'cmd-1', 'lo\n');
+      item('completed', { ...command, status: 'completed', aggregatedOutput: 'hello\r\n', exitCode: 0 });
+      item('started', { type: 'agentMessage', id: 'msg-1', text: '' });
+      delta('agentMessage/delta', 'msg-1', 'All ');
+      delta('agentMessage/delta', 'msg-1', 'done.');
+      item('completed', { type: 'agentMessage', id: 'msg-1', text: 'All done.' });
+      end();
+      return;
+    }
+    case 'leave running': {
+      const item = { type: 'commandExecution', id: 'cmd-2', command: 'x', commandActions: [], cwd: 'x' };
+      begin();
+      note('item/started', { turnId, startedAtMs: 1, item: { ...item, status: 'inProgress' } });
+      end();
+      note('item/commandExecution/outputDelta', { turnId: 'over', itemId: 'cmd-2', delta: 'late' });
+      note('item/completed', { turnId: 'over', completedAtMs: 2, item: { ...item, status: 'completed', aggregatedOutput: 'late', exitCode: 0 } });
+      return;
+    }
+    case 'lost':
+      begin();
+      note('item/agentMessage/delta', { turnId, itemId: 'msg-3', delta: 'The ans' });
+      note('error', { turnId, willRetry: true, error: { message: 'Reconnecting... 1/5' } });
+      note('item/agentMessage/delta', { turnId, itemId: 'msg-4', delta: 'The answer' });
+      note('item/completed', { turnId, completedAtMs: 2, item: { type: 'agentMessage', id: 'msg-4', text: 'The answer is 4.' } });
+      note('item/agentMessage/delta', { turnId, itemId: 'msg-5', delta: 'left over' });
+      end();
+      return;
+    case 'break off':
+      begin();
+      note('item/agentMessage/delta', { turnId, itemId: 'msg-6', delta: 'The ans' });
+      end('failed', { message: 'gone' });
+      return;
+    case 'talk':
+      begin();
+      note('item/agentMessage/delta', { turnId, itemId: 'msg-2', delta: 'I was about to' });
       return;
     case 'ask':
       begin();

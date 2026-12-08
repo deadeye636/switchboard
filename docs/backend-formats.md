@@ -613,6 +613,19 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   refused ("no active turn to interrupt") and the turn runs to its end. One with an empty `turnId` and no turn running is
   answered `{}`. A second `turn/start` while a turn runs answers that same turn's id and its text joins the turn, as a steer's
   does.
+- **Items (T8, 0.174.0, `items`).** The items `thread/items/list` gives are the ones `item/completed` gave, value for value.
+  - `commandExecution.command` is the shell's whole line (`"…\\pwsh.exe" -Command 'echo hello'`); `commandActions[].command` is what
+    was asked for. The end carries `aggregatedOutput`, `exitCode` and `status` (`failed` for a non-zero exit). Its output deltas are
+    plain text.
+  - `fileChange.changes[]`: for `add` and `delete` the `diff` is the file's content; for `update` it is hunks with an `@@` header,
+    and a rename puts `kind.move_path` beside it and a `Moved to: <path>` line behind the hunks. Start and end carry the same
+    changes.
+  - A call Codex rejects itself, before anything runs (a patch that does not fit, a command the sandbox does not allow with
+    `approvalPolicy: never`), is no item at all: the model hears about it, a client does not.
+  - The item's own `startedAtMs` and `completedAtMs` are in it; older versions only have them beside it.
+- **`workspace-write` can run read-only (T8).** On Windows, in a home where Codex' sandbox was not set up, a thread started with
+  it refused a patch ("writing is blocked by read-only sandbox").
+- **Codex starts turns by itself (T8).** A model that created a goal got a second turn nobody sent, right after the first.
 - **No network (T7).** Codex retries inside the turn: an `error` notification with `willRetry: true` per attempt
   ("Reconnecting... 2/5"), a `warning` when it falls back from WebSockets to HTTPS, then "Reconnecting... waiting for network"
   at growing gaps. The turn had not ended after three minutes.

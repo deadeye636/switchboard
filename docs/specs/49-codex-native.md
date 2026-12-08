@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6) and the protocol core (T7: opening a conversation, turns, steer, stop) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop) and the items (T8) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -155,8 +155,26 @@ As built (T7, `src/backends/codex-native/rpc-protocol.js`), where it adds to the
   and a second `turn/start` does the same. Only the composer's prompt is held (P5).
 - **`deprecationNotice` is not shown**: it speaks to the client, not to the user.
 
-Plans (`item/plan/delta`, `turn/plan/updated`, the `plan` item) are drawn as the plan entry the view already knows; Codex has
-no plan-approval step, so no approval card is raised for one (O9).
+As built (T8, `src/backends/codex-native/items.js`): one mapping from an item to entries, for the live item and the listed one.
+
+| Item | Drawn as |
+|---|---|
+| `userMessage`, `agentMessage`, `reasoning` | the user's line, the agent's text, a thinking block (its summary, else its content) |
+| `commandExecution` | a command block with the command asked for, not the shell's line; its output, and the exit code when it is not 0 |
+| `fileChange` | one block per file: new content, an edit (a rename shows both paths), a deletion |
+| `mcpToolCall`, `dynamicToolCall`, `collabAgentToolCall` | a call with its arguments and its result |
+| `webSearch`, `imageView` | a call without a result, when it is over |
+| `plan` | text (O9) |
+| `contextCompaction` | a note |
+| anything else | nothing |
+
+- A call is two entries, at its start and its end; the entry's key is the item's id.
+- What a stopped turn had written is drawn as the message it would have become, because Codex never finishes that item. After a
+  failure too, but there it is no reply. An attempt Codex gives up and writes again is dropped.
+- A command that outlives its turn gets its result when it ends.
+- No `document` element: nothing in an item says that a result is a file that was read.
+- `turn/plan/updated` is not drawn. No turn has sent one here yet.
+- A call Codex rejects before it runs does not show, because Codex does not report it.
 
 ## The seam in agent-rpc (neutral, first, on its own)
 
