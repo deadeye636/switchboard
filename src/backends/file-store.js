@@ -188,7 +188,7 @@ async function readFileTailAsync(file, bytes) {
  */
 const BIRTH_HINT_SKEW_MS = 24 * 60 * 60 * 1000;
 
-function createFileStore({ root, matches, parseSession, refSuffix, birthHint, subagentOf } = {}) {
+function createFileStore({ root, matches, parseSession, refSuffix, birthHint, subagentOf, startedHere } = {}) {
   if (typeof root !== 'function') throw new Error('file-store: root must be a function (the root moves)');
   if (typeof matches !== 'function') throw new Error('file-store: matches must be a function');
   if (typeof parseSession !== 'function') throw new Error('file-store: parseSession must be a function');
@@ -331,6 +331,8 @@ function createFileStore({ root, matches, parseSession, refSuffix, birthHint, su
       // A subagent's record is never the record of a launch (#739): it is born inside a parent's turn, in
       // the parent's cwd, and would otherwise be paired with a session started there a moment earlier.
       if (row.parentSessionId) continue;
+      // Nor is one the store says a driver of this CLI started (`startedHere`, #734): that session named itself on its own pipe.
+      if (startedHere && !startedHere(row)) continue;
       if (cwd && path.resolve(row.cwd) !== path.resolve(cwd)) continue;
       // `bornMs` is what lets the core ask whether the ASKING session could have written this record
       // (#527) — the correlation itself only knows a directory and a window.

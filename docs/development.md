@@ -198,7 +198,7 @@ src/
   projects/        The project registry
   vcs/             The version-control seam: provider registry, git provider, porcelain parser
   servers/         MCP IDE bridge
-  backends/        One folder per coding CLI (Claude, Codex, Hermes, Pi, agy), plus claude-native and pi-native, which drive Claude and Pi over a pipe
+  backends/        One folder per coding CLI (Claude, Codex, Hermes, Pi, agy), plus claude-native, codex-native and pi-native, which drive Claude, Codex and Pi over a pipe
   workers/         Off-thread scanning, indexing, search
   renderer/        HTML/CSS/JS, in folders (shell/, session/, terminal/, views/, …)
   shared/          The few modules BOTH processes load

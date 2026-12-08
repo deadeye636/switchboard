@@ -1,12 +1,13 @@
 ---
 paths:
   - "src/backends/claude-native/**"
+  - "src/backends/codex-native/**"
   - "src/backends/pi-native/**"
 ---
 
 # Pipe-Driven Native Backends
 
-Architectural invariants for backends driven directly over stdin/stdout pipes without terminal emulation (`claude-native`, `pi-native`). Specs: `docs/specs/30-pi-native.md`, `docs/specs/32-claude-native.md`.
+Architectural invariants for backends driven directly over stdin/stdout pipes without terminal emulation (`claude-native`, `codex-native`, `pi-native`). Specs: `docs/specs/30-pi-native.md`, `docs/specs/32-claude-native.md`, `docs/specs/49-codex-native.md`.
 
 ## Core Principles
 

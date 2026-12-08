@@ -213,6 +213,9 @@ const store = createFileStore({
     const m = /^rollout-(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})-/.exec(name);
     return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) : null;
   },
+  // A terminal left at its prompt has no rollout yet, and one a pipe-driven session starts beside it in the same folder must
+  // not pass for it (#734). A terminal's own never carries the marker: a resume is found by its id, a fork drops it.
+  startedHere: (row) => !row.transport,
 });
 
 /** Busy/idle for a live session, from the store record `matchLiveSession` returned.
@@ -325,11 +328,11 @@ description:
   releaseMcpInjection: mcpInject.releaseMcpInjection,
   // Per-spawn MCP prune (spec 36): declines for now; no `buildMcpPrune` until a step wires one.
   providesMcpPrune: false,
-  // Not a review target (spec 39): a review runs on a pipe, and Codex has no pipe driver here.
+  // Not a review target (spec 39): a review runs on a pipe, so it would be `../codex-native`'s to answer.
   reviewProfile: () => null,
-  // Not a task target (spec 41 E4): a task runs on a pipe, and Codex has no pipe driver here.
+  // Not a task target (spec 41 E4): a task runs on a pipe, so it would be `../codex-native`'s to answer.
   taskProfile: () => null,
-  // No idle maintenance (spec 45 E2): a terminal has no way in that cannot race the composer, and Codex has no pipe driver here.
+  // No idle maintenance (spec 45 E2): a terminal has no way in that cannot race the composer.
   idleMaintenance: () => null,
   // The session's flow (spec 46, #826): the rollout is the row's `filePath`, so the cheap half touches no disk. The
   // reader is required on first use, never at load. Both halves take their capabilities from `flow-capabilities.js`, so
@@ -376,9 +379,9 @@ description:
     turnDigest: 'yes',
     mcpInject: { state: 'yes', note: 'passes a per-session server with -c overrides and an env token; a real Codex lists the server and calls its tools' },
     mcpPrune: { state: 'no', note: 'declines; Codex hides a server only by its name, and Switchboard does not read Codex\'s config to learn them' },
-    review: { state: 'no', note: 'a review runs on a pipe, and Codex has no pipe driver here' },
-    task: { state: 'no', note: 'a task runs on a pipe, and Codex has no pipe driver here' },
-    idleMaintenance: { state: 'no', note: 'it needs a pipe, and Codex has no pipe driver here' },
+    review: { state: 'no', note: 'a review runs on a pipe, and Codex (GUI) does not take one yet' },
+    task: { state: 'no', note: 'a task runs on a pipe, and Codex (GUI) does not take one yet' },
+    idleMaintenance: { state: 'no', note: 'it needs a pipe, and Codex (GUI) does not do it yet' },
     sessionFlow: { state: 'limited', note: 'one lane with steps, an AGENTS.md block (not per file), context checkpoints, compactions and permission changes; one lane per spawned subagent, found by scanning later rollouts; risk marks are a built-in pattern list on the shell calls (heuristic) plus escalation requests and a policy without a sandbox, and the only approval read is the guardian\'s verdict on an escalated call (spec 46)' },
     usageWindows: { state: 'limited', note: 'read from the last rollout, so only as fresh as the last turn' },
     sessionChanges: { state: 'limited', note: 'edits only from apply-patch text (shell writes are not attributed); a script that catches a failed patch itself still reports success; commits and pushes only from a script or call holding exactly one command, and only the first when that command runs in a loop' },

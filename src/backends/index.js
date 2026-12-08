@@ -862,6 +862,8 @@ function _seedDefaults() {
   // #653 — Claude over its stream-json pipe. Last, like pi-native: it forwards `claude`'s store and format
   // answers, and appending keeps every existing row where it was in Settings > Backends.
   register(require('./claude-native'));
+  // #734 — Codex over its app-server protocol. Last, for the reasons the two above it give.
+  register(require('./codex-native'));
 }
 
 _seedDefaults();

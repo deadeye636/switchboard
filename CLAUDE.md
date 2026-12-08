@@ -5,7 +5,7 @@ Guidance for AI agents working in this repository. Keep changes minimal and matc
 ## What this is
 
 Switchboard — an Electron desktop app to browse, search, launch, and monitor coding-CLI sessions
-(Claude, Codex, Hermes, Pi, agy — Claude and Pi also driven over a pipe, without a terminal) across
+(Claude, Codex, Hermes, Pi, agy — Claude, Codex and Pi also driven over a pipe, without a terminal) across
 projects. `README.md` has the user-facing feature list.
 
 ## Read this first
@@ -18,7 +18,7 @@ Before you touch an area, read its path-scoped rule file:
 | `src/renderer/**`, `src/shared/**` | `.claude/rules/renderer.md` |
 | `src/db/**`, `src/index/**`, `src/workers/**`, `src/perf.js` | `.claude/rules/db.md` |
 | `src/backends/**`, `src/session/**` | `.claude/rules/backends.md` (resource sharing between CLIs: `docs/specs/31-resources-from.md`) |
-| `src/backends/*-native/**` | `.claude/rules/backends-native.md` + `docs/specs/32-claude-native.md` (Claude) / `docs/specs/30-pi-native.md` (Pi) |
+| `src/backends/*-native/**` | `.claude/rules/backends-native.md` + `docs/specs/32-claude-native.md` (Claude) / `docs/specs/30-pi-native.md` (Pi) / `docs/specs/49-codex-native.md` (Codex) |
 | `src/projects/**`, `src/servers/**` | `.claude/rules/projects-and-servers.md` |
 | `src/vcs/**` | `.claude/rules/vcs.md` + `docs/specs/15-vcs-status.md` |
 | `test/**`, `scripts/**` | `.claude/rules/guards-and-scripts.md` |

@@ -6,11 +6,11 @@ const assert = require('node:assert/strict');
 
 const { reviewTargets, profileOf } = require('../src/backends/review-targets');
 
-const IDS = ['claude', 'claude-native', 'pi', 'pi-native', 'codex', 'agy', 'hermes'];
+const IDS = ['claude', 'claude-native', 'pi', 'pi-native', 'codex', 'codex-native', 'agy', 'hermes'];
 const descriptors = IDS.map((id) => require(`../src/backends/${id}`));
 const all = new Set(IDS);
 
-test('every backend answers reviewProfile, and only the two pipe drivers answer a profile', () => {
+test('every backend answers reviewProfile, and only two of the pipe drivers answer a profile', () => {
   const answers = Object.fromEntries(descriptors.map((d) => [d.id, d.reviewProfile()]));
   assert.deepEqual(answers, {
     claude: null,
@@ -18,6 +18,7 @@ test('every backend answers reviewProfile, and only the two pipe drivers answer 
     pi: null,
     'pi-native': { options: { approvalGate: true } },
     codex: null,
+    'codex-native': null,
     agy: null,
     hermes: null,
   });

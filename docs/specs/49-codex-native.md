@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9) and the conversation so far (T10) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10) and the backend itself (T11: selectable in the app) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -248,8 +248,7 @@ What the seam must not change is shown by the existing suites: `test/agent-rpc*.
 - **Version gate.** As claude-native's (both are `src/backends/cli-version.js` with a floor of their own): checked only when a session is about to start
   (`probe({ launch: true })`), asynchronous, cached by the binary, an unreadable version does not refuse. The floor is a constant
   of 0.151.0 (E3). Below it the backend is not launchable: `probe` says "Codex (GUI) needs Codex 0.151.0 or newer; X is
-  installed", the row opens in the terminal Codex (`openerFor` and `launchableIds`), and the New Session picker shows the
-  reason. A floor that rises is a one-line change and a changed sentence.
+  installed", the start is refused with it (see "As built" below). A floor that rises is a one-line change and a changed sentence.
 - **Server-side refusals.** A turn that fails with a model or version error is surfaced as the CLI's own message plus a short
   line naming the installed version, never swallowed into "the session did not answer".
 - **Trust.** Print mode in Claude skips the trust dialog, so claude-native declares `trustBeforeStart`
@@ -258,6 +257,18 @@ What the seam must not change is shown by the existing suites: `test/agent-rpc*.
 - **One writer per thread (#759).** App-server refuses a resume of a thread another client holds (`already has an active
   writer`). The backend words that for the user ("This conversation is open in another app") and offers a retry; it never
   starts a daemon of its own. The hold is short after a TUI ends (measured).
+
+As built (T11, `src/backends/codex-native/index.js`), where it adds to the above:
+
+- **Below the floor a session is refused, not moved.** The version needs a child process, so the lists that decide where a row
+  opens (`openerFor`, `launchableIds`) do not know it: they know whether a program was found. A row marked for this backend on
+  an older Codex says the sentence when it is opened and opens in the terminal by the row's own switch, or with this backend
+  off. claude-native does the same.
+- **The one-writer retry is opening the session again** (O8). The refusal says where to close it; there is no button.
+- **The terminal backend never pairs with a thread started here.** Codex names its own sessions, and a terminal at its prompt
+  has no rollout, so it is paired by folder and time; without the marker check it took the rollout of a GUI session started
+  beside it (`startedHere` in `src/backends/codex/index.js`).
+- **The trust answer is Codex' own file,** shared with the terminal backend: granted in one, it is there for the other.
 
 ## What the descriptor forwards and what it declares itself
 
@@ -375,7 +386,8 @@ Numbered and stable; none is decided by this spec.
   "thread <id> already has an active writer", also after that process's turn had ended and it only kept the thread loaded
   (`hold`). By hand: a TUI that had only resumed (no turn sent) did not block it; after TUI sessions through the managed daemon
   a resume was refused once and passed a few minutes later, so when the daemon lets go was not pinned down (#759 measured the
-  TUI's own hold at up to 15 s). Wording and retry are still T11.
+  TUI's own hold at up to 15 s). **Answered (T7, T11):** "This conversation is open in another app or terminal. Close it there,
+  then open it here again.", and no retry of the app's own.
 - **O9 — plans.** How a Codex plan item and its updates are drawn, with no approval step. (T1 found that a plan mode exists,
   as the experimental `collaborationMode: plan` on `turn/start`; what it emits besides user questions was not measured.)
 - **O10 — skills and `/` commands in the composer** (`skills/list`), later stage.

@@ -245,7 +245,7 @@ test('the panel names no backend id and builds the page from fieldSplit and laun
   assert.match(src, /backendModes\.fieldSplit\(/);
   assert.match(src, /backendModes\.launchLayer\(/);
   assert.match(src, /backendModes\.cliGroups\(/);
-  const ids = src.match(/['"](claude|codex|pi|hermes|agy|claude-native|pi-native)['"]/g) || [];
+  const ids = src.match(/['"](claude|codex|pi|hermes|agy|claude-native|pi-native|codex-native)['"]/g) || [];
   assert.deepEqual(ids, ["'claude'"], 'only the grandfathered LEGACY_TEMPLATE_BASE names an id');
 });
 

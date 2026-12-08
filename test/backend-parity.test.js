@@ -73,11 +73,13 @@ test('every backend states whether it can fork — and only a forker gets forkFr
     const id = b.id;
     assert.equal(typeof b.supportsFork, 'boolean', `${id} must state supportsFork`);
 
-    const args = b.buildLaunch({ cwd: '/p', sessionId: 's1', forkFrom: 'PARENT' }).args.join(' ');
+    const launch = b.buildLaunch({ cwd: '/p', sessionId: 's1', forkFrom: 'PARENT' });
+    // A backend that opens its conversation over the pipe says it there: `init` is what its protocol gets (#734).
+    const said = JSON.stringify([launch.args, launch.init]);
     if (b.supportsFork) {
-      assert.match(args, /PARENT/, `${id} claims it can fork, so the parent id must reach the argv`);
+      assert.match(said, /PARENT/, `${id} claims it can fork, so the parent id must reach the argv or the protocol`);
     } else {
-      assert.ok(!args.includes('PARENT'), `${id} cannot fork — it must not pretend to`);
+      assert.ok(!said.includes('PARENT'), `${id} cannot fork — it must not pretend to`);
     }
   }
 });
@@ -372,7 +374,7 @@ test('the sessionFlow capability row agrees with what the hook answers, and a re
 // Spec 47 (#870): every backend answers `reportsChanges` with a boolean, the capability row says the same, and a driver
 // gives its owner's answer (its transcript is the owner's).
 test('every backend answers reportsChanges, and the sessionChanges row agrees', () => {
-  const expected = { claude: true, 'claude-native': true, codex: true, pi: true, 'pi-native': true, hermes: false, agy: false };
+  const expected = { claude: true, 'claude-native': true, codex: true, 'codex-native': true, pi: true, 'pi-native': true, hermes: false, agy: false };
   assert.deepEqual(Object.fromEntries(READY.map(b => [b.id, b.reportsChanges])), expected);
   for (const b of READY) {
     const state = b.capabilities.sessionChanges.state || b.capabilities.sessionChanges;
@@ -383,14 +385,14 @@ test('every backend answers reportsChanges, and the sessionChanges row agrees', 
 // Spec 48 (#877): every backend states what its stored input means next to its cache counts (`cacheAccounting`: additive,
 // included, none, or null for a decline) and which cost statuses are settled (`costSettled`). Pinned per backend from the T1
 // measurement; a driver gives its owner's answer. Not a blanket assertion, so moving one backend fails by name.
-const CACHE_ACCOUNTING_PINNED = { claude: 'additive', 'claude-native': 'additive', codex: 'included', pi: 'additive', 'pi-native': 'additive', hermes: 'additive', agy: 'none' };
+const CACHE_ACCOUNTING_PINNED = { claude: 'additive', 'claude-native': 'additive', codex: 'included', 'codex-native': 'included', pi: 'additive', 'pi-native': 'additive', hermes: 'additive', agy: 'none' };
 // What each parser writes into `session_cache.costStatus`: Claude, Codex and agy nothing; Pi 'estimated' or nothing; Hermes the store's own word.
 const SETTLED_PINNED = {
-  claude: [], 'claude-native': [], codex: [], pi: [], 'pi-native': [], agy: [],
+  claude: [], 'claude-native': [], codex: [], 'codex-native': [], pi: [], 'pi-native': [], agy: [],
   hermes: ['actual', 'settled', 'final', 'confirmed', 'billed'],
 };
 // Spec 48 V11 (#883): every backend answers `reportsUsageWindows`; only the two that report a window length and a reset say yes.
-const USAGE_WINDOWS_PINNED = { claude: true, codex: true, 'claude-native': false, pi: false, 'pi-native': false, hermes: false, agy: false };
+const USAGE_WINDOWS_PINNED = { claude: true, codex: true, 'claude-native': false, 'codex-native': false, pi: false, 'pi-native': false, hermes: false, agy: false };
 test('every backend declares reportsUsageWindows, pinned per backend', () => {
   assert.deepEqual(Object.fromEntries(READY.map(b => [b.id, b.reportsUsageWindows])), USAGE_WINDOWS_PINNED);
 });
@@ -413,7 +415,7 @@ test('every backend declares cacheAccounting and costSettled, pinned per backend
 // the capability row without the hook, so forward the hook or decline the row when this fails.
 test('a template cannot be based on a pipe driver', () => {
   const profiles = require('../src/backends/profiles');
-  for (const backendId of ['claude-native', 'pi-native']) {
+  for (const backendId of ['claude-native', 'pi-native', 'codex-native']) {
     const answer = profiles.validateProfile({ id: 'probe', name: 'probe', backendId });
     assert.equal(answer.ok, false, backendId);
     assert.match(answer.error, /unknown backend/, backendId);

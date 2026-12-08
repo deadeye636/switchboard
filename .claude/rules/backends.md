@@ -7,7 +7,7 @@ paths:
 # Backends
 
 The app runs **several coding CLIs** (Claude, Codex, Hermes, Pi, agy — all five ready), not just Claude,
-and drives two of them over a pipe as well (`claude-native`, `pi-native` — seven descriptor folders in all).
+and drives three of them over a pipe as well (`claude-native`, `codex-native`, `pi-native` — eight descriptor folders in all).
 One folder per backend — `index.js` (registry) + `claude/` (a **thin adapter**, and the one backend whose
 readers the core still imports directly instead of going through the descriptor) + a folder per Axis-B
 binary + the shared modules beside them (`file-store.js`, `resource-expand.js`, `capabilities.js`,
@@ -473,7 +473,7 @@ marker the driver's per-spawn extension writes), and `backends.openerFor(row)` i
 backend OPENS it — the sidebar payload and the spawn path's cache fallback both ask it. A driver that is
 switched off hands the row back to the owner. `test/backend-parity.test.js` pins that shape, spec 30 has
 the reasoning. `claude-native` is the second such driver (`transcriptsOf: 'claude'`, #653), and spec 32 says
-what it shares with pi-native and what it deliberately does not.
+what it shares with pi-native and what it deliberately does not; `codex-native` (#734, spec 49) is the third.
 
 **The user may pick the view per session, and it goes through the SAME function (#670).**
 `openerFor(row, storedChoice, launchable)` takes the stored choice (`session_meta.opener`) as its second
@@ -563,7 +563,7 @@ answers instead of the core learning its format:
 - `imageInput: { types, maxBytes }` — the images a turn may carry (#662). `sendCommand` then receives
   `images: [{ mimeType, data }]` beside the text and puts them into its own protocol's shape. The core refuses
   anything outside the declaration before it writes, and `backends-list` carries it to the conversation view,
-  which refuses it before it attaches. A half that declares nothing takes no images. Both runtime-driven
+  which refuses it before it attaches. A half that declares nothing takes no images. Two runtime-driven
   backends declare it, with the one `IMAGE_INPUT` in `src/backends/rpc-shared.js` (#656): claude-native
   sends image content blocks, pi-native Pi's `images` field.
 - `createInstance(spawn)` — optional (#734, spec 49). A half that keeps state per session — a runtime that hands out
@@ -575,7 +575,7 @@ answers instead of the core learning its format:
   running" until the session runs. The answer must be a PLAIN object (own members, copied once; a getter is read once):
   a class instance keeps its methods where the copy does not reach, so it is refused, as is a non-object, before the
   child runs. Capability keys the view reads off the declared half (`imageInput`, `shellLines`, …) stay the half's and
-  are not overridden by an instance. claude-native and pi-native declare none.
+  are not overridden by an instance. codex-native declares one; claude-native and pi-native none.
 - `bootstrap(link)` — optional (#734, spec 49), a Promise: the handshake of a runtime that takes nothing before it. Every
   request of the core waits for it, its line built only then; the handshake's own go through `link`, which does not wait.
   It answers `{ sessionId, notices, context }` (each optional) or `{ error }`, a sentence for the user. A refusal, a throw (worded
@@ -670,7 +670,7 @@ answers instead of the core learning its format:
 - `assistantTextOf(entry)` — optional (spec 39). The text of an assistant entry, finished or still streaming (a partial has the same shape), in the backend's own shape,
   `null` for anything else (a user line, a tool result, an assistant line holding only tool calls). The core hands it to
   a session's observer (`agentRpc.observe`, the review runner's way of following a session without a view); one turn
-  yields several assistant entries and the observer keeps the last text. Both runtime-driven backends declare it.
+  yields several assistant entries and the observer keeps the last text. Every runtime-driven backend declares it.
   Beside it, the decoder may put an `outcome` on a `busy: false` op — `'stopped'` for a turn a Stop ended, `'failed'`
   for one that ended in an error, absent otherwise — and the core hands it to the observer's `onBusy(false, outcome)`.
   A plan the user (or the review runner) declined interrupts the turn too and is neither.

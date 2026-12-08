@@ -208,7 +208,7 @@ test('openerFor: a marked row opens where it was driven — while that backend c
     backends.init({ getGlobalSettings: () => on });
     assert.equal(backends.openerFor({ backendId: 'pi', transport: 'rpc' }), 'pi-native');
     assert.equal(backends.openerFor({ backendId: 'pi' }), 'pi', 'an unmarked row is its owner\'s');
-    assert.equal(backends.openerFor({ backendId: 'codex', transport: 'rpc' }), 'codex', 'nobody drives codex rows');
+    assert.equal(backends.openerFor({ backendId: 'codex', transport: 'rpc' }), 'codex', 'a driver drives its own owner\'s rows');
     backends.init({ getGlobalSettings: () => off });
     assert.equal(backends.openerFor({ backendId: 'pi', transport: 'rpc' }), 'pi',
       'switched off, the row goes back to the backend that runs the same binary over the same file');

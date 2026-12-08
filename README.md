@@ -134,6 +134,11 @@ chart rather than a row of zeroes.
   in a project Claude trusts, and it has no login of its own. Its sessions are ordinary Claude sessions and
   reopen where they were driven.
   → [`docs/specs/32-claude-native.md`](docs/specs/32-claude-native.md)
+- **Codex without a terminal** — a second Codex backend that drives the `codex` you installed over its app-server protocol
+  and draws the conversation in the same view: streamed replies, commands and file changes with their output, and Codex'
+  approval questions as cards. It needs Codex 0.151.0 or newer, starts only in a project Codex trusts, and has no login of its
+  own. Its sessions are ordinary Codex sessions and reopen where they were started. Images and plan mode are still to come.
+  → [`docs/specs/49-codex-native.md`](docs/specs/49-codex-native.md)
 - **Documents an agent reads are cards** — in the conversation view of Claude and Pi without a terminal, a
   PDF page range, an image, a Markdown or an HTML file the agent reads is one card with a first-page
   thumbnail, the name and a page count, not every page in the log. A click opens a viewer over the
@@ -144,11 +149,11 @@ chart rather than a row of zeroes.
   rendered in the same viewer, HTML with scripts off. Every code block has a Copy button.
   → [`docs/specs/33-document-preview.md`](docs/specs/33-document-preview.md)
 - **Terminal or GUI, per session** — with both halves of a pair switched on (Claude and Claude (GUI),
-  Pi and Pi (GUI)), each sidebar row shows where it opens, and a session can be opened in the other view
+  Codex and Codex (GUI), Pi and Pi (GUI)), each sidebar row shows where it opens, and a session can be opened in the other view
   from the row, the pane menu, the command palette or *Resume with config*. A running session is stopped
   and opened there again in the same tab, once it is idle. The choice is remembered for that session until
   you pick *Use the default view*.
-- **One row per CLI** — Claude and Claude (GUI), Pi and Pi (GUI) are one row in Settings with a mode badge (Terminal,
+- **One row per CLI** — Claude and Claude (GUI), Codex and Codex (GUI), Pi and Pi (GUI) are one row in Settings with a mode badge (Terminal,
   GUI or Both, click to change), one launch-defaults page, and one pane per project. Fields both modes share, such as the model, are set once.
   The New Session list and the welcome tour group them the same way. With both modes on, the row starts the mode you
   pick on the row's "Picker" badge (Terminal unless you change it) and a button beside it starts the other one.

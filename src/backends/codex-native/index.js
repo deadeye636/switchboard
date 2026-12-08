@@ -1,0 +1,164 @@
+// backends/codex-native/index.js — Codex driven over `codex app-server` instead of a terminal (#734, spec 49).
+//
+// The terminal backend in `../codex/` starts Codex' TUI in a PTY and reads the rollout it leaves on disk. This one starts
+// the INSTALLED Codex as `codex app-server` and speaks its JSON-RPC over a pipe: the app draws the conversation itself
+// (`src/renderer/session/conversation-view.js`) and sends turns, steers, stops and answers through it. Whoever wants Codex'
+// own TUI keeps the other backend, and any session opens in either.
+//
+// SAME BINARY, SAME STORE. Everything that is a property of Codex rather than of how it is driven is the other backend's
+// answer, forwarded rather than copied: its store, its parser version, its trust answer, its resources and plugins. The same
+// argument `../claude-native/` and `../pi-native/` make.
+//
+// THE ROWS STAY CODEX'. This backend declares no discovery, no parser and none of the hooks that pair a live session with
+// its record: the protocol names the thread. A thread it started carries a marker (`../codex/transport-marker.js`), Codex'
+// parser records it as the row's `transport`, and `backends.openerFor(row)` hands such a row to this backend. Switched off,
+// the row goes back to the terminal backend.
+//
+// NO LOGIN, NO TOKEN. This backend runs the CLI the user installed and signed in to, and handles no credential. A Codex that
+// is not signed in says so in its own words, on screen.
+'use strict';
+
+const codex = require('../codex');
+const { TRANSPORT } = require('../codex/transport-marker');
+const { resolveExecutable } = require('./executable');
+const { installedVersion, refusalFor } = require('./version');
+const { launchInit } = require('./launch-init');
+const protocol = require('./rpc-protocol');
+const items = require('./items');
+
+// Codex' own declarations, so a list or a caveat changed there reaches this dialog too, and the values are stored once for
+// both modes (src/shared/backend-modes.js). Each of these has a field in app-server's protocol; the terminal's other options
+// are flags of its command line, and none of them has been measured here (spec 49 O4).
+const configFields = ['model', 'effort', 'approvalMode', 'sandbox'].map(id => codex.configFields.find(f => f.id === id)).filter(Boolean);
+
+function findExecutable() {
+  return resolveExecutable().file;
+}
+
+/**
+ * Is there a Codex this backend can start? Finding it is all the registry's `list()` pays for. The version floor needs a
+ * child process, so it is checked only when a session is about to start (`{ launch: true }`, from the spawn path) and
+ * answers a Promise there — see `./version.js`.
+ */
+function probe({ launch = false } = {}) {
+  const { file, reason } = resolveExecutable();
+  if (!file) return { ok: false, reason };
+  if (!launch) return { ok: true, exe: file };
+  return installedVersion(file).then((version) => {
+    const refusal = refusalFor(version);
+    return refusal ? { ok: false, reason: refusal } : { ok: true, exe: file };
+  });
+}
+
+/**
+ * The launch: the program itself, because a child on a pipe has no shell to find it through an npm shim, and one argument.
+ * Which conversation to open, and with which options, is said over the pipe (`init`, spec 49 P3).
+ */
+function buildLaunch({ cwd, resume, sessionId, forkFrom, options } = {}) {
+  return {
+    command: findExecutable() || 'codex',
+    args: ['app-server'],
+    env: {},
+    cwd,
+    spawnMode: 'argv',
+    init: launchInit({ cwd, resume, sessionId, forkFrom, options }),
+  };
+}
+
+// The capability matrix (#439). Where the answer is the binary's or the store's, it is Codex'; where driving it over a pipe
+// changes the answer, or where the row's owner already answers, it says so.
+const capabilities = {
+  ...codex.capabilities,
+  quota: { state: 'no', note: 'shown for the terminal Codex backend, whose account this is' },
+  usageWindows: { state: 'no', note: 'the terminal Codex backend reads the account, and keeps it shown while this one is on (#885)' },
+  mcpInject: { state: 'no', note: 'not measured over app-server yet; the servers of Codex\' own configuration are used' },
+  review: { state: 'no', note: 'a review has not been measured over app-server yet' },
+  task: { state: 'no', note: 'a task has not been measured over app-server yet' },
+  idleMaintenance: { state: 'no', note: 'not built yet' },
+  viewportPaging: { state: 'no', note: 'no terminal — the conversation view scrolls itself' },
+};
+
+module.exports = {
+  id: 'codex-native',
+  label: 'Codex (GUI)',
+  // What tells this backend from its owner in a pair: the renderer reads it, naming no backend (#761).
+  modeLabel: 'GUI',
+  description: 'Codex driven over its app-server protocol — the conversation drawn by Switchboard, no terminal.',
+  tier: 1,
+  axis: 'B',
+  status: 'ready',
+  monogram: 'Xn',
+  // Codex' colour with a monogram of its own, so the two Codex backends are told apart in every list that draws a badge.
+  colour: 'codex',
+  // HOW this backend runs: a child on a pipe (`src/app/agent-rpc.js`), and whose transcripts it drives.
+  transport: TRANSPORT,
+  transcriptsOf: 'codex',
+  // App-server asks nobody whether a folder is trusted: it silently leaves the project's own configuration out of one that is
+  // not (measured). So the spawn path asks Codex' saved answer first and refuses without one (#655).
+  trustBeforeStart: true,
+  rpc: {
+    // A steer and a stop name the turn that runs, so every session has a protocol of its own; it adds the handshake, the
+    // decoder, the commands and the conversation so far.
+    createInstance: protocol.createInstance,
+    responseOf: protocol.responseOf,
+    answerStartsTurn: protocol.answerStartsTurn,
+    answerCommand: protocol.answerCommand,
+    entryKey: items.entryKey,
+    // The text of an assistant entry, for a core observer (spec 39).
+    assistantTextOf: items.assistantTextOf,
+  },
+  cliHomeEnv: codex.cliHomeEnv,
+  changelogSource: null,   // the same CLI as `codex`, which already names its changelog — asking twice lists it twice
+  supportsFork: true,      // `thread/fork` (measured)
+  supportsSubagents: false,
+  supportsLiveRebinding: false,
+  // Per-spawn MCP injection (spec 34) and the project's external servers (spec 36): declined until measured over app-server.
+  providesMcpInjection: false,
+  externalMcpTakes: null,
+  // Per-spawn MCP prune (spec 36): declines, as the terminal backend does.
+  providesMcpPrune: false,
+  // Not a review target (spec 39) and not a task target (spec 41) yet: what their read-only and asking profiles would be over
+  // app-server has not been measured.
+  reviewProfile: () => null,
+  taskProfile: () => null,
+  // Idle maintenance (spec 45): not built yet (spec 49, "Idle maintenance").
+  idleMaintenance: () => null,
+  // The session's flow (spec 46): the rollout is Codex', read through its owner; this driver has no reader.
+  sessionFlow: codex.sessionFlow,
+  readSessionFlow: codex.readSessionFlow,
+  // Everything below answers a question about Codex' STORE and FORMAT, which this backend shares.
+  resolveLineage: codex.resolveLineage,
+  openedWithCommand: codex.openedWithCommand,
+  contextWindow: codex.contextWindow,
+  resumeLaunchOptions: codex.resumeLaunchOptions,
+  readTurnDigest: codex.readTurnDigest,
+  transcriptPathFor: codex.transcriptPathFor,
+  plansDir: codex.plansDir,
+  memorySources: codex.memorySources,
+  transcriptAccess: codex.transcriptAccess,
+  rewriteProjectPath: codex.rewriteProjectPath,
+  deleteSessions: codex.deleteSessions,
+  projectTrust: codex.projectTrust,
+  listResources: codex.listResources,
+  listPlugins: codex.listPlugins,
+  listApps: codex.listApps,
+  listModels: codex.listModels,
+  expandResource: codex.expandResource,
+  resourceEditing: codex.resourceEditing,
+  resourceScaffolds: codex.resourceScaffolds,
+  // What another CLI may take over from Codex is offered once, by the terminal backend: the files are the same.
+  sharedResources: null,
+  reportsChanges: codex.reportsChanges,
+  cacheAccounting: codex.cacheAccounting,
+  costSettled: codex.costSettled,
+  // It declares no usage of its own; the owner's reading carries the windows (#885).
+  reportsUsageWindows: false,
+  capabilities,
+  configFields,
+  buildLaunch,
+  // Driven over a pipe: a first prompt is sent as a turn, never put on the command line (#888).
+  initialPromptArgs: null,
+  probe,
+  findExecutable,
+  PARSER_SCHEMA_VERSION: codex.PARSER_SCHEMA_VERSION,
+};

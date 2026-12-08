@@ -450,6 +450,28 @@ test('matchLiveSession: never hands the same rollout to two sessions', () => {
   assert.strictEqual(match, null, 'a claimed rollout is never re-handed out');
 });
 
+// #734: a terminal left at its prompt has no rollout, and the one a pipe-driven session starts beside it is not its own.
+test('matchLiveSession: a rollout the native backend started is never a terminal session\'s', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-live4-'));
+  const day = path.join(home, 'sessions', '2026', '06', '27');
+  fs.mkdirSync(day, { recursive: true });
+  const { THREAD_SOURCE } = require('../src/backends/codex/transport-marker');
+  const write = (id, source) => fs.writeFileSync(path.join(day, `rollout-${id}.jsonl`),
+    fs.readFileSync(FIXTURE, 'utf8').split('\n').map((l) => {
+      if (!l.includes('"session_meta"')) return l;
+      const o = JSON.parse(l);
+      return JSON.stringify({ ...o, payload: { ...o.payload, id, thread_source: source } });
+    }).join('\n'));
+  codex.setHome(home);
+  const match = () => codex.matchLiveSession({ cwd: 'D:\\Example\\demo', sinceMs: 0, claimed: new Set() });
+
+  write('native', THREAD_SOURCE);
+  assert.strictEqual(match(), null);
+  write('terminal', 'user');
+  assert.strictEqual(match().sessionId, 'terminal', 'its own is found beside it');
+  assert.match(codex.liveRefFor('native'), /rollout-native\.jsonl$/, 'and a native thread resumed in a terminal by its id');
+});
+
 test('matchLiveSession: ignores a rollout from a different project', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-live3-'));
   const day = path.join(home, 'sessions', '2026', '06', '27');

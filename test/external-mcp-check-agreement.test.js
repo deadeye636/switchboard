@@ -17,7 +17,7 @@ const { resolveEnvRefs } = require('../src/backends/env-refs');
 const { forgetListing } = require('../src/app/path-resolve');
 
 const OWNER = '/proj/app';
-const IDS = ['claude', 'claude-native', 'codex', 'agy', 'pi', 'pi-native', 'hermes'];
+const IDS = ['claude', 'claude-native', 'codex', 'codex-native', 'agy', 'pi', 'pi-native', 'hermes'];
 
 // `Folded_Var` is spelled differently from the `${FOLDED_VAR}` an entry writes: unset on POSIX, set on win32 (#794).
 const APP_ENV = { SET_VAR: 'a-value', EMPTY_VAR: '', Folded_Var: 'f-value' };

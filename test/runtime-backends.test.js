@@ -36,6 +36,13 @@ const jsFilesOf = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(
   if (d.isDirectory()) return jsFilesOf(p);
   return d.name.endsWith('.js') ? [p] : [];
 });
+// What the core holds for a session: the half, with the instance of one that makes one per session laid over it (#734).
+// A link that goes nowhere, since no child runs here.
+function sessionOf(b) {
+  if (!b.rpc.createInstance) return { rpc: b.rpc, own: [] };
+  const instance = b.rpc.createInstance({ init: {}, link: { write() {}, request: async () => ({ success: false }) } });
+  return { rpc: Object.assign(Object.create(b.rpc), instance), own: Object.keys(instance) };
+}
 // The body of one nested function of a file, from its declaration to the next one at the same depth. The
 // scans below ask what a particular function handles, not what the whole file happens to spell.
 function bodyOf(src, declaration) {
@@ -46,7 +53,7 @@ function bodyOf(src, declaration) {
 }
 
 test('the runtime-driven backends are found', () => {
-  assert.ok(RUNTIME.length >= 2, 'pi-native (#568) and claude-native (#653) are registered with a transport');
+  assert.ok(RUNTIME.length >= 3, 'pi-native (#568), claude-native (#653) and codex-native (#734) are registered with a transport');
 });
 
 // The descriptor's `rpc` object is copied out of the protocol module by hand, and the core reaches the protocol
@@ -60,6 +67,7 @@ const NOT_HANDED_OVER = {
     // The filter an attach applies to the transcript; the core is handed `entriesFromTranscript`, which uses it.
     conversationEntries: 'used by entriesFromTranscript, which is what the core is given',
   },
+  'codex-native': {},
 };
 
 test('every part of a runtime protocol the core could use is handed to it', () => {
@@ -101,7 +109,7 @@ test('the member scan finds what it has to, so a green run is not a blind one', 
 test('a runtime\'s rpc half declares nothing the core does not read', () => {
   const read = membersRead(CORE, 'rpc');
   for (const b of RUNTIME) {
-    const unread = Object.keys(b.rpc).filter(k => !read.has(k));
+    const unread = [...Object.keys(b.rpc), ...sessionOf(b).own].filter(k => !read.has(k));
     assert.deepEqual(unread, [],
       `${b.id}: its rpc half declares ${unread.join(', ')}, which src/app/agent-rpc.js never reads. A line reader, an `
       + 'ask registry or a busy tracker belongs to the core; a new optional hook is read there first and listed in '
@@ -112,7 +120,7 @@ test('a runtime\'s rpc half declares nothing the core does not read', () => {
 test('a runtime\'s decoder offers nothing the core does not call', () => {
   const read = membersRead(CORE, 'decoder');
   for (const b of RUNTIME) {
-    const decoder = b.rpc.createDecoder();
+    const decoder = sessionOf(b).rpc.createDecoder();
     const unread = Object.keys(decoder).filter(k => !read.has(k));
     assert.deepEqual(unread, [], `${b.id}: its decoder offers ${unread.join(', ')}, which src/app/agent-rpc.js never calls`);
     assert.deepEqual(decoder.decode(null), [], `${b.id}: a decoder answers a record it cannot read with no ops`);
@@ -181,6 +189,8 @@ const APPROVAL_SAMPLES = {
   },
   'claude-native': () => ({ type: 'control_request', request_id: 'r1',
     request: { subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 't1', input: { command: 'ls' } } }),
+  'codex-native': () => ({ id: 1, method: 'item/commandExecution/requestApproval',
+    params: { threadId: 't1', turnId: 'u1', itemId: 'i1', startedAtMs: 1, command: 'ls', cwd: '/project' } }),
 };
 
 // Fields the card reads that a runtime may leave out, with the reason.
@@ -204,7 +214,7 @@ test('an approval carries every field the approval card reads, whichever runtime
   assert.deepEqual(Object.keys(APPROVAL_SAMPLES).sort(), RUNTIME.map(b => b.id).sort(),
     'APPROVAL_SAMPLES has one record per runtime-driven backend');
   for (const b of RUNTIME) {
-    const ops = b.rpc.createDecoder().decode(APPROVAL_SAMPLES[b.id]());
+    const ops = sessionOf(b).rpc.createDecoder().decode(APPROVAL_SAMPLES[b.id]());
     const ask = ops.find(o => o.op === 'ask');
     assert.ok(ask, `${b.id}: the sample record is asked as an approval`);
     assert.equal(ask.request.kind, 'approval', `${b.id}: of kind approval`);

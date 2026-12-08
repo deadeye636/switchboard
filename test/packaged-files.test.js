@@ -31,6 +31,8 @@ function shippedBy(patterns) {
     }
     return (rel) => rel === p;
   });
+  // electron-builder packs package.json whatever the list says: it is how Electron finds the entry point.
+  matchers.push((rel) => rel === 'package.json');
   return (rel) => matchers.some((m) => m(rel.replace(/\\/g, '/')));
 }
 

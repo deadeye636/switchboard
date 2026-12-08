@@ -143,6 +143,26 @@ const PINNED = {
     resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'yes', planDirSetting: 'no', projectConfig: 'no',
     viewportPaging: 'no',
   },
+  // Codex driven over app-server (#734). The binary's and the store's answers are Codex'; what differs is the terminal, what
+  // the terminal backend answers once for both (the account), and what has not been measured over app-server yet.
+  'codex-native': {
+    fork: 'limited', deleteSessions: 'yes', moveProject: 'yes', transcriptHandoff: 'yes', lineage: 'limited',
+    contextFill: 'yes',
+    mcpInject: 'no',  // not measured over app-server yet (spec 49 O4)
+    mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
+    review: 'no',     // spec 39: not measured over app-server yet
+    task: 'no',     // spec 41: not measured over app-server yet
+    idleMaintenance: 'no', // spec 45: not built yet
+    sessionFlow: 'limited', // spec 46: read through its owner Codex
+    sessionChanges: 'limited', // spec 47: through its owner Codex
+    usageWindows: 'no', // spec 48 V11: declined, see its descriptor
+    turnDigest: 'yes',
+    resumeModel: 'yes', modelList: 'yes', endpoint: 'no', projectTrust: 'yes',
+    subagentSessions: 'no', liveOwners: 'no', stopLiveOwner: 'no', liveRebinding: 'no',
+    queuedTurn: 'no', quota: 'no',
+    resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'no', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
+    viewportPaging: 'no',
+  },
   agy: {
     fork: 'no', deleteSessions: 'yes', moveProject: 'no', transcriptHandoff: 'yes', lineage: 'no',
     contextFill: 'no',    // protobuf generation metadata, no readable token counts (#620)
