@@ -51,6 +51,21 @@ test('what arrives in the same breath as the opened conversation is not lost', a
     'kept for the view that attaches after the start');
 });
 
+test('a view that asks under the launch id, just after Codex named the session, gets the conversation', async (t) => {
+  const h = await opened(t, { resume: true, sessionId: 'old-thread' }, { FAKE_HISTORY: '2' });
+  const late = await agentRpc.attach('launch-id');
+  assert.equal(late.ok, true);
+  assert.equal(late.entries.length, 2);
+  assert.equal((await agentRpc.attach('somebody-else')).ok, false);
+  // The id of a conversation it left later is that conversation's own, not a way to this one.
+  h.activeSessions.set('next', h.activeSessions.get(h.id));
+  h.activeSessions.delete(h.id);
+  assert.equal((await agentRpc.attach(h.id)).ok, false);
+  assert.equal((await agentRpc.attach('next')).ok, true);
+  h.activeSessions.set('launch-id', { exited: true });
+  assert.equal((await agentRpc.attach('launch-id')).ok, false, 'a session of that name that has ended has ended');
+});
+
 for (const [said, shown] of [
   ['thread abc already has an active writer', 'This conversation is open in another app or terminal. Close it there, then open it here again.'],
   ['no rollout found for thread id abc', 'Codex has no record of this conversation.'],

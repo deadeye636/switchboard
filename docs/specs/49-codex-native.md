@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10), the backend itself (T11: selectable in the app), the plan-mode switch (T11a) and images (T12) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6), the protocol core (T7: opening a conversation, turns, steer, stop), the items (T8), the questions (T9), the conversation so far (T10), the backend itself (T11: selectable in the app), the plan-mode switch (T11a) and images (T12) are built, and clicked through with a real Codex (T13). This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -220,6 +220,14 @@ through the hooks claude-native's permission modes use (`modeCycle`, `modeInfo`,
 As built (T12): a prompt, a held prompt and a steer carry images (PNG, JPEG, GIF, WebP, up to 5 MB each), as `data:` URLs behind
 the text. No file is written, and a conversation read back has its images. Any other file is named in the text as `@path`, which
 Codex reads itself. Codex' own commands (`/`) and the `!` line are not offered (O10, O11): such a line goes to the model as it is.
+
+Clicked through (T13, demo instance, Codex 0.174.0 on gpt-6-luna): a file change refused and allowed, a steer, a Stop, a fork (marked
+again, named after its parent), a running session switched to the terminal and back, a conversation held by another client, a
+terminal Codex left at its prompt beside a GUI turn in one project (it took its own row with its own first turn), an agent's patch
+(asked in this session, with its file), the backend switched off (the row opens in the terminal), and Codex 0.150.0 (refused with
+the sentence). An MCP tool's question and a `writeStdin` approval did not come up.
+
+- A start that fails is said in the tab, which the general "close a tab after its session ended" setting closes after five seconds.
 
 ## The seam in agent-rpc (neutral, first, on its own)
 

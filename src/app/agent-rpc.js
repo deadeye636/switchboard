@@ -115,6 +115,14 @@ const START_NOTICES_CAP = 4;
 // asks at least once while the count still stands.
 const OWED_GRACE_MS = 10000;
 
+// The id a session goes by now, from the one it was launched under. Only that one: a later move is a new conversation
+// (`/clear`), and its old id is a session of its own that may be reopened.
+function currentIdOf(launchId) {
+  if (!ctx || !ctx.activeSessions || ctx.activeSessions.has(launchId)) return launchId;
+  for (const [id, s] of ctx.activeSessions) if (s && s.pty && s.pty._agent && s.pty._agent.launchId === launchId) return id;
+  return launchId;
+}
+
 // The session this state belongs to, found by the tag spawn.js minted for it. The TAG, not an id: the id is
 // what changes when the session is re-keyed onto the one Pi names, and the tag is what `adoptSessionId` and
 // every other re-key already follow.
@@ -376,6 +384,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     appliedOptions: appliedOptions || options || {},
     backendId: backendId || null, // whose approvals are remembered (#731)
     boot: null,              // the half's handshake while it runs, a Promise of whether it succeeded — see `startBootstrap`
+    launchId: null,          // what this session was called until the runtime named it, see `currentIdOf`
     bootError: null,         // the sentence a failed handshake ended this session with
     identitySettled: false,  // has the runtime named its session once — see `adoptIdentity`
     observer: null,          // a core caller following this session without a view — see `observe` (spec 39)
@@ -502,6 +511,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     try {
       const moved = ctx.adoptSessionId(tag, String(id));
       if (moved && moved.from && moved.to) {
+        if (!state.identitySettled && !state.launchId) state.launchId = moved.from;
         ctx.log.info(`[agent-rpc] session ${moved.from} → ${moved.to} (the runtime named it)`);
         clearTurnGap();
         if (state.maintenance) endMaintenance('rekey');
@@ -1717,13 +1727,16 @@ function turnQueueOf(sessionId, sinceMs = 0) {
 // conversation read from its own transcript file instead (`entriesFromTranscript`, see below). One whose answer takes
 // several requests declares `loadEntries(link, { cwd })`, a Promise of the entries (#734): those requests are not one
 // moment either, so it is merged the way a file is.
-async function attach(sessionId) {
+async function attach(askedId) {
+  // A window that is busy while a session starts asks under the launch id after the runtime has named the session (#734).
+  const sessionId = currentIdOf(askedId);
+  if (sessionId !== askedId) ctx.log.info(`[agent-rpc] attach: asked for ${askedId}, which is ${sessionId} now`);
   const state = stateFor(sessionId);
   if (!state) return { ok: false, error: 'This session is not running.' };
   // A handshake that failed has ended the session; a view mounting before the child is gone gets the reason.
   if (state.bootError) return { ok: false, error: state.bootError };
   if (typeof state.rpc.loadEntries === 'function') {
-    if (state.boot && !(await state.boot)) return { ok: false, error: attachFailure('not running') };
+    if (state.boot && !(await state.boot)) return { ok: false, error: state.bootError || attachFailure('not running') };
     return attachFromRead(sessionId, state, () => state.rpc.loadEntries(state.link, { cwd: state.cwd }));
   }
   if (typeof state.rpc.messagesCommand !== 'function' || typeof state.rpc.entriesFromMessages !== 'function') {

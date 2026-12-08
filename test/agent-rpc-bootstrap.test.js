@@ -109,8 +109,8 @@ test('a refused handshake says so in the backend\'s words and ends the session t
   const h = start(t, {}, { env: { FAKE_REFUSE: '1' } });
   h.proc.write('typed early\r');
   const attaching = agentRpc.attach('launch-id');
-  assert.deepEqual(await attaching, { ok: false, error: 'This session is not running.' });
-  assert.deepEqual(await agentRpc.attach('launch-id'), { ok: false, error: 'It said: too old.' }, 'a later one gets the reason');
+  assert.deepEqual(await attaching, { ok: false, error: 'It said: too old.' }, 'a view that waited for it gets the reason');
+  assert.deepEqual(await agentRpc.attach('launch-id'), { ok: false, error: 'It said: too old.' }, 'and so does a later one');
   await until(() => h.exits.length === 1);
   const notices = ops(h).filter((o) => o.op === 'notice');
   assert.deepEqual(notices.map((o) => [o.level, o.text]), [['error', 'It said: too old.']]);

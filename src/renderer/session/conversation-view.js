@@ -3281,7 +3281,10 @@ function createConversationView(getSession, container) {
     renderStatus();
     if (!res || !res.ok) {
       for (const op of held) apply(op);
-      if (!view.exited) notice('error', (res && res.error) || 'The conversation could not be loaded.');
+      const why = (res && res.error) || 'The conversation could not be loaded.';
+      // A start that failed has been said just now, as a notice of the session's own.
+      const said = held.some(op => op.op === 'notice' && op.text === why);
+      if (!view.exited && !said) notice('error', why);
       return;
     }
     view.attached = true;
