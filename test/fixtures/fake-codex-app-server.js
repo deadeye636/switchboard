@@ -1,0 +1,159 @@
+'use strict';
+// A stand-in for `codex app-server` (#734): the handshake, opening a thread, and turns in the order and the shapes measured
+// on the real one (`docs/backend-formats.md`, "Driving a thread over app-server"). It answers no model; what a turn does is
+// in its prompt:
+//
+//   long        runs until it is interrupted or steered
+//   ending      as long, and ends by itself just before it answers a Stop
+//   late        as long, and starts a while after its `turn/start` was answered
+//   refuse me   the `turn/start` itself is refused
+//   old model   fails as a model the server does not give to this version
+//   flaky       says three times that it is trying again, then completes
+//   helper      an agent's own thread runs a turn inside this one
+//   ask         the server asks something under the id of the prompt's own request, and waits for an answer
+//   anything else completes at once
+//
+// Environment: FAKE_OPEN_ERROR, the message opening a thread is refused with; FAKE_HELLO_ERROR, the same for `initialize`.
+// FAKE_BEHIND_OPEN=1, a configuration warning during the handshake, and more right behind the answer that ends it.
+// `fake/log` answers every line received so far.
+const received = [];
+let ready = false;
+let threadId = null;
+let turnId = null;
+let asked = null;
+let turns = 0;
+let ending = false;
+
+const emit = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+const note = (method, params) => emit({ method, params: { threadId, ...params } });
+const turn = (status, extra) => ({ id: turnId, items: [], status, ...extra });
+
+function usage(inputTokens) {
+  const sum = { cachedInputTokens: 0, inputTokens, outputTokens: 5, reasoningOutputTokens: 0, totalTokens: inputTokens + 5 };
+  note('thread/tokenUsage/updated', { turnId, tokenUsage: { last: sum, total: sum, modelContextWindow: 200000 } });
+}
+
+function begin() {
+  note('thread/status/changed', { status: { type: 'active', activeFlags: [] } });
+  note('turn/started', { turn: turn('inProgress') });
+}
+
+function end(status = 'completed', error = null) {
+  note('thread/status/changed', { status: { type: 'idle' } });
+  const done = turn(status, { error });
+  turnId = null;
+  note('turn/completed', { turn: done });
+}
+
+function run(text, requestId) {
+  switch (text) {
+    case 'long': begin(); return;
+    case 'ending': begin(); ending = true; return;
+    case 'old model': {
+      const error = { message: "The 'x' model requires a newer version of Codex.", codexErrorInfo: 'modelNotFound' };
+      begin();
+      note('error', { turnId, willRetry: false, error });
+      end('failed', error);
+      return;
+    }
+    case 'flaky':
+      begin();
+      for (let i = 1; i <= 3; i++) note('error', { turnId, willRetry: true, error: { message: `Reconnecting... ${i}/5` } });
+      end();
+      return;
+    case 'helper':
+      begin();
+      note('turn/started', { threadId: 'helper-thread', turn: { id: 'helper-turn', items: [], status: 'inProgress' } });
+      note('turn/completed', { threadId: 'helper-thread', turn: { id: 'helper-turn', items: [], status: 'failed', error: { message: 'not yours' } } });
+      usage(20000);
+      end();
+      return;
+    case 'ask':
+      begin();
+      asked = requestId;
+      emit({ id: requestId, method: 'attestation/generate', params: {} });
+      return;
+    default:
+      begin();
+      usage(50000);
+      end();
+  }
+}
+
+function handle(msg) {
+  received.push(msg);
+  if (msg.method === undefined) { // an answer to a question of ours
+    if (msg.id === asked) { asked = null; end(); }
+    return;
+  }
+  const answer = (result) => emit({ id: msg.id, result });
+  const refuse = (message, code = -32600) => emit({ id: msg.id, error: { code, message } });
+  const p = msg.params || {};
+  switch (msg.method) {
+    case 'fake/log': answer({ received }); return;
+    case 'initialize':
+      if (process.env.FAKE_HELLO_ERROR) refuse(process.env.FAKE_HELLO_ERROR);
+      else answer({ userAgent: `${p.clientInfo.name}/0.171.0 (test)`, codexHome: 'x', platformFamily: 'x', platformOs: 'x' });
+      return;
+    case 'initialized':
+      ready = true;
+      if (process.env.FAKE_BEHIND_OPEN) emit({ method: 'configWarning', params: { summary: 'something about the configuration' } });
+      return;
+    default:
+  }
+  if (!ready) { refuse('Not initialized'); return; }
+  switch (msg.method) {
+    case 'thread/start': case 'thread/resume': case 'thread/fork':
+      if (process.env.FAKE_OPEN_ERROR) { refuse(process.env.FAKE_OPEN_ERROR); return; }
+      threadId = msg.method === 'thread/resume' ? p.threadId : msg.method === 'thread/fork' ? 'forked-thread' : 'new-thread';
+      if (process.env.FAKE_BEHIND_OPEN) {
+        // One write, as a runtime with more to say sends it: what follows the answer is in the same chunk.
+        const sum = { inputTokens: 20000 };
+        process.stdout.write([
+          { id: msg.id, result: { thread: { id: threadId }, model: 'm' } },
+          { method: 'thread/tokenUsage/updated', params: { threadId, turnId: 'old', tokenUsage: { last: sum, total: sum, modelContextWindow: 200000 } } },
+          { method: 'warning', params: { threadId, message: 'something about this thread' } },
+        ].map((o) => JSON.stringify(o) + '\n').join(''));
+        return;
+      }
+      answer({ thread: { id: threadId }, model: p.model || 'default-model' });
+      note('thread/started', { thread: { id: threadId } });
+      return;
+    case 'turn/start': {
+      const text = p.input[0].text;
+      if (text === 'refuse me') { refuse('the server is busy'); return; }
+      if (turnId) { answer({ turn: turn('inProgress') }); end(); return; } // a second one joins the running turn
+      turnId = `turn-${++turns}`;
+      answer({ turn: turn('inProgress') });
+      if (text === 'late') setTimeout(begin, 400); else run(text, msg.id);
+      return;
+    }
+    case 'turn/steer':
+      if (p.expectedTurnId !== turnId) { refuse(turnId ? `expected active turn id \`${p.expectedTurnId}\` but found \`${turnId}\`` : 'no active turn to steer'); return; }
+      answer({ turnId });
+      end();
+      return;
+    case 'turn/interrupt':
+      if (!p.turnId) { answer({}); return; }
+      if (ending) { ending = false; end(); refuse('no active turn to interrupt'); return; }
+      if (p.turnId !== turnId) { refuse('no active turn to interrupt'); return; }
+      answer({});
+      end('interrupted');
+      return;
+    default: refuse(`unknown method ${msg.method}`, -32601);
+  }
+}
+
+let buf = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => {
+  buf += chunk;
+  let nl;
+  while ((nl = buf.indexOf('\n')) !== -1) {
+    const line = buf.slice(0, nl);
+    buf = buf.slice(nl + 1);
+    if (!line.trim()) continue;
+    try { handle(JSON.parse(line)); } catch (err) { process.stderr.write(String(err && err.stack) + '\n'); }
+  }
+});
+process.stdin.on('end', () => process.exit(0));

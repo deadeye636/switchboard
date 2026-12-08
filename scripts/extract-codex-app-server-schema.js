@@ -39,8 +39,8 @@ const NEEDED = {
     'item/commandExecution/outputDelta', 'serverRequest/resolved'],
   fields: {
     ThreadStartParams: ['threadSource', 'cwd', 'model', 'approvalPolicy', 'sandbox', 'config'],
-    ThreadResumeParams: ['threadId', 'excludeTurns', 'model', 'approvalPolicy', 'sandbox'],
-    ThreadForkParams: ['threadId', 'threadSource', 'excludeTurns'],
+    ThreadResumeParams: ['threadId', 'excludeTurns', 'cwd', 'model', 'approvalPolicy', 'sandbox'],
+    ThreadForkParams: ['threadId', 'threadSource', 'excludeTurns', 'cwd', 'model', 'approvalPolicy', 'sandbox'],
     TurnStartParams: ['threadId', 'input', 'model', 'effort', 'collaborationMode'],
     TurnSteerParams: ['threadId', 'expectedTurnId', 'input'],
     TurnInterruptParams: ['threadId', 'turnId'],

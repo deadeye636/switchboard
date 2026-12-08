@@ -12,13 +12,13 @@ const claudeVersion = require('../src/backends/claude-native/version');
 
 test('the version is read off what Codex prints', () => {
   assert.deepEqual(version.parseVersion('codex-cli 0.173.0'), [0, 173, 0]);
-  assert.deepEqual(version.parseVersion('codex-cli 0.144.0-alpha.2'), [0, 144, 0]);
+  assert.deepEqual(version.parseVersion('codex-cli 0.151.0-alpha.2'), [0, 151, 0]);
   assert.equal(version.parseVersion('nonsense'), null);
 });
 
-test('the floor is 0.144.0, and the refusal names both versions', () => {
-  assert.equal(version.refusalFor([0, 143, 9]), 'Codex (GUI) needs Codex 0.144.0 or newer; 0.143.9 is installed.');
-  assert.equal(version.refusalFor([0, 144, 0]), null);
+test('the floor is 0.151.0, and the refusal names both versions', () => {
+  assert.equal(version.refusalFor([0, 150, 9]), 'Codex (GUI) needs Codex 0.151.0 or newer; 0.150.9 is installed.');
+  assert.equal(version.refusalFor([0, 151, 0]), null);
   assert.equal(version.refusalFor([1, 0, 0]), null);
   assert.equal(version.refusalFor(null), null, 'an unreadable version refuses nothing');
 });

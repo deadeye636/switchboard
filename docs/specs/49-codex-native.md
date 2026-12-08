@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5) and the check against Codex' own schema (T6) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), finding the program with its version floor (T5), the check against Codex' own schema (T6) and the protocol core (T7: opening a conversation, turns, steer, stop) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -35,7 +35,8 @@ Owner (2026-11-24, on #734):
 |---|---|---|
 | E1 | **Route A.** `agent-rpc.js` gains backend-declared bootstrap hooks and a per-spawn protocol instance; the Codex adapter performs `initialize`/`initialized`, `thread/start`, `thread/resume`, `thread/fork` and maps app-server requests and notifications onto the existing neutral operations. Codex grammar only in the codex-native folder. No separate driver. | One conversation implementation (queue, attach, approvals, busy state, shutdown) instead of a third transport contract. |
 | E2 | **The marker is `threadSource: "switchboard"`**, persisted as `thread_source` in the rollout's `session_meta`. It records where a thread was *started*: a native thread continued in a terminal still reopens in the conversation view, and either view can open it. A fork sends `threadSource` again. | Measured: our own free-text value, in the first line the scanner already reads, kept by every resume path, not inherited by `thread/fork`. `source` is `vscode` for every app-server thread and `originator` names the creating client, so neither can be the marker. |
-| E3 | **Fixed floor 0.144.0.** An older installed Codex falls back to the terminal backend with a clear message. A turn the server refuses (`model_not_found`, "requires a newer version of Codex") is shown as a readable message. | Measured: the schema alone passes from 0.140.0, but a turn completes only from 0.144.0, the first version that offers a model the server still serves; the floor is set server-side and will rise. |
+| E3 | **Fixed floor 0.151.0** (owner, 2026-12-08; it was 0.144.0). An older installed Codex falls back to the terminal backend with a clear message. A turn the server refuses (`model_not_found`, "requires a newer version of Codex") is shown as a readable message. | 0.151.0 is the first version whose history can be read in pages without the experimental capability (T6), and updating Codex is one command. Turns complete from 0.144.0 on, a bound the server sets through the models it gives a version, and that one rises by itself. |
+| E4 | **The handshake asks for `experimentalApi`, for the user questions alone** (owner, 2026-12-08). | A question needs it in every version. Nothing else may come to depend on it: `test/codex-app-server-schema.test.js` pins what does, so a Codex that changes its experimental half costs the questions and not the turns. |
 | D1 | Deferred to the build, decided in step T14 and recorded here: `maxRefreshMs` for `idleMaintenance()` (25 minutes fits one sample per gap: hit at 30 minutes, miss at 60) and whether to repeat the cache measurement. | Owner, on the measurement comment. |
 
 Planner (reversible; each is argued where it is used):
@@ -137,6 +138,23 @@ Wire facts measured on 0.171.0 (`docs/backend-formats.md`): no `jsonrpc` member,
 | Models | `model/list` for the picker |
 | Notices | `warning`, `deprecationNotice`, `configWarning`, `error` become notices; a refused turn's error becomes the readable message of E3 |
 
+As built (T7, `src/backends/codex-native/rpc-protocol.js`), where it adds to the table:
+
+- **A Stop in the gap is kept.** Between the answer to `turn/start` and `turn/started` Codex refuses an interrupt and the turn
+  runs on, so a Stop pressed there goes out with the start. With no turn at all the interrupt names an empty turn id, which
+  Codex answers and which stops nothing.
+- **Whatever names another thread is dropped.** One connection also carries the turns of an agent Codex started.
+- **The context is announced, not asked for:** the decoder sends the core's `context` op, and the bootstrap answers the model
+  so the session line has it before the first turn. The fill is `last.inputTokens` against the window, as the sidebar reads it.
+- **"Trying again" is said once per turn.** Codex counts its reconnects one notification each, and without a network it goes on
+  for minutes.
+- **What the handshake says is kept for the view.** A warning during it, and whatever Codex writes right behind the answer that
+  opens the conversation (a resumed thread's context fill), arrives before the waiting code resumes; the instance reads that
+  answer as its line arrives.
+- **A line written as keys while a turn runs** (the trigger watcher, a launcher) joins that turn: Codex has no queue to put it in,
+  and a second `turn/start` does the same. Only the composer's prompt is held (P5).
+- **`deprecationNotice` is not shown**: it speaks to the client, not to the user.
+
 Plans (`item/plan/delta`, `turn/plan/updated`, the `plan` item) are drawn as the plan entry the view already knows; Codex has
 no plan-approval step, so no approval card is raised for one (O9).
 
@@ -157,7 +175,7 @@ declares none of it behaves byte for byte as before.
 - **A bootstrap.** The instance may declare `bootstrap(link)`, a Promise. Until it settles, `request()` waits; the handshake's
   own requests use the link and bypass the gate. A refusal or a timeout ends the session with a notice in the backend's words
   (the child is stopped through the ordinary kill, so the exit handler and the tab's end-of-session path run unchanged). What it
-  answers may carry `{ sessionId, notices }`: the id goes through `adoptIdentity`. As built (T3): a refusal is answered as
+  answers may carry `{ sessionId, notices, context }`: the id goes through `adoptIdentity`. As built (T3): a refusal is answered as
   `{ error }`, the sentence for the user; a throw is logged and worded by the core, because its text was not written for a
   reader. The link never waits for the gate, in the handshake or after it. A turn that was waiting when the handshake failed
   goes back to the input, and idle maintenance stays closed until it is over.
@@ -180,7 +198,7 @@ What the seam must not change is shown by the existing suites: `test/agent-rpc*.
   `test/no-bare-exe-in-cwd.test.js`).
 - **Version gate.** As claude-native's (both are `src/backends/cli-version.js` with a floor of their own): checked only when a session is about to start
   (`probe({ launch: true })`), asynchronous, cached by the binary, an unreadable version does not refuse. The floor is a constant
-  of 0.144.0 (E3). Below it the backend is not launchable: `probe` says "Codex (GUI) needs Codex 0.144.0 or newer; X is
+  of 0.151.0 (E3). Below it the backend is not launchable: `probe` says "Codex (GUI) needs Codex 0.151.0 or newer; X is
   installed", the row opens in the terminal Codex (`openerFor` and `launchableIds`), and the New Session picker shows the
   reason. A floor that rises is a one-line change and a changed sentence.
 - **Server-side refusals.** A turn that fails with a model or version error is surfaced as the CLI's own message plus a short
@@ -242,7 +260,7 @@ The issue asks for it; the design is two layers, both in the suite.
    (with a stated reason) when none is installed or it is older than the floor. It is how a new Codex release is checked against
    the adapter before a user meets it.
 
-As built (T6): `scripts/extract-codex-app-server-schema.js` writes the extracts (`test/fixtures/codex-app-server/`, 0.144.0 and
+As built (T6): `scripts/extract-codex-app-server-schema.js` writes the extracts (`test/fixtures/codex-app-server/`, 0.151.0 and
 0.171.0) and holds the one list of what the backend uses; `test/codex-app-server-schema.test.js` runs both layers over
 `test/helpers/codex-app-server-registry.js`, which each later step fills from the backend's own builders. A field of ours the
 schema does not name is an error, because the server would ignore it in silence. Each extract says what takes the experimental
@@ -298,8 +316,8 @@ Numbered and stable; none is decided by this spec.
   `isBlocking`, `autoResolutionMs`, `itemId`, `threadId`, `turnId`; the thread status meanwhile is `active` with
   `waitingOnUserInput`; the answer `{ answers: { <id>: { answers: [<label>] } } }` was accepted.
   **Found (T6):** the paged history needs it too, at the floor: `thread/turns/list`, `thread/items/list` and `excludeTurns` are
-  experimental up to 0.150.0 and plain from 0.151.0. So either the handshake asks for `experimentalApi`, or the floor of E3 rises
-  to 0.151.0, or an older Codex loads its history another way. Open, for T7.
+  experimental up to 0.150.0 and plain from 0.151.0. **Decided:** the floor rises to 0.151.0 (E3) and the capability is asked for
+  the questions alone (E4).
 - **O7 — marker after a TUI fork** of a native thread (unmeasured; the documented limitation is that it opens in the terminal).
   **Measured (T1):** a TUI `codex fork` of a marked thread writes `thread_source: "user"`, with `forked_from_id` set and
   `originator` and `source` copied. It is not a native thread and opens in the terminal, as documented.

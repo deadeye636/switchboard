@@ -1,5 +1,5 @@
 {
- "version": "0.144.0",
+ "version": "0.151.0",
  "requests": {
   "initialize": {
    "params": "InitializeParams",
@@ -159,23 +159,21 @@
  },
  "experimental": {
   "methods": [
-   "currentTime/read",
-   "thread/items/list",
-   "thread/turns/list"
+   "currentTime/read"
   ],
   "fields": [
    "CommandExecutionRequestApprovalParams.additionalPermissions",
    "CommandExecutionRequestApprovalParams.availableDecisions",
+   "Thread.canAcceptDirectInput",
    "Thread.extra",
-   "Thread.historyMode",
-   "ThreadForkParams.excludeTurns",
+   "ThreadForkParams.beforeTurnId",
+   "ThreadForkParams.deferGoalContinuation",
    "ThreadForkParams.path",
    "ThreadForkParams.permissions",
    "ThreadForkParams.runtimeWorkspaceRoots",
    "ThreadForkResponse.activePermissionProfile",
    "ThreadForkResponse.multiAgentMode",
    "ThreadForkResponse.runtimeWorkspaceRoots",
-   "ThreadResumeParams.excludeTurns",
    "ThreadResumeParams.history",
    "ThreadResumeParams.initialTurnsPage",
    "ThreadResumeParams.path",
@@ -193,6 +191,7 @@
    "ThreadStartParams.mockExperimentalField",
    "ThreadStartParams.multiAgentMode",
    "ThreadStartParams.permissions",
+   "ThreadStartParams.projectId",
    "ThreadStartParams.runtimeWorkspaceRoots",
    "ThreadStartParams.selectedCapabilityRoots",
    "ThreadStartResponse.activePermissionProfile",
@@ -200,6 +199,7 @@
    "ThreadStartResponse.runtimeWorkspaceRoots",
    "TurnStartParams.additionalContext",
    "TurnStartParams.collaborationMode",
+   "TurnStartParams.cyberAccessProgram",
    "TurnStartParams.environments",
    "TurnStartParams.multiAgentMode",
    "TurnStartParams.permissions",
@@ -327,6 +327,12 @@
     }
    },
    "type": "object"
+  },
+  "AgentMessageDelivery": {
+   "enum": [
+    "async"
+   ],
+   "type": "string"
   },
   "AgentMessageDeltaNotification": {
    "properties": {
@@ -628,8 +634,10 @@
       "contextWindowExceeded",
       "sessionBudgetExceeded",
       "usageLimitExceeded",
+      "rateLimitExceeded",
       "serverOverloaded",
       "cyberPolicy",
+      "misalignmentPolicyViolation",
       "internalServerError",
       "unauthorized",
       "badRequest",
@@ -784,7 +792,11 @@
     "sendInput",
     "resumeAgent",
     "wait",
-    "closeAgent"
+    "closeAgent",
+    "sendMessage",
+    "followupTask",
+    "interruptAgent",
+    "listAgents"
    ],
    "type": "string"
   },
@@ -792,7 +804,8 @@
    "enum": [
     "inProgress",
     "completed",
-    "failed"
+    "failed",
+    "interrupted"
    ],
    "type": "string"
   },
@@ -822,7 +835,7 @@
        "type": "string"
       },
       "path": {
-       "$ref": "AbsolutePathBuf"
+       "$ref": "LegacyAppPathString"
       },
       "type": {
        "enum": [
@@ -984,6 +997,13 @@
     }
    ]
   },
+  "CommandExecutionApprovalKind": {
+   "enum": [
+    "command",
+    "writeStdin"
+   ],
+   "type": "string"
+  },
   "CommandExecutionOutputDeltaNotification": {
    "properties": {
     "delta": {
@@ -1067,6 +1087,13 @@
     },
     "itemId": {
      "type": "string"
+    },
+    "kind": {
+     "allOf": [
+      {
+       "$ref": "CommandExecutionApprovalKind"
+      }
+     ]
     },
     "networkApprovalContext": {
      "anyOf": [
@@ -1233,6 +1260,24 @@
     },
     {
      "properties": {
+      "audio_url": {
+       "type": "string"
+      },
+      "type": {
+       "enum": [
+        "input_audio"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "audio_url",
+      "type"
+     ],
+     "type": "object"
+    },
+    {
+     "properties": {
       "text": {
        "type": "string"
       },
@@ -1273,6 +1318,14 @@
     "currentTimeAt"
    ],
    "type": "object"
+  },
+  "CyberAccessProgram": {
+   "enum": [
+    "standard",
+    "daybreakBlue",
+    "daybreakRed"
+   ],
+   "type": "string"
   },
   "DeprecationNoticeNotification": {
    "properties": {
@@ -1325,6 +1378,24 @@
      },
      "required": [
       "imageUrl",
+      "type"
+     ],
+     "type": "object"
+    },
+    {
+     "properties": {
+      "audioUrl": {
+       "type": "string"
+      },
+      "type": {
+       "enum": [
+        "inputAudio"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "audioUrl",
       "type"
      ],
      "type": "object"
@@ -1817,9 +1888,13 @@
        "type": "string"
       },
       "subpath": {
-       "type": [
-        "string",
-        "null"
+       "anyOf": [
+        {
+         "$ref": "LegacyAppPathString"
+        },
+        {
+         "type": "null"
+        }
        ]
       }
      },
@@ -1868,9 +1943,13 @@
        "type": "string"
       },
       "subpath": {
-       "type": [
-        "string",
-        "null"
+       "anyOf": [
+        {
+         "$ref": "LegacyAppPathString"
+        },
+        {
+         "type": "null"
+        }
        ]
       }
      },
@@ -1958,6 +2037,24 @@
      },
      "required": [
       "image_url",
+      "type"
+     ],
+     "type": "object"
+    },
+    {
+     "properties": {
+      "audio_url": {
+       "type": "string"
+      },
+      "type": {
+       "enum": [
+        "input_audio"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "audio_url",
       "type"
      ],
      "type": "object"
@@ -2054,10 +2151,46 @@
    ],
    "type": "string"
   },
+  "ImageGenerationFailure": {
+   "oneOf": [
+    {
+     "properties": {
+      "limitId": {
+       "type": "string"
+      },
+      "resetsAt": {
+       "format": "int64",
+       "type": [
+        "integer",
+        "null"
+       ]
+      },
+      "type": {
+       "enum": [
+        "usageLimitExceeded"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "limitId",
+      "type"
+     ],
+     "type": "object"
+    }
+   ]
+  },
   "InitializeCapabilities": {
    "properties": {
     "experimentalApi": {
      "type": "boolean"
+    },
+    "extensions": {
+     "additionalProperties": true,
+     "type": [
+      "object",
+      "null"
+     ]
     },
     "mcpServerOpenaiFormElicitation": {
      "type": "boolean"
@@ -2136,6 +2269,12 @@
     {
      "enum": [
       "image"
+     ],
+     "type": "string"
+    },
+    {
+     "enum": [
+      "audio"
      ],
      "type": "string"
     }
@@ -2938,12 +3077,6 @@
       "string",
       "null"
      ]
-    },
-    "templateId": {
-     "type": [
-      "string",
-      "null"
-     ]
     }
    },
    "required": [
@@ -3048,6 +3181,44 @@
     }
    ]
   },
+  "MisalignmentErrorDetails": {
+   "properties": {
+    "detailedExplanation": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "errorType": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "steer": {
+     "anyOf": [
+      {
+       "$ref": "MisalignmentSteer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "type": "object"
+  },
+  "MisalignmentSteer": {
+   "properties": {
+    "message": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "message"
+   ],
+   "type": "object"
+  },
   "ModeKind": {
    "enum": [
     "plan",
@@ -3105,6 +3276,22 @@
     },
     "model": {
      "type": "string"
+    },
+    "modelSpecialty": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "multiAgentVersion": {
+     "anyOf": [
+      {
+       "$ref": "MultiAgentVersion"
+      },
+      {
+       "type": "null"
+      }
+     ]
     },
     "serviceTiers": {
      "items": {
@@ -3242,6 +3429,13 @@
       "null"
      ]
     },
+    "retirementAt": {
+     "format": "int64",
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
     "upgradeCopy": {
      "type": [
       "string",
@@ -3276,6 +3470,14 @@
      "type": "object"
     }
    ]
+  },
+  "MultiAgentVersion": {
+   "enum": [
+    "disabled",
+    "v1",
+    "v2"
+   ],
+   "type": "string"
   },
   "NetworkAccess": {
    "enum": [
@@ -4000,6 +4202,15 @@
       "call_id": {
        "type": "string"
       },
+      "encrypted_function_args": {
+       "items": {
+        "type": "string"
+       },
+       "type": [
+        "array",
+        "null"
+       ]
+      },
       "id": {
        "type": [
         "string",
@@ -4091,7 +4302,10 @@
     {
      "properties": {
       "call_id": {
-       "type": "string"
+       "type": [
+        "string",
+        "null"
+       ]
       },
       "id": {
        "type": [
@@ -4109,6 +4323,18 @@
         }
        ]
       },
+      "name": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "namespace": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
       "output": {
        "$ref": "FunctionCallOutputBody"
       },
@@ -4120,7 +4346,6 @@
       }
      },
      "required": [
-      "call_id",
       "output",
       "type"
      ],
@@ -4594,6 +4819,12 @@
      "type": "string"
     },
     {
+     "enum": [
+      "approved_mcp_policy_amendment"
+     ],
+     "type": "string"
+    },
+    {
      "additionalProperties": false,
      "properties": {
       "network_policy_amendment": {
@@ -4614,10 +4845,24 @@
      "type": "object"
     },
     {
-     "enum": [
+     "additionalProperties": false,
+     "properties": {
+      "denied": {
+       "properties": {
+        "rejection": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "rejection"
+       ],
+       "type": "object"
+      }
+     },
+     "required": [
       "denied"
      ],
-     "type": "string"
+     "type": "object"
     },
     {
      "enum": [
@@ -4836,7 +5081,8 @@
    "enum": [
     "started",
     "interacted",
-    "interrupted"
+    "interrupted",
+    "completed"
    ],
    "type": "string"
   },
@@ -4980,6 +5226,12 @@
       "null"
      ]
     },
+    "canAcceptDirectInput": {
+     "type": [
+      "boolean",
+      "null"
+     ]
+    },
     "cliVersion": {
      "type": "string"
     },
@@ -5057,7 +5309,30 @@
     "preview": {
      "type": "string"
     },
+    "projectId": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "recencyAt": {
+     "format": "int64",
+     "type": [
+      "integer",
+      "null"
+     ]
+    },
+    "section": {
+     "anyOf": [
+      {
+       "$ref": "ThreadSection"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "sectionEnteredAt": {
      "format": "int64",
      "type": [
       "integer",
@@ -5110,6 +5385,7 @@
     "id",
     "modelProvider",
     "preview",
+    "projectId",
     "sessionId",
     "source",
     "status",
@@ -5170,6 +5446,12 @@
       "null"
      ]
     },
+    "beforeTurnId": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "config": {
      "additionalProperties": true,
      "type": [
@@ -5182,6 +5464,9 @@
       "string",
       "null"
      ]
+    },
+    "deferGoalContinuation": {
+     "type": "boolean"
     },
     "developerInstructions": {
      "type": [
@@ -5427,6 +5712,16 @@
     },
     {
      "properties": {
+      "delivery": {
+       "anyOf": [
+        {
+         "$ref": "AgentMessageDelivery"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
       "id": {
        "type": "string"
       },
@@ -5463,6 +5758,38 @@
      "required": [
       "id",
       "text",
+      "type"
+     ],
+     "type": "object"
+    },
+    {
+     "properties": {
+      "id": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "namespace": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "output": {
+       "$ref": "FunctionCallOutputBody"
+      },
+      "type": {
+       "enum": [
+        "functionCallOutput"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "output",
       "type"
      ],
      "type": "object"
@@ -5560,7 +5887,19 @@
       "id": {
        "type": "string"
       },
+      "pluginId": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
       "processId": {
+       "type": [
+        "string",
+        "null"
+       ]
+      },
+      "scriptPath": {
        "type": [
         "string",
         "null"
@@ -5664,6 +6003,12 @@
       "pluginId": {
        "type": [
         "string",
+        "null"
+       ]
+      },
+      "readOnlyHint": {
+       "type": [
+        "boolean",
         "null"
        ]
       },
@@ -5881,6 +6226,13 @@
       "query": {
        "type": "string"
       },
+      "results": {
+       "items": true,
+       "type": [
+        "array",
+        "null"
+       ]
+      },
       "type": {
        "enum": [
         "webSearch"
@@ -5943,6 +6295,16 @@
     },
     {
      "properties": {
+      "failure": {
+       "anyOf": [
+        {
+         "$ref": "ImageGenerationFailure"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
       "id": {
        "type": "string"
       },
@@ -5967,6 +6329,12 @@
       },
       "status": {
        "type": "string"
+      },
+      "transparentBackground": {
+       "type": [
+        "boolean",
+        "null"
+       ]
       },
       "type": {
        "enum": [
@@ -6047,6 +6415,21 @@
     }
    ]
   },
+  "ThreadItemEntry": {
+   "properties": {
+    "item": {
+     "$ref": "ThreadItem"
+    },
+    "turnId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "item",
+    "turnId"
+   ],
+   "type": "object"
+  },
   "ThreadItemsListParams": {
    "properties": {
     "cursor": {
@@ -6098,7 +6481,7 @@
     },
     "data": {
      "items": {
-      "$ref": "ThreadItem"
+      "$ref": "ThreadItemEntry"
      },
      "type": "array"
     },
@@ -6350,6 +6733,12 @@
      },
      "type": "array"
     },
+    "itemsBackwardsCursor": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "model": {
      "type": "string"
     },
@@ -6394,6 +6783,12 @@
     },
     "thread": {
      "$ref": "Thread"
+    },
+    "turnsBackwardsCursor": {
+     "type": [
+      "string",
+      "null"
+     ]
     }
    },
    "required": [
@@ -6405,6 +6800,48 @@
     "sandbox",
     "thread"
    ],
+   "type": "object"
+  },
+  "ThreadSection": {
+   "properties": {
+    "appearance": {
+     "anyOf": [
+      {
+       "$ref": "ThreadSectionAppearance"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "name"
+   ],
+   "type": "object"
+  },
+  "ThreadSectionAppearance": {
+   "properties": {
+    "color": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "icon": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
    "type": "object"
   },
   "ThreadSource": {
@@ -6539,6 +6976,12 @@
       {
        "type": "null"
       }
+     ]
+    },
+    "projectId": {
+     "type": [
+      "string",
+      "null"
      ]
     },
     "runtimeWorkspaceRoots": {
@@ -6906,6 +7349,10 @@
   },
   "TokenUsageBreakdown": {
    "properties": {
+    "cacheWriteInputTokens": {
+     "format": "int64",
+     "type": "integer"
+    },
     "cachedInputTokens": {
      "format": "int64",
      "type": "integer"
@@ -6975,6 +7422,9 @@
       "null"
      ]
     },
+    "isBlocking": {
+     "type": "boolean"
+    },
     "itemId": {
      "type": "string"
     },
@@ -6992,6 +7442,7 @@
     }
    },
    "required": [
+    "isBlocking",
     "itemId",
     "questions",
     "threadId",
@@ -7129,6 +7580,15 @@
     },
     "environmentId": {
      "type": "string"
+    },
+    "runtimeWorkspaceRoots": {
+     "items": {
+      "$ref": "LegacyAppPathString"
+     },
+     "type": [
+      "array",
+      "null"
+     ]
     }
    },
    "required": [
@@ -7157,6 +7617,16 @@
     },
     "message": {
      "type": "string"
+    },
+    "misalignment": {
+     "anyOf": [
+      {
+       "$ref": "MisalignmentErrorDetails"
+      },
+      {
+       "type": "null"
+      }
+     ]
     }
    },
    "required": [
@@ -7308,6 +7778,16 @@
       "null"
      ]
     },
+    "cyberAccessProgram": {
+     "anyOf": [
+      {
+       "$ref": "CyberAccessProgram"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
     "effort": {
      "anyOf": [
       {
@@ -7400,6 +7880,12 @@
       "null"
      ]
     },
+    "serviceTierForTurn": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
     "summary": {
      "anyOf": [
       {
@@ -7412,6 +7898,22 @@
     },
     "threadId": {
      "type": "string"
+    },
+    "toolOutput": {
+     "anyOf": [
+      {
+       "$ref": "TurnToolOutput"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "turnTrigger": {
+     "type": [
+      "string",
+      "null"
+     ]
     }
    },
    "required": [
@@ -7509,6 +8011,27 @@
    },
    "required": [
     "turnId"
+   ],
+   "type": "object"
+  },
+  "TurnToolOutput": {
+   "properties": {
+    "name": {
+     "type": "string"
+    },
+    "namespace": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "output": {
+     "$ref": "FunctionCallOutputBody"
+    }
+   },
+   "required": [
+    "name",
+    "output"
    ],
    "type": "object"
   },
@@ -7610,6 +8133,42 @@
       "type": {
        "enum": [
         "localImage"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "path",
+      "type"
+     ],
+     "type": "object"
+    },
+    {
+     "properties": {
+      "type": {
+       "enum": [
+        "audio"
+       ],
+       "type": "string"
+      },
+      "url": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "type",
+      "url"
+     ],
+     "type": "object"
+    },
+    {
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "type": {
+       "enum": [
+        "localAudio"
        ],
        "type": "string"
       }

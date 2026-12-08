@@ -1,16 +1,16 @@
 // backends/codex-native/version.js — which Codex this backend can drive (#734, spec 49 E3).
 //
-// 0.144.0 is the oldest Codex that completes a turn over app-server, measured with
-// `scripts/measure-codex-app-server.js`. The protocol is older; what sets the floor is the server: it is the first
-// version that offers a model the server still takes. So the floor will rise, and a turn the server refuses on a newer
-// Codex is passed on in its own words rather than guarded here.
+// 0.151.0 is the first Codex whose conversation can be read in pages without the experimental capability
+// (`scripts/measure-codex-app-server-schema.js`). Turns complete from 0.144.0 on, and that older bound is the server's: a
+// version gets only some models, and the list moves. So a turn the server refuses on a newer Codex is passed on in its
+// own words rather than guarded here.
 //
 // How and when it is asked is `../cli-version.js`.
 'use strict';
 
 const { createVersionGate } = require('../cli-version');
 
-const gate = createVersionGate([0, 144, 0]);
+const gate = createVersionGate([0, 151, 0]);
 
 /** The sentence for a Codex that is too old, or null. A version that could not be read says nothing about the install. */
 function refusalFor(version) {

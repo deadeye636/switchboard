@@ -607,7 +607,15 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   `--experimental` for what takes `capabilities.experimentalApi` at `initialize`. `thread/turns/list`, `thread/items/list` and
   `excludeTurns` on `thread/resume` and `thread/fork` are only in the second up to 0.150.0 and in both from 0.151.0.
   `collaborationMode` on `turn/start` (the plan mode user questions need) is experimental in every version up to 0.173.0. Read
-  from the schemas of 0.144.0, 0.150.0 to 0.155.0 and 0.173.0; no turn was run for it.
+  from the schemas of 0.144.0, 0.150.0 to 0.155.0 and 0.173.0. A turn on 0.151.0 was tried and said nothing about the version:
+  on the measuring machine that program got no network ("os error 10013"), while the installed Codex did.
+- **Between the edges (T7, 0.174.0, `gaps`).** A `turn/interrupt` between the answer to `turn/start` and `turn/started` is
+  refused ("no active turn to interrupt") and the turn runs to its end. One with an empty `turnId` and no turn running is
+  answered `{}`. A second `turn/start` while a turn runs answers that same turn's id and its text joins the turn, as a steer's
+  does.
+- **No network (T7).** Codex retries inside the turn: an `error` notification with `willRetry: true` per attempt
+  ("Reconnecting... 2/5"), a `warning` when it falls back from WebSockets to HTTPS, then "Reconnecting... waiting for network"
+  at growing gaps. The turn had not ended after three minutes.
 
 ## Hermes — SQLite
 

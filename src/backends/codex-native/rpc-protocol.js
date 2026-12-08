@@ -1,0 +1,253 @@
+// backends/codex-native/rpc-protocol.js — `codex app-server`, spoken in Codex' words and answered in the app's (#734).
+//
+// JSON-RPC over JSONL, without a `jsonrpc` member. This folder is the only place that knows what those lines mean; what
+// leaves it is the app's own vocabulary (the ops are listed in `../pi-native/rpc-protocol.js`). What was measured about
+// the protocol is in `docs/backend-formats.md`, "Driving a thread over app-server (#734)"; the mapping is spec 49's. Every
+// message built here is registered in `test/helpers/codex-app-server-registry.js` and checked against Codex' own schema.
+//
+// Four facts decide the code below:
+//
+//   1. Nothing is taken before `initialize`, and then a thread has to be opened. That is the `bootstrap`.
+//   2. A steer and a stop name the turn that runs, which only the stream says. So there is one instance per session, and
+//      its decoder and its commands share `s`.
+//   3. One connection carries more than our thread: an agent Codex starts has a thread of its own, and its turns are
+//      announced here too. Whatever names another thread is not about this session.
+//   4. The server asks questions of its own, under ids of its own that may equal ours. A response is a line with an id and
+//      no `method`; a question has both, and has to be answered or Codex waits for good.
+'use strict';
+
+const { cliComplaint } = require('../cli-probe');
+const { parseVersion } = require('../cli-version');
+const { THREAD_SOURCE } = require('../codex/transport-marker');
+const { NOTICES } = require('../rpc-shared');
+const { version: APP_VERSION } = require('../../../package.json');
+
+// --- What is sent ---
+
+// A field nobody asked for is not sent, so Codex' own configuration decides it.
+function given(params) {
+  return Object.fromEntries(Object.entries(params).filter(([, v]) => v !== null && v !== undefined));
+}
+
+const threadOptions = (init) => ({ cwd: init.cwd, model: init.model, approvalPolicy: init.approvalPolicy, sandbox: init.sandbox });
+
+const calls = {
+  // `experimentalApi` is for the user questions alone, which need it in every version (spec 49 E4).
+  initialize: () => ({
+    method: 'initialize',
+    params: { clientInfo: { name: THREAD_SOURCE, title: 'Switchboard', version: APP_VERSION }, capabilities: { experimentalApi: true } },
+  }),
+  initialized: () => ({ method: 'initialized' }),
+  threadStart: (init) => ({ method: 'thread/start', params: given({ ...threadOptions(init), threadSource: THREAD_SOURCE }) }),
+  // Without its turns: the conversation is read in pages. The marker stays as the thread's start wrote it.
+  threadResume: (init) => ({ method: 'thread/resume', params: given({ ...threadOptions(init), threadId: init.resume, excludeTurns: true }) }),
+  // A fork does not inherit the marker (measured).
+  threadFork: (init) => ({ method: 'thread/fork', params: given({ ...threadOptions(init), threadId: init.forkFrom, excludeTurns: true, threadSource: THREAD_SOURCE }) }),
+  turnStart: ({ threadId, text, effort }) => ({ method: 'turn/start', params: given({ threadId, input: inputOf(text), effort }) }),
+  turnSteer: ({ threadId, turnId, text }) => ({ method: 'turn/steer', params: { threadId, expectedTurnId: turnId, input: inputOf(text) } }),
+  // An empty turn id is answered and stops nothing (measured), which is what a Stop with no turn running should do.
+  turnInterrupt: ({ threadId, turnId }) => ({ method: 'turn/interrupt', params: { threadId, turnId: turnId || '' } }),
+};
+
+function inputOf(text) {
+  return [{ type: 'text', text }];
+}
+
+function openCall(init) {
+  if (init.forkFrom) return calls.threadFork(init);
+  return init.resume ? calls.threadResume(init) : calls.threadStart(init);
+}
+
+// --- What is read ---
+
+/** The answer to a request of ours, or null. A question of the server's has an id too, and a `method`. */
+function responseOf(msg) {
+  if (!msg || typeof msg !== 'object' || msg.id === undefined || msg.id === null || msg.method !== undefined) return null;
+  if (msg.error) return { id: msg.id, payload: { success: false, error: String(msg.error.message || 'Codex refused the request.') } };
+  return { id: msg.id, payload: { success: true, data: msg.result || {} } };
+}
+
+// Why the conversation did not open, for the user. What Codex says about a thread can name its file, so it is passed on
+// only where it looks like a sentence.
+function openFailure(message) {
+  const said = String(message || '');
+  if (/active writer/i.test(said)) return 'This conversation is open in another app or terminal. Close it there, then open it here again.';
+  if (/no rollout found|thread not found/i.test(said)) return 'Codex has no record of this conversation.';
+  const complaint = cliComplaint(said);
+  return complaint ? `Codex could not open the conversation: ${complaint}` : 'Codex could not open the conversation.';
+}
+
+// What a turn failed with, in Codex' words. A model the installed Codex may not use is the one that needs a next step:
+// the server decides which versions get which models, so it happens on a Codex above the floor too (spec 49 E3). These and
+// Codex' warnings are its own sentences to the user, as its terminal shows them, so they are passed on as they are.
+const SAID_CAP = 600;
+function turnFailure(error, codexVersion) {
+  const said = String((error && error.message) || '').trim().slice(0, SAID_CAP) || NOTICES.modelFailed;
+  const model = error && (error.codexErrorInfo === 'modelNotFound' || /requires a newer version of codex/i.test(said));
+  if (!model) return said;
+  return `${said}\nChoose another model, or update Codex${codexVersion ? ` (${codexVersion.join('.')} is installed)` : ''}.`;
+}
+
+// How full the context is: what the last call sent, which includes the cached part, against the model's window — the
+// figures the sidebar reads out of the rollout (`../codex/parser.js`). The first report after a compaction carries 0 and
+// the real one follows, so a zero is no figure.
+function contextOf(usage, model) {
+  const tokens = usage && usage.last ? Number(usage.last.inputTokens) : 0;
+  const window = usage ? Number(usage.modelContextWindow) : 0;
+  if (!(tokens > 0) || !(window > 0)) return null;
+  return { percent: Math.min(100, Math.round((tokens / window) * 100)), tokens, window, model: model || '' };
+}
+
+/** The notifications the decoder reads; the others are not about anything the view draws. */
+const NOTIFICATIONS = ['turn/started', 'turn/completed', 'thread/tokenUsage/updated', 'error', 'warning', 'configWarning'];
+
+const OUTCOMES = { interrupted: 'stopped', failed: 'failed' };
+
+// --- One session ---
+
+function createInstance({ init, link }) {
+  const s = {
+    threadId: null,
+    turnId: null,        // the turn that runs, from its start to its end
+    starts: new Set(),   // our `turn/start`s that have not become a running turn yet
+    stopAtStart: false,  // a Stop pressed meanwhile
+    stopId: null,        // the last Stop sent
+    openId: null,        // the request that opens the conversation
+    opening: true,       // until it is open, no view can hear a notice, so they are kept
+    notices: [],
+    model: '',
+    context: null,
+    codexVersion: null,
+    retryTold: false,    // this turn has said that Codex is trying again
+    turnError: null,     // what the turn's last error was, for an end that does not repeat it
+  };
+  const opts = init || {};
+  // The core's own bound on a start ends a handshake that hangs; a shorter one per request would only word it worse.
+  const ask = (call, onId) => link.request((id) => { if (onId) onId(id); return { id, ...call }; }, { timeoutMs: 0 });
+
+  async function bootstrap() {
+    const hello = await ask(calls.initialize());
+    if (!hello || hello.success === false) return { error: openFailure(hello && hello.error) };
+    s.codexVersion = parseVersion(hello.data.userAgent);
+    link.write(calls.initialized());
+    const opened = await ask(openCall(opts), (id) => { s.openId = id; });
+    s.opening = false;
+    if (!s.threadId) return { error: openFailure(opened && opened.error) };
+    return { sessionId: s.threadId, notices: s.notices, context: s.context || (s.model ? { model: s.model } : null) };
+  }
+
+  // A prompt to a session that works goes into the running turn. Codex does the same with a second `turn/start`
+  // (measured), so one sent in the moment before the turn's id is known is not lost either.
+  function sendCommand({ id, text, busy }) {
+    if (busy && s.turnId) return { id, ...calls.turnSteer({ threadId: s.threadId, turnId: s.turnId, text }) };
+    s.stopAtStart = false; // a Stop was about what came before it
+    s.starts.add(id);
+    return { id, ...calls.turnStart({ threadId: s.threadId, text, effort: opts.effort }) };
+  }
+
+  // Between the answer to `turn/start` and `turn/started` Codex refuses an interrupt ("no active turn to interrupt") and
+  // the turn runs on (measured). A Stop pressed there is kept and sent with the start.
+  function abortCommand(id) {
+    if (!s.turnId && s.starts.size) s.stopAtStart = true;
+    s.stopId = id;
+    return { id, ...calls.turnInterrupt({ threadId: s.threadId, turnId: s.turnId }) };
+  }
+
+  // The answers that say something about the session are read HERE, as their line arrives: whoever waits for one resumes
+  // only after the rest of the chunk was decoded, and that rest is already about what the answer says.
+  function answer(msg) {
+    const found = responseOf(msg);
+    if (!found) return null;
+    const { id, payload } = found;
+    const refused = payload.success === false;
+    if (id === s.openId && !refused && payload.data.thread) {
+      s.threadId = payload.data.thread.id || null;
+      s.model = typeof payload.data.model === 'string' ? payload.data.model : '';
+    }
+    // A `turn/start` that was refused starts nothing, so there is nothing left to stop.
+    if (refused && s.starts.delete(id) && !s.starts.size) s.stopAtStart = false;
+    // A Stop that met the turn's own end is refused ("no active turn to interrupt"), and what it wanted is so.
+    if (refused && id === s.stopId && !s.turnId) return { id, payload: { success: true, data: {} } };
+    return found;
+  }
+
+  function turnStarted(turn) {
+    s.turnId = turn.id;
+    s.starts.clear();
+    s.retryTold = false;
+    s.turnError = null;
+    if (s.stopAtStart) {
+      s.stopAtStart = false;
+      ask(calls.turnInterrupt({ threadId: s.threadId, turnId: s.turnId }));
+    }
+    return [{ op: 'busy', busy: true }];
+  }
+
+  function turnCompleted(turn) {
+    s.turnId = null;
+    s.starts.clear();
+    s.stopAtStart = false;
+    const ops = [];
+    if (turn.status === 'failed') ops.push({ op: 'notice', level: 'error', text: turnFailure(turn.error || s.turnError, s.codexVersion) });
+    if (turn.status === 'interrupted') ops.push({ op: 'notice', level: 'info', text: NOTICES.stopped });
+    const outcome = OUTCOMES[turn.status];
+    return [...ops, { op: 'busy', busy: false, ...(outcome ? { outcome } : {}) }];
+  }
+
+  function turnErrored({ error, willRetry }) {
+    s.turnError = error || null;
+    // Without a retry the turn ends next, and its end carries the error. With one, Codex counts its attempts, one
+    // notification each: saying it once is enough.
+    if (!willRetry || s.retryTold) return [];
+    s.retryTold = true;
+    const said = String((error && error.message) || '').trim().slice(0, SAID_CAP);
+    return [{ op: 'notice', level: 'warning', text: said ? `Codex is trying again: ${said}` : 'Codex is trying again.' }];
+  }
+
+  function decode(msg) {
+    const ops = read(msg);
+    if (!s.opening) return ops;
+    s.notices.push(...ops.filter(o => o.op === 'notice').map(({ level, text }) => ({ level, text })));
+    return ops.filter(o => o.op !== 'notice');
+  }
+
+  function read(msg) {
+    if (!msg || typeof msg.method !== 'string') return [];
+    if (msg.id !== undefined && msg.id !== null) {
+      link.write({ id: msg.id, error: { code: -32601, message: 'Switchboard does not support this request.' } });
+      return [];
+    }
+    if (!NOTIFICATIONS.includes(msg.method)) return [];
+    const p = msg.params || {};
+    if (p.threadId && p.threadId !== s.threadId) return [];
+    switch (msg.method) {
+      case 'turn/started': return p.turn ? turnStarted(p.turn) : [];
+      case 'turn/completed': return p.turn ? turnCompleted(p.turn) : [];
+      case 'error': return turnErrored(p);
+      case 'warning': return p.message ? [{ op: 'notice', level: 'warning', text: String(p.message).slice(0, SAID_CAP) }] : [];
+      case 'configWarning': return p.summary ? [{ op: 'notice', level: 'warning', text: String(p.summary).slice(0, SAID_CAP) }] : [];
+      case 'thread/tokenUsage/updated': {
+        const context = contextOf(p.tokenUsage, s.model);
+        if (!context) return [];
+        s.context = context;
+        return [{ op: 'context', context }];
+      }
+      default: return [];
+    }
+  }
+
+  return {
+    bootstrap,
+    responseOf: answer,
+    sendCommand,
+    abortCommand,
+    createDecoder: () => ({ decode, currentPartial: () => null }),
+  };
+}
+
+/** Does the answer to a prompt mean that a turn is coming? Codex answers a `turn/start` with the turn. */
+function answerStartsTurn(res) {
+  return res && res.data && res.data.turn ? true : null;
+}
+
+module.exports = { createInstance, responseOf, answerStartsTurn, calls, NOTIFICATIONS };

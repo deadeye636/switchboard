@@ -102,20 +102,16 @@ test('every request the backend refuses is one some version sends', () => {
   assert.deepEqual((registry.serverRequests?.refused || []).filter(m => !sent.has(m)), []);
 });
 
-// What the handshake has to ask for `experimentalApi` to get, pinned per version: at the floor, reading the conversation
-// in pages is still experimental.
+// What the handshake has to ask for `experimentalApi` to get, pinned per version (spec 49 E4): the plan mode a user question
+// takes, and nothing else. Anything that joins it here makes more than the questions depend on it.
 test('what takes the experimental capability', () => {
-  const expected = {
-    '0.144.0.json': ['ThreadForkParams.excludeTurns', 'ThreadResumeParams.excludeTurns', 'TurnStartParams.collaborationMode', 'thread/items/list', 'thread/turns/list'],
-    '0.171.0.json': ['TurnStartParams.collaborationMode'],
-  };
-  assert.deepEqual(Object.fromEntries(files.map(f => [f, experimentalNeeds(load(f))])), expected);
+  for (const f of files) assert.deepEqual(experimentalNeeds(load(f)), ['TurnStartParams.collaborationMode'], f);
 });
 
 // --- The checks themselves: each finds what it is for, or a green run says nothing ---
 
 test('a wrong message is found, whatever is wrong with it', () => {
-  const x = load('0.144.0.json');
+  const x = load('0.151.0.json');
   const sent = (method, params, experimental = false) => problemsOfSent(x, { method, params }, experimental);
   assert.deepEqual(sent('thread/start', { cwd: 'x', threadSource: 'switchboard', sandbox: 'read-only', approvalPolicy: 'never' }), []);
   assert.deepEqual(sent('turn/start', { threadId: 't', input: [{ type: 'text', text: 'hi' }, { type: 'image', url: 'data:' }, { type: 'localImage', path: 'p' }] }), []);
@@ -131,8 +127,10 @@ test('a wrong message is found, whatever is wrong with it', () => {
   assert.match(sent('initialized', {}).join(), /takes no params/);
   assert.match(sent('thread/resume', undefined).join(), /undefined, not object/);
 
-  assert.match(sent('thread/resume', { threadId: 't', excludeTurns: true }).join(), /excludeTurns: experimental/);
-  assert.deepEqual(sent('thread/resume', { threadId: 't', excludeTurns: true }, true), []);
+  const plan = { threadId: 't', input: [], collaborationMode: { mode: 'plan', settings: { model: 'm' } } };
+  assert.match(sent('turn/start', plan).join(), /TurnStartParams.collaborationMode: experimental/);
+  assert.deepEqual(sent('turn/start', plan, true), []);
+  x.experimental.methods.push('thread/items/list'); // as it was before this version
   assert.match(sent('thread/items/list', { threadId: 't' }).join(), /experimental/);
   assert.deepEqual(sent('thread/items/list', { threadId: 't' }, true), []);
 });
@@ -146,7 +144,7 @@ test('a newer version\'s own shape is taken: an image that is a union inside its
 });
 
 test('a wrong answer is found', () => {
-  const x = load('0.144.0.json');
+  const x = load('0.151.0.json');
   const answer = (method, result) => problemsOfAnswer(x, { method, result });
   assert.deepEqual(answer('item/commandExecution/requestApproval', { decision: 'acceptForSession' }), []);
   assert.notDeepEqual(answer('item/commandExecution/requestApproval', { decision: 'yes' }), []);
@@ -173,16 +171,16 @@ test('a version that lost something, and a request of the server nobody answers,
 });
 
 test('the experimental capability counts only when the handshake asks for it', () => {
-  const x = load('0.144.0.json');
+  const x = load('0.151.0.json');
   const list = (capabilities) => ({
     sent: [
       { name: 'hello', message: { method: 'initialize', params: { clientInfo: { name: 'n', version: '1' }, capabilities } } },
-      { name: 'page', message: { method: 'thread/items/list', params: { threadId: 't', cursor: undefined } } },
+      { name: 'plan', message: { method: 'turn/start', params: { threadId: 't', input: [], effort: undefined, collaborationMode: { mode: 'plan', settings: { model: 'm' } } } } },
     ],
     answered: [], notifications: [], serverRequests: null,
   });
   assert.deepEqual(problemsWith(x, list({ experimentalApi: true })), []);
-  assert.deepEqual(problemsWith(x, list(undefined)), ['page: thread/items/list: experimental']);
+  assert.deepEqual(problemsWith(x, list(undefined)), ['plan: TurnStartParams.collaborationMode: experimental']);
 });
 
 // --- The Codex on this machine ---

@@ -578,7 +578,7 @@ answers instead of the core learning its format:
   are not overridden by an instance. claude-native and pi-native declare none.
 - `bootstrap(link)` — optional (#734, spec 49), a Promise: the handshake of a runtime that takes nothing before it. Every
   request of the core waits for it, its line built only then; the handshake's own go through `link`, which does not wait.
-  It answers `{ sessionId, notices }` (both optional) or `{ error }`, a sentence for the user. A refusal, a throw (worded
+  It answers `{ sessionId, notices, context }` (each optional) or `{ error }`, a sentence for the user. A refusal, a throw (worded
   by the core, never shown) or the startup bound puts up an error notice and ends the child through the ordinary `kill`.
 - `loadEntries(link, { cwd })` — optional (#734), a Promise of the conversation so far, for a runtime that answers it in
   several requests. It wins over `messagesCommand` and `entriesFromTranscript` and is merged like a transcript read, so
@@ -594,7 +594,8 @@ answers instead of the core learning its format:
   clears every notice the view holds (#654). They are kept only until the first turn starts, so a later attach does
   not draw the start under turns it no longer belongs to (#754).
 - `contextCommand` + `contextFromResponse` — optional, a pair (#691). The session line's context fill and
-  model, answered as `{ percent, tokens, window, model }`; asked at the start and after every settled run. An answer
+  model, answered as `{ percent, tokens, window, model }`; asked at the start and after every settled run. A runtime that
+  announces its fill instead sends it as a `context` op, with no pair (#734). An answer
   may add `baseline: true` (nothing has been sent yet) and `breakdown: { categories: [{ label, tokens, kind, slot }],
   lists: [{ id, label, rows: [{ name, tokens, title?, deferred? }] }] }` (#758); `kind` is `used`, `buffer`, `free` or
   `deferred`, and `slot` a fixed colour place or null. A list with the id `memory` also feeds the session line's tooltip.

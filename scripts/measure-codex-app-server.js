@@ -14,6 +14,8 @@
 //   edges      four turns on a new thread: plain, interrupted after its first delta, steered after its first delta, and
 //              one on a model the server refuses (--refused-model, default gpt-5.4-mini). Prints each turn's notification
 //              order, status and error keys.
+//   gaps       what a Stop or a second prompt meets between the edges, on a new thread: an interrupt with no turn running
+//              (an empty turn id), one right behind the `turn/start` answer, and a second `turn/start` while a turn runs.
 //   approval   one turn with `approvalPolicy: on-request` and a read-only sandbox that asks for a shell command; the server
 //              request is answered with --decision (accept|decline|cancel, default decline).
 //   question   one turn that asks the model to use its request_user_input tool; --experimental sends
@@ -55,7 +57,7 @@ const opt = (name, dflt = null) => {
 };
 const opts = (name) => args.filter((a) => a.startsWith(`--${name}=`)).map((a) => a.slice(name.length + 3));
 const flag = (name) => args.includes(`--${name}`);
-const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
+const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
 const NEEDS_THREAD = ['resume', 'fork', 'compact', 'hold'];
 // Absolute, so `cwd` and the trust key name the same folder the server sees.
 const base = opt('home') ? path.resolve(opt('home')) : null;
@@ -357,6 +359,26 @@ const ACTION_RUNNERS = {
     });
     out.steerIdle = await request('turn/steer', { threadId: thread.id, expectedTurnId: 'none', input: text(STEER_TEXT) }).then((r) => (r.error ? errorShape(r.error) : r.result));
     out.failed = await runTurn(thread.id, text(PROMPT), { turnModel: refusedModel });
+    return thread.id;
+  },
+  async gaps() {
+    const { thread } = await newThread();
+    out.answer = marker(thread);
+    const shape = (x) => (x.error ? errorShape(x.error) : x.result.turn ? { turnStatus: x.result.turn.status } : x.result);
+    out.interruptIdle = shape(await request('turn/interrupt', { threadId: thread.id, turnId: '' }));
+    // The plain turn first: an interrupt of an unstarted thread can differ from one of a thread that has run.
+    out.plain = (await runTurn(thread.id, text(PROMPT))).status;
+    out.interruptIdleLater = shape(await request('turn/interrupt', { threadId: thread.id, turnId: '' }));
+    out.interruptAtOnce = await runTurn(thread.id, text(LONG_PROMPT), {
+      during: async (turnId) => shape(await request('turn/interrupt', { threadId: thread.id, turnId })),
+    });
+    out.secondStart = await runTurn(thread.id, text(LONG_PROMPT), {
+      during: async (turnId) => {
+        await firstDelta(turnId);
+        const second = await request('turn/start', { threadId: thread.id, input: text(STEER_TEXT), model, effort: 'low' });
+        return { ...shape(second), sameTurn: second.result?.turn?.id === turnId };
+      },
+    });
     return thread.id;
   },
   async approval() {

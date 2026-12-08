@@ -549,6 +549,16 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     if (findSession(tag)) sendOp(state, { op: 'context', context: state.context });
   }
 
+  // A context the session is in now, whoever said so: an answer asked for (`followContext`), a `context` op, or the handshake.
+  function drawContext(context) {
+    // The health badge reads the window this fill reports (`liveWindowOf`, #865): the sidebar is redrawn when the model or
+    // the window CHANGED (the first fill, a `/model` typed in the composer, a pick), never per fill.
+    const moved = !state.context || state.context.window !== context.window || fillKey(state.context) !== fillKey(context);
+    state.context = context;
+    sendOp(state, { op: 'context', context });
+    if (moved) notifyWindowMoved();
+  }
+
   // The context fill and the model (#691), asked where the backend can be asked (`contextCommand` +
   // `contextFromResponse`), at the start and after every settled run — and, where the half declares
   // `contextDuringTurn`, during a turn as well (`followContextSoon`, #697).
@@ -563,12 +573,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     if (!context || asked < state.contextApplied) return context;
     if (!context.model && state.stateModel) context = { ...context, model: state.stateModel };
     state.contextApplied = asked;
-    // The health badge reads the window this fill reports (`liveWindowOf`, #865): the sidebar is redrawn when the model or
-    // the window CHANGED (the first fill, a \`/model\` typed in the composer, a pick), never per fill.
-    const moved = !state.context || state.context.window !== context.window || fillKey(state.context) !== fillKey(context);
-    state.context = context;
-    sendOp(state, { op: 'context', context });
-    if (moved) notifyWindowMoved();
+    drawContext(context);
     return context;
   }
   state.followContext = followContext;
@@ -919,6 +924,10 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         state.suggestion = typeof op.text === 'string' ? op.text : null;
         flushPartial();
         sendOp(state, op);
+        return;
+      case 'context':
+        // A runtime that announces its fill instead of being asked for it (#734). Kept for a view that mounts later.
+        if (op.context) drawContext(op.context);
         return;
       case 'mode':
         // The permission mode the runtime is in now (#696) — kept for a view that mounts later.
@@ -1590,7 +1599,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
 
   // THE HANDSHAKE (#734, spec 49). A runtime that must be initialised before it takes anything declares
   // `bootstrap(link)`, a Promise. Until it settles every request of the core waits (`request`); the handshake's own go
-  // through the link. It answers `{ sessionId, notices }`, both optional, or `{ error }`: a sentence for the user in the
+  // through the link. It answers `{ sessionId, notices, context }`, each optional, or `{ error }`: a sentence for the user in the
   // backend's words. A throw is logged and worded here, because its text was not written for a reader (#444). A failure
   // ends the child through the ordinary `kill`, so the exit path runs as for any session. The bound is the one on a
   // runtime that is alive and silent, STARTUP_TIMEOUT_MS from the start.
@@ -1630,6 +1639,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
       if (answer.error) { failBootstrap(Date.now() - state.startedAt >= startupMs ? tooLong : String(answer.error)); return; }
       // The id first, so what was waiting runs under the session the runtime is on.
       adoptIdentity(answer.sessionId);
+      if (answer.context) drawContext(answer.context);
       for (const n of Array.isArray(answer.notices) ? answer.notices : []) if (n && n.text) startNotice(n.level || 'info', n.text);
       state.endBootstrap(true);
       followStart();
