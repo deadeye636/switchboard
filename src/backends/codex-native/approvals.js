@@ -58,6 +58,16 @@ function permissionLines(permissions) {
   );
 }
 
+// Does a set of permissions hold anything the lines above do not say? Such a set is refused as a whole: granted without the
+// part nobody knows, it could reach further than it was asked for.
+const KNOWN = { fileSystem: ['read', 'write', 'entries', 'globScanMaxDepth'], network: ['enabled'] };
+function unsaid(permissions) {
+  const entries = (permissions && permissions.fileSystem && permissions.fileSystem.entries) || [];
+  if (!Array.isArray(entries) || entries.some(e => !e || !e.path || Object.keys(e).some(k => k !== 'access' && k !== 'path'))) return true;
+  return Object.entries(permissions || {}).some(([part, value]) => value !== null && value !== undefined
+    && (!own(KNOWN, part) || typeof value !== 'object' || Object.entries(value).some(([k, v]) => v !== null && v !== undefined && !KNOWN[part].includes(k))));
+}
+
 const command = {
   ask(p) {
     // The card draws the command as it was asked for; this is the line that runs, and where, which is what is approved.
@@ -66,7 +76,7 @@ const command = {
     // For a connection or for typing into a running command, what "for this session" would reach was not measured.
     const plain = !network && p.kind !== 'writeStdin';
     // Nobody can allow what they are not shown.
-    if (!p.command && !network) return null;
+    if ((!p.command && !network) || unsaid(p.additionalPermissions)) return null;
     return approval('Bash', p, {
       message: lines(
         p.kind === 'writeStdin' ? 'Types into a command that is already running.' : '',
@@ -110,13 +120,18 @@ const ALLOW_SESSION = 'Allow for this session';
 const REFUSE = 'Refuse';
 
 const permissions = {
-  ask: (p) => ({
-    method: 'select',
-    title: 'Codex asks for more permissions',
-    message: lines(permissionLines(p.permissions), labelled('In', p.cwd), labelled('Reason', p.reason)),
-    options: [ALLOW_TURN, ALLOW_SESSION, REFUSE],
-    permissions: p.permissions || {},
-  }),
+  ask(p) {
+    const asked = permissionLines(p.permissions);
+    // Nobody can allow what they are not shown.
+    if (!asked || unsaid(p.permissions)) return null;
+    return {
+      method: 'select',
+      title: 'Codex asks for more permissions',
+      message: lines(asked, labelled('In', p.cwd), labelled('Reason', p.reason)),
+      options: [ALLOW_TURN, ALLOW_SESSION, REFUSE],
+      permissions: p.permissions,
+    };
+  },
   answer(ask, answer) {
     const value = valueOf(answer);
     if (value !== ALLOW_TURN && value !== ALLOW_SESSION) return { permissions: {} };

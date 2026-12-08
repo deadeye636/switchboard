@@ -65,6 +65,19 @@ test('an answer that is no yes is a no', () => {
   for (const gone of [{ cancelled: true, confirmed: true }, null]) assert.deepEqual(result(s, gone), { action: 'cancel' });
 });
 
+test('permissions the card cannot say are not asked for, and refused', () => {
+  const more = (permissions) => ask('item/permissions/requestApproval', { ...about, cwd: '/x', permissions });
+  const known = { fileSystem: { read: null, write: ['/w'], entries: [{ access: 'deny', path: { type: 'path', path: '/w/not' } }], globScanMaxDepth: 2 }, network: null };
+  assert.deepEqual(result(more(known), { value: 'Allow for this turn' }), { permissions: known, scope: 'turn' }, 'what is known goes back as it came');
+  for (const other of [{}, null, undefined, { network: { enabled: false } }, { fileSystem: { write: null } }, { other: { all: true } },
+    { ...known, other: true }, { fileSystem: { write: ['/w'], except: ['/w/x'] } }, { fileSystem: 'all', network: { enabled: true } },
+    { network: { enabled: true }, fileSystem: { entries: [{ access: 'write' }] } }, { fileSystem: { entries: [{ access: 'write', path: '/w', deep: true }] } }]) {
+    assert.equal(more(other), null, JSON.stringify(other));
+    if (other && Object.keys(other).length && (other.other || (other.fileSystem || {}).except)) assert.equal(command({ additionalPermissions: other }), null);
+  }
+  assert.deepEqual(refusal({ id: 5, method: 'item/permissions/requestApproval' }).result, { permissions: {} });
+});
+
 test('a patch: every file is named in full, and one Codex names none for is not asked', () => {
   const change = (path, type, move_path) => ({ path, kind: { type, ...(move_path ? { move_path } : {}) }, diff: '' });
   assert.equal(patch({}, { changes: [change('/else/where/a', 'add')] }).message, 'Add: /else/where/a');
