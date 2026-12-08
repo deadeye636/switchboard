@@ -91,3 +91,16 @@ test('spawn.js marks every open and gates the id-keyed exit work on the helper',
   assert.match(src, /if \(ownsReal\) ctx\.cleanupSecretRefsForSession\(realId\)/);
   assert.doesNotMatch(src, /isSupersededExit/, 'one flag for both ids is the re-key regression');
 });
+
+test('a start that failed is told apart from a session that ended', () => {
+  const { startFailed } = require('../src/app/terminal/session-identity');
+  const exit = (more) => startFailed({ stopped: false, exitCode: 1, aliveMs: 1500, bootError: null, ...more });
+  assert.equal(exit(), true);
+  assert.equal(exit({ exitCode: 0 }), false);
+  assert.equal(exit({ aliveMs: 60000 }), false);
+  assert.equal(exit({ aliveMs: 60000, bootError: 'It said: too old.' }), true, 'a handshake may take its time to fail');
+  assert.equal(exit({ stopped: true }), false, 'somebody stopped it');
+  assert.equal(exit({ stopped: true, bootError: 'x' }), false);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'terminal', 'spawn.js'), 'utf8');
+  assert.match(src, /const stopped = session\.exited === true;[^\n]*\n\s*session\.exited = true;/, 'read before the exit marks it itself');
+});

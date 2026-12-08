@@ -144,6 +144,7 @@ test('shouldAutoClose applies the mode against the exit code', () => {
   assert.equal(shouldAutoClose('always', 0), true);
   assert.equal(shouldAutoClose('always', 1), true);
   assert.equal(shouldAutoClose('bogus', 0), false);
+  for (const mode of ['never', 'onSuccess', 'always']) assert.equal(shouldAutoClose(mode, 1, true), false, 'a failed start stays readable');
 });
 
 // --- The session bar's tooltip (#358) ----------------------------------------

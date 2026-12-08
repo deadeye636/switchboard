@@ -47,4 +47,17 @@ function deleteIfOwner(activeSessions, id, session) {
   return true;
 }
 
-module.exports = { ownsId, deleteIfOwner, beginOpen, isOpening };
+// How soon a process has to end for its start to count as failed.
+const FAILED_START_MS = 10000;
+
+/**
+ * Did this exit end a start that failed, rather than a session (#734)? What the process said on its way out is then the only
+ * thing the user gets, so the tab is not closed over it. `bootError` says that a pipe-driven start never got through its handshake,
+ * however long it took; one somebody stopped has not failed.
+ */
+function startFailed({ stopped, exitCode, aliveMs, bootError }) {
+  if (stopped) return false;
+  return !!bootError || (exitCode !== 0 && aliveMs < FAILED_START_MS);
+}
+
+module.exports = { ownsId, deleteIfOwner, beginOpen, isOpening, startFailed };

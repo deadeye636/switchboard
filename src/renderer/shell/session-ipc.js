@@ -333,7 +333,7 @@ if (window.api.getStoreRecordNotices) {
     .catch(() => { /* an older main process that does not publish it */ });
 }
 
-window.api.onProcessExited((sessionId, exitCode) => {
+window.api.onProcessExited((sessionId, exitCode, how) => {
   const entry = openSessions.get(sessionId);
   const session = sessionMap.get(sessionId);
   const userStopped = userStoppedSessions.has(sessionId);
@@ -466,7 +466,7 @@ window.api.onProcessExited((sessionId, exitCode) => {
   } else if (typeof window.scheduleTabAutoClose === 'function') {
     // Panes mode: optionally auto-close the tab after the exit (setting-driven; the
     // scheduler no-ops in grid mode and honours the mode/delay from settings).
-    window.scheduleTabAutoClose(sessionId, exitCode);
+    window.scheduleTabAutoClose(sessionId, exitCode, !!(how && how.startFailed));
   }
 
   pollActiveSessions();

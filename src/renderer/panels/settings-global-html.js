@@ -917,7 +917,7 @@
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Auto-close tab after a session exits</span>${help}</div>
                     <div class="settings-description">On success only keeps failed sessions open so you can read the error.</div>
-                    <div class="settings-more"><b>Never</b>: keep the tab open (re-click to relaunch, or click another tab). <b>On success and error</b>: close after any exit. <b>On success only</b>: keep sessions that exited with an error.</div>
+                    <div class="settings-more"><b>Never</b>: keep the tab open (re-click to relaunch, or click another tab). <b>On success and error</b>: close after any exit. <b>On success only</b>: keep sessions that exited with an error. A session that failed to start keeps its tab either way.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-tab-autoclose-mode">

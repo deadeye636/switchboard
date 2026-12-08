@@ -2061,6 +2061,11 @@ async function openSession(session, customOptions, { show = true, ignoreLiveOwne
     }
   }
 
+  // What was left of the session's last run is not about this one: a timed close would take the tab, and whatever this start
+  // says in it, and a stop nobody's exit answered would do the same.
+  if (typeof window.cancelTabAutoClose === 'function') window.cancelTabAutoClose(sessionId);
+  userStoppedSessions.delete(sessionId);
+
   // Create new terminal entry (hidden until showSession). With a view asked for (#670), the surface is the
   // REQUESTED backend's — a terminal or a conversation — not the one the row carried until now, because a
   // fresh spawn does not replay what it wrote before an entry existed to receive it.

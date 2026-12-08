@@ -35,7 +35,9 @@ function resolveAutoCloseDelaySec(g) {
 }
 
 // Pure: given the mode and a process exit code, should the tab auto-close?
-function shouldAutoClose(mode, exitCode) {
+// A start that failed keeps its tab whatever the mode: what it says there is all the user gets to know about it.
+function shouldAutoClose(mode, exitCode, startFailed = false) {
+  if (startFailed) return false;
   if (mode === 'always') return true;
   if (mode === 'onSuccess') return exitCode === 0;
   return false; // 'never' or unknown
@@ -162,11 +164,11 @@ if (typeof module !== 'undefined' && module.exports) {
   // Schedule an auto-close after the session's process exits. Only in tabs mode,
   // only when the mode/exit-code combination opts in. The timer no-ops if the
   // session was relaunched (a fresh, non-closed entry exists) or already torn down.
-  function scheduleTabAutoClose(sessionId, exitCode) {
+  function scheduleTabAutoClose(sessionId, exitCode, startFailed) {
     // An exited session should not leave a dead tab sitting in a pane.
     if (displayMode !== 'panes') return;
-    if (!shouldAutoClose(autoCloseMode, exitCode)) return;
-    cancelTabAutoClose(sessionId);
+    cancelTabAutoClose(sessionId); // one left from before a relaunch would close this exit's tab
+    if (!shouldAutoClose(autoCloseMode, exitCode, startFailed)) return;
     const t = setTimeout(() => {
       autoCloseTimers.delete(sessionId);
       const entry = (typeof openSessions !== 'undefined') ? openSessions.get(sessionId) : null;

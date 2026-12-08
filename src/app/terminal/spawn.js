@@ -57,7 +57,7 @@ const { composeMcpInjection, ownServerSource, externalServersSource, externalSer
 const { composeMcpPrune } = require('../mcp-prune');
 const { readExternalMcpPrune } = require('../external-mcp');
 const { conptyBuildHint } = require('./conpty');
-const { ownsId, deleteIfOwner, beginOpen } = require('./session-identity');
+const { ownsId, deleteIfOwner, beginOpen, startFailed } = require('./session-identity');
 const { measured } = require('../../perf');
 const { resolveResumeOptions, previewResumeOptions, withoutResumeMark } = require('./resume-options');
 const missingCwd = require('./missing-cwd');
@@ -1912,6 +1912,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
   }));
 
   ptyProcess.onExit(({ exitCode }) => {
+    const stopped = session.exited === true; // `stopSession` marks it before it kills
     session.exited = true;
     clearTimeout(session._silenceTimer);
     session._silenceTimer = null;
@@ -1943,21 +1944,23 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
     if (ownsReal) ctx.shutdownMcpServer(realId, ctx.log);
     session.mcpServer = null;
 
+    const agent = session.pty && session.pty._agent;
+    const how = { startFailed: startFailed({ stopped, exitCode, aliveMs: Date.now() - (session._openedAt || 0), bootError: agent && (agent.bootError || agent.boot) }) };
     // The window that RENDERS this session also needs the exit, or a detached terminal simply freezes
     // with no explanation while its exit banner is written into a window that no longer holds it (#2).
     // Main keeps getting it regardless — the sidebar, the badges and the relaunch hint live there.
     for (const id of realId !== sessionId ? [realId, sessionId] : [realId]) {
       const owner = ctx.windowForSession ? ctx.windowForSession(id) : null;
       const main = ctx.getMainWindow();
-      if (owns(id) && owner && owner !== main && !owner.isDestroyed()) owner.webContents.send('process-exited', id, exitCode);
+      if (owns(id) && owner && owner !== main && !owner.isDestroyed()) owner.webContents.send('process-exited', id, exitCode, how);
     }
     if (windowLive()) {
-      if (ownsReal) sendToWindow('process-exited', realId, exitCode);
+      if (ownsReal) sendToWindow('process-exited', realId, exitCode, how);
       // If a fork/plan-accept transition re-keyed this session under realId
       // but the PTY exited before transition detection ran, also notify the
       // renderer for the original sessionId so it doesn't stay stuck as "Running".
       if (ownsOrig && realId !== sessionId && ctx.activeSessions.has(sessionId)) {
-        sendToWindow('process-exited', sessionId, exitCode);
+        sendToWindow('process-exited', sessionId, exitCode, how);
       }
     }
     // THE NET UNDER THE GUARD (#172). The refusal on the way in can only fire from a warm cache, so a
