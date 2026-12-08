@@ -1,6 +1,6 @@
 # 49 — Codex driven through app-server, not through a terminal
 
-Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3) and the marker in the Codex row (T4) are built. This file is the design record written before the build: the requirement, the
+Issue #734. Status: **in progress**; the neutral seam in `agent-rpc` (T2, T3), the marker in the Codex row (T4), and finding the program with its version floor (T5) are built. This file is the design record written before the build: the requirement, the
 owner's decisions, what the existing code forces, the protocol mapping, and what is still open. The plan with its steps is
 local (`docs/plans/734-codex-native/`); what lasts goes here, with an "As built" banner when the build diverges.
 
@@ -178,7 +178,7 @@ What the seam must not change is shown by the existing suites: `test/agent-rpc*.
 - **Executable.** O1. Whatever it decides, the start path starts something it can stop with the process-tree kill, and the
   quit path reaches it. A bare program name never goes with a project as `cwd` (CLAUDE.md reflex 10,
   `test/no-bare-exe-in-cwd.test.js`).
-- **Version gate.** As claude-native's (`src/backends/claude-native/version.js`): checked only when a session is about to start
+- **Version gate.** As claude-native's (both are `src/backends/cli-version.js` with a floor of their own): checked only when a session is about to start
   (`probe({ launch: true })`), asynchronous, cached by the binary, an unreadable version does not refuse. The floor is a constant
   of 0.144.0 (E3). Below it the backend is not launchable: `probe` says "Codex (GUI) needs Codex 0.144.0 or newer; X is
   installed", the row opens in the terminal Codex (`openerFor` and `launchableIds`), and the New Session picker shows the
@@ -259,6 +259,11 @@ Numbered and stable; none is decided by this spec.
   Measured: the native binary and the Node entry run with this Node both start `app-server` without a shell and answer
   `initialize`, and both end when stdin closes; by hand, a plain kill of the Node wrapper and a process-tree kill each left no
   `codex.exe` behind. `docs/backend-formats.md`.
+  **Decided and built (T5): the native program** (`src/backends/codex-native/executable.js`). On Windows a `codex.cmd` is read
+  for the npm entry it runs, and from there the program is found the way that entry finds it (npm nested, hoisted and
+  project installs, pnpm's links). One process fewer than the Node entry, and no Node needed on PATH; a layout it does not
+  know is refused with a sentence, and the terminal Codex still runs there. Off Windows `codex` on PATH is started as it is.
+  Unmeasured: bun's, Volta's and Scoop's shims.
 - **O2 — trust.** Does app-server honour a project's own configuration, hooks and MCP servers in an untrusted folder?
   Decides whether `trustBeforeStart` stays.
   **Measured (T1):** no. A project `.codex/config.toml` was ignored in a folder the home's config did not mark trusted, without
