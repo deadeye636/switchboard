@@ -340,8 +340,8 @@ not folded, and the reply behind it is not folded when read back.
 ## A server added while the session runs (#910, measured, not built)
 
 Measured on Codex 0.174.0 with `gpt-6-luna` by `scripts/measure-codex-mcp-hot-add.js` (its own `CODEX_HOME`, one thread, a
-throwaway stdio server in `config.toml` and a second one handed over as a `-c` launch override, the way this backend hands
-a launch the app's own servers, spec 34). The schema that version writes (`codex app-server generate-json-schema`) names
+throwaway stdio server in `config.toml` and a second one handed over as a `-c` launch override, the way the terminal Codex
+backend hands a launch the app's own servers, spec 34; this backend hands none yet, `providesMcpInjection: false`). The schema that version writes (`codex app-server generate-json-schema`) names
 `config/mcpServer/reload` with params `null`.
 
 - **`config/mcpServer/reload` answers `{}` and reaches the running thread.** A server added to `config.toml` is started
@@ -350,8 +350,8 @@ a launch the app's own servers, spec 34). The schema that version writes (`codex
   offered: no state for it after the reload, and the model no longer lists its tool. Whether its process ends is not
   measured. Nothing reaches the thread without the request.
 - **The `-c` server survives a reload.** After two reloads the override's server was still `ready` and its tool listed.
-  So a reload keeps what the launch was given, and a running process cannot be given **another** `-c` server: the app's
-  own servers are fixed for the process, and only `CODEX_HOME`'s `config.toml` was measured to change what a reload brings.
+  So a reload keeps what the launch was given, and a running process cannot be given **another** `-c` server: servers
+  the app would hand over that way are fixed for the process, and only `CODEX_HOME`'s `config.toml` was measured to change what a reload brings.
   Measured with one stdio server as an inline `-c` table; the app passes its own (an HTTP server) as dotted per-field keys
   (`src/backends/codex/mcp-inject.js`), which is expected to behave the same and is not measured.
 - **`mcpServerStatus/list` reads the configuration, not the thread.** It listed a server written into `config.toml` before
