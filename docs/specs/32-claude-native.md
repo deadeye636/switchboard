@@ -506,6 +506,32 @@ each measurement decided:
 - **No change is pushed.** None of the actions emits a line about the server's state, so the dialog asks
   `mcp_status` again after each one and while a server is still connecting.
 
+**A server added while the session runs (#910, measured, not built).** The session knows the servers that existed
+at its start. A server written into the `--mcp-config` file afterwards is unknown to it: `mcp_reconnect` answers
+`Server not found: <name>`. Two control requests take a new one without a restart, measured on 2.1.330 with Haiku
+by `scripts/measure-claude-mcp-hot-add.js` (a session with `--strict-mcp-config` and nothing else) and
+`scripts/measure-claude-mcp-hot-add-open.js` (a session in a folder whose `.mcp.json` names a server, with a
+per-session `--mcp-config` file as the app passes one, run with and without `--strict-mcp-config`):
+
+- **`reload_plugins`** reads the configuration again and connects a server added to `.mcp.json` (scope
+  `project`), but only **without** `--strict-mcp-config`; with it, the new server is not taken, as the strict flag
+  ignores `.mcp.json` at start too. It answers the lists it reloaded: `commands`, `agents`, `plugins`,
+  `mcpServers`, and an `error_count`. It does **not** read a `--mcp-config` file again. A server that was already
+  connected (from `.mcp.json` and from `--mcp-config`) was not started again.
+- **`mcp_set_servers { servers: { <name>: <config> } }`** answers `added`, `removed` and `errors`, and works with
+  and without `--strict-mcp-config`. The servers it adds have scope `dynamic`, and the set it manages is its own:
+  `{}` removed only the server it had added (that server's stdin was closed and it exited); the servers from
+  `--mcp-config` (also scope `dynamic`), `.mcp.json`, the user config and claude.ai stayed as they were. Naming a
+  server that already runs from `--mcp-config` lists it under `added` without starting it again, so `added` is
+  not "newly started".
+- **The tools arrive.** The next turn's `system/init` lists the new tools, and the model found and called one
+  through ToolSearch in that turn.
+- **The prompt cache held.** The turn after `mcp_set_servers` read 211,804 tokens from cache and wrote 933
+  (summed over the turn's API calls). The likely reason, inferred rather than measured: MCP tools are deferred, so
+  they are not part of the cached prefix.
+- **So with the app's prune on** (`--strict-mcp-config`), only `mcp_set_servers` brings a new server in, and the app
+  has to hand it the server's configuration itself.
+
 The list a `/` completes to comes from the CLI's `initialize` control request, which may be sent more than
 once (measured). It is sent when the view asks for the list, not at start: turns work without it, and the
 session's capabilities arrive with the first turn's `system/init` anyway. The view's completion (spec 30,
