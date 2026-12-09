@@ -39,7 +39,8 @@ const { findOnPath } = require('./backends/file-store');
 const { normalizeLauncher } = require('./shared/custom-launchers');
 // "Is this path a worktree, and of which project" — one separator-agnostic answer for the delete handler
 // here, the sidebar's nesting and the unlisted-projects notice (#582).
-const { parseWorktreePath, worktreeRepoOf } = require('./shared/worktree-path');
+const { parseWorktreePath, worktreeRepoOf, settingsOwnerPath } = require('./shared/worktree-path');
+const mcpInject = require('./app/mcp-inject');
 // Log levels (#121). Raising this from the settings avoids needing a dev build to
 // diagnose a live session. Three tiers, matching electron-log's own ladder:
 //   info  — default. Transitions and lifecycle: busy edges, subagent spawn/complete.
@@ -2331,11 +2332,37 @@ idleMaintenance.init({
 });
 idleMaintenance.registerIpc(ipcMain);
 
+// Live MCP reload (spec 50): which running sessions owe their backend a reload and when it is applied. It hears the same
+// edges as the idle schedule; the trigger (settings) and the dialog's action reach it through `requestReload` /
+// `noteSettingsChanged`. Before the module that reports to it.
+const mcpReload = require('./app/mcp-reload');
+mcpReload.init({
+  capabilityOf: (handle) => {
+    const descriptor = backends.get(handle.backendId);
+    return descriptor && typeof descriptor.mcpReload === 'function' ? descriptor.mcpReload() : null;
+  },
+  // The list the launch would compose for this session now, from the launch's own composer.
+  desiredRows: (handle) => {
+    const descriptor = backends.get(handle.backendId);
+    if (!descriptor) return null;
+    return mcpInject.rowsForRunningSession({
+      backend: descriptor, getSetting, projectPath: handle.projectPath,
+      getEnv: () => (typeof handle.env === 'function' ? handle.env() : null), log,
+    }).rows;
+  },
+  settingsOwnerOf: (projectPath) => settingsOwnerPath(projectPath),
+  log,
+});
+
 const agentRpc = require('./app/agent-rpc');
 agentRpc.init({
   // A model switched in a running session moves the window its badge is read against (#865).
   notifyProjectsChanged: () => notifyRendererProjectsChanged(),
-  onMaintenanceEdge: (report) => idleMaintenance.track(report),
+  // Each listener on its own: one that throws must not skip the other.
+  onMaintenanceEdge: (report) => {
+    try { idleMaintenance.track(report); } catch (err) { log.warn(`[idle-maintenance] an edge was not taken: ${err.message}`); }
+    try { mcpReload.track(report); } catch (err) { log.warn(`[mcp-reload] an edge was not taken: ${err.message}`); }
+  },
   maintenanceTurnsOf: (sessionId) => getMaintenanceTurns(sessionId),
   approvalMemory,
   getMainWindow: () => mainWindow,
@@ -2623,6 +2650,7 @@ const lifecycleCtx = {
   stopPresencePoll: () => presence.stopSystemIdlePoll(),
   stopVcsPoll: () => vcsPoll.stop(),
   stopIdleMaintenance: () => idleMaintenance.stop(),
+  stopMcpReload: () => mcpReload.stop(),
   stopForgeIssues: () => forgeIssues.stop(),
   stopProjectsWatcher,
   stopBackendWatchers,

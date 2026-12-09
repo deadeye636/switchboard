@@ -250,6 +250,13 @@ const CATALOG = [
     declaredBy: 'providesMcpPrune',
   },
   {
+    id: 'mcpReload',
+    group: 'resources',
+    label: 'Add or drop MCP servers in a running session',
+    description: 'Whether a session that is already running can take a changed server list without a restart: from the server dialog, and when the project servers change in the settings (spec 50).',
+    declaredBy: 'mcpReload',
+  },
+  {
     id: 'review',
     group: 'resources',
     label: 'Run a review for another session',

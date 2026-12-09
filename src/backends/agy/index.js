@@ -315,6 +315,8 @@ module.exports = {
   releaseMcpInjection: mcpInject.releaseMcpInjection,
   // Per-spawn MCP prune (spec 36): declines for now; no `buildMcpPrune` until a step wires one.
   providesMcpPrune: false,
+  // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
+  mcpReload: () => null,
   // Not a review target (spec 39): a review runs on a pipe, and agy has no pipe driver here.
   reviewProfile: () => null,
   // Not a task target (spec 41 E4): a task runs on a pipe, and agy has no pipe driver here.
@@ -358,6 +360,7 @@ module.exports = {
     quota: 'yes',
     mcpInject: { state: 'limited', note: 'writes a per-session plugin bundle into the project\'s .agents folder; the connection is measured, but whether agy offers the tools to the model is not yet confirmed' },
     mcpPrune: { state: 'no', note: 'declines; agy has no per-launch channel to hide the servers it loads itself' },
+    mcpReload: { state: 'no', note: 'declines; a session of this CLI has no channel to add or drop servers while it runs' },
     review: { state: 'no', note: 'a review runs on a pipe, and agy has no pipe driver here' },
     task: { state: 'no', note: 'a task runs on a pipe, and agy has no pipe driver here' },
     idleMaintenance: { state: 'no', note: 'it needs a pipe, and agy has no pipe driver here' },

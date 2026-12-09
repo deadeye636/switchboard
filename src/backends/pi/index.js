@@ -544,6 +544,8 @@ module.exports = {
   releaseMcpInjection: (cleanup, log) => mcpInject.releaseMcpInjection(cleanup, log),
   // Per-spawn MCP prune (spec 36): declines for now; no `buildMcpPrune` until a step wires one.
   providesMcpPrune: false,
+  // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
+  mcpReload: () => null,
   // Not a review target (spec 39): a review runs on a pipe, and Pi's pipe driver is pi-native.
   reviewProfile: () => null,
   // Not a task target (spec 41 E4): a task runs on a pipe, and Pi's pipe driver is pi-native.
@@ -652,6 +654,7 @@ module.exports = {
     quota: { state: 'no', note: 'reports no plan allowance' },
     mcpInject: { state: 'limited', note: 'http servers only (the app\'s own discovery and review groups, a project\'s external http servers), through a per-session extension and Pi\'s own MCP client, Pi 1.1 or newer; stdio servers travel in the resources extension instead' },
     mcpPrune: { state: 'no', note: 'declines; Pi\'s own MCP servers and the ones Switchboard gives it share one channel, so one cannot be hidden without the other' },
+    mcpReload: { state: 'no', note: 'declines; a session of this CLI has no channel to add or drop servers while it runs' },
     review: { state: 'no', note: 'a review runs on a pipe; this CLI\'s pipe driver is pi-native' },
     task: { state: 'no', note: 'a task runs on a pipe, and the pipe driver of this CLI is pi-native' },
     idleMaintenance: { state: 'no', note: 'it needs a pipe, and the pipe driver of this CLI is pi-native' },

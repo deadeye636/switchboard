@@ -149,6 +149,86 @@ function entryAppliesTo(entry, backend) {
   return hit ? { applies: true, reason: null } : { applies: false, reason: 'backend-filter' };
 }
 
+// The rows a backend takes of the collected ones: the one rule the launch and a reload share. What the backend
+// declares it takes of a project's entries (`externalMcpTakes`, spec 36 slice D) is applied before the emitter: a row
+// it would decline must not count in `externalNames` (spec 37, O8). `externalRows` is the set of rows that came from
+// a source marked `external`.
+function acceptedRows({ backend, rows, externalRows, log } = {}) {
+  const lg = { debug: noop, info: noop, warn: noop, ...(log || {}) };
+  const accepts = backend && Array.isArray(backend.acceptsMcpTransports) ? backend.acceptsMcpTransports : [];
+  const takes = backend && backend.externalMcpTakes;
+  const who = (backend && backend.id) || 'this backend';
+  const ext = externalRows instanceof Set ? externalRows : new Set();
+  const servers = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (!accepts.includes(row.transport)) {
+      // A project row the backend takes through another channel of its own (Pi's stdio rows, its resources
+      // extension, #808) is not lost here, so it is not reported as dropped.
+      if (ext.has(row) && takes && Array.isArray(takes.transports) && takes.transports.includes(row.transport)) {
+        lg.debug(`[mcp-inject] server "${row.name}": transport ${row.transport} goes through another channel of ${who}`);
+      } else lg.info(`[mcp-inject] dropped server "${row.name}": transport ${row.transport} is not accepted by ${who}`);
+    } else if (ext.has(row) && row.transport === 'stdio' && row.cwd && !(takes && takes.cwd === true)) {
+      lg.warn(`[mcp-inject] declined "${row.name}": ${who} takes no per-server cwd`);
+    } else if (!(row.transport === 'http' ? row.url : row.command)) {
+      lg.warn(`[mcp-inject] dropped server "${row.name}": its ${row.transport === 'http' ? 'url' : 'command'} is empty`);
+    } else servers.push(row);
+  }
+  return servers;
+}
+
+// The project's external rows a RUNNING session should hold now: the same source and the same filter the launch
+// uses, without the app's own server (its registration is launch-fixed, never redone by a reload, plan 910 O5).
+// Sync, like the source. Answers `{ rows, externalNames }`; a list that could not be read answers
+// `{ rows: null, externalNames: [], unreadable: true }`, which is not "the project has no servers".
+function rowsForRunningSession({ backend, getSetting, projectPath, getEnv, log } = {}) {
+  const lg = { debug: noop, info: noop, warn: noop, ...(log || {}) };
+  const externalRows = new Set();
+  const collected = [];
+  // A source that throws is a warning and no rows, as the launch's `collectRows` treats it; the message is not
+  // passed on, it can name a settings path.
+  let read = [];
+  try {
+    read = externalServersSource({ backend, getSetting, projectPath, getEnv, log })() || [];
+  } catch (err) {
+    lg.warn(`[mcp-inject] the project's servers could not be read for a reload (${(err && err.code) || 'error'})`);
+    return { rows: null, externalNames: [], unreadable: true };
+  }
+  for (const row of read) {
+    if (!isRow(row)) continue;
+    collected.push(row);
+    externalRows.add(row);
+  }
+  const rows = acceptedRows({ backend, rows: collected, externalRows, log });
+  return { rows, externalNames: rows.map((r) => r.name) };
+}
+
+// Order-independent, key-sorted serialisation of one row: equal content gives an equal string. Never logged.
+function rowKey(row) {
+  const sort = (v) => {
+    if (Array.isArray(v)) return v.map(sort);
+    if (v && typeof v === 'object') return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort(v[k])]));
+    return v;
+  };
+  return JSON.stringify(sort(row));
+}
+
+// What differs between two row lists, by name: `added` (only in `next`), `dropped` (only in `previous`), `changed`
+// (in both, content differs). Names only; a value never leaves here. Null or a non-array counts as empty.
+function diffRows(previous, next) {
+  const index = (list) => new Map((Array.isArray(list) ? list : []).filter(isRow).map((r) => [r.name, r]));
+  const before = index(previous);
+  const after = index(next);
+  const added = [];
+  const dropped = [];
+  const changed = [];
+  for (const [name, row] of after) {
+    if (!before.has(name)) added.push(name);
+    else if (rowKey(before.get(name)) !== rowKey(row)) changed.push(name);
+  }
+  for (const name of before.keys()) if (!after.has(name)) dropped.push(name);
+  return { added, dropped, changed };
+}
+
 // `backend` is the descriptor. `ctx` is the app context (only `ctx.log` is read here).
 async function composeMcpInjection({ backend, ctx, sources, dir, tag, cwd, options } = {}) {
   const log = { debug: noop, info: noop, warn: noop, ...((ctx && ctx.log) || {}) };
@@ -165,25 +245,8 @@ async function composeMcpInjection({ backend, ctx, sources, dir, tag, cwd, optio
     }
   };
   try {
-    const accepts = Array.isArray(backend.acceptsMcpTransports) ? backend.acceptsMcpTransports : [];
-    const servers = [];
     const externalRows = new Set();
-    // What the backend declares it takes of a project's entries (`externalMcpTakes`, spec 36 slice D) is applied
-    // here too, before the emitter: a row it would decline must not count in `externalNames` (spec 37, O8).
-    const takes = backend.externalMcpTakes;
-    for (const row of await collectRows(sources, ctx, log, externalRows)) {
-      if (!accepts.includes(row.transport)) {
-        // A project row the backend takes through another channel of its own (Pi's stdio rows, its resources
-        // extension, #808) is not lost here, so it is not reported as dropped.
-        if (externalRows.has(row) && takes && Array.isArray(takes.transports) && takes.transports.includes(row.transport)) {
-          log.debug(`[mcp-inject] server "${row.name}": transport ${row.transport} goes through another channel of ${backend.id || 'this backend'}`);
-        } else log.info(`[mcp-inject] dropped server "${row.name}": transport ${row.transport} is not accepted by ${backend.id || 'this backend'}`);
-      } else if (externalRows.has(row) && row.transport === 'stdio' && row.cwd && !(takes && takes.cwd === true)) {
-        log.warn(`[mcp-inject] declined "${row.name}": ${backend.id || 'this backend'} takes no per-server cwd`);
-      } else if (!(row.transport === 'http' ? row.url : row.command)) {
-        log.warn(`[mcp-inject] dropped server "${row.name}": its ${row.transport === 'http' ? 'url' : 'command'} is empty`);
-      } else servers.push(row);
-    }
+    const servers = acceptedRows({ backend, rows: await collectRows(sources, ctx, log, externalRows), externalRows, log });
     if (!servers.length) { releaseSources(); return null; }
 
     const built = await backend.buildMcpInjection({ dir, tag, cwd, servers, options, log });
@@ -209,6 +272,8 @@ async function composeMcpInjection({ backend, ctx, sources, dir, tag, cwd, optio
       names: servers.map((s) => s.name),
       // The subset that came from the project's own list, for the prune's D-P6 guard (spec 37, O5).
       externalNames: servers.filter((s) => externalRows.has(s)).map((s) => s.name),
+      // The same rows, for a live reload's baseline (#910): what the session was actually given. Never logged.
+      externalRows: servers.filter((s) => externalRows.has(s)),
       release,
     };
   } catch (err) {
@@ -218,4 +283,4 @@ async function composeMcpInjection({ backend, ctx, sources, dir, tag, cwd, optio
   }
 }
 
-module.exports = { composeMcpInjection, ownServerSource, externalServersSource, externalServersFor, entryAppliesTo };
+module.exports = { composeMcpInjection, ownServerSource, externalServersSource, externalServersFor, entryAppliesTo, acceptedRows, rowsForRunningSession, diffRows, rowKey };

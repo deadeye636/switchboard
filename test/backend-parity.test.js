@@ -260,6 +260,23 @@ test('every backend answers the MCP prune flag — a decline carries the flag an
   }
 });
 
+// Spec 50: every backend answers `mcpReload()` — `null` to decline, else { manual, auto, when, removes } — and one that
+// answers carries the two rpc hooks the core reads (`mcpReloadCommand`, `mcpReloadResult`) beside a pipe.
+test('every backend answers the live MCP reload — null declines, an answer needs the pipe and both hooks', () => {
+  for (const b of READY) {
+    assert.equal(typeof b.mcpReload, 'function', `${b.id} must answer mcpReload, declining with () => null`);
+    const answer = b.mcpReload();
+    if (answer === null) continue;
+    assert.ok(['apply', 'notice', 'none'].includes(answer.auto), `${b.id}: auto`);
+    assert.ok(['any', 'idle'].includes(answer.when), `${b.id}: when`);
+    assert.ok(['all', 'dynamic-only', 'none'].includes(answer.removes), `${b.id}: removes`);
+    assert.equal(typeof answer.manual, 'boolean', `${b.id}: manual`);
+    assert.ok(b.transport && b.rpc, `${b.id} answers a reload without a pipe`);
+    assert.equal(typeof b.rpc.mcpReloadCommand, 'function', `${b.id} answers a reload without rpc.mcpReloadCommand`);
+    assert.equal(typeof b.rpc.mcpReloadResult, 'function', `${b.id} answers a reload without rpc.mcpReloadResult`);
+  }
+});
+
 // Spec 39 (#507 slice 2b): every backend answers `reviewProfile` — `null` to decline, else `{ options }` — and a
 // backend that answers a profile has the pipe and the answer reader a review needs.
 function reviewHookProblem(b) {

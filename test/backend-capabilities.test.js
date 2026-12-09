@@ -23,6 +23,7 @@ const PINNED = {
     contextFill: 'limited',
     mcpInject: 'yes',     // --mcp-config file: external servers and the own discovery group, both called live (spec 36, spec 37 M1)
     mcpPrune: 'yes',  // spec 36: --strict-mcp-config via buildMcpPrune (plan 789 T4)
+    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
     review: 'no',     // spec 39: a review runs on a pipe; Claude's pipe driver is claude-native
     task: 'no',     // spec 41: a task runs on a pipe; Claude's pipe driver is claude-native
     idleMaintenance: 'no', // spec 45 E2: the pipe driver is claude-native
@@ -41,6 +42,7 @@ const PINNED = {
     contextFill: 'yes',   // it reports the window itself with every token_count (#620)
     mcpInject: 'yes',     // -c overrides + env token; a real Codex surfaces and calls the tools (spec 34)
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
+    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
     review: 'no',     // spec 39: no pipe driver
     task: 'no',     // spec 41: no pipe driver
     idleMaintenance: 'no', // spec 45 E2: no pipe driver
@@ -59,6 +61,7 @@ const PINNED = {
     contextFill: 'no',    // token totals per session only, no last turn (#620)
     mcpInject: 'no',
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
+    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
     review: 'no',     // spec 39: no pipe driver
     task: 'no',     // spec 41: no pipe driver
     idleMaintenance: 'no', // spec 45 E2: no pipe driver
@@ -85,6 +88,7 @@ const PINNED = {
     contextFill: 'limited',   // only for a model its own catalog lists with a window (#620)
     mcpInject: 'limited', // #808: http servers through Pi's own client (Pi 1.1+); stdio stays with the resources extension
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
+    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
     review: 'no',     // spec 39: a review runs on a pipe; Pi's pipe driver is pi-native
     task: 'no',     // spec 41: a task runs on a pipe; Pi's pipe driver is pi-native
     idleMaintenance: 'no', // spec 45 E2: the pipe driver is pi-native
@@ -108,6 +112,7 @@ const PINNED = {
     contextFill: 'limited',
     mcpInject: 'limited', // #808: Pi's quartet; each call reaches the approval gate
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
+    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
     review: 'yes',    // spec 39: reviewProfile with the approval gate on
     task: 'yes',    // spec 41: taskProfile, asks shown on the row
     idleMaintenance: 'limited', // spec 45: the hit verdict is best effort
@@ -130,6 +135,7 @@ const PINNED = {
     contextFill: 'limited',
     mcpInject: 'yes',     // the same --mcp-config file on the pipe; a call arrives as an approval card (spec 37 M3)
     mcpPrune: 'yes',  // spec 36: same --strict-mcp-config hook as terminal Claude (plan 789 T4)
+    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
     review: 'yes',    // spec 39: reviewProfile in plan mode
     task: 'yes',    // spec 41: taskProfile, asks shown on the row
     idleMaintenance: 'limited', // spec 45: the hit verdict is best effort
@@ -150,6 +156,7 @@ const PINNED = {
     contextFill: 'yes',
     mcpInject: 'limited', // spec 49 (#911): -c rows fixed for the process; under policy never a call fails
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
+    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
     review: 'no',     // spec 39: not measured over app-server yet
     task: 'no',     // spec 41: not measured over app-server yet
     idleMaintenance: 'limited', // spec 45: one sample per gap
@@ -168,6 +175,7 @@ const PINNED = {
     contextFill: 'no',    // protobuf generation metadata, no readable token counts (#620)
     mcpInject: 'limited', // plugin-bundle channel written; tool surfacing to the model unproven (spec 34)
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
+    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
     review: 'no',     // spec 39: no pipe driver
     task: 'no',     // spec 41: no pipe driver
     idleMaintenance: 'no', // spec 45 E2: no pipe driver

@@ -95,6 +95,7 @@ const capabilities = {
   viewportPaging: { state: 'no', note: 'no terminal — the conversation view scrolls itself' },
   review: { state: 'yes', note: 'a review runs here with the approval gate on; every ask is refused' },
   task: { state: 'yes', note: 'a task runs here with the approval gate on; each ask is shown on the row of the task' },
+  mcpReload: { state: 'no', note: 'not wired yet (spec 50); the rpc hooks and the descriptor answer come with it' },
   sessionFlow: { state: 'limited', note: 'read through the reader of the terminal Pi backend: one lane, an approval shows only as a denied call when the gate refused it, and risk marks are a built-in pattern list (heuristic) (spec 46)' },
   idleMaintenance: { state: 'limited', note: 'a cache hit is judged from the turn\'s own figures, measured on small prompts only, so it is best effort' },
 };
@@ -232,6 +233,8 @@ module.exports = {
   releaseMcpInjection: pi.releaseMcpInjection,
   // Per-spawn MCP prune (spec 36): declines for now; no `buildMcpPrune` until a step wires one.
   providesMcpPrune: false,
+  // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
+  mcpReload: () => null,
   // The read-only profile a review session starts with (spec 39): the approval gate, so every command, file change
   // and MCP tool is asked for first, and the review runner refuses every ask.
   reviewProfile: () => ({ options: { approvalGate: true } }),

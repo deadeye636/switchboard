@@ -57,6 +57,7 @@ const NOT_INHERITED = {
   listPlugins: '#803 — src/app/plugins-inventory.js skips isProfile and asks one entry per CLI; a template reads its base\'s install record, so answering it would list every plugin a second time',
   listApps: '#803 — the same consumer and the same reason as listPlugins: one app list per CLI, answered by the base',
   modeLabel: '#761 — names how a pipe driver opens its owner rows ("GUI"); a template on a driver is refused (BASE_IDS in src/backends/profiles.js) and a template on a CLI is not a mode of anything, so it would label a row it cannot be',
+  mcpReload: 'spec 50 — a live reload needs a control channel, which only a pipe driver has, and BASE_IDS in src/backends/profiles.js refuses a template on a pipe driver; a template on a terminal CLI would answer null for every base',
 
   // Store internals and root setters. Not descriptor hooks the core dispatches on — main.js sets the
   // roots on the base descriptor, and a template writes into that same store.

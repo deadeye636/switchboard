@@ -225,6 +225,7 @@ const capabilities = {
   resourcesFrom: 'no',
   mcpInject: { state: 'yes', note: 'passes a project\'s external servers in a per-session --mcp-config file, and the app\'s own discovery group there when discoveryTools is on; measured on the pipe: listed, and a call arrives as an approval card (spec 37 M3)' },
   mcpPrune: { state: 'yes', note: 'drops every server not given by Switchboard (--strict-mcp-config): the user\'s own servers, a project .mcp.json, plugin servers and claude.ai connectors' },
+  mcpReload: { state: 'no', note: 'not wired yet (spec 50); the pipe has mcp_set_servers, the descriptor answer and the rpc hooks come with it' },
   review: { state: 'yes', note: 'a review runs here in plan mode; every ask is refused' },
   task: { state: 'yes', note: 'a task runs here in the default permission mode, sent as a flag; each ask is shown on the row of the task' },
   idleMaintenance: { state: 'limited', note: 'a cache miss was never measured here, so a hit is best effort and a miss cannot be called' },
@@ -338,6 +339,8 @@ module.exports = {
   releaseMcpInjection: claude.releaseMcpInjection,
   // Per-spawn MCP prune (spec 36): the same `--strict-mcp-config` hook terminal Claude uses.
   providesMcpPrune: true,
+  // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
+  mcpReload: () => null,
   // The read-only profile a review session starts with (spec 39): Claude's plan mode, in which a write is asked
   // for first, and the review runner refuses every ask. No prompt suggestions: a review is one turn, and a suggested
   // next prompt nobody reads is a model call for nothing.

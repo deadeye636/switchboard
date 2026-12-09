@@ -1153,6 +1153,9 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
       // Best-effort like the blocks around it: null means the session starts without.
       let mcpInjectedNames = [];
       let mcpExternalInjectedNames = [];
+      // The project's rows the injection handed the backend: a live reload's baseline (#910). `null` for a backend with no
+      // injection, where the reload module reads the list itself.
+      let mcpLaunchRows = null;
       // Where the injected args sit in `launch.args` (only ever appended to afterwards): a value among them can carry a
       // stdio server's own arguments or a URL, so the argv log lines name their count, never the values.
       let mcpArgsRange = null;
@@ -1226,6 +1229,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           mcpInjectedNames = Array.isArray(injection.names) ? injection.names : [];
           mcpExternalInjectedNames = Array.isArray(injection.externalNames) ? injection.externalNames : [];
         }
+        mcpLaunchRows = injection && Array.isArray(injection.externalRows) ? injection.externalRows : [];
         // The same re-check as after the resources hook above, for the same reason: the await can straddle a
         // quit or a second open of this session. Give back what was built and do not use it.
         if (ctx.getAppQuitting()) {
@@ -1555,6 +1559,8 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           appliedOptions: spawnOptionsFor(backend, projectPath, launchOptions),
           // Whose approvals the app remembers for this session (#731, `app/approval-memory.js`).
           backendId: backend.id,
+          // What the project's MCP rows the launch gave the backend were (#910): the reload's baseline, never logged.
+          mcpLaunchRows,
           // What `buildLaunch` left for the backend's per-session protocol (#734): passed through, never read here.
           init: launch.init,
         });

@@ -368,6 +368,8 @@ module.exports = {
   providesMcpInjection: false,
   // Per-spawn MCP prune (spec 36): declines for now; no `buildMcpPrune` until a step wires one.
   providesMcpPrune: false,
+  // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
+  mcpReload: () => null,
   // Not a review target (spec 39): a review runs on a pipe, and Hermes has no pipe driver here.
   reviewProfile: () => null,
   // Not a task target (spec 41 E4): a task runs on a pipe, and Hermes has no pipe driver here.
@@ -411,6 +413,7 @@ module.exports = {
     quota: { state: 'no', note: 'reports no plan allowance' },
     mcpInject: { state: 'no', note: 'declines for now; no per-spawn MCP channel is wired for it yet' },
     mcpPrune: { state: 'no', note: 'declines; Hermes has no per-launch channel to hide the servers it loads itself' },
+    mcpReload: { state: 'no', note: 'declines; a session of this CLI has no channel to add or drop servers while it runs' },
     review: { state: 'no', note: 'a review runs on a pipe, and Hermes has no pipe driver here' },
     task: { state: 'no', note: 'a task runs on a pipe, and Hermes has no pipe driver here' },
     idleMaintenance: { state: 'no', note: 'it needs a pipe, and Hermes has no pipe driver here' },

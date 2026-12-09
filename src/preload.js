@@ -472,6 +472,7 @@ contextBridge.exposeInMainWorld('api', {
     // The session's MCP servers (#728): the list again, and one action on one server, named in the backend's words.
     servers: (id) => ipcRenderer.invoke('agent-servers', id),
     serverAction: (id, name, action, extra) => ipcRenderer.invoke('agent-server-action', id, name, action, extra),
+    reloadMcp: (id) => ipcRenderer.invoke('agent-reload-mcp', id),
   },
 
   // Open a document an agent read (#755): main opens only a path this session's backend reported. `how` is

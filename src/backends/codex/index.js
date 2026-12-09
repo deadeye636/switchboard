@@ -328,6 +328,8 @@ description:
   releaseMcpInjection: mcpInject.releaseMcpInjection,
   // Per-spawn MCP prune (spec 36): declines for now; no `buildMcpPrune` until a step wires one.
   providesMcpPrune: false,
+  // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
+  mcpReload: () => null,
   // Not a review target (spec 39): a review runs on a pipe, so it would be `../codex-native`'s to answer.
   reviewProfile: () => null,
   // Not a task target (spec 41 E4): a task runs on a pipe, so it would be `../codex-native`'s to answer.
@@ -379,6 +381,7 @@ description:
     turnDigest: 'yes',
     mcpInject: { state: 'yes', note: 'passes a per-session server with -c overrides and an env token; a real Codex lists the server and calls its tools' },
     mcpPrune: { state: 'no', note: 'declines; Codex hides a server only by its name, and Switchboard does not read Codex\'s config to learn them' },
+    mcpReload: { state: 'no', note: 'declines; a session of this CLI has no channel to add or drop servers while it runs' },
     review: { state: 'no', note: 'a review runs on a pipe, and Codex (GUI) does not take one yet' },
     task: { state: 'no', note: 'a task runs on a pipe, and Codex (GUI) does not take one yet' },
     idleMaintenance: { state: 'no', note: 'it needs a pipe; Codex (GUI) does it' },

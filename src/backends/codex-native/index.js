@@ -76,6 +76,7 @@ const capabilities = {
   quota: { state: 'no', note: 'shown for the terminal Codex backend, whose account this is' },
   usageWindows: { state: 'no', note: 'the terminal Codex backend reads the account, and keeps it shown while this one is on (#885)' },
   mcpInject: { state: 'limited', note: 'the servers are fixed for the process (-c overrides survive a reload, a changed list needs a restart); under approval policy never every call fails' },
+  mcpReload: { state: 'no', note: 'not wired yet (spec 50); the rpc hooks and the descriptor answer come with it' },
   review: { state: 'no', note: 'a review has not been measured over app-server yet' },
   task: { state: 'no', note: 'a task has not been measured over app-server yet' },
   idleMaintenance: { state: 'limited', note: 'a cache hit is judged from the turn\'s own figures; how long the cache holds was measured once per gap, on one model' },
@@ -131,6 +132,8 @@ module.exports = {
   externalMcpTakes: codex.externalMcpTakes,
   // Per-spawn MCP prune (spec 36): declines, as the terminal backend does.
   providesMcpPrune: false,
+  // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
+  mcpReload: () => null,
   // Not a review target (spec 39) and not a task target (spec 41) yet: what their read-only and asking profiles would be over
   // app-server has not been measured.
   reviewProfile: () => null,

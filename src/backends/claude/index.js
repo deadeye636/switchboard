@@ -813,6 +813,8 @@ module.exports = {
   releaseMcpInjection: mcpInject.releaseMcpInjection,
   // Per-spawn MCP prune (spec 36): `--strict-mcp-config`, see `./mcp-prune.js`.
   providesMcpPrune: true,
+  // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
+  mcpReload: () => null,
   // Not a review target (spec 39): a review runs on a pipe, and Claude's pipe driver is claude-native.
   reviewProfile: () => null,
   // Not a task target (spec 41 E4): a task runs on a pipe, and Claude's pipe driver is claude-native.
@@ -1259,6 +1261,7 @@ description:
     turnDigest: 'yes',
     mcpInject: { state: 'yes', note: 'passes a project\'s external servers in a per-session --mcp-config file, and the app\'s own discovery group there when discoveryTools is on (diffs still travel over --ide); a live Claude lists and calls both (spec 36, spec 37 M1)' },
     mcpPrune: { state: 'yes', note: 'drops every server not given by Switchboard (--strict-mcp-config): the user\'s own servers, a project .mcp.json, plugin servers and claude.ai connectors' },
+    mcpReload: { state: 'no', note: 'declines; a terminal session has no control channel to add or drop servers while it runs (claude-native has one)' },
     review: { state: 'no', note: 'a review runs on a pipe; this CLI\'s pipe driver is claude-native' },
     task: { state: 'no', note: 'a task runs on a pipe, and the pipe driver of this CLI is claude-native' },
     idleMaintenance: { state: 'no', note: 'it needs a pipe, and the pipe driver of this CLI is claude-native' },

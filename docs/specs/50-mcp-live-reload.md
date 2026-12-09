@@ -127,3 +127,9 @@ All nine were decided as recommended.
 
 Not measured: the cache after a Codex reload (spec 49: undecided), a Pi model call through a reloaded server, a project's
 `.codex/config.toml`, and an app-written MCP row through Pi's extension after a reload. T9 measures the last one before Pi is built.
+
+The baseline a session is compared against is the list its launch composed (`handle.launchRows()`). A backend whose launch
+composes no list reads the project's list at its first edge instead, so an edit made between the launch and that edge becomes
+its baseline and is not applied. And the `${VAR}` expansion for a reload uses the session's final environment, a superset of
+the launch's: a variable that exists only in the layers the launch adds (injection, prune, resources) can make a launch row
+read as changed at the first reload.

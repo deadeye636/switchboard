@@ -275,7 +275,7 @@ function instanceOf(rpc, spawn) {
  * backend's transcript read, see `attachFromTranscript`). Answers the PTY-shaped process spawn.js stores as
  * `session.pty`. Throws if the child cannot be started, so spawn.js's own catch releases what it allocated.
  */
-function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, forkFrom, options, appliedOptions, backendId, init: launchInit }) {
+function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, forkFrom, options, appliedOptions, backendId, init: launchInit, mcpLaunchRows = null }) {
   if (!ctx) throw new Error('agent-rpc is not initialised');
   // The link is the instance's way back into this session (#734): the same `write` and `request` the core uses. Both are
   // declared further down and read `state`, so until the session runs (`linked`, set once `state` exists) the link
@@ -343,6 +343,10 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     turnInFlight: false,
     turnStartTimer: null,    // how long `turnInFlight` may wait for its turn — see `settleTurnGap`
     maintenance: null,      // the running idle-maintenance action, { action, endsBy, confirmedBy, confirmed } — see `maintain`
+    // A live MCP reload is in flight (spec 50): a turn written now would meet a runtime that is restarting servers, so prompts
+    // are held like during maintenance and go out when the answer is in (`reloadMcp`). Generic: every backend that reloads.
+    reloading: false,
+    mcpLaunchRows: Array.isArray(mcpLaunchRows) ? mcpLaunchRows : null, // the project's rows the launch gave the backend, never logged
     typed: '',               // what `write()` has collected towards the next carriage return
     partialTimer: null,
     partialOp: null,
@@ -756,7 +760,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   function deliverShellCarry() {
     if (!state.shellCarry.length) return;
     if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length) return;
-    if (state.turnInFlight || state.maintenance || state.bootError) return;
+    if (state.turnInFlight || state.maintenance || state.reloading || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     send({ text: '', mode: 'prompt', carryOnly: true }).then((res) => {
       if (state.exited || (res && res.success !== false)) return;
@@ -1275,6 +1279,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     state.heldInFlight = false;
     clearTurnGap();
     state.maintenance = null;
+    state.reloading = false;
     if (back.length) sendOp(state, { op: 'held-back', items: back });
     sendOp(state, { op: 'held', items: [], paused: false });
     // A background task does not outlive the process that ran it; the sidebar stops counting it (#691).
@@ -1421,7 +1426,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // never goes through `sendTurn` or `send`: it must not be held and sent later as if the user had typed it, and it must
   // not take the user's finished shell lines with it. What the action is, and how it ends, is the backend's answer.
   function maintenanceOpen() {
-    if (state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.turnInFlight) return false;
+    if (state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.reloading || state.turnInFlight) return false;
     // A review follows its one turn through the edges (spec 39), and a warm turn's edge would end the review.
     if (state.observer) return false;
     if (state.heldPaused || state.heldInFlight || state.held.length || state.asks.size) return false;
@@ -1495,6 +1500,14 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     maintain,
     usage: () => state.lastUsage || null,
     busy: () => state.busy,
+    // Nothing is going on that a tool change under it would disturb: not busy, no open ask, nothing held (spec 50, O4).
+    // A draft in the composer does not count; a review's turn is followed through the edges and is never reloaded under.
+    settled: () => !(state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.reloading || state.turnInFlight
+      || state.observer || state.heldPaused || state.heldInFlight || state.held.length || state.asks.size),
+    notice: (level, text) => { if (!state.exited) sendOp(state, { op: 'notice', level, text }); },
+    reloadMcp: (plan) => reloadMcp(state.handle.sessionId(), plan),
+    // The project's MCP rows the launch gave the backend (the reload's baseline), or null where the launch composed none.
+    launchRows: () => state.mcpLaunchRows,
     linesSent: () => state.linesSent || 0,
     // Whether a maintenance action is still open: one its idle edge was to end can be over before `maintain` answers.
     maintaining: () => Boolean(state.maintenance),
@@ -1542,7 +1555,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   //     instead of the rest sitting there with nothing to move them.
   function flushHeld() {
     if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || !state.held.length) return;
-    if (state.turnInFlight || state.maintenance || state.bootError) return;
+    if (state.turnInFlight || state.maintenance || state.reloading || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     const item = state.held.shift();
     state.heldInFlight = true;
@@ -2011,7 +2024,7 @@ async function sendTurn(sessionId, payload) {
   // a turn and runs beside one, so it is never held; where no `!` line runs it is a prompt like any other.
   // The same for a prompt in the gap before a turn begins, and during maintenance: Pi refuses both (spec 45).
   const shellLine = /^\s*!/.test(text) && (typeof state.rpc.shellCommand === 'function' || typeof state.rpc.shellLineResult === 'function');
-  if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || (state.held.length && !state.heldPaused))) {
+  if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || (state.held.length && !state.heldPaused))) {
     const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, at: Date.now() };
     state.held.push(item);
     state.tellHeld();
@@ -2536,6 +2549,42 @@ async function serverAction(sessionId, name, action, extra) {
   return out && typeof out === 'object' ? out : { ok: false, error: 'The session did not answer.' };
 }
 
+// A reload of the session's MCP servers (spec 50). The backend builds the line and words the answer, the core only
+// asks. `plan` is `{ rows, previous }` from the core's reload module (null for both: the backend re-reads its own
+// configuration, which is all a manual reload from the dialog has until that module exists); it never comes from
+// the renderer, so the IPC below passes none. Nothing of a row is logged.
+async function reloadMcp(sessionId, plan) {
+  const state = stateFor(sessionId);
+  if (!state) return { ok: false, error: 'This session is not running.' };
+  const rpc = state.rpc;
+  if (typeof rpc.mcpReloadCommand !== 'function' || typeof rpc.mcpReloadResult !== 'function') {
+    return { ok: false, error: 'This session cannot reload its servers.' };
+  }
+  const given = plan && typeof plan === 'object' ? plan : {};
+  const args = { rows: Array.isArray(given.rows) ? given.rows : null, previous: Array.isArray(given.previous) ? given.previous : null };
+  let line = null;
+  try { line = rpc.mcpReloadCommand('probe', args); } catch { line = null; }
+  if (!line) return { ok: false, error: 'This session cannot reload its servers.' };
+  if (state.reloading) return { ok: false, error: 'The session is already reloading its servers.' };
+  let res;
+  // Prompts wait while the runtime restarts servers; they go out when the answer is in, whatever it says.
+  state.reloading = true;
+  try {
+    res = await state.request((rid) => rpc.mcpReloadCommand(rid, args), { timeoutMs: SERVER_ACTION_TIMEOUT_MS });
+  } catch (err) {
+    // The raw message could name a row; it stays out of the answer and the log keeps it at debug only.
+    ctx.log.debug(`[agent-rpc] MCP reload request failed: ${err && err.message}`);
+    return { ok: false, error: 'The session did not answer.' };
+  } finally {
+    state.reloading = false;
+    if (!state.exited) { state.flushHeld(); state.deliverShellCarry(); }
+  }
+  ctx.log.info(`[agent-rpc] MCP reload on a session: ${res && res.success !== false ? 'done' : 'refused'}`);
+  let out;
+  try { out = rpc.mcpReloadResult(res); } catch { out = null; }
+  return out && typeof out === 'object' ? out : { ok: false, error: 'The session did not answer.' };
+}
+
 // The document paths a running session's backend reported, for `app/documents.js` (#755); null when it is not running.
 function documentRegistryOf(sessionId) {
   const state = stateFor(sessionId);
@@ -2546,6 +2595,7 @@ function documentRegistryOf(sessionId) {
 function registerIpc(ipc) {
   ipc.handle('agent-servers', (_event, sessionId) => listServers(sessionId));
   ipc.handle('agent-server-action', (_event, sessionId, name, action, extra) => serverAction(sessionId, name, action, extra));
+  ipc.handle('agent-reload-mcp', (_event, sessionId) => reloadMcp(sessionId));
   ipc.handle('agent-stop-task', (_event, sessionId, taskId) => stopTask(sessionId, taskId));
   ipc.handle('agent-cycle-mode', (_event, sessionId) => cycleMode(sessionId));
   ipc.handle('agent-models', (_event, sessionId) => listModels(sessionId));
@@ -2584,7 +2634,7 @@ module.exports = {
   },
   // For the tests, which drive a fake child through the same functions the IPC calls.
   attach, sendTurn, noteDraft, abortTurn, stopShellLine, answerAsk, listCommands, completeArguments, completeSessionPaths, navigateBranch,
-  stopTask, taskOutput, cycleMode, listModels, setModel, setTuning, liveWindowOf, heldAction, listServers, serverAction,
+  stopTask, taskOutput, cycleMode, listModels, setModel, setTuning, liveWindowOf, heldAction, listServers, serverAction, reloadMcp,
   PARTIAL_INTERVAL_MS, RESPONSE_TIMEOUT_MS, STARTUP_TIMEOUT_MS,
   // What of a maintenance turn is folded, live and read back (spec 45), pure.
   maintenanceEntry, stampWithRecords,
