@@ -290,10 +290,22 @@ const COMMANDS = {
 // point is hit-tested first and the command says what is in the way rather than pressing on it.
 // `locate` is an expression that yields the element or nothing; `missing` yields the message for nothing.
 async function pointerClick(cdp, locate, missing) {
-  const spot = await evaluate(cdp, `(() => {
+  // The pointer is moved onto the spot BEFORE the hit-test, as a real mouse would be: a control shown only on
+  // hover (a diff review's Accept and Reject, `.fp-body:hover ~ .fp-actions`) is otherwise read as covered.
+  const aim = await evaluate(cdp, `(() => {
     const el = ${locate};
     if (!el) return { error: ${missing} };
     el.scrollIntoView({ block: 'center', inline: 'center' });
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })()`);
+  if (!aim || aim.error) return aim ? aim.error : 'NOT FOUND';
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: aim.x, y: aim.y, button: 'none', buttons: 0 });
+  // Two frames, so a :hover rule has been applied before the hit-test reads the layout.
+  await evaluate(cdp, 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+  const spot = await evaluate(cdp, `(() => {
+    const el = ${locate};
+    if (!el) return { error: ${missing} };
     const r = el.getBoundingClientRect();
     // getAttribute, not className: on an SVG element className is an object, not the class string.
     const classesOf = (n) => (n.getAttribute('class') || '').trim().split(/\\s+/).filter(Boolean);
@@ -315,7 +327,9 @@ async function pointerClick(cdp, locate, missing) {
   })()`);
   if (!spot || spot.error) return spot ? spot.error : 'NOT FOUND';
   const at = { x: spot.x, y: spot.y, button: 'left', clickCount: 1 };
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y, button: 'none', buttons: 0 });
+  if (spot.x !== aim.x || spot.y !== aim.y) {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: spot.x, y: spot.y, button: 'none', buttons: 0 });
+  }
   await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, buttons: 1 });
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, buttons: 0 });
   if (spot.landed) return `clicked through (pointer-events:none, the press landed on ${spot.landed}): ${spot.label}`;
