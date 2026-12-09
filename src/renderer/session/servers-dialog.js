@@ -10,6 +10,9 @@
 // Keyboard as in the CLI: ↑/↓ move, Enter picks, Esc goes back one level and closes from the list. A number
 // runs that action on the details page. The mouse does the same by click.
 //
+// "Reload servers" (spec 50, #910) is a session-level button, shown only when the list carries `canReload` (the backend's
+// declared manual reload, stamped by main); its answer is worded by `serversReloadMessage` and the list is read again.
+//
 // Nothing is held here that the user cannot get back, so a backdrop click and Escape close it like a question.
 // The state is read again after every action and while a server is still connecting — the runtime pushes no
 // change on its own — and a sign-in is followed until the server has one, then reconnected (owner decision O3).
@@ -24,11 +27,34 @@ const SERVERS_SIGN_IN_WAIT_MS = 5 * 60 * 1000;
 
 const SERVERS_TONE_ICON = { ok: '✓', failed: '✗', waiting: '○' };
 
+// The app's words for what a session's reload of its servers answered (spec 50). `res` is the core's answer: `ok`,
+// `reloaded`, `held`, `queued`, `added`/`dropped`/`restart` (names only), `reason`, `error`.
+function serversReloadMessage(res) {
+  if (!res || typeof res !== 'object') return { tone: 'failed', text: 'The session did not answer.' };
+  if (res.ok === false) {
+    const text = res.reason === 'unreadable'
+      ? 'The project\'s server list could not be read, so nothing was reloaded.'
+      : (typeof res.error === 'string' && res.error ? res.error : 'The servers were not reloaded.');
+    return { tone: 'failed', text };
+  }
+  if (res.held) return { tone: 'info', text: 'The servers are reloaded once the session is idle.' };
+  if (res.queued) return { tone: 'info', text: 'A reload is already running. The servers are reloaded once more after it.' };
+  const names = (a) => (Array.isArray(a) ? a.filter(n => typeof n === 'string' && n) : []);
+  const parts = [];
+  const added = names(res.added), dropped = names(res.dropped), restart = names(res.restart);
+  if (added.length) parts.push(`added ${added.join(', ')}`);
+  if (dropped.length) parts.push(`removed ${dropped.join(', ')}`);
+  let text = parts.length ? `Servers reloaded: ${parts.join('; ')}.` : 'Servers reloaded.';
+  if (restart.length) text += ` Restart the session to apply: ${restart.join(', ')}.`;
+  return { tone: 'ok', text };
+}
+
 /**
  * @param {{ list: object, load: () => Promise<object>, act: (name: string, action: string, extra?: object) => Promise<object>,
- *   openUrl: (url: string) => void, onClose?: () => void }} options
+ *   reload?: () => Promise<object>, openUrl: (url: string) => void, onClose?: () => void }} options
  */
-function showServersDialog({ list, load, act, openUrl, onClose } = {}) {
+function showServersDialog({ list, load, act, reload: reloadServers, openUrl, onClose } = {}) {
+  let canReload = false;    // the list says the session's backend takes a manual reload
   let rows = [];
   let title = 'MCP servers';
   let view = 'list';        // list | detail | tools | confirm | callback
@@ -69,13 +95,19 @@ function showServersDialog({ list, load, act, openUrl, onClose } = {}) {
   closeBtn.type = 'button';
   closeBtn.className = 'control-dialog-cancel';
   closeBtn.textContent = 'Close';
-  actions.append(backBtn, closeBtn);
+  const reloadBtn = document.createElement('button');
+  reloadBtn.type = 'button';
+  reloadBtn.className = 'control-dialog-secondary servers-reload';
+  reloadBtn.textContent = 'Reload servers';
+  reloadBtn.hidden = true;
+  actions.append(reloadBtn, backBtn, closeBtn);
   dialog.append(body, status, hint, actions);
   overlay.appendChild(dialog);
 
   function take(next) {
     if (!next || !Array.isArray(next.rows)) return;
     title = next.title || title;
+    canReload = next.canReload === true && typeof reloadServers === 'function';
     rows = next.rows.filter(r => r && typeof r.name === 'string' && r.name)
       .map((r, i) => ({ ...r, _i: i }))
       .sort((a, b) => ((Number(a.groupOrder) || 0) - (Number(b.groupOrder) || 0)) || (a._i - b._i));
@@ -262,6 +294,8 @@ function showServersDialog({ list, load, act, openUrl, onClose } = {}) {
     }
     const had = dialog.contains(document.activeElement);
     body.replaceChildren();
+    reloadBtn.hidden = !canReload || (view !== 'list' && view !== 'detail');
+    reloadBtn.disabled = !!busy;
     const target = view === 'detail' ? renderDetail()
       : view === 'tools' ? renderTools()
         : view === 'confirm' ? renderConfirm()
@@ -278,12 +312,13 @@ function showServersDialog({ list, load, act, openUrl, onClose } = {}) {
     status.className = 'servers-message' + (!busy && message ? ' servers-message-' + message.tone : '');
   }
 
-  async function reload() {
+  // `keepMessage`: a failed read of the list must not replace the message of the action that led here.
+  async function reload(keepMessage) {
     let res;
     try { res = await load(); } catch { res = null; }
     if (closed) return;
     if (res && res.ok && res.list) take(res.list);
-    else if (!busy) message = { tone: 'failed', text: (res && res.error) || 'The session did not list its MCP servers.' };
+    else if (!busy && keepMessage !== true) message = { tone: 'failed', text: (res && res.error) || 'The session did not list its MCP servers.' };
     followSignIn();
     render(false);
     schedulePoll();
@@ -337,6 +372,20 @@ function showServersDialog({ list, load, act, openUrl, onClose } = {}) {
       if (a.id === 'callback') view = 'detail';
     }
     await reload();
+  }
+
+  // The session-level action: the core decides when and what; the answer is worded here, then the list is read again.
+  async function doReload() {
+    if (busy || !canReload || typeof reloadServers !== 'function') return;
+    busy = 'Reloading servers';
+    message = null;
+    render(false);
+    let res;
+    try { res = await reloadServers(); } catch { res = null; }
+    if (closed) return;
+    busy = '';
+    message = serversReloadMessage(res);
+    await reload(true);
   }
 
   function run(a) {
@@ -406,7 +455,7 @@ function showServersDialog({ list, load, act, openUrl, onClose } = {}) {
   // buttons and inputs, so a focused list would let Shift+Tab leave the dialog.
   function tabStops() {
     const main = body.querySelector('.servers-list, .servers-menu, .servers-input');
-    return [main, ...body.querySelectorAll('button'), backBtn.hidden ? null : backBtn, closeBtn].filter(Boolean);
+    return [main, ...body.querySelectorAll('button'), reloadBtn.hidden ? null : reloadBtn, backBtn.hidden ? null : backBtn, closeBtn].filter(Boolean);
   }
 
   function onKey(event) {
@@ -451,6 +500,7 @@ function showServersDialog({ list, load, act, openUrl, onClose } = {}) {
     }
   }
 
+  reloadBtn.addEventListener('click', doReload);
   backBtn.addEventListener('click', back);
   closeBtn.addEventListener('click', close);
   overlay.addEventListener('click', (event) => { if (event.target === overlay) close(); });
@@ -487,6 +537,9 @@ async function openSessionServers(sessionId, { list, onClose } = {}) {
     load: ask,
     act: async (name, action, extra) => {
       try { return await window.api.agent.serverAction(sessionId, name, action, extra); } catch { return { ok: false, error: 'The session did not answer.' }; }
+    },
+    reload: async () => {
+      try { return await window.api.agent.reloadMcp(sessionId); } catch { return { ok: false, error: 'The session did not answer.' }; }
     },
     openUrl: (url) => { if (/^https?:\/\//i.test(url) && window.api.openExternal) window.api.openExternal(url); },
     onClose,

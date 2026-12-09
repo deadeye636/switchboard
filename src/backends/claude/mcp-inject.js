@@ -70,4 +70,4 @@ function releaseMcpInjection(cleanup, log) {
   }
 }
 
-module.exports = { buildMcpInjection, releaseMcpInjection };
+module.exports = { buildMcpInjection, releaseMcpInjection, neutralToConfig };

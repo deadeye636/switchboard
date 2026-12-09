@@ -277,6 +277,12 @@ test('every backend answers the live MCP reload — null declines, an answer nee
   }
 });
 
+// Spec 50 T6: which backends answer a live reload, and what they answer (the table to edit when a backend is wired).
+const MCP_RELOAD_PINNED = { 'claude-native': { manual: true, auto: 'apply', when: 'any', removes: 'dynamic-only' } };
+test('the backends that answer a live MCP reload are the pinned ones, with the pinned answer', () => {
+  for (const b of READY) assert.deepEqual(b.mcpReload(), MCP_RELOAD_PINNED[b.id] || null, `${b.id}: mcpReload()`);
+});
+
 // Spec 39 (#507 slice 2b): every backend answers `reviewProfile` — `null` to decline, else `{ options }` — and a
 // backend that answers a profile has the pipe and the answer reader a review needs.
 function reviewHookProblem(b) {

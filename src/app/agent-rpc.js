@@ -1117,7 +1117,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         if (typeof rpc.serversCommand !== 'function' || typeof rpc.serverList !== 'function') return;
         readServers(state).then((list) => {
           if (!list) { sendOp(state, { op: 'notice', level: 'warning', text: 'The session did not list its MCP servers.' }); return; }
-          sendOp(state, { op: 'servers', list });
+          sendOp(state, { op: 'servers', list: withReloadFlag(state.handle.sessionId(), list) });
         }).catch((err) => ctx.log.warn(`[agent-rpc] the MCP servers were not read: ${err.message}`));
         return;
       case 'navigated': {
@@ -2519,7 +2519,22 @@ async function listServers(sessionId) {
     return { ok: false, error: 'This session cannot list its servers.' };
   }
   const list = await readServers(state);
-  return list ? { ok: true, list } : { ok: false, error: 'The session did not list its MCP servers.' };
+  if (!list) return { ok: false, error: 'The session did not list its MCP servers.' };
+  return { ok: true, list: withReloadFlag(sessionId, list) };
+}
+
+// Whether the dialog offers "Reload servers": the backend's declared answer, read in main (spec 50).
+function withReloadFlag(sessionId, list) {
+  let canReload = false;
+  try { canReload = !!ctx && typeof ctx.canReloadMcp === 'function' && ctx.canReloadMcp(sessionId) === true; } catch { canReload = false; }
+  return { ...list, canReload };
+}
+
+// The dialog's "Reload servers": the core's reload module decides when and what (it holds a reload for a session that is
+// busy when the backend says so); this module cannot require it, main hands the entry point in through ctx.
+async function requestManualReload(sessionId) {
+  if (ctx && typeof ctx.requestMcpReload === 'function') return ctx.requestMcpReload(sessionId, { reason: 'manual' });
+  return reloadMcp(sessionId);
 }
 
 // A reconnect waits for the server to come up, and a slow one takes longer than an ordinary request is given.
@@ -2595,7 +2610,7 @@ function documentRegistryOf(sessionId) {
 function registerIpc(ipc) {
   ipc.handle('agent-servers', (_event, sessionId) => listServers(sessionId));
   ipc.handle('agent-server-action', (_event, sessionId, name, action, extra) => serverAction(sessionId, name, action, extra));
-  ipc.handle('agent-reload-mcp', (_event, sessionId) => reloadMcp(sessionId));
+  ipc.handle('agent-reload-mcp', (_event, sessionId) => requestManualReload(sessionId));
   ipc.handle('agent-stop-task', (_event, sessionId, taskId) => stopTask(sessionId, taskId));
   ipc.handle('agent-cycle-mode', (_event, sessionId) => cycleMode(sessionId));
   ipc.handle('agent-models', (_event, sessionId) => listModels(sessionId));

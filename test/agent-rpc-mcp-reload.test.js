@@ -76,3 +76,23 @@ test('a reload that fails or throws clears the hold', async (t) => {
   assert.equal((await agentRpc.reloadMcp('fake-session')).ok, false);
   assert.equal(handle.settled(), true);
 });
+
+test('the IPC goes through the core reload module as a manual reload, not straight to the backend (T5)', async () => {
+  const asked = [];
+  agentRpc.init({
+    activeSessions: new Map(), getMainWindow: () => null, log: { info() {}, warn() {}, debug() {} },
+    requestMcpReload: async (sessionId, opts) => { asked.push({ sessionId, opts }); return { ok: true, held: true }; },
+    canReloadMcp: () => true,
+  });
+  const handlers = new Map();
+  agentRpc.registerIpc({ handle: (channel, fn) => handlers.set(channel, fn) });
+  assert.deepEqual(await handlers.get('agent-reload-mcp')({}, 's1'), { ok: true, held: true });
+  assert.deepEqual(asked, [{ sessionId: 's1', opts: { reason: 'manual' } }]);
+});
+
+test('the server list carries canReload from the core hook, false without one', async (t) => {
+  const h = harness({ rpc: { ...piNative.rpc, serversCommand: (id) => ({ id, type: 'get_state' }), serverList: () => ({ title: 'MCP servers', rows: [] }) } });
+  t.after(() => stopped(h));
+  await until(() => h.rekeys.length === 1);
+  assert.equal((await agentRpc.listServers('fake-session')).list.canReload, false);
+});

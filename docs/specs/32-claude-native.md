@@ -524,6 +524,9 @@ per-session `--mcp-config` file as the app passes one, run with and without `--s
   `--mcp-config` (also scope `dynamic`), `.mcp.json`, the user config and claude.ai stayed as they were. Naming a
   server that already runs from `--mcp-config` lists it under `added` without starting it again, so `added` is
   not "newly started".
+  Naming it again with a **changed** configuration restarts it (measured 2.1.330 with `--strict-mcp-config`: `{beta: v1}`
+  then `{beta: v2}` with other arguments listed `beta` under `added` both times, the first process ended and the second
+  was spawned, and the tool list showed the second's tool).
 - **The tools arrive.** The next turn's `system/init` lists the new tools, and the model found and called one
   through ToolSearch in that turn.
 - **The prompt cache held.** The turn after `mcp_set_servers` read 211,804 tokens from cache and wrote 933

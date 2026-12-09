@@ -41,6 +41,8 @@ const dialogDirs = require('./dialog-dirs');
 // A thrown fs error names the file it failed on, and this one is a path the user picked (#457).
 const { readableError } = require('./readable-error');
 const { settingsOwnerPath } = require('../shared/worktree-path');
+const { validateExternalMcpServers } = require('../shared/external-mcp-validate');
+const { SETTING_KEY: EXTERNAL_MCP_KEY, PRUNE_KEY: EXTERNAL_MCP_PRUNE_KEY } = require('./external-mcp');
 const { launchLayer, cliGroups, sharedIdsOfGroup } = require('../shared/backend-modes');
 
 let ctx = null;
@@ -61,6 +63,8 @@ let ctx = null;
  * @param {{ postReconcile: () => void }} context.indexWorker
  * @param {() => void} context.notifyRendererProjectsChanged
  * @param {() => void} [context.applySpellCheck]
+ * @param {(ownerPath: string, changed: { list: boolean, prune: boolean }) => void} [context.noteMcpSettings]
+ *   a project's external MCP list or prune flag changed on a write (#910); main.js hands it to `mcp-reload.js`
  * @param {object} context.log
  */
 function init(context) {
@@ -537,10 +541,44 @@ function scrubBlobForDisk(value, { moveShared = true } = {}) {
   return value;
 }
 
+// What of a project blob a running session cares about: the validated external list (entries, enabled flag, backend
+// filter) and the prune flag. Per-launch tool-group toggles are launch options and are not here (spec 50, O5).
+function mcpSettingsOf(blob) {
+  const obj = blob && typeof blob === 'object' && !Array.isArray(blob) ? blob : {};
+  return {
+    list: JSON.stringify(validateExternalMcpServers(obj[EXTERNAL_MCP_KEY]).servers),
+    prune: obj[EXTERNAL_MCP_PRUNE_KEY] === true,
+  };
+}
+
+function noteMcpSettingsChange(key, before, after) {
+  if (before.list === after.list && before.prune === after.prune) return;
+  // The key of a project blob is already the settings owner's path; `mcp-reload` compares it with each session's owner.
+  const ownerPath = key.slice('project:'.length);
+  try {
+    ctx.noteMcpSettings(ownerPath, { list: before.list !== after.list, prune: before.prune !== after.prune });
+  } catch (err) {
+    ctx.log.warn('[settings] the MCP reload was not told of a change:', err?.message || err);
+  }
+}
+
 function persistSettingsBlob(key, value) {
   value = scrubBlobForDisk(value);
 
+  // The project's app-given MCP settings before the write, to tell a running session what changed (#910, spec 50).
+  // A read or compare that throws costs the notice, never the save.
+  let mcpBefore = null;
+  if (key.startsWith('project:') && ctx.noteMcpSettings) {
+    try { mcpBefore = mcpSettingsOf(ctx.db.getSetting(key)); } catch (err) {
+      ctx.log.warn('[settings] the MCP settings before the write were not read:', err?.code || 'error');
+    }
+  }
   ctx.db.setSetting(key, value);
+  if (mcpBefore) {
+    try { noteMcpSettingsChange(key, mcpBefore, mcpSettingsOf(value)); } catch (err) {
+      ctx.log.warn('[settings] the MCP settings change was not compared:', err?.code || 'error');
+    }
+  }
   // Enabling/disabling a backend changes which stores must be watched and scanned. Re-arm here so
   // the change takes effect immediately instead of only after a restart (§5.8: a newly-enabled
   // `ready` backend must "appear with no code change" — and with no restart either).

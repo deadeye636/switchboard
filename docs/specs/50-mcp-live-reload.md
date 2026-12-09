@@ -133,3 +133,6 @@ composes no list reads the project's list at its first edge instead, so an edit 
 its baseline and is not applied. And the `${VAR}` expansion for a reload uses the session's final environment, a superset of
 the launch's: a variable that exists only in the layers the launch adds (injection, prune, resources) can make a launch row
 read as changed at the first reload.
+
+The trigger is the settings write door (`persistSettingsBlob`). Deleting a whole project blob (`delete-setting`) tells no
+running session, and switching the prune flag on and back off gives two notices although the launch state never changed.

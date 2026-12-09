@@ -344,3 +344,31 @@ test('no row content reaches a log line or a notice', async () => {
   assert.doesNotMatch(all, /SECRET-TOKEN|example\.invalid|Authorization/);
   assert.ok(s.logs.some((l) => l.startsWith('info ')));
 });
+
+test('a changed dynamic server is named in the notice as changed', async () => {
+  const s = setup();
+  s.setDesired([row('a'), row('b')]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  s.setDesired([row('a'), row('b', { url: 'https://example.invalid/b2' })]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  assert.deepEqual(s.requests[1].rows.map((r) => r.name), ['b']);
+  assert.match(s.notices[1].text, /reloaded: changed b\./);
+});
+
+test('a partial success names the failed server, keeps it out of what the session holds, and retries it next time', async () => {
+  const s = setup({ reply: (plan) => ({ ok: true, failed: plan.rows.some((r) => r.name === 'bad') ? [{ name: 'bad', error: 'refused' }] : [] }) });
+  s.setDesired([row('a'), row('good'), row('bad')]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  assert.equal(s.notices[0].level, 'warning');
+  assert.match(s.notices[0].text, /reloaded: added good; one failed: bad: refused\./);
+  assert.ok(!/added good, bad/.test(s.notices[0].text));
+  // `bad` is not held, so the next reload sends it again and `good` is not a difference.
+  s.setDesired([row('a'), row('good'), row('bad'), row('c')]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  assert.deepEqual(s.requests[1].rows.map((r) => r.name).sort(), ['bad', 'c', 'good']);
+  assert.deepEqual(s.requests[1].previous.map((r) => r.name), ['good']);
+});

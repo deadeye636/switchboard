@@ -696,6 +696,10 @@ answers instead of the core learning its format:
   `serverActionCommand(id, name, action, extra)` + `serverActionResult(response)` → `{ ok, error, authUrl }`
   (a pair, both or neither) and refuses an action that builds no request. `tools` is the view's own page and
   sends nothing. A server's config never leaves the backend. pi-native declares none.
+  `mcpReloadCommand(id, { rows, previous })` + `mcpReloadResult(response)` → `{ ok, error, added, removed }` (a pair, both or neither;
+  spec 50, #910) is the live reload of the servers: `rows` are neutral (the core leaves the launch-given ones out), `null` is a
+  reload of the runtime's own configuration; the builder is pure (the core calls it twice, probe and real), and the error text
+  goes through `safeError` in `rpc-shared.js`. The descriptor's `mcpReload()` answer says what the core may do with it.
 - A `!` shell line, two ways (#643, #786). A runtime with a shell command of its own declares `shellCommand` +
   `shellResult` (+ `shellAbortCommand`): the decoder raises a `shell` op and the runtime runs the line and books
   its output (pi-native). One without declares `shellLineResult(line)` instead, and its `appCommandOp` answers

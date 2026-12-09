@@ -7,7 +7,8 @@
 //   C2  writes gamma into the --mcp-config file, then mcp_reconnect gamma -> response
 //   C3  reload_plugins                         -> response (does the subtype exist?)
 //   T3  asks whether a gamma tool is listed
-// Prints no path, no user server and no command name. Costs three short model turns.
+//   C4  mcp_set_servers { beta } again with a CHANGED config, no model turn -> does the stub end and spawn again?
+// Prints no path, no user server and no command name. Costs three short model turns (C4 costs none).
 //
 // Usage: node scripts/measure-claude-mcp-hot-add.js [<model>]
 //   <model>  defaults to `haiku`. Run it from a directory you trust: Windows looks up the bare `claude` there first.
@@ -47,7 +48,7 @@ const logFile = path.join(dir, 'stub.log');
 const configFile = path.join(dir, 'mcp.json');
 fs.writeFileSync(stubFile, STUB);
 fs.writeFileSync(logFile, '');
-const server = (name) => ({ type: 'stdio', command: process.execPath, args: [stubFile, name, logFile] });
+const server = (name, variant) => ({ type: 'stdio', command: process.execPath, args: [stubFile, name, logFile, ...(variant ? [variant] : [])] });
 fs.writeFileSync(configFile, JSON.stringify({ mcpServers: { alpha: server('alpha') } }));
 
 const child = spawn('claude', ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
@@ -143,5 +144,10 @@ function finish() {
   await sleep(3000);
   console.log(`${at()} status: ${await status()}`);
   await turn('Is there a tool whose name contains "gamma_ping" in your tool list right now? Answer only yes or no.');
+  // C4: the same name with a changed configuration (an extra argument). The stub log shows an end and a second spawn.
+  const r4 = await control({ subtype: 'mcp_set_servers', servers: { alpha: server('alpha'), beta: server('beta', 'v2') } });
+  console.log(`${at()} C4 mcp_set_servers beta changed -> ${brief(r4)}`);
+  await sleep(3000);
+  console.log(`${at()} status: ${await status()}`);
   finish();
 })();

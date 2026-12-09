@@ -29,10 +29,11 @@ const ROWS = [
     toolList: [], error: '', actions: [{ id: 'authenticate', label: 'Authenticate' }, disable('remote')] },
 ];
 
-function setup(t, { act, load } = {}) {
+function setup(t, { act, load, reload, canReload } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="terminals"></div></body>');
   const w = dom.window;
   const calls = [];
+  let listReadCount = 0;
   const opened = [];
   let rows = JSON.parse(JSON.stringify(ROWS));
   w.api = {
@@ -43,7 +44,8 @@ function setup(t, { act, load } = {}) {
       abort: () => Promise.resolve({ ok: true }),
       attach: () => Promise.resolve({ ok: true, entries: [], seq: 0 }),
       answer: () => Promise.resolve({ ok: true }),
-      servers: () => (load ? load(rows) : Promise.resolve({ ok: true, list: { title: 'MCP servers', rows } })),
+      servers: () => (listReadCount++, load ? load(rows) : Promise.resolve({ ok: true, list: { title: 'MCP servers', rows, canReload } })),
+      reloadMcp: (id) => { calls.push({ id, reload: true }); return reload ? reload() : Promise.resolve({ ok: true, reloaded: true }); },
       serverAction: (id, name, action, extra) => {
         calls.push({ id, name, action, extra });
         return act ? act(name, action, rows, (next) => { rows = next; }) : Promise.resolve({ ok: true, error: '' });
@@ -69,10 +71,10 @@ function setup(t, { act, load } = {}) {
   const key = (k) => w.document.activeElement.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, bubbles: true }));
   const click = (el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
   const texts = (sel) => [...w.document.querySelectorAll(sel)].map(e => e.textContent);
-  const open = () => entry.conversation.apply({ op: 'servers', list: { title: 'MCP servers', rows }, seq: 1 });
+  const open = () => entry.conversation.apply({ op: 'servers', list: { title: 'MCP servers', rows, canReload }, seq: 1 });
   // A dialog left open keeps its poll running, and that would hold the test file open; closed whatever happened.
   t.after(() => { const c = w.document.querySelector('.servers-dialog .control-dialog-cancel'); if (c) click(c); });
-  return { w, entry, calls, opened, settle, dialog, key, click, texts, open, setRows: (r) => { rows = r; } };
+  return { listReads: () => listReadCount, w, entry, calls, opened, settle, dialog, key, click, texts, open, setRows: (r) => { rows = r; } };
 }
 
 test('/mcp opens a list grouped the way the CLI groups it, with the count of what is connected', (t) => {
@@ -215,6 +217,63 @@ test('a number with Ctrl, Alt or Meta held is an app shortcut, not a menu pick',
   h.key('2');
   await h.settle();
   assert.deepEqual(h.calls.map(c => c.action), ['reconnect']);
+});
+
+test('Reload servers is absent when the list does not carry canReload', (t) => {
+  const h = setup(t);
+  h.open();
+  assert.equal(h.w.document.querySelector('.servers-reload').hidden, true);
+  const h2 = setup(t, { canReload: false });
+  h2.open();
+  assert.equal(h2.w.document.querySelector('.servers-reload').hidden, true);
+});
+
+test('Reload servers asks main, words the answer, and reads the list again', async (t) => {
+  let n = 0;
+  const answers = [
+    { ok: true, reloaded: true, added: ['x'], dropped: ['y'], restart: ['z'] },
+    { ok: true, held: true },
+    { ok: false, reason: 'failed', error: 'The session did not answer.' },
+    { ok: false, reason: 'unreadable', error: 'The project\'s server list could not be read.' },
+  ];
+  const h = setup(t, { canReload: true, reload: () => Promise.resolve(answers[n++]) });
+  h.open();
+  const btn = h.w.document.querySelector('.servers-reload');
+  assert.equal(btn.hidden, false);
+  const status = () => h.w.document.querySelector('.servers-message');
+  const click = async () => { h.click(btn); await h.settle(); };
+  await click();
+  assert.match(status().textContent, /reloaded: added x; removed y\. Restart the session to apply: z/);
+  assert.ok(status().classList.contains('servers-message-ok'));
+  await click();
+  assert.match(status().textContent, /once the session is idle/);
+  await click();
+  assert.equal(status().textContent, 'The session did not answer.');
+  assert.ok(status().classList.contains('servers-message-failed'));
+  await click();
+  assert.match(status().textContent, /could not be read/);
+  assert.equal(h.calls.filter(c => c.reload).length, 4);
+  assert.equal(h.listReads(), 4, 'the list is read again after every reload');
+});
+
+test('a failed re-read after a reload keeps the message of the reload', async (t) => {
+  let fail = false;
+  const h = setup(t, { canReload: true, reload: () => { fail = true; return Promise.resolve({ ok: true, reloaded: true, added: ['x'] }); },
+    load: (rows) => (fail ? Promise.resolve({ ok: false, error: 'The session did not list its MCP servers.' }) : Promise.resolve({ ok: true, list: { title: 'MCP servers', rows, canReload: true } })) });
+  h.open();
+  h.click(h.w.document.querySelector('.servers-reload'));
+  await h.settle();
+  assert.match(h.w.document.querySelector('.servers-message').textContent, /Servers reloaded: added x/);
+});
+
+test('Tab walks list, buttons, Reload servers, Back, Close when the reload is offered', async (t) => {
+  const h = setup(t, { canReload: true });
+  h.open();
+  h.key('Enter');
+  const tab = () => h.w.document.activeElement.dispatchEvent(new h.w.KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+  const order = [];
+  for (let i = 0; i < 3; i++) { tab(); order.push(h.w.document.activeElement.textContent.trim()); }
+  assert.deepEqual(order, ['Reload servers', 'Back', 'Close']);
 });
 
 test('Tab stays inside the dialog, from the list through the buttons and back', (t) => {

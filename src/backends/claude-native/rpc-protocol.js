@@ -130,7 +130,8 @@
 // IMAGE_INPUT is the images a turn may carry (#662), shared with pi-native because both answer to the same
 // limits; re-exported below, where the descriptor takes it from.
 const crypto = require('crypto');
-const { textOf, argsFromText, oneLineDescription, NOTICES, IMAGE_INPUT } = require('../rpc-shared');
+const { neutralToConfig } = require('../claude/mcp-inject');
+const { textOf, argsFromText, oneLineDescription, safeError, NOTICES, IMAGE_INPUT } = require('../rpc-shared');
 // Claude's slash-command grammar, from Claude's own reader — one copy of it, beside the transcript format
 // it belongs to (#229, #680).
 const { isUsersPrompt, shellPreface, shellPrefaceBlocks, shellOutputText } = require('../claude/session-reader');
@@ -1341,13 +1342,6 @@ const SERVER_STATES = {
   failed: { label: 'failed', tone: 'failed' },
 };
 
-// A failed server's error as the card may show it: one line, and any URL in it without its credentials, query or
-// fragment — an error that echoes the address it failed on may echo a token with it.
-const safeError = (text) => oneLineDescription(String(text)
-  .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1')
-  .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1')
-  .replace(/\b(Bearer|Basic|token)\s+[^\s,;]+/gi, '$1 …'));
-
 // The groups the TUI's own `/mcp` sorts the servers into, in its order, under its headings (read from the
 // binary, 2.1.285): the config scopes first, then the claude.ai connectors, then `dynamic` — plugins and the
 // built-ins, "always available". A scope this table does not know is shown under its own name, after them.
@@ -1456,6 +1450,32 @@ function serverActionResult(response) {
   const data = response.data && typeof response.data === 'object' ? response.data : {};
   const authUrl = typeof data.authUrl === 'string' && /^https?:\/\//i.test(data.authUrl) ? data.authUrl : '';
   return { ok: true, error: '', authUrl };
+}
+
+// A live reload of the session's MCP servers (spec 50, #910). `rows` are the neutral rows the session should hold beyond
+// what its launch gave (the core leaves the launch-given ones out: `mcp_set_servers` manages its own set only, `{}` removes
+// what it added and nothing else, measured 2.1.330). They go in Claude's `--mcp-config` server shape through the one mapping
+// the launch uses (`neutralToConfig`), so a secret is where the emitter puts it and nowhere else. `rows: null` is a reload
+// of Claude's own configuration: `reload_plugins` re-reads `.mcp.json` and the plugins, and takes nothing under
+// `--strict-mcp-config` (measured), where it is a harmless no-op. Pure: the core builds the line twice.
+const mcpReloadCommand = (id, { rows } = {}) => {
+  if (!Array.isArray(rows)) return control(id, { subtype: 'reload_plugins' });
+  const config = neutralToConfig(rows, { warn() {} });
+  return control(id, { subtype: 'mcp_set_servers', servers: config ? config.mcpServers : {} });
+};
+
+// Its answer: `{ ok, error, added, removed, failed }`; `failed` is `[{ name, error }]`, the servers the CLI could not start. `added` lists a server already running from `--mcp-config` too, so it is
+// not "newly started". `errors` maps a name to the CLI's text for it, which goes through the credential filter.
+function mcpReloadResult(response) {
+  if (!response || response.success === false) {
+    return { ok: false, error: response && typeof response.error === 'string' && response.error ? safeError(response.error) : 'No answer from the session.', added: [], removed: [], failed: [] };
+  }
+  const data = response.data && typeof response.data === 'object' ? response.data : {};
+  const names = (v) => (Array.isArray(v) ? v.filter((n) => typeof n === 'string') : []);
+  const errors = data.errors && typeof data.errors === 'object' ? Object.entries(data.errors) : [];
+  // A server that failed does not fail the rest: Claude applies the others, so the answer is a success that names them.
+  const failed = errors.map(([name, text]) => ({ name, error: safeError(typeof text === 'string' ? text : 'could not be started') }));
+  return { ok: true, error: '', added: names(data.added), removed: names(data.removed), failed };
 }
 
 // The commands a `/` can complete to. `initialize` answers them, and it may be sent again (measured: two in a
@@ -1700,6 +1720,8 @@ module.exports = {
   serversSettled,
   serverActionCommand,
   serverActionResult,
+  mcpReloadCommand,
+  mcpReloadResult,
   answerCommand,
   conversationEntries,
   entryKey,

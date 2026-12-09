@@ -1384,6 +1384,12 @@ settings.init({
   indexWorker,
   notifyRendererProjectsChanged: () => notifyRendererProjectsChanged(),
   applySpellCheck: () => spellCheck.apply(),
+  // A project's external MCP list or prune flag changed (#910): running sessions hear of it. `mcpReload` is required
+  // further down and only read when a write happens, long after wiring.
+  noteMcpSettings: (ownerPath, changed) => {
+    if (changed.list) mcpReload.noteSettingsChanged(ownerPath);
+    if (changed.prune) mcpReload.notePruneChanged(ownerPath);
+  },
   log,
 });
 settings.registerIpc(ipcMain);
@@ -2351,6 +2357,8 @@ mcpReload.init({
     }).rows;
   },
   settingsOwnerOf: (projectPath) => settingsOwnerPath(projectPath),
+  // Prune is fixed at launch: only a backend that has the hook has a setting to restart for.
+  prunes: (handle) => { const descriptor = backends.get(handle.backendId); return !!descriptor && descriptor.providesMcpPrune === true; },
   log,
 });
 
@@ -2364,6 +2372,9 @@ agentRpc.init({
     try { mcpReload.track(report); } catch (err) { log.warn(`[mcp-reload] an edge was not taken: ${err.message}`); }
   },
   maintenanceTurnsOf: (sessionId) => getMaintenanceTurns(sessionId),
+  // The server dialog's "Reload servers" goes through the reload module (spec 50); agent-rpc cannot require it.
+  requestMcpReload: (sessionId, opts) => mcpReload.requestReload(sessionId, opts),
+  canReloadMcp: (sessionId) => mcpReload.canReload(sessionId),
   approvalMemory,
   getMainWindow: () => mainWindow,
   windowForSession: (sessionId) => detach.windowForSession(sessionId),

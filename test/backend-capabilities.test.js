@@ -135,7 +135,7 @@ const PINNED = {
     contextFill: 'limited',
     mcpInject: 'yes',     // the same --mcp-config file on the pipe; a call arrives as an approval card (spec 37 M3)
     mcpPrune: 'yes',  // spec 36: same --strict-mcp-config hook as terminal Claude (plan 789 T4)
-    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
+    mcpReload: 'limited', // spec 50 T6: mcp_set_servers adds and drops what the app gave since the launch; a launch-given server needs a restart
     review: 'yes',    // spec 39: reviewProfile in plan mode
     task: 'yes',    // spec 41: taskProfile, asks shown on the row
     idleMaintenance: 'limited', // spec 45: the hit verdict is best effort

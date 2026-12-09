@@ -13,6 +13,7 @@
 // counts, a notice and a debug line carry names only (spec 50, D7).
 
 const { diffRows, rowKey } = require('./mcp-inject');
+const { pathKey } = require('./path-containment');
 
 const NAMES_SHOWN = 8;
 
@@ -83,12 +84,14 @@ function listNames(names) {
   return names.length > NAMES_SHOWN ? `${shown} and ${names.length - NAMES_SHOWN} more` : shown;
 }
 
-function wording({ added, dropped, restart, reloaded, afterTurn }) {
+function wording({ added, dropped, changed = [], failed = [], restart, reloaded, afterTurn }) {
   const parts = [];
   if (reloaded) {
     const done = [];
     if (added.length) done.push(`added ${listNames(added)}`);
+    if (changed.length) done.push(`changed ${listNames(changed)}`);
     if (dropped.length) done.push(`dropped ${listNames(dropped)}`);
+    if (failed.length) done.push(`${failed.length === 1 ? 'one' : failed.length} failed: ${failed.slice(0, NAMES_SHOWN).map((f) => `${f.name}: ${f.error}`).join('; ')}`);
     parts.push(`MCP servers reloaded${afterTurn ? ' after the turn' : ''}${done.length ? `: ${done.join('; ')}` : ''}.`);
   } else if (restart.length) {
     parts.push('The MCP server list changed.');
@@ -168,12 +171,19 @@ async function applyNow(rec, { force = false, afterTurn = false } = {}) {
     tell(rec, 'warning', `The MCP servers were not reloaded: ${why}`);
     return { ok: false, reason: 'failed', error: why };
   }
-  // The session holds the pinned rows it had, plus what was sent.
-  if (rows) rec.have = [...rec.have.filter((r) => p.pinned.has(r.name)), ...rows];
+  // A server the backend could not start is not held: it stays out of `have`, so the next reload tries it again.
+  const failed = Array.isArray(res.failed)
+    ? res.failed.filter((f) => f && typeof f.name === 'string').map((f) => ({ name: f.name, error: typeof f.error === 'string' ? f.error.slice(0, 200) : 'could not be started' }))
+    : [];
+  const failedNames = new Set(failed.map((f) => f.name));
+  // The session holds the pinned rows it had, plus what was sent and taken.
+  if (rows) rec.have = [...rec.have.filter((r) => p.pinned.has(r.name)), ...rows.filter((r) => !failedNames.has(r.name))];
   for (const n of fresh) rec.told.set(n, marks.get(n));
-  log('info', `[mcp-reload] session=${id} reload applied`);
-  tell(rec, 'info', wording({ added: p.applyAdded, dropped: p.applyDropped, restart: fresh, reloaded: true, afterTurn }));
-  return { ok: true, reloaded: true, added: p.applyAdded, dropped: p.applyDropped, restart: fresh };
+  const added = p.applyAdded.filter((n) => !failedNames.has(n));
+  const changed = p.applyChanged.filter((n) => !failedNames.has(n));
+  log('info', `[mcp-reload] session=${id} reload applied${failed.length ? `, ${failed.length} server(s) failed` : ''}`);
+  tell(rec, failed.length ? 'warning' : 'info', wording({ added, changed, dropped: p.applyDropped, failed, restart: fresh, reloaded: true, afterTurn }));
+  return { ok: true, reloaded: true, added, changed, dropped: p.applyDropped, failed: failed.map((f) => f.name), restart: fresh };
 }
 
 // One apply at a time per session; a change that comes in meanwhile runs once more after it.
@@ -222,6 +232,14 @@ function find(sessionId) {
   return null;
 }
 
+/** Does this session's backend declare a manual reload (the dialog's action is offered only then)? */
+function canReload(sessionId) {
+  if (!ctx || stopped) return false;
+  const rec = find(sessionId);
+  const answer = rec ? answerOf(rec.handle) : null;
+  return !!answer && answer.manual === true;
+}
+
 /**
  * A reload asked for: `reason: 'manual'` is the dialog's action (a backend whose `when` is `idle` holds it to the idle edge,
  * the others run it at once, and it reloads even with no difference), anything else is a trigger. Answers
@@ -257,11 +275,7 @@ async function requestReload(sessionId, { reason = 'manual' } = {}) {
 function noteSettingsChanged(ownerPath) {
   if (!ctx || stopped) return 0;
   let n = 0;
-  for (const rec of sessions.values()) {
-    const answer = answerOf(rec.handle);
-    if (!answer || answer.auto === 'none' || !answer.auto) continue;
-    const owner = ctx.settingsOwnerOf ? ctx.settingsOwnerOf(rec.handle.projectPath) : rec.handle.projectPath;
-    if (owner !== ownerPath) continue;
+  for (const rec of ownedBy(ownerPath)) {
     if (!baseline(rec)) continue;
     rec.pending = true;
     n += 1;
@@ -270,10 +284,41 @@ function noteSettingsChanged(ownerPath) {
   return n;
 }
 
+// The running sessions of one settings owner whose backend answers an `auto` other than `none`. The owner is compared as
+// a path key, so a case or slash difference on Windows is the same project.
+function ownedBy(ownerPath) {
+  const out = [];
+  const want = ownerKey(ownerPath);
+  for (const rec of sessions.values()) {
+    const answer = answerOf(rec.handle);
+    if (!answer || answer.auto === 'none' || !answer.auto) continue;
+    const owner = ctx.settingsOwnerOf ? ctx.settingsOwnerOf(rec.handle.projectPath) : rec.handle.projectPath;
+    if (ownerKey(owner) === want) out.push(rec);
+  }
+  return out;
+}
+
+function ownerKey(p) {
+  if (typeof p !== 'string' || !p) return '';
+  try { return pathKey(p); } catch { return p; }
+}
+
+/**
+ * The project's `externalMcpPrune` flag changed. Prune is fixed at launch, so a running session only hears of it: one
+ * `info` notice per session of that owner whose backend prunes (plan T4, O5; `ctx.prunes`). Answers how many sessions were told.
+ */
+function notePruneChanged(ownerPath) {
+  if (!ctx || stopped) return 0;
+  // Only a backend that prunes at launch has anything to restart for (ctx.prunes, from the descriptor's `providesMcpPrune`).
+  const recs = ownedBy(ownerPath).filter((rec) => { try { return !ctx.prunes || ctx.prunes(rec.handle) === true; } catch { return false; } });
+  for (const rec of recs) tell(rec, 'info', 'The MCP prune setting changed. Restart the session to apply.');
+  return recs.length;
+}
+
 /** Before the database closes (main-process.md, #76): an answer still on its way finds the flag and shows nothing. */
 function stop() {
   stopped = true;
   sessions.clear();
 }
 
-module.exports = { init, track, requestReload, noteSettingsChanged, stop };
+module.exports = { init, track, requestReload, canReload, noteSettingsChanged, notePruneChanged, stop };

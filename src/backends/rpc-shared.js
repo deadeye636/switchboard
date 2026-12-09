@@ -31,6 +31,13 @@ function oneLineDescription(text) {
   return typeof text === 'string' ? text.replace(/\s+/g, ' ').trim().slice(0, 200) : '';
 }
 
+// A runtime's error text as the app may show it: one line, any URL in it without its credentials, query or fragment (an
+// error that echoes the address it failed on may echo a token with it), and a Bearer/Basic/token value masked.
+const safeError = (text) => oneLineDescription(String(text)
+  .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi, '$1')
+  .replace(/\b([a-z][a-z0-9+.-]*:\/\/[^\s?#]+)[?#][^\s]*/gi, '$1')
+  .replace(/\b(Bearer|Basic|token)\s+[^\s,;]+/gi, '$1 …'));
+
 // Sentences both translators say in the same situation. The runtime's own words win wherever it gives any;
 // these are what the user reads when it gave none.
 const NOTICES = Object.freeze({
@@ -56,4 +63,4 @@ const IMAGE_INPUT = Object.freeze({
 // out draws a card with a hole in it. The test derives the card's reads and compares them with this list.
 const APPROVAL_ASK_KEYS = Object.freeze(['id', 'kind', 'tool', 'toolCallId', 'message', 'requestedBy', 'answers', 'note']);
 
-module.exports = { textOf, argsFromText, oneLineDescription, NOTICES, IMAGE_INPUT, APPROVAL_ASK_KEYS };
+module.exports = { textOf, argsFromText, oneLineDescription, safeError, NOTICES, IMAGE_INPUT, APPROVAL_ASK_KEYS };
