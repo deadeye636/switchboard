@@ -1,6 +1,6 @@
 # 50 — MCP servers that change while a session runs
 
-Status: **planned** (#910). Design record written before the build; the as-built part is added by the last step of the plan.
+Status: **planned** (#910; with #911, Codex (GUI) handing the app's servers over, built in the same pass, designed in spec 49). Design record written before the build; the as-built part is added by the last step of the plan.
 Measurements are in the three backend specs, not repeated here: [32](32-claude-native.md) ("A server added while the session
 runs"), [49](49-codex-native.md) (same heading), [30](30-pi-native.md) (same heading).
 
@@ -28,8 +28,8 @@ configuration files, and no unasked Claude `reload_plugins`**, which also reload
   `src/app/agent-rpc.js` (`listServers` `:2505`, `serverAction` `:2522`, `agent-servers` and `agent-server-action` `:2547`). codex-native
   and pi-native declare none of the four, so `/mcp` is not answered by the app there and the sidebar's server rows have nothing to open.
   So "a reload action in the dialog" means building the dialog's data for those two first (T7, T10).
-- **codex-native hands the app's servers to nobody.** `providesMcpInjection: false`, `externalMcpTakes: null`, capability row
-  `mcpInject: no` (`src/backends/codex-native/index.js:75`, `:121`). The `-c` overrides spec 49 measured are what the *terminal* Codex
+- **codex-native hands the app's servers to nobody (until #911, planned in spec 49 and built first).** `providesMcpInjection: false`,
+  `externalMcpTakes: null`, capability row `mcpInject: no` (`src/backends/codex-native/index.js:75`, `:121`). The `-c` overrides spec 49 measured are what the *terminal* Codex
   backend passes. So for Codex there is today no "app-given server" to change: only the servers of Codex' own `config.toml` exist, and the
   automatic half has nothing to apply (O1).
 - **claude-native and pi-native do take app servers** (claude: a per-session `--mcp-config` file, with `--strict-mcp-config` when the
@@ -77,10 +77,13 @@ The core decides **whether, when and for whom**; the backend decides **how**. No
 |---|---|---|---|
 | Takes a new server live | `mcp_set_servers` (works with `--strict-mcp-config`); scope `dynamic`; prompt cache held | `config/mcpServer/reload` re-reads `config.toml` into the running thread; servers already up are not restarted | an extension command calling `ctx.reload()`; restarts **every** server and re-runs extensions |
 | Drops a server live | only one it added itself through `mcp_set_servers` | one dropped from `config.toml` | yes, all |
-| App-given servers | `--mcp-config` file: **cannot** be changed or removed by `mcp_set_servers` | none today (no injection, O1) | per-spawn `-e` file: rewrite, then reload |
+| App-given servers | `--mcp-config` file: **cannot** be changed or removed by `mcp_set_servers` | `-c` overrides from #911 (spec 49): fixed for the process, so a change is a notice | per-spawn `-e` file: rewrite, then reload |
 | Manual reload | yes, any time | yes, any time | yes, **idle only** (O3, O8) |
-| Automatic on app-setting change | additions yes; removal or change of a launch-given server: notice "restart to apply" (O2) | none (O1) | yes when idle (O3), subject to the header caveat (O7) |
+| Automatic on app-setting change | additions yes; removal or change of a launch-given server: notice "restart to apply" (O2) | notice "restart to apply" for any change, no reload (O1, D10 of the plan) | yes when idle (O3), subject to the header caveat (O7) |
 | Server dialog today | yes | no | no |
+
+With #911 the Codex descriptor answers `mcpReload()` with `auto: 'notice'` (not `'none'`): O1 stays as decided, no automatic reload; the
+notice is the same "restart to apply" O2 gives Claude for a launch-given server, because Codex' app-given servers are fixed for the process.
 
 Claude's desired set is the project's external rows (and only those) minus the names the launch already gave by file; the app keeps what
 it added per session so it can send the full set `mcp_set_servers` expects. A server's configuration, headers and environment
@@ -99,8 +102,10 @@ notice with the backend's own sentence through the URL filter. An automatic relo
 All nine were decided as recommended.
 
 - [x] **O1** Codex: a changed app setting cannot reach a running thread through `-c`; and codex-native gets no app servers
-  at all today. — No automatic reload for Codex (`auto: 'none'`), the manual reload only. Codex (GUI) handing the app's
-  servers over is a separate issue. The user's `config.toml` is never written.
+  at all today. — No automatic reload for Codex, the manual reload only. Codex (GUI) handing the app's servers over is a
+  separate issue (#911); once it does, a changed app setting on a running Codex (GUI) session becomes the "restart to apply"
+  notice (`auto: 'notice'`, plan D10, confirmed by the owner), still without a reload. The user's `config.toml` is never
+  written.
 - [x] **O2** Claude: an app-given server cannot be removed from or changed in a running session. — The `--mcp-config`
   contract stays. Additions go live through `mcp_set_servers`; a launch-given server that was removed or changed gets the
   notice "restart to apply".

@@ -1,0 +1,25 @@
+{
+  "_comment": "Measured on Codex 0.174.0 by scripts/measure-codex-mcp-inject.js: the server-to-client request asking whether an MCP server's tool may run (approvalPolicy on-request). Thread and turn ids are placeholders; the server and tool names are the measurement stubs' own.",
+  "method": "mcpServer/elicitation/request",
+  "params": {
+    "threadId": "<id>",
+    "turnId": "<id>",
+    "serverName": "sbhttp",
+    "environmentId": null,
+    "mode": "form",
+    "_meta": {
+      "codex_approval_kind": "mcp_tool_call",
+      "persist": ["session", "always"],
+      "tool_name": "sbhttp_ping",
+      "tool_description": "Answers with a secret word.",
+      "tool_params": {},
+      "tool_params_display": []
+    },
+    "message": "Allow the sbhttp MCP server to run tool \"sbhttp_ping\"?",
+    "requestedSchema": { "type": "object", "properties": {} }
+  },
+  "answers": {
+    "accept": { "action": "accept", "content": {} },
+    "decline": { "action": "decline", "content": null }
+  }
+}

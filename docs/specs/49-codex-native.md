@@ -364,6 +364,47 @@ backend hands a launch the app's own servers, spec 34; this backend hands none y
   and 16,000 of 16,167 and 17,920 of 18,073 in two others; the turn after the second reload hit in all four.
 - **Not measured:** a project's `.codex/config.toml` (only `CODEX_HOME`'s was tested).
 
+## The app's MCP servers (#911, planned)
+
+Status: **planned**, built together with #910 (plan `docs/plans/910-mcp-live-reload/`, steps T12-T16). Kept here, not in spec 50,
+because it is this backend's own channel and its measurements; spec 50 only cites what it changes for the reload.
+
+- **What.** A Codex (GUI) session gets the servers a terminal Codex session in the same project gets: the app's own HTTP server (its
+  `discovery`, `review` and `tasks` groups, specs 35, 37, 39, 41) and the project's external servers (spec 36), through the per-spawn
+  injection quartet (spec 34). The backend takes Codex' `buildMcpInjection` / `releaseMcpInjection` / `acceptsMcpTransports` /
+  `externalMcpTakes` as they are: `-c mcp_servers.<name>.*` overrides appended after `app-server`, secrets in the child's environment
+  by name, nothing on disk.
+- **Tool groups.** codex-native declares `diffTool`, `discoveryTools`, `reviewTools`, `taskTools`, as terminal Codex does (the
+  owner's field objects, so one stored value per CLI, #761; owner decision 2026-12-09, O10 (b) of the #910 plan, not this spec's O10). The diff group travels on the
+  same server as the others; whether its window-bound diff review works from a session with no terminal beside it is checked in the
+  click test (T16). Codex (GUI) stays a non-target for review and task (`reviewProfile`, `taskProfile` null).
+- **Approvals.** A call to a server's tool is asked through the session's approval card: `mcpServer/elicitation/request` with
+  `codex_approval_kind: 'mcp_tool_call'` (`approvals.js`). Under `approvalPolicy: never` the call fails, with the app's servers too.
+- **Fixed for the process.** `-c` servers survive `config/mcpServer/reload` and cannot be changed in a running process (above), so a
+  changed project list reaches a running Codex (GUI) session as a "restart to apply" notice, never as a reload (spec 50, D10).
+- **Measured (T12).** Codex 0.174.0, `gpt-6-luna`, `scripts/measure-codex-mcp-inject.js`: the argv comes from `buildMcpInjection`
+  itself (dotted keys `url`, `bearer_token_env_var`, `env_http_headers`, `command`, `args`, `env_vars`; secrets only in the child's
+  environment), against a throwaway streamable-HTTP stub per http row and a stdio stub.
+  - **All three shapes connect for the thread.** Bearer http (`bearer_token_env_var`), http with another header
+    (`env_http_headers`) and stdio (`env_vars`) each went `starting` then `ready` within 0.2 s of the thread. The
+    stubs saw `initialize`, `notifications/initialized`, `tools/list`; the bearer and the header arrived (yes/no logged, never the
+    value) and the stdio child received its env variable. Each tool was listed and called, and its result came back.
+  - **`on-request`: a question per call, `mcpServer/elicitation/request`.** `params`: `threadId`, `turnId`, `serverName`,
+    `environmentId` (null), `mode: 'form'`, `message` (`Allow the <server> MCP server to run tool "<tool>"?`), `requestedSchema`
+    (an empty object schema) and `_meta`: `codex_approval_kind: 'mcp_tool_call'`, `persist: ['session', 'always']`, `tool_name`,
+    `tool_description`, `tool_params`, `tool_params_display`. Redacted copy: `test/fixtures/codex-app-server-mcp/0.174.0-mcp-tool-elicitation.json`.
+    `{ action: 'accept', content: {} }` runs the call (`mcpToolCall` completed with the stub's text); `{ action: 'decline', content: null }`
+    ends it `failed` with `user rejected MCP tool call`.
+  - **`never`: every call fails, no question.** All three `mcpToolCall` items ended `failed` with `MCP tool call requires approval, but
+    approval policy is never`; the stub's `tools/call` was not reached.
+  - **A reload keeps the app's rows.** `config/mcpServer/reload` answered `{}`; all servers stayed `ready`, none was started
+    again. What a thread started after the reload does with them was not measured.
+  - **The token appeared nowhere in the app-server's stdout** (every line searched for each token value; stderr was not captured). Elicitation `tool_params`
+    held none.
+  - **Not measured:** a failing token (a wrong bearer); `persist` choices ("session", "always") as answers; a server with a tool
+    that takes parameters (`tool_params_display` is empty here); the `diff` group's server shape; a project's `.codex/config.toml`.
+- **Capability row.** `mcpInject` changes in T13, in the commit that wires the quartet (see the capability row there).
+
 ## Deliberate differences from the TUI
 
 Confirmed at the end of the build: no TUI-only commands or key handling; approvals are cards, not the TUI's
