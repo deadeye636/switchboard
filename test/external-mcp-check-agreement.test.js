@@ -60,7 +60,8 @@ const envFor = (id) => ({ ...APP_ENV, ...resolveEnvRefs(BACKEND_ENV[id] || {}, A
 // The names an emitter actually kept, read from the artefact the CLI would read.
 function keptNames(backend, got, cwd) {
   if (!got) return [];
-  if (backend.id === 'codex') {
+  // Codex' emitter (terminal Codex, and Codex (GUI) since #911): launch `-c mcp_servers.<name>.*` overrides.
+  if (got.args.includes('-c')) {
     const names = new Set();
     for (const a of got.args) {
       const m = /^mcp_servers\.([A-Za-z0-9_-]+)\.(command|url)=/.exec(a);

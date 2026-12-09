@@ -129,6 +129,16 @@ test('a tool of a server: its arguments whatever they are, its result, its error
   assert.equal(resultText(call({ result: { content: [], structuredContent: { a: 1 } } })).content, '{\n  "a": 1\n}');
   const failed = resultText(call({ status: 'failed', error: { message: 'no' } }));
   assert.deepEqual([failed.content, failed.is_error], ['no', true]);
+  // Measured: a declined call ends with Codex' own sentence, which is left alone.
+  assert.equal(resultText(call({ status: 'failed', error: { message: 'user rejected MCP tool call' } })).content, 'user rejected MCP tool call');
+});
+
+test('a tool of a server under approval mode never: Codex\' sentence stays and the app says why (#911)', () => {
+  const never = { type: 'mcpToolCall', id: 'm', server: 's', tool: 't', arguments: {}, status: 'failed', error: { message: 'MCP tool call requires approval, but approval policy is never' } };
+  const r = resultText(never);
+  assert.equal(r.is_error, true);
+  assert.match(r.content, /^MCP tool call requires approval, but approval policy is never\n/);
+  assert.match(r.content, /Approval is "never"[^]*app's own servers included[^]*Approval set to "on-request"/);
 });
 
 test('a call that is still running is a call without a result', () => {

@@ -146,7 +146,26 @@ test('the use of a server\'s tool is an approval that shows what the tool is cal
   assert.deepEqual(Object.keys(a.answers), ['once', 'refuse']);
   assert.deepEqual(APPROVAL_ASK_KEYS.filter((k) => a[k] === undefined), []);
   assert.deepEqual(result(a, { value: 'accept' }), { action: 'accept', content: {} });
-  for (const no of [{ value: 'decline' }, { confirmed: true }, {}]) assert.deepEqual(result(a, no), { action: 'decline' });
+  for (const no of [{ value: 'decline' }, { confirmed: true }, {}]) assert.deepEqual(result(a, no), { action: 'decline', content: null });
+});
+
+test('the measured tool approval of an app-given server: card shape, no secrets, the answers as measured (#911)', () => {
+  const fx = require('./fixtures/codex-app-server-mcp/0.174.0-mcp-tool-elicitation.json');
+  const a = askFor({ id: 7, method: fx.method, params: fx.params });
+  assert.equal(a.kind, 'approval');
+  assert.equal(a.tool, 'sbhttp_ping of sbhttp');
+  assert.match(a.message, /^Question: Allow the sbhttp MCP server to run tool "sbhttp_ping"\?\nWhat it does: Answers with a secret word\.$/);
+  // `persist: ['session', 'always']` was not measured as an answer, so only once and refuse are offered.
+  assert.deepEqual(a.answers, { once: 'accept', refuse: 'decline' });
+  assert.equal(a.sessionLabel, undefined);
+  assert.deepEqual(APPROVAL_ASK_KEYS.filter((k) => a[k] === undefined), []);
+  assert.deepEqual(answerLine(a, { value: 'accept' }), { id: 7, result: fx.answers.accept });
+  // The measured decline, `content: null` included.
+  assert.deepEqual(result(a, { value: 'decline' }), fx.answers.decline);
+  // Arguments are drawn, and a bearer / header / URL of the server is not in what the card reads.
+  const withArgs = askFor({ id: 8, method: fx.method, params: { ...fx.params, _meta: { ...fx.params._meta, tool_params: { q: 'x' } } } });
+  assert.match(withArgs.message, /\nq: x\n/);
+  assert.doesNotMatch(JSON.stringify(a), /Bearer|https?:\/\/|token/i);
 });
 
 test('a server\'s form with fields, or one that cannot be read, is declined and the user is told', () => {

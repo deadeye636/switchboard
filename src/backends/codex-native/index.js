@@ -28,9 +28,12 @@ const items = require('./items');
 const { IMAGE_INPUT } = require('../rpc-shared');
 
 // Codex' own declarations, so a list or a caveat changed there reaches this dialog too, and the values are stored once for
-// both modes (src/shared/backend-modes.js). Each of these has a field in app-server's protocol; the terminal's other options
-// are flags of its command line, and none of them has been measured here (spec 49 O4).
-const configFields = ['model', 'effort', 'approvalMode', 'sandbox'].map(id => codex.configFields.find(f => f.id === id)).filter(Boolean);
+// both modes (src/shared/backend-modes.js). Each of the first four has a field in app-server's protocol; the terminal's other
+// options are flags of its command line, and none of them has been measured here (spec 49 O4). The three tool-group toggles
+// open a group of the per-spawn MCP server (spec 49, "The app's MCP servers", #911); a group opens only for a toggle declared here.
+// No `diffTool`: Codex does not reliably wait for a diff decision (spec 49, "The diff group").
+const configFields = ['model', 'effort', 'approvalMode', 'sandbox', 'discoveryTools', 'reviewTools', 'taskTools']
+  .map(id => codex.configFields.find(f => f.id === id)).filter(Boolean);
 
 function findExecutable() {
   return resolveExecutable().file;
@@ -72,7 +75,7 @@ const capabilities = {
   ...codex.capabilities,
   quota: { state: 'no', note: 'shown for the terminal Codex backend, whose account this is' },
   usageWindows: { state: 'no', note: 'the terminal Codex backend reads the account, and keeps it shown while this one is on (#885)' },
-  mcpInject: { state: 'no', note: 'not measured over app-server yet; the servers of Codex\' own configuration are used' },
+  mcpInject: { state: 'limited', note: 'the servers are fixed for the process (-c overrides survive a reload, a changed list needs a restart); under approval policy never every call fails' },
   review: { state: 'no', note: 'a review has not been measured over app-server yet' },
   task: { state: 'no', note: 'a task has not been measured over app-server yet' },
   idleMaintenance: { state: 'limited', note: 'a cache hit is judged from the turn\'s own figures; how long the cache holds was measured once per gap, on one model' },
@@ -117,9 +120,15 @@ module.exports = {
   supportsFork: true,      // `thread/fork` (measured)
   supportsSubagents: false,
   supportsLiveRebinding: false,
-  // Per-spawn MCP injection (spec 34) and the project's external servers (spec 36): declined until measured over app-server.
-  providesMcpInjection: false,
-  externalMcpTakes: null,
+  // Per-spawn MCP injection (spec 34) and the project's external servers (spec 36), taken from terminal Codex: the same `-c
+  // mcp_servers.*` rows after `app-server`, secrets only in the child's environment. Measured over app-server (spec 49, "Measured
+  // (T12)", Codex 0.174.0): bearer http, http with another header and stdio each connect, list and call; `on-request` asks per
+  // call through `mcpServer/elicitation/request`, `never` fails every call.
+  providesMcpInjection: true,
+  acceptsMcpTransports: codex.acceptsMcpTransports,
+  buildMcpInjection: codex.buildMcpInjection,
+  releaseMcpInjection: codex.releaseMcpInjection,
+  externalMcpTakes: codex.externalMcpTakes,
   // Per-spawn MCP prune (spec 36): declines, as the terminal backend does.
   providesMcpPrune: false,
   // Not a review target (spec 39) and not a task target (spec 41) yet: what their read-only and asking profiles would be over

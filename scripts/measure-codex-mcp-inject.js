@@ -12,11 +12,14 @@
 // paths and a URL's query are replaced), each call's end, and whether a token value turned up anywhere in the app-server's
 // output. Prints no paths and no token. Costs four short turns.
 //
-// Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>]
+// Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>] [--delay=<s> [--tool-timeout=<s>]]
 //   --home   A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work, the stdio stub and its log go to
 //            <dir>. The account's `auth.json` is copied there from $CODEX_HOME or ~/.codex when missing; the script removes
 //            exactly that copy as its last step (and in an exit handler), then delete <dir> yourself.
 //   --model  Default `gpt-6-luna`, the smallest model the account accepted when this was written.
+//   --delay  Tool-timeout mode (#911): only the bearer server, only P1, and its `tools/call` answers after <s> seconds. Reports
+//            how the call ends and when, and whether Codex closed the connection before the answer.
+//   --tool-timeout  With --delay: adds `mcp_servers.sbhttp.tool_timeout_sec=<s>` to the argv (Codex' per-server tool bound).
 // The last measurement is in `docs/specs/49-codex-native.md` ("The app's MCP servers").
 'use strict';
 
@@ -35,11 +38,13 @@ const opt = (name, dflt = null) => {
 };
 const base = opt('home');
 const MODEL = opt('model', 'gpt-6-luna');
-if (!base || !/^[\w.-]+$/.test(MODEL)) {
-  console.error('Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>]');
+const DELAY_S = opt('delay') === null ? null : Number(opt('delay'));
+const TOOL_TIMEOUT_S = opt('tool-timeout') === null ? null : Number(opt('tool-timeout'));
+if (!base || !/^[\w.-]+$/.test(MODEL) || (DELAY_S !== null && !(DELAY_S >= 0)) || (TOOL_TIMEOUT_S !== null && !(TOOL_TIMEOUT_S > 0))) {
+  console.error('Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>] [--delay=<s> [--tool-timeout=<s>]]');
   process.exit(1);
 }
-const TURN_TIMEOUT_MS = 180000;
+const TURN_TIMEOUT_MS = DELAY_S === null ? 180000 : (Math.max(DELAY_S, TOOL_TIMEOUT_S || 0) + 120) * 1000;
 const REQUEST_TIMEOUT_MS = 60000;
 const EXIT_GRACE_MS = 5000;
 const SETTLE_MS = 5000;
@@ -92,6 +97,14 @@ function startHttpStub(name, check) {
       const reply = (result) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
       if (m.method === 'initialize') reply({ protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: '1.0.0' } });
       else if (m.method === 'tools/list') reply({ tools: [{ name: `${name}_ping`, description: 'Answers with a secret word.', inputSchema: { type: 'object', properties: {} } }] });
+      else if (m.method === 'tools/call' && DELAY_S) {
+        // The delayed answer of the timeout mode: say whether Codex hung up before it was sent.
+        let closed = false;
+        res.on('close', () => { closed = true; });
+        const t0 = Date.now();
+        setTimeout(() => { note(`tools/call answered after ${DELAY_S}s (client ${closed ? 'had hung up' : 'still connected'}; waited ${((Date.now() - t0) / 1000).toFixed(1)}s)`); if (!closed) reply({ content: [{ type: 'text', text: `word-${name}` }] }); }, DELAY_S * 1000);
+        req.socket.on('close', () => { if (!closed) { closed = true; note(`tools/call connection closed by client after ${((Date.now() - t0) / 1000).toFixed(1)}s`); } });
+      }
       else if (m.method === 'tools/call') reply({ content: [{ type: 'text', text: `word-${name}` }] });
       else res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'no' } }));
     });
@@ -242,6 +255,7 @@ async function turn(threadId, label, text, policy) {
     ],
   });
   if (!inj) { console.error('buildMcpInjection emitted nothing'); process.exit(1); }
+  if (TOOL_TIMEOUT_S !== null) inj.args.push('-c', `mcp_servers.sbhttp.tool_timeout_sec=${TOOL_TIMEOUT_S}`);
   // Shapes only: the keys of the argv and of the env, never a value.
   console.log(`emitted -c keys: ${inj.args.filter((a) => a !== '-c').map((a) => a.slice(0, a.indexOf('='))).join(', ')}`);
   console.log(`child env names: ${Object.keys(inj.env || {}).join(', ')}`);
@@ -283,6 +297,16 @@ async function turn(threadId, label, text, policy) {
   await sleep(SETTLE_MS);
   decide = 'accept';
   await turn(th1, 'P1 on-request, sbhttp, accept', call('sbhttp'), 'on-request');
+  if (DELAY_S !== null) {
+    await shutdown();
+    await sleep(500);
+    stubA.close(); stubB.close();
+    for (const e of stubLog.filter((x) => x.name === 'sbhttp' && /tools\/call/.test(x.what))) console.log(`${((e.at - started) / 1000).toFixed(1)}s stub ${e.name}: ${e.what}`);
+    removeAuthCopy();
+    console.log('auth copy removed');
+    setTimeout(() => process.exit(), 300).unref();
+    return;
+  }
   decide = 'decline';
   await turn(th1, 'P2 on-request, sbhdr, decline', call('sbhdr'), 'on-request');
   decide = 'accept';

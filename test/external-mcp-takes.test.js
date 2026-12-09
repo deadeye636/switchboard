@@ -39,7 +39,7 @@ function keptByQuartet(backend) {
       injection = got;
       const kept = {};
       if (!got) return kept;
-      if (backend.id === 'codex') {
+      if (backend.id === 'codex' || backend.id === 'codex-native') {
         for (let i = 0; i < got.args.length; i++) {
           const m = /^mcp_servers\.([A-Za-z0-9_-]+)\.(command|url|cwd)=/.exec(got.args[i]);
           if (!m) continue;
@@ -111,7 +111,7 @@ function expectedFor(takes) {
   return out;
 }
 
-for (const id of ['claude', 'claude-native', 'codex', 'agy']) {
+for (const id of ['claude', 'claude-native', 'codex', 'codex-native', 'agy']) {
   test(`${id}: externalMcpTakes matches what its injection emitter keeps`, async () => {
     const backend = backends.get(id);
     assert.ok(backend.externalMcpTakes, `${id} declares externalMcpTakes`);

@@ -72,7 +72,9 @@ function capabilityState(descriptor, id) {
  *   log                electron-log
  */
 function createDiscoveryReader(deps = {}) {
-  const { projectPath, callerSessionId = null, log } = deps;
+  const { projectPath, log } = deps;
+  // A string, or a getter for a caller whose id moves after the launch (a re-key); read per call.
+  const callerId = () => (typeof deps.callerSessionId === 'function' ? deps.callerSessionId() : (deps.callerSessionId || null));
   const warn = (message, err) => {
     try { if (log && log.warn) log.warn(`[discovery] ${message}${err ? `: ${err && err.message ? err.message : err}` : ''}`); } catch {}
   };
@@ -107,7 +109,7 @@ function createDiscoveryReader(deps = {}) {
       startedAt: iso(row.startedAt || row.created),
       turns: row.userMessageCount || 0,
       messages: row.messageCount || 0,
-      self: row.sessionId === callerSessionId,
+      self: row.sessionId === callerId(),
     };
   }
 

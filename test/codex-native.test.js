@@ -36,10 +36,10 @@ test('it drives Codex\' rows: the store and the trust file are Codex\', the disc
 
 test('its options are Codex\' own declarations, so both modes store them once', () => {
   const { sharedIdsOfGroup, cliGroups } = require('../src/shared/backend-modes');
-  assert.deepEqual(native().configFields.map(f => f.id), ['model', 'effort', 'approvalMode', 'sandbox']);
+  assert.deepEqual(native().configFields.map(f => f.id), ['model', 'effort', 'approvalMode', 'sandbox', 'discoveryTools', 'reviewTools', 'taskTools']);
   for (const f of native().configFields) assert.strictEqual(f, codex.configFields.find(c => c.id === f.id));
   const group = cliGroups([codex, native()]).find(g => g.owner.id === 'codex');
-  assert.deepEqual([...sharedIdsOfGroup(group)].sort(), ['approvalMode', 'effort', 'model', 'sandbox']);
+  assert.deepEqual([...sharedIdsOfGroup(group)].sort(), ['approvalMode', 'discoveryTools', 'effort', 'model', 'reviewTools', 'sandbox', 'taskTools']);
 });
 
 test('a marked row opens here, an unmarked one in the terminal, and a stored choice wins', (t) => {

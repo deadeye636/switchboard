@@ -311,7 +311,8 @@ As claude-native does (`src/backends/claude-native/index.js:213`): the store, pa
 listing, plugin and app listings, changelog and the other answers about Codex's store and format are Codex's, forwarded.
 `transcriptsOf: 'codex'`, `transport`, `modeLabel: 'GUI'`, `trustBeforeStart`, `supportsFork: true`, an `rpc` half, `probe` with
 the launch check, and a `configFields` subset taken from Codex's own (model, effort, approval, sandbox first; each other field
-only after it was measured on app-server, as claude-native did in #685, O4). The `sharedResources` offer stays with the
+only after it was measured on app-server, as claude-native did in #685, O4; the three tool-group toggles `discoveryTools`,
+`reviewTools`, `taskTools` joined with #911, owner's field objects). The `sharedResources` offer stays with the
 terminal backend (one source, not two). A template does not inherit the driver (the existing `NOT_INHERITED` mechanism). The
 capability rows answer per backend, `limited` with a note where the driver changes the answer.
 
@@ -341,7 +342,7 @@ not folded, and the reply behind it is not folded when read back.
 
 Measured on Codex 0.174.0 with `gpt-6-luna` by `scripts/measure-codex-mcp-hot-add.js` (its own `CODEX_HOME`, one thread, a
 throwaway stdio server in `config.toml` and a second one handed over as a `-c` launch override, the way the terminal Codex
-backend hands a launch the app's own servers, spec 34; this backend hands none yet, `providesMcpInjection: false`). The schema that version writes (`codex app-server generate-json-schema`) names
+backend hands a launch the app's own servers, spec 34; at the time of this measurement this backend handed none, `providesMcpInjection: false`; #911 has changed that, see "The app's MCP servers"). The schema that version writes (`codex app-server generate-json-schema`) names
 `config/mcpServer/reload` with params `null`.
 
 - **`config/mcpServer/reload` answers `{}` and reaches the running thread.** A server added to `config.toml` is started
@@ -364,9 +365,9 @@ backend hands a launch the app's own servers, spec 34; this backend hands none y
   and 16,000 of 16,167 and 17,920 of 18,073 in two others; the turn after the second reload hit in all four.
 - **Not measured:** a project's `.codex/config.toml` (only `CODEX_HOME`'s was tested).
 
-## The app's MCP servers (#911, planned)
+## The app's MCP servers (#911)
 
-Status: **planned**, built together with #910 (plan `docs/plans/910-mcp-live-reload/`, steps T12-T16). Kept here, not in spec 50,
+Status: **built** (T13 the descriptor, T14 the launch; the click test is T16), together with #910 (plan `docs/plans/910-mcp-live-reload/`, steps T12-T16). Kept here, not in spec 50,
 because it is this backend's own channel and its measurements; spec 50 only cites what it changes for the reload.
 
 - **What.** A Codex (GUI) session gets the servers a terminal Codex session in the same project gets: the app's own HTTP server (its
@@ -374,10 +375,19 @@ because it is this backend's own channel and its measurements; spec 50 only cite
   injection quartet (spec 34). The backend takes Codex' `buildMcpInjection` / `releaseMcpInjection` / `acceptsMcpTransports` /
   `externalMcpTakes` as they are: `-c mcp_servers.<name>.*` overrides appended after `app-server`, secrets in the child's environment
   by name, nothing on disk.
-- **Tool groups.** codex-native declares `diffTool`, `discoveryTools`, `reviewTools`, `taskTools`, as terminal Codex does (the
-  owner's field objects, so one stored value per CLI, #761; owner decision 2026-12-09, O10 (b) of the #910 plan, not this spec's O10). The diff group travels on the
-  same server as the others; whether its window-bound diff review works from a session with no terminal beside it is checked in the
-  click test (T16). Codex (GUI) stays a non-target for review and task (`reviewProfile`, `taskProfile` null).
+- **Tool groups.** codex-native declares `discoveryTools`, `reviewTools`, `taskTools` (the owner's field objects, so one stored
+  value per CLI, #761). Not `diffTool`: the owner first chose all four (O10 (b) of the #910 plan, not this spec's O10) and took
+  it back after the measurement below (2026-12-09, O10 now (a)). Codex (GUI) stays a non-target for review and task
+  (`reviewProfile`, `taskProfile` null).
+- **The diff group (measured, not offered).** In the click test the review opened over the GUI session and was answered in its
+  panel (Accept and Reject show on hover over the diff, as for every session). But Codex did not wait for the decision: the model
+  answered that `openDiff` was "still waiting" while the review was open. Measured with `scripts/measure-codex-mcp-inject.js
+  --delay` (Codex 0.174.0, `gpt-6-luna`, an http tool answering late): calls of 90 s and 200 s completed; with 640 s and 400 s
+  the turn ended after about 295 s and 196 s with "still running", no `mcpToolCall` end was sent, and `tool_timeout_sec=700`
+  changed nothing. So it is not Codex' per-server tool timeout, and the bound is not fixed. Not measured: whether the result
+  reaches the thread later, and what ends the turn. The app's diff decision may take up to 10 minutes
+  (`DIFF_TIMEOUT_MS`, `src/servers/mcp-bridge.js`). Terminal Codex offers `diffTool` and is affected the same way; #912
+  tracks both.
 - **Approvals.** A call to a server's tool is asked through the session's approval card: `mcpServer/elicitation/request` with
   `codex_approval_kind: 'mcp_tool_call'` (`approvals.js`). Under `approvalPolicy: never` the call fails, with the app's servers too.
 - **Fixed for the process.** `-c` servers survive `config/mcpServer/reload` and cannot be changed in a running process (above), so a
@@ -403,7 +413,24 @@ because it is this backend's own channel and its measurements; spec 50 only cite
     held none.
   - **Not measured:** a failing token (a wrong bearer); `persist` choices ("session", "always") as answers; a server with a tool
     that takes parameters (`tool_params_display` is empty here); the `diff` group's server shape; a project's `.codex/config.toml`.
-- **Capability row.** `mcpInject` changes in T13, in the commit that wires the quartet (see the capability row there).
+- **The launch (T14, as built).** No change to `buildLaunch`: `spawn.js` composes for any backend with `providesMcpInjection === true`,
+  appends the injected args to `launch.args` (so they follow `app-server`) and merges the token env into the child's env; thread options
+  stay in `init`. The argv log lines (this one and the terminal's argv line) replace the injected slice with its count and the server names,
+  because a stdio server's `args` or a URL can carry a secret. The registration is released by the session's exit handler, which also runs
+  when the start throws or the child ends at once (refused version, failed bootstrap). The discovery list marks the caller by the session's
+  current id (`realSessionId`, read per call), so a new thread's adopted id is the caller after the re-key; the bridge's registration is
+  re-keyed by the shared re-key. A row the emitter cannot take (a non-bearer `Authorization`, an env-key clash) is logged and left out, and the
+  session starts. `test/codex-native-mcp-launch.test.js` pins this.
+- **Approvals (T15, as built).** The measured request (fixture above) is drawn as the approval card
+  (`<tool> of <server>`, the question, the arguments, the tool's description), with `once` / `refuse` only. `persist: ['session',
+  'always']` is not offered because it was not measured as an answer. The card reads nothing of the server's URL or credentials. Under
+  `never` the failed `mcpToolCall` result keeps Codex' sentence and `items.js` (`neverNote`) adds the app's words (Approval is `never`,
+  so no call to a tool server is allowed; start with Approval set to `on-request` to be asked). No launch notice. Answer shapes per ask
+  kind: an approval card answers `{ action: 'accept', content: {} }` / `{ action: 'decline', content: null }`, both as measured; a
+  confirm or link ask (a server's own question, a page to open) answers `{ action: 'accept', content: {} }` / `{ action: 'accept' }`
+  and a plain `{ action: 'decline' }`, not measured. `NO['mcpServer/elicitation/request']` (`refusal()` and the error path of
+  `answerLine`, for a request no card was drawn for) also sends plain `{ action: 'decline' }`: unmeasured, left deliberately.
+- **Capability row.** `mcpInject` is `limited` since T13 (see the capability row there).
 
 ## Deliberate differences from the TUI
 
@@ -471,8 +498,9 @@ Numbered and stable. O4, O10 and O11 are open; the others are answered at the li
   active turn id …`, `no active turn to steer`). An interrupt is answered `{}`; the agent message it cut off gets no
   `item/completed`. No `thread/queue/changed` was sent in any run, so P5 (the core holds follow-ups) stands.
 - **O4 — which Codex options a native session takes.** `profile`, `search`, `oss`, `addDirs`, `configOverrides` against the
-  `config` object and per-turn fields; MCP injection (`-c` overrides before `app-server`) and the discovery, review and task tool
-  groups. First stage offers model, effort, approval and sandbox only; the rest are measured one by one.
+  `config` object and per-turn fields. First stage offers model, effort, approval and sandbox only; the rest are measured one by one.
+  **The MCP part is answered (#911, T12-T14):** MCP injection (`-c mcp_servers.*` overrides appended **after** `app-server`, secrets in
+  the child's env) and the discovery, review and task tool groups, measured and built; see "The app's MCP servers".
   **Measured (T1), one part:** `-c key=value` placed before `app-server` takes effect (`-c model=…` set the model a
   `thread/start` without `model` reported).
 - **O6 — `experimentalApi`.** Whether the user-question request needs the capability at `initialize`, and what else it turns on.
@@ -511,8 +539,9 @@ Numbered and stable. O4, O10 and O11 are open; the others are answered at the li
 ## Known limitations
 
 - **Not there:** Codex' `/` commands and skills (O10), the `!` line (O11), every Codex option besides model, effort, approval and
-  sandbox, the project's MCP servers and Switchboard's own tool groups (O4). A `/` or `!` line goes to the model as it is. This
-  backend is not a target for a review or a task.
+  sandbox (O4). A `/` or `!` line goes to the model as it is. This backend is not a target for a review or a task.
+- **App-given MCP servers (#911) are fixed for the process:** the `-c` servers cannot change in a running session, so a changed project
+  list needs a restart to apply (spec 50, D10). Under approval policy `never` a call to one of their tools fails.
 - **Fast mode** (Codex' service tiers) is not offered.
 - **Questions need plan mode**, which is an experimental part of Codex' protocol (E4, E5). An answered question leaves no entry.
 - **A plan has no "carry it out" button:** switch back to the default mode and say so.

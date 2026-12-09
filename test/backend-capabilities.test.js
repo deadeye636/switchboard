@@ -148,7 +148,7 @@ const PINNED = {
   'codex-native': {
     fork: 'limited', deleteSessions: 'yes', moveProject: 'yes', transcriptHandoff: 'yes', lineage: 'limited',
     contextFill: 'yes',
-    mcpInject: 'no',  // not measured over app-server yet (spec 49 O4)
+    mcpInject: 'limited', // spec 49 (#911): -c rows fixed for the process; under policy never a call fails
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
     review: 'no',     // spec 39: not measured over app-server yet
     task: 'no',     // spec 41: not measured over app-server yet

@@ -233,7 +233,8 @@ test('the groups follow the toggles: diff, discovery, both, neither', async () =
   const disc = await run('g2', { discoveryTools: true });
   assert.deepEqual(disc.groups, ['discovery']);
   assert.equal(disc.discovery, ctx.readers[0], 'the registration carries what the factory returned');
-  assert.deepEqual(ctx.readers[0].scope, { projectPath: CWD, callerSessionId: 'g2' });
+  assert.equal(ctx.readers[0].scope.projectPath, CWD);
+  assert.equal(ctx.readers[0].scope.callerSessionId(), 'g2', 'a getter: the id moves with a re-key');
 
   const both = await run('g3', { diffTool: true, discoveryTools: true });
   assert.deepEqual(both.groups, ['diff', 'discovery']);

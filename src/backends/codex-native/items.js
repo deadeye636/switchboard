@@ -114,6 +114,16 @@ function contentBlock(part) {
 }
 const blocks = (parts) => (Array.isArray(parts) ? parts : []).map(contentBlock).filter(Boolean);
 
+// A tool server's call under approval mode `never` fails before any question is asked (measured, spec 49), with Codex' own
+// sentence. It is kept, and the app's words follow it, so the user sees why and where the setting is.
+const NEVER_POLICY = /approval policy is never/i;
+const neverNote = (message) => {
+  const text = String(message === undefined || message === null ? '' : message);
+  return NEVER_POLICY.test(text)
+    ? `${text}\nSwitchboard did not stop it: this session's Approval is "never", so no call to a tool server is allowed, the app's own servers included. Start a session with Approval set to "on-request" to be asked for each call.`
+    : text;
+};
+
 // What came of it: `{ text }` or `{ content }`, beside `failed`.
 function outcomeOf(item) {
   if (item.status === 'declined') return { text: 'Declined.', failed: true };
@@ -125,7 +135,7 @@ function outcomeOf(item) {
     }
     case 'fileChange': return { text: failed ? 'The change could not be applied.' : 'Applied.', failed };
     case 'mcpToolCall': {
-      if (item.error) return { text: item.error.message, failed: true };
+      if (item.error) return { text: neverNote(item.error.message), failed: true };
       const { content, structuredContent } = item.result || {};
       const drawn = blocks(content);
       return drawn.length || !structuredContent ? { content: drawn, failed } : { text: JSON.stringify(structuredContent, null, 2), failed };

@@ -215,7 +215,8 @@ const elicitation = {
   answer(ask, answer) {
     if (!answer || answer.cancelled) return { action: 'cancel' };
     const yes = ask.kind === 'approval' ? answer.value === ACCEPT : answer.confirmed === true;
-    if (!yes) return { action: 'decline' };
+    // A tool call's decline with `content: null` is the shape measured to end the call (spec 49, "Measured (T12)").
+    if (!yes) return ask.kind === 'approval' ? { action: 'decline', content: null } : { action: 'decline' };
     return ask.link ? { action: 'accept' } : { action: 'accept', content: {} };
   },
 };

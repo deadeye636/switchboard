@@ -1153,6 +1153,12 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
       // Best-effort like the blocks around it: null means the session starts without.
       let mcpInjectedNames = [];
       let mcpExternalInjectedNames = [];
+      // Where the injected args sit in `launch.args` (only ever appended to afterwards): a value among them can carry a
+      // stdio server's own arguments or a URL, so the argv log lines name their count, never the values.
+      let mcpArgsRange = null;
+      const argsForLog = (args) => (mcpArgsRange
+        ? [...args.slice(0, mcpArgsRange[0]), `<${mcpArgsRange[1] - mcpArgsRange[0]} MCP injection args, servers offered: ${mcpInjectedNames.join(', ')}>`, ...args.slice(mcpArgsRange[1])]
+        : args);
       if (backend.providesMcpInjection === true) {
         const mcpOptions = spawnOptionsFor(backend, projectPath, launchOptions);
         // The tool groups this launch's toggles turn on (spec 35, D7); none on means no registration. The
@@ -1172,7 +1178,11 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           if (mcpOptions.taskTools === true && declares('taskTools')) mcpGroups.push('tasks');
         }
         const discovery = mcpGroups.includes('discovery') && typeof ctx.createDiscoveryReader === 'function'
-          ? ctx.createDiscoveryReader({ projectPath, callerSessionId: sessionId })
+          ? ctx.createDiscoveryReader({
+            // A getter: a backend that names its own session after the launch (a new Codex thread) re-keys the session,
+            // and the list marks the caller by the id it has NOW (`realSessionId`, set by the shared re-key).
+            projectPath, callerSessionId: () => { try { return (session && session.realSessionId) || sessionId; } catch { return sessionId; } },
+          })
           : null;
         // The review runner (spec 39): one per registration, keyed on this terminal's tag, which survives a re-key.
         // Built only where the injection can run (the composer releases it on every path after that), and
@@ -1208,7 +1218,10 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         });
         if (injection) {
           mcpInjectionRelease = injection.release;
-          if (injection.args.length) launch.args = [...launch.args, ...injection.args];
+          if (injection.args.length) {
+            mcpArgsRange = [launch.args.length, launch.args.length + injection.args.length];
+            launch.args = [...launch.args, ...injection.args];
+          }
           mcpInjectionEnv = injection.env;
           mcpInjectedNames = Array.isArray(injection.names) ? injection.names : [];
           mcpExternalInjectedNames = Array.isArray(injection.externalNames) ? injection.externalNames : [];
@@ -1525,7 +1538,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         } catch (err) {
           ctx.log.warn(`[agent-rpc] session=${sessionId} runtime extension not set up: ${err.message}`);
         }
-        ctx.log.info(`[spawn] backend=${backend.id} mode=${backend.transport} cmd=${argvExe} args=${JSON.stringify(launch.args)}`);
+        ctx.log.info(`[spawn] backend=${backend.id} mode=${backend.transport} cmd=${argvExe} args=${JSON.stringify(argsForLog(launch.args))}`);
         ptyProcess = ctx.startAgentProcess({
           tag: terminalTag,
           rpc: backend.rpc,
@@ -1549,7 +1562,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // ARGV mode: spawn the binary directly, no shell in between, so nothing re-interprets the
         // arguments. Codex asks for this because Windows shell quoting mangles its argv.
         // A first prompt is a whole handoff packet (#888): the line names that it is there, never what it says.
-        const loggedArgs = promptArgCount ? [...launch.args.slice(0, -promptArgCount), `<first prompt, ${wantedPrompt.length} chars>`] : launch.args;
+        const loggedArgs = promptArgCount ? [...argsForLog(launch.args.slice(0, -promptArgCount)), `<first prompt, ${wantedPrompt.length} chars>`] : argsForLog(launch.args);
         ctx.log.info(`[spawn] backend=${backend.id} mode=argv cmd=${argvExe} args=${JSON.stringify(loggedArgs)}`);
         ptyProcess = pty.spawn(argvExe, launch.args, ptyOpts);
       } else {

@@ -28,10 +28,10 @@ configuration files, and no unasked Claude `reload_plugins`**, which also reload
   `src/app/agent-rpc.js` (`listServers` `:2505`, `serverAction` `:2522`, `agent-servers` and `agent-server-action` `:2547`). codex-native
   and pi-native declare none of the four, so `/mcp` is not answered by the app there and the sidebar's server rows have nothing to open.
   So "a reload action in the dialog" means building the dialog's data for those two first (T7, T10).
-- **codex-native hands the app's servers to nobody (until #911, planned in spec 49 and built first).** `providesMcpInjection: false`,
-  `externalMcpTakes: null`, capability row `mcpInject: no` (`src/backends/codex-native/index.js:75`, `:121`). The `-c` overrides spec 49 measured are what the *terminal* Codex
-  backend passes. So for Codex there is today no "app-given server" to change: only the servers of Codex' own `config.toml` exist, and the
-  automatic half has nothing to apply (O1).
+- **codex-native handed the app's servers to nobody until #911 (built, spec 49 "The app's MCP servers").** It now declares
+  `providesMcpInjection: true` and takes Codex' quartet and `externalMcpTakes`; capability row `mcpInject: limited`. The servers are
+  `-c` overrides, fixed for the process, so Codex (GUI) has app-given servers a running process cannot change, and the automatic half has
+  nothing to apply (O1, D10: a notice, no reload).
 - **claude-native and pi-native do take app servers** (claude: a per-session `--mcp-config` file, with `--strict-mcp-config` when the
   project prunes; pi: http rows through a per-spawn `-e` extension, stdio rows through the resources extension, `src/backends/pi/mcp-inject.js`).
 - **The launch composes the list in one place**, `src/app/terminal/spawn.js:1147` and below, through `composeMcpInjection`
