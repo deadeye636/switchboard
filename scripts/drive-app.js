@@ -301,8 +301,9 @@ async function pointerClick(cdp, locate, missing) {
   })()`);
   if (!aim || aim.error) return aim ? aim.error : 'NOT FOUND';
   await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: aim.x, y: aim.y, button: 'none', buttons: 0 });
-  // Two frames, so a :hover rule has been applied before the hit-test reads the layout.
-  await evaluate(cdp, 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))');
+  // Two frames, so a :hover rule has been applied before the hit-test reads the layout. A covered or hidden window runs
+  // no frames at all (docs/ai/driving-the-app.md), so a short timer ends the wait there; the hit-test still reads styles.
+  await evaluate(cdp, 'new Promise((r) => { setTimeout(() => r(true), 150); requestAnimationFrame(() => requestAnimationFrame(() => r(true))); })');
   const spot = await evaluate(cdp, `(() => {
     const el = ${locate};
     if (!el) return { error: ${missing} };
