@@ -17,7 +17,8 @@
 //   --dir       A directory of its own: the agent directory is <dir>/agent (the account's `auth.json` is copied there
 //               from ~/.pi/agent when missing, so delete <dir> afterwards), Pi runs in <dir>/work.
 //   --provider  Default `anthropic`; --model default `claude-haiku-4-5`, the smallest the other Pi scripts use.
-// The last measurement is in `docs/specs/30-pi-native.md` ("A server added while the session runs").
+// The last measurement is in `docs/specs/30-pi-native.md` ("A server added while the session runs"). The app's own extension
+// files, an http header across a reload and a reload during a turn: `scripts/measure-pi-mcp-app-rows.js`.
 'use strict';
 
 const { spawn, execFile } = require('child_process');

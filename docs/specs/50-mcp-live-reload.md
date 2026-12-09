@@ -99,7 +99,7 @@ notice with the backend's own sentence through the URL filter. An automatic relo
 
 ## Decided points (owner, 2026-12-09)
 
-All nine were decided as recommended.
+O1–O9 were decided as recommended; O11 came out of the T9 measurement.
 
 - [x] **O1** Codex: a changed app setting cannot reach a running thread through `-c`; and codex-native gets no app servers
   at all today. — No automatic reload for Codex, the manual reload only. Codex (GUI) handing the app's servers over is a
@@ -122,11 +122,16 @@ All nine were decided as recommended.
   restart notice. T9 measures it first.
 - [x] **O8** Manual reload while a turn runs. — Any time for Claude and Codex, idle only for Pi.
 - [x] **O9** An opt-out setting for the automatic reload. — None.
+- [x] **O11** Pi (GUI): how a changed stdio row list reaches the running Pi process, since the per-spawn extension file holds
+  no rows (they arrive once in an environment variable that is then deleted; spec 30, T9). — Owner, 2026-12-09: over the RPC
+  pipe, as the argument of the runtime extension's reload command, with no secret on disk. Condition: measured first that
+  Pi writes no extension command text into the session transcript; if it does, a short-lived 0600 file in the per-spawn
+  directory that the command reads and deletes.
 
 ## Known gaps (to keep)
 
 Not measured: the cache after a Codex reload (spec 49: undecided), a Pi model call through a reloaded server, a project's
-`.codex/config.toml`, and an app-written MCP row through Pi's extension after a reload. T9 measures the last one before Pi is built.
+`.codex/config.toml`, and a Pi reload while a turn runs against a real model (the fake-provider measurement is in spec 30). An app-written MCP row through Pi's extension after a reload is measured there too: stdio rows are not in the file, a new or changed header value cannot reach a running process through the file. Also not measured: whether Pi writes an extension command's text into the session transcript (O11, T10 measures it first).
 
 The baseline a session is compared against is the list its launch composed (`handle.launchRows()`). A backend whose launch
 composes no list reads the project's list at its first edge instead, so an edit made between the launch and that edge becomes

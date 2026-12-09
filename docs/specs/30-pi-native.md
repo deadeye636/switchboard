@@ -762,10 +762,45 @@ per-run `-e` extension that writes the tool list, so the list is read without a 
   `reason: "reload"`; Pi's own extension documentation).
 - **A changed `-e` file is read again.** The extension registers a tool named after its version; with the file rewritten
   before the reload, the old tool was gone and the new one listed. So the servers this app hands Pi through its per-spawn
-  extension files can change while the session runs: rewrite the file, then reload (inferred from a tool registration; an
-  MCP row through the app's own extension is not measured).
+  extension files can change while the session runs: rewrite the file, then reload (measured for a tool registration, and for
+  the http extension below).
 - **Not measured:** a model call through a reloaded server's tool (no usable account when measured; `--turns` runs it),
   the cache after a reload, and how Pi exposes MCP tools to the model (none of them was in `pi.getActiveTools()`).
+
+**What the app's own extension files carry, measured on Pi 1.8.0** (`scripts/measure-pi-mcp-app-rows.js`: the files are written
+with the app's generators, a stub stdio server and a stub http server, no model and no account; a fake provider registered by
+the per-run extension streams a reply for about six seconds, so a turn exists without a model):
+
+- **The resources extension's stdio rows are not in the file.** `writeResourcesExtension({ mcp: true })` takes no rows (its
+  signature, `resources-extension.js`), so the text is the same whatever they are; inferred from that, and the script's rewrite
+  came out identical; the list rides in `SWITCHBOARD_PI_MCP_SERVERS`, which the file
+  reads once and deletes (`mcp-section.js`). A running process cannot be given a new environment, so **rewriting the file and
+  reloading adds nothing**. A reload with nothing changed keeps the list (it lives on the `switchboard.pi.mcp` registry symbol,
+  `globalThis`, and survives the re-evaluation), ends every stub server and starts it again.
+- **The list can be replaced in the same process.** A command of another extension that sets `servers` on that registry symbol
+  and then calls `ctx.reload()` made the added server's tool (`mcp__beta__beta_ping`) appear and, with a later change, made a
+  dropped one's disappear. That is a coupling between two per-spawn extensions through a symbol the section already uses, and the
+  rows (with any `env` secrets) would then travel over the RPC pipe. That is the decided channel (spec 50, O11), not a measured
+  one: the script runs `--no-session`, so whether Pi writes an extension command's text into the session transcript is not
+  measured yet (T10 measures it first).
+- **The http extension (#808) carries the URL and the NAME of one environment variable per header, not the value.** The value
+  is read once, the variable deleted (`SWITCHBOARD_PI_MCP_*` was gone from the process environment when asked), and the value is
+  kept on the `switchboard.pi.mcp-client` registry symbol. After three reloads every request of the http stub (initialize,
+  tools/list and the rest, twelve in all) still carried the header with the right value. So **a header of a server that is already
+  running survives a reload**. A rewritten file (generator, same tag, one more server) was read again: the added header-free
+  server's tool was listed, its requests carried no header, and the first server's requests kept theirs. What a reload cannot do
+  is give the process a header value it never saw: the new variable would have to be in the environment of an already running
+  process, so **a server added with a header, or a changed header value, cannot go live through the file alone** (inferred: no
+  header-carrying server was added while running; the one with a header was there from the start). It would need
+  the same in-process channel as the stdio rows above (a command that sets `state.headers`).
+- **A reload while a turn streams is refused by Pi.** `ctx.reload()` threw "Wait for the current response to finish before
+  reloading." The stream was not touched (the fake reply ran to its end, the run settled normally, no `session_shutdown` for the
+  reload), and the extension command itself still answered `disposition: "handled"`: the refusal is a thrown error inside the
+  handler, so the command has to catch it and report it. Pi's extension documentation says the same ("Pi cannot reload while the
+  agent is running"). Measured with the fake provider; **blocked for a real model turn**: Pi's Anthropic and OpenAI Codex logins on the
+  measuring machine were expired and the only other configured provider is a local one that was not running, and the run would not
+  ask for credentials. The refusal is Pi's own guard on the agent state and does not depend on the model, but a turn that is in a
+  tool call rather than streaming text was not tried.
 
 ## A session whose folder is gone (#862)
 
