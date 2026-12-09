@@ -745,6 +745,28 @@ Both Pi backends can take over another CLI's skills, commands, agents, MCP serve
 than stdio, a hook that answers back), is in spec 31, "What comes along and what does not". The parts specific to this backend are the
 questions before a command's shell line and before an MCP tool, described under Approvals above.
 
+## A server added while the session runs (#910, measured, not built)
+
+Pi 1.8 has MCP servers of its own (`<agent-dir>/mcp.json`, `.pi/mcp.json` after project trust; Pi's own MCP documentation), beside
+the servers this app hands it through the resources extension (spec 31) and `-e` (#808). Measured on Pi 1.8.0 by
+`scripts/measure-pi-mcp-hot-add.js` (an agent directory of its own, a throwaway stdio server in its `mcp.json`, and a
+per-run `-e` extension that writes the tool list, so the list is read without a model turn):
+
+- **Nothing changes without a reload.** A server written into `mcp.json` while the session runs is not listed.
+- **Pi's `/reload` is not reachable over RPC.** Pi's RPC command list names no reload, and `/reload` sent as a prompt was
+  answered `disposition: "started"`: it went to the model as text.
+- **An extension command that calls `ctx.reload()` works** (`disposition: "handled"`): the new server's tool is listed
+  (`mcp__<server>__<tool>` in `pi.getAllTools()`) and a server dropped from `mcp.json` is gone. Unlike Claude and Codex,
+  the reload **ends every server and starts it again**, the ones that did not change included (the stub log: every server
+  ended and started at each reload), and re-runs the extensions (`session_shutdown`, then `session_start` with
+  `reason: "reload"`; Pi's own extension documentation).
+- **A changed `-e` file is read again.** The extension registers a tool named after its version; with the file rewritten
+  before the reload, the old tool was gone and the new one listed. So the servers this app hands Pi through its per-spawn
+  extension files can change while the session runs: rewrite the file, then reload (inferred from a tool registration; an
+  MCP row through the app's own extension is not measured).
+- **Not measured:** a model call through a reloaded server's tool (no usable account when measured; `--turns` runs it),
+  the cache after a reload, and how Pi exposes MCP tools to the model (none of them was in `pi.getActiveTools()`).
+
 ## A session whose folder is gone (#862)
 
 Since Pi 1.5.2 a resume of a session whose header `cwd` no longer exists asks Continue, Fork or Cancel. A terminal Pi stops at
