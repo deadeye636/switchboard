@@ -338,18 +338,22 @@ repeated). A compaction takes no instructions here. Codex gives its items their 
 warm turn read back is known by its words, as Pi's is. Where Codex wrote a summary of its reasoning before the `ok`, that summary is
 not folded, and the reply behind it is not folded when read back.
 
-## A server added while the session runs (#910, measured, not built)
+## A server added while the session runs (#910, measured; the reload and the dialog are built)
 
 Measured on Codex 0.174.0 with `gpt-6-luna` by `scripts/measure-codex-mcp-hot-add.js` (its own `CODEX_HOME`, one thread, a
 throwaway stdio server in `config.toml` and a second one handed over as a `-c` launch override, the way the terminal Codex
 backend hands a launch the app's own servers, spec 34; at the time of this measurement this backend handed none, `providesMcpInjection: false`; #911 has changed that, see "The app's MCP servers"). The schema that version writes (`codex app-server generate-json-schema`) names
-`config/mcpServer/reload` with params `null`.
+`config/mcpServer/reload` as a request without params (`params: null` in the extract).
 
 - **`config/mcpServer/reload` answers `{}` and reaches the running thread.** A server added to `config.toml` is started
   (`mcpServer/startupStatus/updated` for the thread: `starting`, then `ready`) and its tool is called in the next turn on
   the same thread; servers already connected are **not** started again. A server dropped from `config.toml` is no longer
   offered: no state for it after the reload, and the model no longer lists its tool. Whether its process ends is not
   measured. Nothing reaches the thread without the request.
+- **A reload re-announces every server that remains.** After `config/mcpServer/reload` the thread received
+  `mcpServer/startupStatus/updated` `ready` for each server still configured, a `-c` launch override included (`delta`), and
+  nothing for the one dropped from `config.toml` (`alpha`). Where the announcements fall against the `{}` answer is not fixed:
+  the click test saw them arrive after it.
 - **The `-c` server survives a reload.** After two reloads the override's server was still `ready` and its tool listed.
   So a reload keeps what the launch was given, and a running process cannot be given **another** `-c` server: servers
   the app would hand over that way are fixed for the process, and only `CODEX_HOME`'s `config.toml` was measured to change what a reload brings.
@@ -364,6 +368,15 @@ backend hands a launch the app's own servers, spec 34; at the time of this measu
 - **The prompt cache after a reload is not settled.** The turn after the first reload read 0 cached tokens in two runs
   and 16,000 of 16,167 and 17,920 of 18,073 in two others; the turn after the second reload hit in all four.
 - **Not measured:** a project's `.codex/config.toml` (only `CODEX_HOME`'s was tested).
+
+As built (spec 50, plan 910 T7/T8), all in `src/backends/codex-native/rpc-protocol.js`: the server dialog and a bare `/mcp` are
+fed by the thread's `mcpServer/startupStatus/updated` notifications, which the session's instance keeps per server name
+(`serversNow()`, read by the core in place of a request, because `mcpServerStatus/list` would start a copy of every stdio
+server). Rows carry a name and a state, no tool counts and no actions; an error goes through `safeError`. A manual reload sends
+`config/mcpServer/reload` and the descriptor answers `{ manual: true, auto: 'notice', when: 'any', removes: 'dynamic-only' }`:
+no automatic reload, because the `-c` rows are fixed for the process, so a changed project list gives a restart notice (plan D10).
+On a successful reload a row not announced again since the request is held as pending (`settling`, so the dialog polls) and
+dropped when no announcement arrives within `REANNOUNCE_GRACE_MS` (3 s), which covers both orders against the answer.
 
 ## The app's MCP servers (#911)
 

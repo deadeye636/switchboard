@@ -205,6 +205,25 @@ test('a poll during a sign-in keeps what the user is pasting (#728 verifier find
   assert.equal(input.value, 'http://localhost:1234/callback?code=half');
 });
 
+test('the list is asked again while a row is settling, and not for a row that only waits (#910)', async (t) => {
+  const h = setup(t);
+  const starting = { name: 'beta', group: 'MCP servers', groupOrder: 0, state: 'starting', tone: 'waiting', tools: null,
+    needsSignIn: false, settling: true, toolList: [], error: '', actions: [] };
+  h.setRows([...JSON.parse(JSON.stringify(ROWS)), starting]);
+  h.open();
+  await new Promise((r) => setTimeout(r, 2200));
+  await h.settle();
+  const afterSettling = h.listReads();
+  assert.ok(afterSettling >= 1, 'a settling row is asked about again');
+  h.setRows(JSON.parse(JSON.stringify(ROWS)));   // nothing settling: the waiting "remote" row needs a sign-in
+  await new Promise((r) => setTimeout(r, 2200));
+  await h.settle();
+  const quiet = h.listReads();
+  await new Promise((r) => setTimeout(r, 2200));
+  await h.settle();
+  assert.equal(h.listReads(), quiet, 'no poll once no row is settling');
+});
+
 test('a number with Ctrl, Alt or Meta held is an app shortcut, not a menu pick', async (t) => {
   const h = setup(t);
   h.open();

@@ -29,14 +29,15 @@ const BUNDLE = 'codex_app_server_protocol.schemas.json';
 // method, field or value: add it here and extract again.
 const NEEDED = {
   requests: ['initialize', 'thread/start', 'thread/resume', 'thread/fork', 'thread/read', 'thread/turns/list',
-    'thread/items/list', 'thread/compact/start', 'thread/settings/update', 'turn/start', 'turn/steer', 'turn/interrupt', 'model/list'],
+    'thread/items/list', 'thread/compact/start', 'thread/settings/update', 'turn/start', 'turn/steer', 'turn/interrupt', 'model/list',
+    'config/mcpServer/reload'],
   clientNotifications: ['initialized'],
   serverRequests: ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval',
     'item/tool/requestUserInput', 'mcpServer/elicitation/request'],
   notifications: ['error', 'warning', 'deprecationNotice', 'configWarning', 'thread/started', 'thread/status/changed',
     'thread/settings/updated', 'thread/tokenUsage/updated', 'turn/started', 'turn/completed', 'turn/plan/updated', 'item/started', 'item/completed',
     'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta', 'item/reasoning/textDelta',
-    'item/commandExecution/outputDelta', 'serverRequest/resolved'],
+    'item/commandExecution/outputDelta', 'serverRequest/resolved', 'mcpServer/startupStatus/updated'],
   fields: {
     ThreadStartParams: ['threadSource', 'cwd', 'model', 'approvalPolicy', 'sandbox', 'config'],
     ThreadResumeParams: ['threadId', 'excludeTurns', 'cwd', 'model', 'approvalPolicy', 'sandbox'],

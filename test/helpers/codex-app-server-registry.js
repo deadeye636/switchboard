@@ -58,6 +58,7 @@ module.exports = {
     { name: 'the models', message: calls.modelList() },
     { name: 'another model', message: calls.modelUpdate({ threadId: 't', model: 'm', effort: null }) },
     { name: 'another model and effort', message: calls.modelUpdate({ threadId: 't', model: 'm', effort: 'low' }) },
+    { name: 'a reload of the servers', message: calls.mcpReload() },
     { name: 'a compaction', message: calls.compactStart(turn) },
     { name: 'a stop', message: calls.turnInterrupt(turn) },
     { name: 'a stop with nothing running', message: calls.turnInterrupt({ threadId: 't', turnId: null }) },

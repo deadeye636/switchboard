@@ -329,7 +329,9 @@ function showServersDialog({ list, load, act, reload: reloadServers, openUrl, on
     clearTimeout(pollTimer);
     pollTimer = null;
     if (closed) return;
-    const moving = rows.some(r => r.tone === 'waiting' && r.state === 'connecting');
+    // The backend says which rows change by themselves (`settling`), never a backend's own state word here: "connecting"
+    // is Claude's, "starting" Codex'. A disabled server or one waiting for a sign-in is waiting too and does not move.
+    const moving = rows.some(r => r.settling === true);
     if (!moving && !signIn) return;
     pollTimer = setTimeout(reload, SERVERS_POLL_MS);
   }

@@ -1,6 +1,10 @@
 {
  "version": "0.171.0",
  "requests": {
+  "config/mcpServer/reload": {
+   "params": null,
+   "response": null
+  },
   "initialize": {
    "params": "InitializeParams",
    "response": "InitializeResponse"
@@ -131,6 +135,9 @@
   },
   "item/started": {
    "params": "ItemStartedNotification"
+  },
+  "mcpServer/startupStatus/updated": {
+   "params": "McpServerStatusUpdatedNotification"
   },
   "serverRequest/resolved": {
    "params": "ServerRequestResolvedNotification"
@@ -3510,6 +3517,64 @@
    },
    "required": [
     "action"
+   ],
+   "type": "object"
+  },
+  "McpServerStartupFailureReason": {
+   "enum": [
+    "reauthenticationRequired"
+   ],
+   "type": "string"
+  },
+  "McpServerStartupState": {
+   "enum": [
+    "starting",
+    "ready",
+    "failed",
+    "cancelled"
+   ],
+   "type": "string"
+  },
+  "McpServerStatusUpdatedNotification": {
+   "properties": {
+    "environmentId": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "error": {
+     "type": [
+      "string",
+      "null"
+     ]
+    },
+    "failureReason": {
+     "anyOf": [
+      {
+       "$ref": "McpServerStartupFailureReason"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "status": {
+     "$ref": "McpServerStartupState"
+    },
+    "threadId": {
+     "type": [
+      "string",
+      "null"
+     ]
+    }
+   },
+   "required": [
+    "name",
+    "status"
    ],
    "type": "object"
   },

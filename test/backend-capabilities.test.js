@@ -156,7 +156,7 @@ const PINNED = {
     contextFill: 'yes',
     mcpInject: 'limited', // spec 49 (#911): -c rows fixed for the process; under policy never a call fails
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
-    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
+    mcpReload: 'limited', // spec 50 T8: a manual reload re-reads config.toml; the app-given -c servers are fixed per process (restart notice)
     review: 'no',     // spec 39: not measured over app-server yet
     task: 'no',     // spec 41: not measured over app-server yet
     idleMaintenance: 'limited', // spec 45: one sample per gap

@@ -1114,7 +1114,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         // and `serverAction`. Not awaited, like the figures, and nothing is appended: a list in the conversation
         // would be stale the moment a server moved.
         flushPartial();
-        if (typeof rpc.serversCommand !== 'function' || typeof rpc.serverList !== 'function') return;
+        if (!hasServerSource(rpc) || typeof rpc.serverList !== 'function') return;
         readServers(state).then((list) => {
           if (!list) { sendOp(state, { op: 'notice', level: 'warning', text: 'The session did not list its MCP servers.' }); return; }
           sendOp(state, { op: 'servers', list: withReloadFlag(state.handle.sessionId(), list) });
@@ -2506,16 +2506,21 @@ async function taskOutput(sessionId, taskId) {
 
 // --- the session's MCP servers (#719, #728) ---
 
+// Where the servers come from: a request (`serversCommand`) or, for a backend that already holds the answer (Codex: the
+// thread's startup notifications; asking it would read the configuration and start a copy of each server), `serversNow()`
+// on its instance, which is read first and makes no request. Either one, beside `serverList`.
+const hasServerSource = (rpc) => typeof rpc.serversNow === 'function' || typeof rpc.serversCommand === 'function';
+
 // The backend's rows for the servers, or null when the runtime gave no list.
 async function readServers(state) {
-  const res = await state.request(state.rpc.serversCommand);
+  const res = typeof state.rpc.serversNow === 'function' ? state.rpc.serversNow() : await state.request(state.rpc.serversCommand);
   try { return state.rpc.serverList(res); } catch { return null; }
 }
 
 async function listServers(sessionId) {
   const state = stateFor(sessionId);
   if (!state) return { ok: false, error: 'This session is not running.' };
-  if (typeof state.rpc.serversCommand !== 'function' || typeof state.rpc.serverList !== 'function') {
+  if (!hasServerSource(state.rpc) || typeof state.rpc.serverList !== 'function') {
     return { ok: false, error: 'This session cannot list its servers.' };
   }
   const list = await readServers(state);

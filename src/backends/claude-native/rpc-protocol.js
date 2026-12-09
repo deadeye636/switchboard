@@ -1405,6 +1405,8 @@ function serverList(response) {
       tone: known.tone,
       // Waiting on a sign-in the user has to give: the view reconnects once it has been given (#728, O3).
       needsSignIn: status === 'needs-auth',
+      // The one state that changes by itself, so the dialog asks again while a row is in it (spec 50, #910).
+      settling: status === 'pending',
       tools: tools ? tools.length : null,
       // Names and the hints the CLI reads from them, never a description or a schema: `mcp_status` sends none.
       toolList: tools ? tools.map(t => ({

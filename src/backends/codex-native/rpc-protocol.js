@@ -19,7 +19,7 @@
 const { cliComplaint } = require('../cli-probe');
 const { parseVersion } = require('../cli-version');
 const { THREAD_SOURCE } = require('../codex/transport-marker');
-const { NOTICES, textOf, oneLineDescription } = require('../rpc-shared');
+const { NOTICES, textOf, oneLineDescription, safeError } = require('../rpc-shared');
 const items = require('./items');
 const approvals = require('./approvals');
 const { version: APP_VERSION } = require('../../../package.json');
@@ -63,6 +63,9 @@ const calls = {
   // The model and the effort from the next turn on, in whichever mode the thread is (measured, #909).
   modelUpdate: ({ threadId, model, effort }) => ({ method: 'thread/settings/update', params: given({ threadId, model, effort }) }),
   modelList: () => ({ method: 'model/list', params: {} }),
+  // Re-reads `config.toml` for the running thread and answers `{}` (measured, spec 49), sent without a `params` member (the schema's
+  // method takes none). A server added there starts; one already connected is not started again. The `-c` rows the launch gave are fixed for the process.
+  mcpReload: () => ({ method: 'config/mcpServer/reload' }),
   // Answered at once, and then it runs as a turn (measured). It takes no instructions.
   compactStart: ({ threadId }) => ({ method: 'thread/compact/start', params: { threadId } }),
   // An empty turn id is answered and stops nothing (measured), which is what a Stop with no turn running should do.
@@ -123,7 +126,8 @@ function contextOf(usage, model) {
 /** The notifications the decoder reads; the others are not about anything the view draws. */
 const NOTIFICATIONS = ['turn/started', 'turn/completed', 'thread/tokenUsage/updated', 'error', 'warning', 'configWarning',
   'item/started', 'item/completed', 'item/agentMessage/delta', 'item/plan/delta', 'item/reasoning/summaryTextDelta',
-  'item/reasoning/textDelta', 'item/commandExecution/outputDelta', 'serverRequest/resolved', 'thread/settings/updated'];
+  'item/reasoning/textDelta', 'item/commandExecution/outputDelta', 'serverRequest/resolved', 'thread/settings/updated',
+  'mcpServer/startupStatus/updated'];
 
 // Codex' two modes, in the words of its terminal. In plan mode it looks, asks and proposes, and changes nothing; only there
 // does it put its questions to the user (measured). The mode is the thread's: a resume finds it as it was left.
@@ -149,6 +153,8 @@ const effortsOf = (model) => (model.supportedReasoningEfforts || []).map(e => e 
 
 // What a running command shows is its last lines, so the rest of a long output is not carried along with every piece.
 const LIVE_OUTPUT_CAP = 4000;
+
+const REANNOUNCE_GRACE_MS = 3000;
 
 const OUTCOMES = { interrupted: 'stopped', failed: 'failed' };
 
@@ -181,10 +187,29 @@ function createInstance({ init, link }) {
     cut: [],             // { entry, turnId } of messages a turn's end cut off, which Codex does not list
     patches: new Map(),  // item id -> a patch of an agent's, which is not drawn and may still be asked about
     running: new Map(),  // item id -> { item, output, turnId, times } of a call that has started: what it is, and its output so far
+    servers: new Map(),  // MCP server name -> { status, error, tick } of the last `mcpServer/startupStatus/updated` for this thread (#910)
+    tick: 0,             // counts those notifications, so a reload can tell a row announced since it was sent from an older one
+    reloads: new Map(),  // request id of a `config/mcpServer/reload` -> the tick when it was built
+    graceTimer: null,    // ends the wait for a reload's re-announcements
   };
   const opts = init || {};
   // The core's own bound on a start ends a handshake that hangs; a shorter one per request would only word it worse.
   const ask = (call, onId) => link.request((id) => { if (onId) onId(id); return { id, ...call }; }, { timeoutMs: 0 });
+
+  // How long a row a reload did not re-announce is still believed. The announcements were seen to come after the answer
+  // in the click test; the dialog shows the row as settling meanwhile. Unref'd: a timer must not hold the app, and one that
+  // fires after the session ended only edits this instance's own map.
+  function awaitReannouncements(since) {
+    let waiting = false;
+    for (const v of s.servers.values()) if (v.tick <= since) { v.pending = true; waiting = true; }
+    if (!waiting) return;
+    if (s.graceTimer) clearTimeout(s.graceTimer);
+    s.graceTimer = setTimeout(() => {
+      s.graceTimer = null;
+      for (const [name, v] of s.servers) if (v.pending) s.servers.delete(name);
+    }, REANNOUNCE_GRACE_MS);
+    if (typeof s.graceTimer.unref === 'function') s.graceTimer.unref();
+  }
 
   async function bootstrap() {
     const hello = await ask(calls.initialize());
@@ -313,6 +338,16 @@ function createInstance({ init, link }) {
       s.effort = payload.data.reasoningEffort || null;
       // Only a resume is answered with the mode, and not by every version; a new thread and a fork start in the default one.
       s.mode = (payload.data.collaborationMode && payload.data.collaborationMode.mode) || (opts.resume ? null : MODE_CYCLE[0]);
+    }
+    // A reload that succeeded: Codex re-announces EVERY server that remains with a fresh `mcpServer/startupStatus/updated` (a
+    // `-c` launch override included) and none for one dropped from config.toml (measured on 0.174, spec 49 "#910": after a
+    // reload that dropped `alpha` the thread got `delta: ready` and `beta: ready`, nothing for `alpha`). Whether those come
+    // before or after the `{}` answer is not fixed, so a row not announced since the request is held as pending (the dialog
+    // polls) and dropped only if no announcement comes within the grace.
+    if (s.reloads.has(id)) {
+      const since = s.reloads.get(id);
+      s.reloads.delete(id);
+      if (!refused) awaitReannouncements(since);
     }
     const change = s.changes.get(id);
     if (change) {
@@ -519,6 +554,11 @@ function createInstance({ init, link }) {
       case 'warning': return p.message ? [{ op: 'notice', level: 'warning', text: String(p.message).slice(0, SAID_CAP) }] : [];
       case 'configWarning': return p.summary ? [{ op: 'notice', level: 'warning', text: String(p.summary).slice(0, SAID_CAP) }] : [];
       case 'thread/settings/updated': return p.threadSettings ? settingsUpdated(p.threadSettings) : [];
+      case 'mcpServer/startupStatus/updated':
+        if (typeof p.name === 'string' && p.name && typeof p.status === 'string') {
+          s.servers.set(p.name, { status: p.status, error: p.error || p.failureReason || '', tick: ++s.tick });
+        }
+        return [];
       case 'thread/tokenUsage/updated': {
         // The figures of the model before, under the name of the one now, would be nobody's.
         const context = s.stale && p.turnId === s.stale ? null : contextOf(p.tokenUsage, s.model);
@@ -546,6 +586,11 @@ function createInstance({ init, link }) {
     modelFromSwitch: () => s.model,
     setTuningCommand,
     tuningNow,
+    // The server dialog's data is the thread's own startup notifications, held here: `mcpServerStatus/list` reads the
+    // configuration and starts a copy of every stdio server (spec 50, O6). The core asks this before any request.
+    // The core builds the line twice, as 'probe' and for real; only the real one is a reload to remember.
+    mcpReloadCommand: (id) => { if (id !== 'probe') s.reloads.set(id, s.tick); return { id, ...calls.mcpReload() }; },
+    serversNow: () => ({ success: true, data: { servers: [...s.servers].map(([name, v]) => ({ name, status: v.status, error: v.error, confirming: !!v.pending })) } }),
     // Asked once the conversation is open.
     launchMode: () => s.mode,
     createDecoder: () => ({ decode, currentPartial }),
@@ -557,9 +602,56 @@ function answerStartsTurn(res) {
   return res && res.data && res.data.turn ? true : null;
 }
 
+// --- The MCP servers (spec 50, #910) ---
+
+/** A bare `/mcp` is the app's: it opens the server dialog. With arguments it is Codex'. */
+function appCommandOp(text) {
+  return /^\s*\/mcp\s*$/.test(String(text == null ? '' : text)) ? { op: 'servers' } : null;
+}
+
+// The state words of the startup notifications. One not listed here is shown as it came, as waiting.
+const SERVER_STATES = {
+  starting: { label: 'starting', tone: 'waiting' },
+  ready: { label: 'ready', tone: 'ok' },
+  failed: { label: 'failed', tone: 'failed' },
+};
+
+/** The dialog's rows from what `serversNow` answered: a name and a state, no tool counts, no config, no actions. */
+function serverList(response) {
+  const list = response && response.success !== false && response.data && response.data.servers;
+  if (!Array.isArray(list)) return null;
+  const rows = [];
+  for (const sv of list) {
+    if (!sv || typeof sv.name !== 'string' || !sv.name) continue;
+    const status = typeof sv.status === 'string' ? sv.status : '';
+    const known = SERVER_STATES[status] || { label: status || 'unknown', tone: 'waiting' };
+    rows.push({
+      name: sv.name, scope: '', group: 'MCP servers', groupOrder: 0,
+      state: known.label, tone: known.tone, needsSignIn: false, settling: status === 'starting' || sv.confirming === true,
+      tools: null, toolList: [],
+      error: known.tone === 'failed' && typeof sv.error === 'string' ? safeError(sv.error) : '',
+      actions: [],
+    });
+  }
+  return { title: 'MCP servers', rows };
+}
+
+// The manual reload: `rows` are ignored (the core sends none for a notice-only backend); Codex re-reads its own config.
+const mcpReloadCommand = (id) => ({ id, ...calls.mcpReload() });
+
+function mcpReloadResult(response) {
+  if (!response || response.success === false) {
+    return { ok: false, error: response && typeof response.error === 'string' && response.error ? safeError(response.error) : 'No answer from the session.' };
+  }
+  return { ok: true, error: '' };
+}
+
 /** The line that answers a question, from the question itself. */
 function answerCommand(id, answer, ask) {
   return approvals.answerLine(ask, answer);
 }
 
-module.exports = { createInstance, responseOf, answerStartsTurn, answerCommand, promptTextOf, modeInfo, MODE_CYCLE, calls, NOTIFICATIONS };
+module.exports = {
+  createInstance, responseOf, answerStartsTurn, answerCommand, promptTextOf, modeInfo, MODE_CYCLE, calls, NOTIFICATIONS,
+  appCommandOp, serverList, mcpReloadCommand, mcpReloadResult,
+};

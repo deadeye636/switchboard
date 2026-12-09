@@ -689,13 +689,15 @@ answers instead of the core learning its format:
   core handles for it, or `null`. `sendTurn` asks it first, draws the line as the user's entry and hands the
   op to `handleOp` — no turn, no busy edge, never held. claude-native names `servers` for a bare `/mcp`, and
   the core answers that op through `serversCommand` + `serverList` (a pair, like the figures): the backend's
-  rows in words — `{ name, scope, group, groupOrder, state, tone, needsSignIn, tools, toolList, error,
-  actions }`, `tone` one of `ok` / `waiting` / `failed` — handed to the view as a `servers` op, which opens
+  rows in words — `{ name, scope, group, groupOrder, state, tone, needsSignIn, settling, tools, toolList, error,
+  actions }`, `tone` one of `ok` / `waiting` / `failed`, `settling` true while a row is in a state that changes by itself (the view asks again then, #910) — handed to the view as a `servers` op, which opens
   them as a manager (#728); nothing is appended to the conversation. `actions` is `[{ id, label, confirm? }]`
   in the backend's own words, decided from the server's state and kind; the core runs one through
   `serverActionCommand(id, name, action, extra)` + `serverActionResult(response)` → `{ ok, error, authUrl }`
   (a pair, both or neither) and refuses an action that builds no request. `tools` is the view's own page and
-  sends nothing. A server's config never leaves the backend. pi-native declares none.
+  sends nothing. A server's config never leaves the backend. A backend that already holds the answer declares `serversNow()` on its
+  instance (codex-native: the thread's `mcpServer/startupStatus/updated` states; asking would read the config and start a copy of
+  every stdio server) and the core answers from it without a request, in place of `serversCommand` (either one, beside `serverList`). pi-native declares none.
   `mcpReloadCommand(id, { rows, previous })` + `mcpReloadResult(response)` → `{ ok, error, added, removed }` (a pair, both or neither;
   spec 50, #910) is the live reload of the servers: `rows` are neutral (the core leaves the launch-given ones out), `null` is a
   reload of the runtime's own configuration; the builder is pure (the core calls it twice, probe and real), and the error text
