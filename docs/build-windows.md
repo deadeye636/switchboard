@@ -40,9 +40,12 @@ An older node-gyp does not recognise VS 2026 (toolset major 18) and aborts the n
 
 **Durable fix** — in `package.json`:
 ```json
-"overrides": { "node-gyp": "13.0.0" }
+"overrides": { "node-gyp": "13.2.0", "tar": "8.0.2" }
 ```
-That forces node-gyp 13 for every transitive dependency. **Do not remove it.**
+That forces node-gyp 13 for every transitive dependency. **Do not remove it.** node-gyp 13.2.0 is the
+first that takes tar 8; 13.0.0 piped into `tar.extract()`, which is no stream in tar 8. The `tar`
+override lifts the copy `app-builder-lib` asks for (`^7.5.7`) to 8 as well, which clears the tar
+advisories below 8.0.2.
 
 ### 2. node-pty's Spectre mitigation (MSB8040)
 

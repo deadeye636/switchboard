@@ -60,7 +60,8 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 20
+          # 22, not 20: tar 8 and undici 8 (node-gyp 13.2.0) require it. Same as ci.yml.
+          node-version: 22
           cache: npm
 
       - uses: actions/setup-python@v7

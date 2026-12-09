@@ -99,6 +99,7 @@ One workaround is per-shell and not patchable — node-pty's build step fails wi
 unset NoDefaultCurrentDirectoryInExePath && npm run build:win
 ```
 
-The other two are durable in-repo: `"overrides": { "node-gyp": "13.0.0" }` in `package.json`, and
-`patches/node-pty+1.2.0-beta.18.patch` (Spectre mitigation off) re-applied by the `postinstall` hook. Don't
-remove either.
+The other two are durable in-repo: `"overrides": { "node-gyp": "13.2.0", "tar": "8.0.2" }` in
+`package.json` (`docs/build-windows.md` says why both), and `patches/node-pty+1.2.0-beta.18.patch`
+(Spectre mitigation off) re-applied by the `postinstall` hook. Don't remove either. The overrides need
+Node 22 (tar 8, undici 8), which is why `.github/workflows/build.yml` builds releases on 22.
