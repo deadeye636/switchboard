@@ -439,7 +439,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   are sent, held, steered and stopped from the text field; sessions are resumed and forked. It needs Codex 0.151.0 or newer, starts only in a project Codex trusts, and handles no login. The sessions stay Codex' rows: a marker in the rollout says where one was
   started, and switched off they open in the terminal. Off by default. Shift+Tab switches Codex' plan mode, in which
   its questions to the user arrive as a card. Images pasted or dropped go out with the next turn. The model and the effort are switched from the
-  session line (#909). Idle maintenance (spec 45) covers it. Not built yet: `/` commands, the `!` line.
+  session line (#909). Idle maintenance (spec 45) covers it. Enabled skills and GUI slash commands (#915) are available from the conversation field and sidebar; unsupported TUI commands are refused with the draft kept. The `!` line is not built yet.
   Spec: [`specs/49-codex-native.md`](specs/49-codex-native.md).
 - **One row per CLI (#761)** — a CLI and its GUI mode (`Claude` / `Claude (GUI)`, `Codex` / `Codex (GUI)`, `Pi` / `Pi (GUI)`) are one row,
   one launch-defaults page and one project pane, with a mode badge (Terminal, GUI or Both; a click opens the choices) that

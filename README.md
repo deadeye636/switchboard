@@ -154,6 +154,7 @@ chart rather than a row of zeroes.
   from the row, the pane menu, the command palette or *Resume with config*. A running session is stopped
   and opened there again in the same tab, once it is idle. The choice is remembered for that session until
   you pick *Use the default view*.
+- **Codex (GUI) skills and slash commands** — type `/` for the commands this view supports, including `/skills`, `/mcp`, `/model`, `/plan`, `/compact`, `/new`, `/fork`, `/rename`, `/copy` and `/quit`. The skill picker uses the running Codex session's enabled skills and sends the selected skill by name and path. Unsupported TUI commands return an error and keep the draft. → [Codex GUI commands](docs/codex-gui-commands.md)
 - **One row per CLI** — Claude and Claude (GUI), Codex and Codex (GUI), Pi and Pi (GUI) are one row in Settings with a mode badge (Terminal,
   GUI or Both, click to change), one launch-defaults page, and one pane per project. Fields both modes share, such as the model, are set once.
   The New Session list and the welcome tour group them the same way. With both modes on, the row starts the mode you

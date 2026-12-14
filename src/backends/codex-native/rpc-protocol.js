@@ -22,6 +22,7 @@ const { THREAD_SOURCE } = require('../codex/transport-marker');
 const { NOTICES, textOf, oneLineDescription, safeError } = require('../rpc-shared');
 const items = require('./items');
 const approvals = require('./approvals');
+const sessionCommands = require('./session-commands');
 const { version: APP_VERSION } = require('../../../package.json');
 
 // --- What is sent ---
@@ -50,8 +51,8 @@ const calls = {
   threadResume: (init) => ({ method: 'thread/resume', params: given({ ...threadOptions(init), threadId: init.resume, excludeTurns: true }) }),
   // A fork does not inherit the marker (measured).
   threadFork: (init) => ({ method: 'thread/fork', params: given({ ...threadOptions(init), threadId: init.forkFrom, excludeTurns: true, threadSource: THREAD_SOURCE }) }),
-  turnStart: ({ threadId, text, images, effort }) => ({ method: 'turn/start', params: given({ threadId, input: inputOf(text, images), effort }) }),
-  turnSteer: ({ threadId, turnId, text, images }) => ({ method: 'turn/steer', params: { threadId, expectedTurnId: turnId, input: inputOf(text, images) } }),
+  turnStart: ({ threadId, text, images, skill, effort }) => ({ method: 'turn/start', params: given({ threadId, input: inputOf(text, images, skill), effort }) }),
+  turnSteer: ({ threadId, turnId, text, images, skill }) => ({ method: 'turn/steer', params: { threadId, expectedTurnId: turnId, input: inputOf(text, images, skill) } }),
   // Newest first, so a long conversation's end is what is read when it is not read whole.
   itemsList: ({ threadId, cursor }) => ({ method: 'thread/items/list', params: given({ threadId, cursor, limit: PAGE_ITEMS, sortDirection: 'desc' }) }),
   // The thread's mode from its next turn on. It comes with a model and an effort and sets both, so they are the ones the
@@ -63,6 +64,9 @@ const calls = {
   // The model and the effort from the next turn on, in whichever mode the thread is (measured, #909).
   modelUpdate: ({ threadId, model, effort }) => ({ method: 'thread/settings/update', params: given({ threadId, model, effort }) }),
   modelList: () => ({ method: 'model/list', params: {} }),
+  // `fresh` for the check before a send: a skill switched off since the last listing must not pass it. The picker and the
+  // sidebar take Codex' cached list.
+  skillsList: (cwd, fresh) => ({ method: 'skills/list', params: fresh ? { cwds: [cwd], forceReload: true } : { cwds: [cwd] } }),
   // Re-reads `config.toml` for the running thread and answers `{}` (measured, spec 49), sent without a `params` member (the schema's
   // method takes none). A server added there starts; one already connected is not started again. The `-c` rows the launch gave are fixed for the process.
   mcpReload: () => ({ method: 'config/mcpServer/reload' }),
@@ -74,8 +78,13 @@ const calls = {
 
 // The text, then the images in their order: the text names the n-th as `[Image #n]`. An image goes along whole, and Codex
 // lists it again the same way (measured), so no file is written for it. One sent without a word has no text part.
-function inputOf(text, images = []) {
-  return [...(text || !images.length ? [{ type: 'text', text }] : []), ...images.map(({ mimeType, data }) => ({ type: 'image', url: `data:${mimeType};base64,${data}` }))];
+function inputOf(text, images = [], skill = null) {
+  const pictureItems = Array.isArray(images) ? images : [];
+  return [
+    ...(text || !pictureItems.length ? [{ type: 'text', text }] : []),
+    ...pictureItems.map(({ mimeType, data }) => ({ type: 'image', url: `data:${mimeType};base64,${data}` })),
+    ...(skill ? [{ type: 'skill', name: skill.name, path: skill.path }] : []),
+  ];
 }
 
 function openCall(init) {
@@ -224,11 +233,11 @@ function createInstance({ init, link }) {
 
   // A prompt to a session that works goes into the running turn. Codex does the same with a second `turn/start`
   // (measured), so one sent in the moment before the turn's id is known is not lost either.
-  function sendCommand({ id, text, images, busy }) {
-    if (busy && s.turnId) return { id, ...calls.turnSteer({ threadId: s.threadId, turnId: s.turnId, text, images }) };
+  function sendCommand({ id, text, images, skill, busy }) {
+    if (busy && s.turnId) return { id, ...calls.turnSteer({ threadId: s.threadId, turnId: s.turnId, text, images, skill }) };
     s.stopAtStart = false; // a Stop was about what came before it
     s.starts.add(id);
-    return { id, ...calls.turnStart({ threadId: s.threadId, text, images, effort: coming('effort') || s.wanted }) };
+    return { id, ...calls.turnStart({ threadId: s.threadId, text, images, skill, effort: coming('effort') || s.wanted }) };
   }
 
   // The idle schedule's own turns (spec 45). Whether a compaction took place is said by its item, not by its turn's end.
@@ -580,6 +589,13 @@ function createInstance({ init, link }) {
     usageOf,
     setModeCommand,
     modelsCommand: (id) => ({ id, ...calls.modelList() }),
+    skillsCommand: (id, { fresh = false } = {}) => ({ id, ...calls.skillsList(opts.cwd, fresh) }),
+    skillsFromResponse,
+    disabledSkillsFromResponse,
+    lastReplyCommand: (id) => ({ id, ...calls.itemsList({ threadId: s.threadId }) }),
+    // A thread with no turn yet cannot be listed: that refusal means "no reply yet", not "no answer".
+    lastReplyText: (res) => (nothingToList(res) ? null : lastReplyText(res)),
+    copiedNotice,
     modelsFromResponse,
     setModelCommand,
     // Codex' answer names no model; what it answered is in force by then.
@@ -604,9 +620,52 @@ function answerStartsTurn(res) {
 
 // --- The MCP servers (spec 50, #910) ---
 
-/** A bare `/mcp` is the app's: it opens the server dialog. With arguments it is Codex'. */
-function appCommandOp(text) {
-  return /^\s*\/mcp\s*$/.test(String(text == null ? '' : text)) ? { op: 'servers' } : null;
+const { appCommandOp, commandsNow } = sessionCommands;
+
+/** Runtime skill rows are the authority for this session, including project and plugin roots. */
+function skillsFromResponse(response) {
+  const entries = response && response.success !== false && response.data && response.data.data;
+  if (!Array.isArray(entries)) return null;
+  return entries.flatMap(entry => Array.isArray(entry && entry.skills) ? entry.skills : [])
+    .filter(skill => skill && skill.enabled === true && typeof skill.name === 'string' && skill.name
+      && typeof skill.path === 'string' && skill.path)
+    .map(skill => ({
+      name: skill.name,
+      filePath: skill.path,
+      scope: skill.scope === 'repo' ? 'project' : 'global',
+      origin: skill.pluginId ? `Codex · Plugin ${skill.pluginId}` : `Codex · ${skill.scope === 'repo' ? 'project' : 'global'}`,
+      invocation: `$${skill.name}`,
+    }));
+}
+
+/** The names of the skills this session knows but has switched off: a typed `$name` of one is refused, not sent as text. */
+function disabledSkillsFromResponse(response) {
+  const entries = response && response.success !== false && response.data && response.data.data;
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap(entry => Array.isArray(entry && entry.skills) ? entry.skills : [])
+    .filter(skill => skill && skill.enabled === false && typeof skill.name === 'string' && skill.name)
+    .map(skill => skill.name);
+}
+
+// --- The agent's last reply (`/copy`, #915) ---
+
+/**
+ * The newest agent message on the first page of the thread's items, newest first. Three answers, as Pi's: a string,
+ * `null` for a thread with no reply on that page, `undefined` when the request was not answered.
+ */
+function lastReplyText(response) {
+  if (!response || response.success === false) return undefined;
+  const listed = response.data && Array.isArray(response.data.data) ? response.data.data : [];
+  const reply = listed.find(l => l && l.item && l.item.type === 'agentMessage' && typeof l.item.text === 'string' && l.item.text);
+  return reply ? reply.item.text : null;
+}
+
+function copiedNotice({ text, copied } = {}) {
+  if (text === undefined) return { level: 'warning', text: 'Codex did not list the conversation, so nothing was copied.' };
+  if (text === null) return { level: 'info', text: 'The agent has not replied recently in this session, so there is nothing to copy.' };
+  if (!copied) return { level: 'error', text: 'The reply could not be put on the clipboard.' };
+  const lines = String(text).split('\n').length;
+  return { level: 'info', text: `The agent's last reply is on the clipboard (${lines} ${lines === 1 ? 'line' : 'lines'}).` };
 }
 
 // The state words of the startup notifications. One not listed here is shown as it came, as waiting.
@@ -653,5 +712,5 @@ function answerCommand(id, answer, ask) {
 
 module.exports = {
   createInstance, responseOf, answerStartsTurn, answerCommand, promptTextOf, modeInfo, MODE_CYCLE, calls, NOTIFICATIONS,
-  appCommandOp, serverList, mcpReloadCommand, mcpReloadResult,
+  appCommandOp, commandsNow, serverList, mcpReloadCommand, mcpReloadResult,
 };

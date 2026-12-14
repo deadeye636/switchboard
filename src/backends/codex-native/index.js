@@ -27,6 +27,10 @@ const protocol = require('./rpc-protocol');
 const items = require('./items');
 const { IMAGE_INPUT } = require('../rpc-shared');
 
+// Codex' skill marker: `$name`, standing as a word of its own. What may follow it is a space, the end, or punctuation.
+const MARKER_END = '(?=$|[\\s,;!?)]|[.:](?:\\s|$))';
+const SKILL_MARKER = new RegExp(`(?:^|\\s)\\$([A-Za-z0-9](?:[\\w.:-]*[\\w-])?)${MARKER_END}`, 'g');
+
 // Codex' own declarations, so a list or a caveat changed there reaches this dialog too, and the values are stored once for
 // both modes (src/shared/backend-modes.js). Each of the first four has a field in app-server's protocol; the terminal's other
 // options are flags of its command line, and none of them has been measured here (spec 49 O4). The three tool-group toggles
@@ -80,6 +84,7 @@ const capabilities = {
   review: { state: 'no', note: 'a review has not been measured over app-server yet' },
   task: { state: 'no', note: 'a task has not been measured over app-server yet' },
   idleMaintenance: { state: 'limited', note: 'a cache hit is judged from the turn\'s own figures; how long the cache holds was measured once per gap, on one model' },
+  skillInvoke: { state: 'yes', note: 'the running app-server lists enabled skills and accepts a selected skill by name and path' },
   viewportPaging: { state: 'no', note: 'no terminal — the conversation view scrolls itself' },
 };
 
@@ -117,6 +122,13 @@ module.exports = {
     assistantTextOf: items.assistantTextOf,
     // The server dialog (spec 50, O6): rows from the thread's startup notifications, which the instance holds (`serversNow`).
     appCommandOp: protocol.appCommandOp,
+    commandsNow: protocol.commandsNow,
+    // Every `$name` in a prompt, Codex' skill marker, in order, to check before the turn. The core takes the first that names
+    // a skill of this session; a word that names none (`$5`, `$var`) is text.
+    typedSkills: text => [...String(text).matchAll(SKILL_MARKER)].map(m => m[1]),
+    // Is a skill's invocation in the text as a word of its own? A name may hold a space, so the text is not split.
+    mentionsSkill: (text, invocation) => !!invocation
+      && new RegExp(`(?:^|\\s)${String(invocation).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${MARKER_END}`).test(String(text)),
     serverList: protocol.serverList,
     // The manual reload (spec 50, O1): Codex re-reads its own configuration; the core sends no rows for it.
     mcpReloadCommand: protocol.mcpReloadCommand,
@@ -166,6 +178,7 @@ module.exports = {
   deleteSessions: codex.deleteSessions,
   projectTrust: codex.projectTrust,
   listResources: codex.listResources,
+  skillInvocation: ({ name }) => (name ? `$${name}` : null),
   listPlugins: codex.listPlugins,
   listApps: codex.listApps,
   listModels: codex.listModels,

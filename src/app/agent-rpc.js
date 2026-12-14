@@ -776,7 +776,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     const pending = state.queue.steering.length + state.queue.followUp.length > 0;
     // A maintenance turn is nobody's work to come back to (spec 45, E8): the delivery raises no attention for it. A question
     // still does, because a session blocked on one holds the user's prompts behind it.
-    const quiet = state.maintenance && kind !== 'waiting' ? { quiet: true } : {};
+    const quiet = state.maintenance && !state.maintenance.manual && kind !== 'waiting' ? { quiet: true } : {};
     try { ctx.deliverBindSignal(found.id, { kind, pending, ...quiet, ...(extra || {}) }); } catch (err) {
       ctx.log.warn(`[agent-rpc] state not delivered: ${err.message}`);
     }
@@ -911,7 +911,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         // `turn_start` because an RPC `agent_start` IS a turn beginning — the one fact that releases a
         // held "finished" (#495) — and only the start says so, never the settle.
         report(op.busy ? 'busy' : 'idle', op.busy ? { turn_start: true } : undefined);
-        const quietEdge = Boolean(state.maintenance);
+        const quietEdge = Boolean(state.maintenance && !state.maintenance.manual);
         // Whether an action that names its confirming op got it before its end; `null` where it names none.
         const confirmed = !op.busy && state.maintenance && state.maintenance.confirmedBy ? state.maintenance.confirmed === true : null;
         if (!op.busy) {
@@ -920,7 +920,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
           const open = state.asks.values().next().value;
           if (open) report('waiting', { prompt_kind: open.method });
         }
-        sendOp(state, state.maintenance ? { ...op, maintenance: true } : op);
+        sendOp(state, quietEdge ? { ...op, maintenance: true } : op);
         // Either edge ends a held prompt's flight: it started, or the turn it would have started is over.
         state.heldInFlight = false;
         clearTurnGap();
@@ -1120,6 +1120,20 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
           sendOp(state, { op: 'servers', list: withReloadFlag(state.handle.sessionId(), list) });
         }).catch((err) => ctx.log.warn(`[agent-rpc] the MCP servers were not read: ${err.message}`));
         return;
+      case 'skills':
+      case 'model':
+        sendOp(state, { op: 'openControl', kind: op.op });
+        return;
+      case 'status':
+        sendOp(state, { op: 'notice', level: 'info', text: `Model: ${(state.context && state.context.model) || 'default'} · Mode: ${(state.mode && state.mode.label) || 'default'}` });
+        return;
+      case 'cwd':
+        sendOp(state, { op: 'notice', level: 'info', text: state.cwd });
+        return;
+      case 'help':
+        if (typeof rpc.commandsNow !== 'function') return;
+        sendOp(state, { op: 'notice', level: 'info', text: `Available commands: ${rpc.commandsNow().map(c => `/${c.name}`).join(', ')}` });
+        return;
       case 'navigated': {
         // A move this process asked for (`navigateBranch`) is done. Only ours: the token is what says so.
         // The leaf moving is not a turn, so nothing else in the stream would redraw the conversation — the
@@ -1165,7 +1179,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         if (split) op = { ...op, entry: settleTaskOutput(state, split, statSizeSync(split.file)) };
         // A maintenance turn's prompt played back (spec 45, O5) and its reply text, while it runs. Nothing else: a compaction's
         // summary stays visible, and a line of the user's that enters the turn ends the maintenance first (`takeOverWarmTurn`).
-        if (state.maintenance && maintenanceEntry(rpc, op.entry)) op = { ...op, entry: { ...op.entry, maintenance: true } };
+        if (state.maintenance && !state.maintenance.manual && maintenanceEntry(rpc, op.entry)) op = { ...op, entry: { ...op.entry, maintenance: true } };
         state.documents.note(op.entry);
         const key = typeof rpc.entryKey === 'function' && op.entry ? rpc.entryKey(op.entry) : null;
         if (key) {
@@ -1274,7 +1288,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // Held prompts never reached the runtime: each goes back to the input rather than vanishing with the process.
     // With their images, through the view's own take-back — they were never offered to the session, so the
     // "did not take this message" of an `unsent` would be the wrong sentence.
-    const back = state.held.splice(0).map(h => ({ text: h.text, images: h.images || [] }));
+    const back = state.held.splice(0).map(h => ({ text: h.text, images: h.images || [], ...(h.skill && { skill: h.skill }) }));
     state.heldPaused = false;
     state.heldInFlight = false;
     clearTurnGap();
@@ -1331,10 +1345,10 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // A turn carries the shell lines run since the last one (`carryFor`, #786), and they are spent once the line
   // is written — or, for a runtime that answers, once it took it. `carryOnly` is the turn that carries nothing
   // else (`deliverShellCarry`, #788).
-  function send({ text, mode, images, carryOnly }) {
+  function send({ text, mode, images, skill, carryOnly }) {
     // A line nobody answers is written, not requested, so it waits for the handshake here rather than in `request`.
     if (state.boot && rpc.sendAcknowledged === false) {
-      return state.boot.then(ok => (ok ? send({ text, mode, images, carryOnly }) : { success: false, error: 'not running' }));
+      return state.boot.then(ok => (ok ? send({ text, mode, images, skill, carryOnly }) : { success: false, error: 'not running' }));
     }
     // A line from anyone else entering a warm turn (a steer, a trigger) makes the turn theirs, so it is no longer quiet.
     takeOverWarmTurn();
@@ -1345,7 +1359,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     const carried = shellLines ? { shellLines } : {};
     if (rpc.sendAcknowledged === false) {
       const wasBusy = state.busy;
-      if (!write(rpc.sendCommand({ id: crypto.randomUUID(), text, mode, busy: wasBusy, images, ...carried }))) {
+      if (!write(rpc.sendCommand({ id: crypto.randomUUID(), text, mode, busy: wasBusy, images, skill, ...carried }))) {
         return Promise.resolve({ success: false, error: 'not running' });
       }
       spend();
@@ -1357,7 +1371,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     }
     // Only the line that opened the gap settles it: a steer's answer says nothing about a prompt's turn.
     const gap = !state.busy && !state.turnInFlight && mode === 'prompt' ? openTurnGap() : null;
-    return request((id) => rpc.sendCommand({ id, text, mode, busy: state.busy, images, ...carried })).then((res) => {
+    return request((id) => rpc.sendCommand({ id, text, mode, busy: state.busy, images, skill, ...carried })).then((res) => {
       if (res && res.success !== false) spend();
       if (gap) settleTurnGap(res, gap);
       return res;
@@ -1425,13 +1439,13 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // IDLE MAINTENANCE (spec 45). A turn or a compaction the app starts by itself, only when nothing else is going on. It
   // never goes through `sendTurn` or `send`: it must not be held and sent later as if the user had typed it, and it must
   // not take the user's finished shell lines with it. What the action is, and how it ends, is the backend's answer.
-  function maintenanceOpen() {
+  function maintenanceOpen(manual = false) {
     if (state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.reloading || state.turnInFlight) return false;
     // A review follows its one turn through the edges (spec 39), and a warm turn's edge would end the review.
     if (state.observer) return false;
     if (state.heldPaused || state.heldInFlight || state.held.length || state.asks.size) return false;
     if (rpc.sendAcknowledged === false && state.owed > 0) return false;
-    return !state.draft && !state.shellRuns.size && !state.localCommands.size && !state.shellCarry.length;
+    return (manual || !state.draft) && !state.shellRuns.size && !state.localCommands.size && !state.shellCarry.length;
   }
   state.maintenanceOpen = maintenanceOpen;
 
@@ -1453,14 +1467,14 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     }
   }
 
-  function maintain({ action, instructions } = {}) {
+  function maintain({ action, instructions, manual = false } = {}) {
     if (typeof rpc.maintenanceCommand !== 'function') return Promise.resolve({ ok: false, reason: 'declined' });
-    if (!maintenanceOpen()) return Promise.resolve({ ok: false, reason: 'blocked' });
+    if (!maintenanceOpen(manual)) return Promise.resolve({ ok: false, reason: 'blocked' });
     const id = crypto.randomUUID();
     const built = rpc.maintenanceCommand({ id, action, instructions });
     if (!built || !built.line) return Promise.resolve({ ok: false, reason: 'declined' });
     const { line, endsBy, key = null, text = null, confirmedBy = null } = built;
-    state.maintenance = { action, endsBy, confirmedBy, confirmed: false };
+    state.maintenance = { action, endsBy, confirmedBy, confirmed: false, manual };
     if (rpc.sendAcknowledged === false) {
       if (!write(line)) { endMaintenance(); return Promise.resolve({ ok: false, reason: 'not running' }); }
       handleOp({ op: 'busy', busy: true });
@@ -1560,7 +1574,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     const item = state.held.shift();
     state.heldInFlight = true;
     tellHeld();
-    send(item.images ? { text: item.text, mode: 'prompt', images: item.images } : { text: item.text, mode: 'prompt' }).then((res) => {
+    send({ text: item.text, mode: 'prompt', images: item.images || undefined, skill: item.skill }).then((res) => {
       if (state.exited || (res && res.success !== false)) return;
       // Not an answer that says no: the line is in the pipe and runs once it is read (see handBackIfRefused).
       if (res && (res.error === 'not started' || res.error === 'no answer')) return;
@@ -2013,10 +2027,62 @@ async function sendTurn(sessionId, payload) {
   const mode = SEND_MODES.has(payload && payload.mode) ? payload.mode : 'prompt';
   // A command the app answers itself (#719) goes nowhere near the runtime, busy or not. A shell line among them
   // (#786) is recorded as the composer's first, like every line sent from here, or the `shell` op refuses it.
-  const own = !images.length && typeof state.rpc.appCommandOp === 'function' ? state.rpc.appCommandOp(text) : null;
-  if (own && typeof own.op === 'string') {
+  const own = (!images.length || state.rpc.commandsNow) && typeof state.rpc.appCommandOp === 'function' ? state.rpc.appCommandOp(text) : null;
+  const isCommand = !!(own && (own.op || own.error || own.action));
+  // A skill picked in the picker must still be enabled and still be named in the text. A typed reference (the backend
+  // finds them, `typedSkills`) is a skill only when the session has one by that name: the first such name decides, and
+  // a word that names none is ordinary text. A listing that fails sends typed text as text, since the runtime resolves
+  // its own markers. Refused is only a typed name the session has switched off. The list is read fresh for this check.
+  let skill;
+  const chosen = payload?.skill;
+  const typed = !chosen && !isCommand && typeof state.rpc.typedSkills === 'function' ? state.rpc.typedSkills(text) : [];
+  if (chosen || typed.length) {
+    const listed = await listSkills(sessionId, { fresh: true });
+    if (chosen && !listed.ok) return { ok: false, error: listed.error };
+    const rows = listed.ok ? listed.skills : [];
+    const disabled = listed.ok ? (listed.disabled || []) : [];
+    const name = chosen ? chosen.name : typed.find(n => rows.some(row => row.name === n) || disabled.includes(n));
+    const matches = name ? rows.filter(row => row.name === name && (!chosen || row.filePath === chosen.path)) : [];
+    if (matches.length > 1) return { ok: false, error: 'Several skills have that name. Choose one from the skill picker.' };
+    const row = matches[0];
+    const mentioned = (r) => (typeof state.rpc.mentionsSkill === 'function' ? state.rpc.mentionsSkill(text, r.invocation) : text.includes(r.invocation));
+    if (chosen && (!row || !mentioned(row))) {
+      return { ok: false, error: 'This skill is unavailable or its reference was edited. Choose an enabled skill from the picker.' };
+    }
+    if (!chosen && name && !row) return { ok: false, error: `The skill "${name}" is unavailable: this session has it switched off.` };
+    if (row) skill = { name: row.name, path: row.filePath, invocation: row.invocation };
+  }
+  if (isCommand) {
+    if (own.error) return { ok: false, error: own.error };
+    if (images.length || skill) return { ok: false, error: 'A slash command cannot include an image or skill.' };
+    if (['newSession', 'forkSession', 'apps', 'plugins', 'mention', 'rename', 'stopSession'].includes(own.action)) {
+      if ((own.action === 'forkSession' || own.action === 'newSession') && (state.busy || state.turnInFlight)) {
+        return { ok: false, error: 'Wait for the current turn to finish first.' };
+      }
+      return own.argument ? { ok: true, control: own.action, argument: own.argument } : { ok: true, control: own.action };
+    }
+    if (own.action === 'compact') {
+      const result = await state.maintain({ action: 'compact', manual: true });
+      if (!result.ok) return { ok: false, error: `Cannot compact this session now: ${result.reason}.` };
+    }
+    if (own.action === 'plan') {
+      if (state.busy || state.turnInFlight) return { ok: false, error: 'Plan mode cannot be entered while a turn is running.' };
+      const result = await setMode(sessionId, 'plan');
+      if (!result.ok) return result;
+      if (own.prompt) {
+        const sent = await state.send({ text: own.prompt, mode: 'prompt' });
+        return sent && sent.success !== false ? { ok: true, local: true }
+          : { ok: false, error: sent?.error || 'The session did not take the plan request.' };
+      }
+    }
+    if (own.op === 'model' && own.argument) {
+      const result = await setModel(sessionId, own.argument);
+      if (!result.ok) return result;
+      state.answerInApp(text, { op: 'status' });
+      return { ok: true };
+    }
     if (own.op === 'shell') state.noteComposerLine(text);
-    state.answerInApp(text, own);
+    state.answerInApp(text, own.action ? { op: 'notice', level: 'info', text: own.action === 'plan' ? 'Plan mode enabled.' : 'Compaction started.' } : own);
     return { ok: true };
   }
   // A prompt while a turn runs is held (#702) — and so is one behind prompts already waiting, so they keep their
@@ -2025,14 +2091,14 @@ async function sendTurn(sessionId, payload) {
   // The same for a prompt in the gap before a turn begins, and during maintenance: Pi refuses both (spec 45).
   const shellLine = /^\s*!/.test(text) && (typeof state.rpc.shellCommand === 'function' || typeof state.rpc.shellLineResult === 'function');
   if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || (state.held.length && !state.heldPaused))) {
-    const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, at: Date.now() };
+    const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, skill, at: Date.now() };
     state.held.push(item);
     state.tellHeld();
     state.flushHeld();
     return { ok: true, held: item.id };
   }
   if (text.trim()) state.noteComposerLine(text);
-  const res = await state.send(images.length ? { text, mode, images } : { text, mode });
+  const res = await state.send({ text, mode, images: images.length ? images : undefined, skill });
   // A runtime's refusal is its own sentence about the request (Pi's "Agent is streaming…"), not a thrown
   // error that could carry a path, so it is passed on.
   return res && res.success !== false ? { ok: true } : { ok: false, error: (res && res.error) || 'The session refused the message.' };
@@ -2101,7 +2167,7 @@ function heldAction(sessionId, action, id) {
     state.tellHeld();
     // The last held prompt was what kept a finished shell line back (#788).
     state.deliverShellCarry();
-    return { ok: true, text: item.text, images: item.images || [] };
+    return { ok: true, text: item.text, images: item.images || [], ...(item.skill && { skill: item.skill }) };
   }
   if (action === 'send') {
     const [item] = state.held.splice(i, 1);
@@ -2148,10 +2214,24 @@ async function navigateBranch(sessionId, target, options) {
 async function listCommands(sessionId) {
   const state = stateFor(sessionId);
   if (!state) return { ok: false, error: 'This session is not running.' };
+  if (typeof state.rpc.commandsNow === 'function') return { ok: true, commands: state.rpc.commandsNow() };
   if (typeof state.rpc.commandsCommand !== 'function' || typeof state.rpc.commandsFromResponse !== 'function') return { ok: true, commands: [] };
   const res = await state.request(state.rpc.commandsCommand);
   if (!res || res.success === false) return { ok: false, error: 'The session did not answer.' };
   return { ok: true, commands: state.rpc.commandsFromResponse(res) };
+}
+
+// `fresh` asks the runtime to read its skills again rather than answer from a cache: the check before a send wants it,
+// the picker and the sidebar do not.
+async function listSkills(sessionId, { fresh = false } = {}) {
+  const state = stateFor(sessionId);
+  if (!state) return { ok: false, unavailable: true, error: 'This session is not running.' };
+  if (typeof state.rpc.skillsCommand !== 'function' || typeof state.rpc.skillsFromResponse !== 'function') return { ok: false, unavailable: true, error: 'This session cannot list skills.' };
+  const res = await state.request((id) => state.rpc.skillsCommand(id, { fresh }));
+  const skills = state.rpc.skillsFromResponse(res);
+  if (!skills) return { ok: false, error: 'The session did not list its skills.' };
+  const disabled = typeof state.rpc.disabledSkillsFromResponse === 'function' ? state.rpc.disabledSkillsFromResponse(res) : [];
+  return { ok: true, skills, disabled };
 }
 
 // What one command takes as an argument: `{ value, description }` rows. The backend's answer arrives beside
@@ -2159,6 +2239,10 @@ async function listCommands(sessionId) {
 async function completeArguments(sessionId, command) {
   const state = stateFor(sessionId);
   if (!state) return { ok: false, error: 'This session is not running.' };
+  if (typeof state.rpc.commandsNow === 'function' && String(command) === 'model') {
+    const listed = await listModels(sessionId, { reuse: true });
+    return listed.ok ? { ok: true, items: listed.models.map(m => ({ value: m.value, description: m.label })) } : listed;
+  }
   if (typeof state.rpc.argumentsCommand !== 'function' || typeof state.decoder.takeCompletions !== 'function') return { ok: true, items: [] };
   const token = crypto.randomUUID();
   const res = await state.request((id) => state.rpc.argumentsCommand(id, { command: String(command || ''), token }));
@@ -2278,6 +2362,24 @@ async function cycleMode(sessionId) {
     return { ok: true, mode };
   }
   return { ok: false, error: 'No other permission mode is available in this session.' };
+}
+
+async function setMode(sessionId, next) {
+  const state = stateFor(sessionId);
+  if (!state) return { ok: false, error: 'This session is not running.' };
+  if (!canSwitchMode(state) || !state.rpc.modeCycle.includes(next)) return { ok: false, error: 'This mode is unavailable in this session.' };
+  if (state.mode && state.mode.id === next) return { ok: true, mode: state.mode };
+  if (state.rpc.modeLocal === true) {
+    state.mode = state.rpc.modeInfo(next);
+    sendOp(state, { op: 'mode', mode: state.mode });
+    settleOpenApprovals(state);
+    return { ok: true, mode: state.mode };
+  }
+  const res = await state.request((id) => state.rpc.setModeCommand(id, next));
+  if (!res || res.success === false) return { ok: false, error: (res && res.error) || 'The session refused this mode.' };
+  state.mode = state.rpc.modeInfo(next);
+  sendOp(state, { op: 'mode', mode: state.mode });
+  return { ok: true, mode: state.mode };
 }
 
 // --- the model (#865) ---
@@ -2653,7 +2755,7 @@ module.exports = {
     return Boolean(state) && state.maintenanceOpen();
   },
   // For the tests, which drive a fake child through the same functions the IPC calls.
-  attach, sendTurn, noteDraft, abortTurn, stopShellLine, answerAsk, listCommands, completeArguments, completeSessionPaths, navigateBranch,
+  attach, sendTurn, noteDraft, abortTurn, stopShellLine, answerAsk, listCommands, listSkills, completeArguments, completeSessionPaths, navigateBranch,
   stopTask, taskOutput, cycleMode, listModels, setModel, setTuning, liveWindowOf, heldAction, listServers, serverAction, reloadMcp,
   PARTIAL_INTERVAL_MS, RESPONSE_TIMEOUT_MS, STARTUP_TIMEOUT_MS,
   // What of a maintenance turn is folded, live and read back (spec 45), pure.

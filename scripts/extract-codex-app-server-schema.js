@@ -30,7 +30,7 @@ const BUNDLE = 'codex_app_server_protocol.schemas.json';
 const NEEDED = {
   requests: ['initialize', 'thread/start', 'thread/resume', 'thread/fork', 'thread/read', 'thread/turns/list',
     'thread/items/list', 'thread/compact/start', 'thread/settings/update', 'turn/start', 'turn/steer', 'turn/interrupt', 'model/list',
-    'config/mcpServer/reload'],
+    'config/mcpServer/reload', 'skills/list'],
   clientNotifications: ['initialized'],
   serverRequests: ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval',
     'item/tool/requestUserInput', 'mcpServer/elicitation/request'],
@@ -51,6 +51,7 @@ const NEEDED = {
     ThreadItemsListParams: ['threadId', 'cursor', 'limit', 'sortDirection'],
     InitializeCapabilities: ['experimentalApi'],
     Thread: ['id', 'path', 'threadSource'],
+    SkillsListParams: ['cwds'],
   },
   values: {
     TurnStatus: ['completed', 'interrupted', 'failed'],
@@ -60,7 +61,7 @@ const NEEDED = {
     SandboxMode: ['read-only', 'workspace-write', 'danger-full-access'],
     CommandExecutionApprovalDecision: ['accept', 'acceptForSession', 'decline', 'cancel'],
     FileChangeApprovalDecision: ['accept', 'acceptForSession', 'decline', 'cancel'],
-    UserInput: ['text', 'image', 'localImage'],
+    UserInput: ['text', 'image', 'localImage', 'skill'],
     ThreadItem: ['userMessage', 'agentMessage', 'reasoning', 'plan', 'commandExecution', 'fileChange', 'mcpToolCall',
       'webSearch', 'contextCompaction'],
   },

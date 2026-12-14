@@ -1891,19 +1891,7 @@ function startSessionRename(el, sessionId) {
     el.contentEditable = 'false';
     el.classList.remove('editing');
     if (commit) {
-      const fallback = cleanDisplayName(session.aiTitle || session.summary);
-      // The shared rule (#358): empty or "the automatic title again" both store null, which is what puts
-      // the session back to following its own summary. The sidebar's copy of this had drifted.
-      const nameToSave = resolveRenameTarget(el.textContent, fallback);
-      try { await window.api.renameSession(session.sessionId, nameToSave); } catch {}
-      session.name = nameToSave;
-      el.textContent = nameToSave || fallback || session.sessionId;
-      if (typeof refreshSidebar === 'function') refreshSidebar();
-      // The name is on screen in three places at once — the sidebar row, the header and every pane's
-      // action row (#358). Repaint them from the record we just changed, or the one the user did NOT
-      // rename from keeps yesterday's name until something else redraws it.
-      if (window.panesView && window.panesView.active()) window.panesView.render();
-      refreshSessionHeaderChrome();
+      el.textContent = await saveSessionName(session, el.textContent);
     } else {
       el.textContent = original;
     }
@@ -1918,6 +1906,32 @@ function startSessionRename(el, sessionId) {
   el.addEventListener('blur', onBlur);
   activeRename = { el, sessionId, finish };
 }
+
+// Store a typed name and repaint everywhere it shows. Answers the text to display.
+async function saveSessionName(session, typed) {
+  const fallback = cleanDisplayName(session.aiTitle || session.summary);
+  // The shared rule (#358): empty or "the automatic title again" both store null, which is what puts
+  // the session back to following its own summary. The sidebar's copy of this had drifted.
+  const nameToSave = resolveRenameTarget(typed, fallback);
+  try { await window.api.renameSession(session.sessionId, nameToSave); } catch {}
+  session.name = nameToSave;
+  if (typeof refreshSidebar === 'function') refreshSidebar();
+  // The name is on screen in three places at once — the sidebar row, the header and every pane's
+  // action row (#358). Repaint them from the record we just changed, or the one the user did NOT
+  // rename from keeps yesterday's name until something else redraws it.
+  if (window.panesView && window.panesView.active()) window.panesView.render();
+  refreshSessionHeaderChrome();
+  return nameToSave || fallback || session.sessionId;
+}
+
+// A rename typed as a command (`/rename <name>` in a conversation, #915): the same rule and repaint as the inline edit.
+window.renameSessionTo = async (sessionId, typed) => {
+  const entry = openSessions.get(sessionId);
+  const session = (entry && entry.session) || sessionMap.get(sessionId);
+  if (!session) return;
+  const shown = await saveSessionName(session, typed);
+  if (sessionId === activeSessionId && !headerRenaming) terminalHeaderName.textContent = shown;
+};
 
 // Is an inline rename open — in this element, or anywhere? Asked by whoever is about to rebuild the DOM
 // the edit lives in (#358).

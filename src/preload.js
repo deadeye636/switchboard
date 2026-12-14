@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('api', {
   readPlan: (filePath) => ipcRenderer.invoke('read-plan', filePath),
   savePlan: (filePath, content, baseline) => ipcRenderer.invoke('save-plan', filePath, content, baseline ?? null),
   // #462: the skills this session may be handed — its backend's, plus the app's own.
-  getSkills: (projectPath, backendId) => ipcRenderer.invoke('get-skills', projectPath, backendId),
+  getSkills: (projectPath, backendId, sessionId) => ipcRenderer.invoke('get-skills', projectPath, backendId, sessionId),
   // #803: every skill on the machine for one project, one neutral row per file (no backend id).
   getSkillInventory: (projectPath) => ipcRenderer.invoke('get-skill-inventory', projectPath),
   // #803: one skill's detail — what each backend makes of it in this project, as states and sentences.

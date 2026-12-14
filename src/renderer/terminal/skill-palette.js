@@ -89,9 +89,10 @@
       const backendId = (typeof sessionBackendId === 'function') ? sessionBackendId(session) : null;
       // Both at once: the skills are a disk read, the settings are a lookup, and neither waits on the other.
       const [res, settings] = await Promise.all([
-        window.api.getSkills(projectPath, backendId),
+        window.api.getSkills(projectPath, backendId, sessionId),
         window.api.getEffectiveSettings ? window.api.getEffectiveSettings(projectPath) : Promise.resolve(null),
       ]);
+      if (res && res.error) throw new Error(res.error);
       return {
         rows: (res && res.skills) || [],
         extra: {
@@ -117,7 +118,8 @@
       const submit = !extra || extra.submit !== false;
       // No trailing space when it is submitted — the newline is what follows, and a space before it is
       // a trailing space in the CLI's history.
-      insertResolvedText(terminal, sessionId, text, { trailing: submit ? '' : ' ', submit });
+      const selectedSkill = skill.selection || null;
+      insertResolvedText(terminal, sessionId, text, { trailing: submit ? '' : ' ', submit, skill: selectedSkill });
       if (!skill.invocation) {
         window.showControlToast?.({
           message: `“${skill.name}” inserted as text — this CLI has no skill command`,

@@ -259,6 +259,13 @@ function handle(msg) {
         row('m-gone', { supportedReasoningEfforts: [] }), row('m-secret', { hidden: true, supportedReasoningEfforts: [] })], nextCursor: null });
       return;
     }
+    case 'skills/list':
+      answer({ data: [{ cwd: (p.cwds || [])[0] || '/project', skills: [
+        { name: 'review', description: 'Review code', path: '/skills/review/SKILL.md', scope: 'repo', enabled: true },
+        { name: 'review', description: 'Review code globally', path: '/global/review/SKILL.md', scope: 'user', enabled: true },
+        { name: 'hidden', description: 'Disabled', path: '/skills/hidden/SKILL.md', scope: 'repo', enabled: false },
+      ], errors: [] }] });
+      return;
     case 'thread/settings/update': {
       if (process.env.FAKE_MODE_ERROR) { refuse(process.env.FAKE_MODE_ERROR); return; }
       if (!p.collaborationMode) {

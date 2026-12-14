@@ -106,10 +106,10 @@ test('a refused reload, and the probe line, leave the rows alone', async () => {
   assert.deepEqual(protocol.serverList(inst.serversNow()).rows.map((r) => r.name), ['alpha']);
 });
 
-test('a bare /mcp opens the dialog; /mcp with arguments is Codex\'', () => {
+test('a bare /mcp opens the dialog; unsupported arguments are refused in the GUI', () => {
   assert.deepEqual(protocol.appCommandOp('/mcp'), { op: 'servers' });
   assert.deepEqual(protocol.appCommandOp('  /mcp  '), { op: 'servers' });
-  assert.equal(protocol.appCommandOp('/mcp list'), null);
+  assert.match(protocol.appCommandOp('/mcp list').error, /arguments/);
   assert.equal(protocol.appCommandOp('hello'), null);
 });
 

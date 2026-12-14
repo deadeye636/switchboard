@@ -301,6 +301,15 @@ function getSkills({ projectPath = null, backendId = null } = {}) {
   return { skills, skillsDir: switchboardSkillsDir(projectPath) };
 }
 
+async function getSessionSkills(projectPath, backendId, sessionId) {
+  if (!sessionId) return getSkills({ projectPath, backendId });
+  const listed = await require('./agent-rpc').listSkills(sessionId);
+  if (listed.unavailable) return getSkills({ projectPath, backendId });
+  if (!listed.ok) return { skills: [], skillsDir: switchboardSkillsDir(projectPath), error: listed.error };
+  const rows = [...listed.skills.map(row => ({ ...skillRow({ ...row, backendId }), selection: { name: row.name, path: row.filePath, invocation: row.invocation } })), ...ownSkills(projectPath)];
+  return { skills: dedupeByPath(rows).sort(byNameThenOrigin).map(pickerRow), skillsDir: switchboardSkillsDir(projectPath) };
+}
+
 /**
  * The backends the inventory asks: ready, not a profile, one per CLI. The Agent Files rule
  * (`memoryBackends` in plans-memory.js), so the two lists cannot name a CLI differently.
@@ -707,7 +716,7 @@ async function getSkillDetail({ id, projectPath = null } = {}) {
 
 /** Wire the IPC surface. main.js hands in ipcMain; this file never requires electron. */
 function registerIpc(ipcMain) {
-  ipcMain.handle('get-skills', (_e, projectPath, backendId) => getSkills({ projectPath, backendId }));
+  ipcMain.handle('get-skills', (_e, projectPath, backendId, sessionId) => getSessionSkills(projectPath, backendId, sessionId));
   ipcMain.handle('get-skill-inventory', (_e, projectPath) => getSkillInventory({ projectPath }));
   ipcMain.handle('get-skill-detail', (_e, id, projectPath) => getSkillDetail({
     id: typeof id === 'string' ? id : '', projectPath: typeof projectPath === 'string' && projectPath ? projectPath : null,

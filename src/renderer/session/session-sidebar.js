@@ -1021,7 +1021,8 @@ async function sessionSidebarRowClick(entry, key, plain) {
   if (kind === 'skill') {
     // As the skill picker: it is asked to run unless the setting says otherwise, and a text insert says so.
     const submit = !(settings && settings.submitSkillOnPick === false);
-    sidebarInsert(entry, text, { trailing: submit ? '' : ' ', submit });
+    const skill = src.selection || null;
+    sidebarInsert(entry, text, { trailing: submit ? '' : ' ', submit, skill });
     if (!src.invocation) window.showControlToast?.({ message: `\u201C${src.name}\u201D inserted as text \u2014 this CLI has no skill command`, timeoutMs: 3000 });
     return;
   }
@@ -1443,12 +1444,14 @@ const SESSION_SIDEBAR_GROUPS = [
         }
       }
       const backendId = typeof sessionBackendId === 'function' ? sessionBackendId(session) : null;
-      const res = await window.api.getSkills(session.projectPath || null, backendId);
+      const res = await window.api.getSkills(session.projectPath || null, backendId, session.sessionId);
       const skills = (res && res.skills) || [];
       html += `<div class="ssb-subhead">Skills</div>`;
+      // A listing that failed says so, rather than reading as a session with no skills.
+      if (res && res.error) html += sidebarNote(res.error);
       html += skills.length
         ? skills.slice(0, SESSION_SIDEBAR_ROWS).map((s, i) => sidebarItem(entry, 'skill', s, '', i)).join('')
-        : sidebarNote('None.');
+        : (res && res.error ? '' : sidebarNote('None.'));
       return html;
     },
   },

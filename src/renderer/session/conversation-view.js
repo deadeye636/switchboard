@@ -637,11 +637,12 @@ function createConversationView(getSession, container) {
     try { res = await window.api.agent.held(view.session.sessionId, action === 'send' ? 'send' : 'withdraw', row.dataset.heldId); } catch { res = null; }
     delete row.dataset.busy;
     if (!res || !res.ok) { notice('error', (res && res.error) || 'The prompt could not be changed.'); return; }
-    if (action === 'edit') takeBackHeld(res.text || '', res.images || []);
+    if (action === 'edit') takeBackHeld(res.text || '', res.images || [], res.skill);
   });
   // A held prompt back in the input: appended after what is typed there, with its images attached again under
   // fresh numbers — the numbers it was written with may now belong to images already in the input.
-  function takeBackHeld(text, images) {
+  function takeBackHeld(text, images, skill) {
+    if (skill) selectedSkill = skill;
     // The labels to hand out, one per image, taken before any is attached so none repeats.
     const labels = [];
     for (const img of images) {
@@ -911,6 +912,7 @@ function createConversationView(getSession, container) {
   // A send asked for while one is in flight (a skill picked mid-send) runs when that one is back, rather
   // than being dropped while the picker reports success.
   let submitAgain = null;
+  let selectedSkill = null;
   // The first prompt ever held says once how to reach the running turn instead (#756). Remembered per viewer, in
   // this browser's storage: losing it shows the line once more, nothing worse.
   const HELD_HINT_KEY = 'conversationHeldHintShown';
@@ -935,6 +937,8 @@ function createConversationView(getSession, container) {
     sending = true;
     renderComposer();
     const payload = { text, mode };
+    // Main checks that the invocation stands as a word of its own; a name may hold a space, so the text is not split here.
+    if (selectedSkill && text.includes(selectedSkill.invocation)) payload.skill = selectedSkill;
     // In attach order, which is the order of their numbers: the text says `[Image #n]` and the n-th image is
     // the one it means, the same pairing Claude's CLI relies on (#688).
     if (attached.length) payload.images = attached.map(a => ({ mimeType: a.mimeType, data: a.data }));
@@ -944,9 +948,10 @@ function createConversationView(getSession, container) {
     let res;
     try { res = await window.api.agent.send(view.session.sessionId, payload); } catch { res = null; }
     sending = false;
-    if (!(res && res.ok) || (res && res.held)) dropPendingSend(pending);
+    if (!res?.ok || res.held || res.control || res.local) dropPendingSend(pending);
     if (res && res.ok && res.held) hintHeldOnce();
     if (res && res.ok) {
+      if (payload.skill === selectedSkill) selectedSkill = null;
       // Only what was sent is taken away — something typed while the send was in flight stays, and so does
       // an image attached meanwhile.
       if (input.value.startsWith(text)) input.value = input.value.slice(text.length).replace(/^\s+/, '');
@@ -956,6 +961,25 @@ function createConversationView(getSession, container) {
         view.attachments = view.attachments.filter(a => !attached.includes(a));
         renderAttachments();
       }
+      if (res.control === 'mention') {
+        insertText('@');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      } else if (res.control === 'plugins' || res.control === 'apps') {
+        window.api.openSettingsWindow('global', null, { cat: 'plugins-' + res.control });
+      } else if (res.control === 'newSession' || res.control === 'forkSession') {
+        const project = { projectPath: view.session.projectPath };
+        if (res.control === 'forkSession') await forkSession(view.session, project);
+        else await launchNewSession(project, await resolveLaunchOptionsFor(project, sessionBackendId(view.session)));
+      } else if (res.control === 'stopSession') {
+        // The Stop button's own path: it asks first, and the history stays in the sidebar.
+        if (typeof confirmAndStopSession === 'function') await confirmAndStopSession(view.session.sessionId);
+      } else if (res.control === 'rename') {
+        // `/rename <name>` saves at once; a bare `/rename` edits the header name when this session is the one it shows.
+        const header = document.getElementById('terminal-header-name');
+        if (res.argument && typeof window.renameSessionTo === 'function') await window.renameSessionTo(view.session.sessionId, res.argument);
+        else if (header && activeSessionId === view.session.sessionId && typeof window.startSessionRename === 'function') window.startSessionRename(header, view.session.sessionId);
+        else notice('info', 'Type /rename followed by the new name.');
+      }
       settleAttentionCaption();
       // What was just sent is at the end, and so is the answer to it (#689).
       toEnd();
@@ -963,7 +987,7 @@ function createConversationView(getSession, container) {
       notice('error', (res && res.error) || 'The message did not reach the session.');
     }
     renderComposer();
-    if (hadFocus) input.focus();
+    if (hadFocus && (document.activeElement === input || document.activeElement === document.body)) input.focus();
     // A send asked for meanwhile is dropped if a card arrived since: it would only be turned into a focus move,
     // and that one without asking whether the user is typing elsewhere.
     if (submitAgain) { const next = submitAgain; submitAgain = null; if (!openCards().length) submit(next); }
@@ -1096,12 +1120,13 @@ function createConversationView(getSession, container) {
 
   // Text a picker chose, placed at the caret. `submit` sends the field as a turn right away, which is what a
   // skill invocation asks for in a terminal too.
-  function insertText(text, { submit: andSend = false } = {}) {
+  function insertText(text, { submit: andSend = false, skill = null } = {}) {
     if (view.exited) { notice('error', 'The session has ended — nothing was inserted.'); return false; }
     if (typeof text !== 'string' || !text) return false;
     const start = input.selectionStart ?? input.value.length;
     const end = input.selectionEnd ?? input.value.length;
     input.value = input.value.slice(0, start) + text + input.value.slice(end);
+    if (skill) selectedSkill = skill;
     const caret = start + text.length;
     input.setSelectionRange(caret, caret);
     input.focus();
@@ -3180,7 +3205,7 @@ function createConversationView(getSession, container) {
       case 'held-back': {
         // The session ended with prompts still held (#702): each back into the input, images included.
         const items = Array.isArray(op.items) ? op.items : [];
-        for (const item of items) takeBackHeld(item.text || '', item.images || []);
+        for (const item of items) takeBackHeld(item.text || '', item.images || [], item.skill);
         if (items.length) notice('info', `The session ended before ${items.length === 1 ? 'a queued prompt was' : `${items.length} queued prompts were`} sent. ${items.length === 1 ? 'It is' : 'They are'} back in the input.`);
         break;
       }
@@ -3190,6 +3215,10 @@ function createConversationView(getSession, container) {
       case 'draft': draft(op.text); break;
       case 'branchTree': openBranchTree(op); break;
       case 'servers': openServers(op); break;
+      case 'openControl':
+        if (op.kind === 'skills' && typeof openSkillPalette === 'function') openSkillPalette(paletteAnchor, view.session.sessionId);
+        if (op.kind === 'model') openModelPop();
+        break;
       case 'ask': renderAsk(op.request); renderStatus(); break;
       case 'answered': {
         const card = view.asks.get(op.id);

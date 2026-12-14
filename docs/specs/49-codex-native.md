@@ -2,7 +2,7 @@
 
 Issue #734. Status: **built**. This file is the design record written before the build (the requirement, the owner's decisions,
 what the code forced at the time, the protocol mapping), and each "As built" paragraph says what came out of a step and where it
-differs. What is left out is in "Known limitations" and in the open points O4, O10 and O11.
+differs. What is left out is in "Known limitations" and in the open points O4 and O11.
 
 What was measured about the protocol is in `docs/backend-formats.md`, Codex section: "Driving a thread over app-server (#734)",
 "The app-server daemon and a held thread (#759)", "Agents, approvals and compaction in the rollout (#826)" and "How long Codex'
@@ -220,7 +220,7 @@ through the hooks claude-native's permission modes use (`modeCycle`, `modeInfo`,
 
 As built (T12): a prompt, a held prompt and a steer carry images (PNG, JPEG, GIF, WebP, up to 5 MB each), as `data:` URLs behind
 the text. No file is written, and a conversation read back has its images. Any other file is named in the text as `@path`, which
-Codex reads itself. Codex' own commands (`/`) and the `!` line are not offered (O10, O11): such a line goes to the model as it is.
+Codex reads itself. The GUI handles its supported slash commands before a turn (O10); the `!` line is not offered (O11).
 
 As built (#909): the model on the session line opens the picker Claude (GUI) has (spec 32, E22 and E23), with the models
 `model/list` gives for the account and the efforts of the model in use. A pick is `thread/settings/update { model?, effort? }`, which
@@ -451,7 +451,7 @@ Confirmed at the end of the build: no TUI-only commands or key handling; approva
 dialogs; no `/resume` picker inside the session; the app's own held queue stands in for the TUI's input buffering; an agent
 spawned by Codex shows as the parent's tool activity (the child rollouts stay dropped from the sidebar, `docs/backend-formats.md`);
 no auto-review (`approvals_reviewer`) card for the guardian's verdict unless the protocol sends one (O3); skills, slash commands
-and the `!` shell line are not in the first stage (O10, O11).
+and the `!` shell line were not in the first stage (O10, O11).
 
 ## Regression coverage against the version-specific schema
 
@@ -478,7 +478,7 @@ capability, and a message that uses such a thing without asking for it is an err
 
 ## Open
 
-Numbered and stable. O4, O10 and O11 are open; the others are answered at the line.
+Numbered and stable. O4 and O11 are open; the others are answered at the line.
 
 - **O1 — launching on Windows.** The default npm install is a shim the spawn path cannot start. Options: resolve the native
   binary inside the platform package from the shim's location (skips the wrapper's environment handling and may miss its PATH
@@ -540,7 +540,7 @@ Numbered and stable. O4, O10 and O11 are open; the others are answered at the li
 - **O9 — plans.** How a Codex plan item and its updates are drawn, with no approval step. (T1 found that a plan mode exists,
   as the experimental `collaborationMode: plan` on `turn/start`.) **Answered (T8, T11a):** the proposed plan is an item of its own,
   `plan`, with its text, and is drawn as text.
-- **O10 — skills and `/` commands in the composer** (`skills/list`), later stage.
+- **O10 — skills and `/` commands in the composer. Answered (#915):** `skills/list` supplies enabled skills for the running session, including project and plugin roots. A picked skill is sent as `{type: "skill", name, path}` after main verifies that exact pair against a fresh list; held prompts retain the pair. The GUI completes `/` from the backend's supported command list. `/skills` opens the picker, `/mcp` the server manager, `/model` the model picker, `/model <id>` chooses a listed model, `/plan` enters Plan mode, `/compact` starts compaction, `/status` shows model and mode, `/pwd` (also `/cwd`) shows the working directory, `/new` and `/clear` open a new conversation, `/fork` forks, `/rename` renames, `/copy` copies the last reply (the newest `agentMessage` on the first `thread/items/list` page), `/quit` and `/exit` stop the session after the Stop button's confirmation, and `/help` lists the GUI commands. Unsupported commands and unsupported arguments return an error before a model turn; the composer keeps the draft. A first token that is a path of more than one segment (`/etc/hosts`) is text. Every typed `$name` is matched against a fresh list (`forceReload`, only for this check; the picker and the sidebar take Codex' cached list), and the first that names a skill decides: one enabled skill is sent as the skill item, several are refused, a switched-off one is refused. A word that names no skill (`$5`) stays text. The inventory is based on Codex 0.174.0's TUI list (see `docs/codex-gui-commands.md`).
 - **O11 — the `!` shell line** (`thread/shellCommand` exists in 0.171.0), later stage.
 - **O12 — image input form.** A `localImage` path needs a per-turn temporary file (an ephemeral per-spawn file, CLAUDE.md
   reflex 11 exemption); `image` may take a URL form. Measure which the server accepts.
@@ -551,8 +551,8 @@ Numbered and stable. O4, O10 and O11 are open; the others are answered at the li
 
 ## Known limitations
 
-- **Not there:** Codex' `/` commands and skills (O10), the `!` line (O11), every Codex option besides model, effort, approval and
-  sandbox (O4). A `/` or `!` line goes to the model as it is. This backend is not a target for a review or a task.
+- **Not there:** the TUI-only slash commands listed in `docs/codex-gui-commands.md`, the `!` line (O11), every Codex option besides model, effort, approval and
+  sandbox (O4). An unsupported slash command is refused; a `!` line goes to the model as text. This backend is not a target for a review or a task.
 - **App-given MCP servers (#911) are fixed for the process:** the `-c` servers cannot change in a running session, so a changed project
   list needs a restart to apply (spec 50, D10). Under approval policy `never` a call to one of their tools fails.
 - **Fast mode** (Codex' service tiers) is not offered.
