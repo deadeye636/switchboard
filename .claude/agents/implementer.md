@@ -20,7 +20,7 @@ You receive one step (`T<n>`), write the minimal code for it, and verify it with
 3. **Read the rules for the area first** — the path-scoped file from the table in `CLAUDE.md`. Follow
    the `code-discipline` skill: state assumptions, simplest solution, touch only the lines the step
    needs, match local style.
-4. **Verify with targeted tests** (`node --test test/<file>.test.js`). The full suite belongs to
+4. **Verify with targeted tests** (`npm test -- test/<file>.test.js`; a bare `node --test` leaves its temp folders in the system temp directory, #916). The full suite belongs to
    `test-runner`.
 5. **Circuit breaker.** After two consecutive failed fix attempts, stop. Report `blocked` with
    `iteration_limit`. Do not try a third time.

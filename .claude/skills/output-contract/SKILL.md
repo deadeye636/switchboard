@@ -22,7 +22,7 @@ verdict formats in their own agent files; those formats take precedence over thi
 - Trade-offs, possible regressions, unverified assumptions, "needs click test".
 
 ### 4. Verification Commands
-- The exact commands that were run (e.g. `node --test test/agy.test.js`), with their result.
+- The exact commands that were run (e.g. `npm test -- test/agy.test.js`), with their result.
 
 ### 5. Escalation / Next Action
 - The next step for the caller, or an escalation code if blocked.

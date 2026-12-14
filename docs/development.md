@@ -69,7 +69,8 @@ A fix confirmed under `npm start` is confirmed in the **dev** database only.
 ## Tests
 
 ```bash
-npm test             # node --test over test/**/*.test.js — no Electron needed
+npm test             # node --test over test/**/*.test.js — no Electron needed; temp files in a folder of the run's own
+npm test -- test/a.test.js   # a targeted run, same isolation (a bare `node --test` leaves its temp folders behind)
 ```
 
 Takes about a minute, and that is the whole suite rather than one slow file.

@@ -15,10 +15,22 @@ const path = require('node:path');
 const { stripComments } = require('./helpers/strip-comments');
 
 const root = path.join(__dirname, '..');
-const script = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.test;
+const npmScript = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).scripts.test;
+// Since #916 `npm test` runs `scripts/run-tests.js`, which keeps the run's temporary files in a folder of its own; the runner's
+// arguments are that wrapper's (`argsFor`), so this guard reads them there.
+const runTests = require('../scripts/run-tests');
+const script = runTests.argsFor([]).join(' ');
+
+test('npm test goes through the wrapper that keeps the temp files of a run in a folder of its own (#916)', () => {
+  assert.equal(npmScript, 'node scripts/run-tests.js');
+  assert.deepEqual(runTests.argsFor(['test/a.test.js']).slice(-1), ['test/a.test.js'], 'a file named replaces the default glob');
+  assert.ok(runTests.argsFor(['--test-name-pattern=x']).includes(runTests.DEFAULT_GLOB), 'a flag keeps the default glob');
+  const spaced = runTests.argsFor(['--test-name-pattern', 'x']);
+  assert.ok(spaced.includes(runTests.DEFAULT_GLOB) && spaced.includes('x'), 'a flag\'s value written apart is its value, not a file');
+});
 
 test('npm test runs the test files under test/, recursively and only those (#625)', () => {
-  assert.match(script, /node --test\b/, 'still the node test runner');
+  assert.match(script, /^--test\b/, 'still the node test runner');
   assert.match(script, /test\/\*\*\/\*\.test\.js/,
     'a recursive glob over the test files: `test/*.test.js` would miss a file in a subdirectory, and no '
     + 'argument at all runs every helper and fixture as a test entry');

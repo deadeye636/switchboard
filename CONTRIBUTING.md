@@ -47,7 +47,7 @@ by review where it is not.
 
 ### Tests
 
-- **`npm test` passes.** It is `node --test` over `test/**/*.test.js`, and needs no Electron. It takes about
+- **`npm test` passes.** It is `node --test` over `test/**/*.test.js` (through `scripts/run-tests.js`, which keeps the run's temp files in a folder of its own), and needs no Electron. A targeted run is `npm test -- test/<file>.test.js`. It takes about
   a minute — time your own run rather than trusting that number.
 - **A new test must fail against the code as it was.** This is the one that gets skipped, and it is the
   most important line on this page. A test written after a fix tends to describe the fix rather than the

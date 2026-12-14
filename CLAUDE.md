@@ -84,7 +84,7 @@ All app code lives under `src/`:
 
 ## Commands
 
-- `npm test` — runs recursive suite (`test/**/*.test.js`) with 120s timeout.
+- `npm test` — runs recursive suite (`test/**/*.test.js`) with 120s timeout, its temp files in a folder of its own that is removed afterwards. Targeted: `npm test -- test/a.test.js` (a bare `node --test` leaves its temp folders behind, #916).
 - `npm run demo:start` — **default for dev/verify**: isolated demo instance against `C:\temp\switchboard`. Clean up after tests (`docs/demo-env.md`).
 - `npm start` — bundles CodeMirror/PDF.js and launches Electron against real stores.
 - `npm run start:debug` — launch with DevTools port 9222 open (`docs/ai/driving-the-app.md`).

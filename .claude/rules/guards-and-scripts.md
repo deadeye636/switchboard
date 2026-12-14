@@ -151,6 +151,9 @@ regression that will actually happen", which is somebody tidying an asymmetry th
 
 ## Scripts
 
+- **Run tests through `npm test`, a targeted run too: `npm test -- test/a.test.js test/b.test.js`** (#916). The wrapper
+  (`scripts/run-tests.js`) points `TEMP`/`TMP`/`TMPDIR` at a folder of the run's own and removes it, because many test files
+  leave their `mkdtemp` folders behind. A bare `node --test <file>` leaves them in the system temp directory.
 - **A new script → `docs/settings-reference.md`** (CLAUDE.md reflex 9). Same for a `SWITCHBOARD_*` env
   var. That page is where the scripts are enumerated; nothing generates the list.
 - **A script that spawns a CLI to READ its output must close the child's stdin**, or a CLI that reads
