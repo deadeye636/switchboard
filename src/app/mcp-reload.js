@@ -93,8 +93,9 @@ function wording({ added, dropped, changed = [], failed = [], restart, reloaded,
     if (dropped.length) done.push(`dropped ${listNames(dropped)}`);
     if (failed.length) done.push(`${failed.length === 1 ? 'one' : failed.length} failed: ${failed.slice(0, NAMES_SHOWN).map((f) => `${f.name}: ${f.error}`).join('; ')}`);
     parts.push(`MCP servers reloaded${afterTurn ? ' after the turn' : ''}${done.length ? `: ${done.join('; ')}` : ''}.`);
-  } else if (restart.length) {
+  } else if (restart.length || failed.length) {
     parts.push('The MCP server list changed.');
+    if (failed.length) parts.push(`${failed.length === 1 ? 'One' : failed.length} failed: ${failed.slice(0, NAMES_SHOWN).map((f) => `${f.name}: ${f.error}`).join('; ')}.`);
   }
   if (restart.length) parts.push(`Restart the session to apply: ${listNames(restart)}.`);
   return parts.join(' ');
@@ -123,11 +124,13 @@ function plan(rec, answer, desired, { force }) {
   return { diff, stuck, pinned, applyAdded, applyDropped, applyChanged, noticeOnly };
 }
 
-// Which of the stuck names has not been announced in this state yet. Forgets what is no longer different.
-function newlyStuck(rec, stuck, desired) {
+// Which of the stuck names has not been announced in this state yet. Forgets what is no longer different: a name the diff still
+// holds keeps its mark, because a backend may name it for a restart only after the reload (`res.restart`).
+function newlyStuck(rec, stuck, desired, diff) {
   const byName = new Map(desired.map((r) => [r.name, r]));
   const marks = new Map(stuck.map((n) => [n, byName.has(n) ? rowKey(byName.get(n)) : 'gone']));
-  for (const name of [...rec.told.keys()]) if (!marks.has(name)) rec.told.delete(name);
+  const different = new Set([...diff.added, ...diff.dropped, ...diff.changed]);
+  for (const name of [...rec.told.keys()]) if (!marks.has(name) && !different.has(name)) rec.told.delete(name);
   const fresh = stuck.filter((n) => rec.told.get(n) !== marks.get(n));
   return { fresh, marks };
 }
@@ -143,7 +146,7 @@ async function applyNow(rec, { force = false, afterTurn = false } = {}) {
     return { ok: false, reason: 'unreadable', error: 'The project\'s server list could not be read.' };
   }
   const p = plan(rec, answer, desired, { force });
-  const { fresh, marks } = newlyStuck(rec, p.stuck, desired);
+  const { fresh, marks } = newlyStuck(rec, p.stuck, desired, p.diff);
   const changes = p.applyAdded.length + p.applyDropped.length + p.applyChanged.length;
   const id = handle.sessionId();
   log('debug', `[mcp-reload] session=${id} added=[${p.diff.added}] dropped=[${p.diff.dropped}] changed=[${p.diff.changed}] restart=[${fresh}]`);
@@ -160,7 +163,8 @@ async function applyNow(rec, { force = false, afterTurn = false } = {}) {
   const previous = rows ? rec.have.filter((r) => !p.pinned.has(r.name)) : null;
   log('info', `[mcp-reload] session=${id} reload requested: added=${p.applyAdded.length} dropped=${p.applyDropped.length} changed=${p.applyChanged.length}${afterTurn ? ' (held to the idle edge)' : ''}`);
   let res;
-  try { res = await handle.reloadMcp({ rows, previous }); } catch (err) {
+  // `manual`: the user asked for this reload, so a backend that could skip one with nothing to apply reloads anyway.
+  try { res = await handle.reloadMcp({ rows, previous, manual: force === true }); } catch (err) {
     log.warn(`[mcp-reload] session=${id} the reload threw: ${err.message}`);
     res = { ok: false, error: 'The session did not answer.' };
   }
@@ -176,14 +180,26 @@ async function applyNow(rec, { force = false, afterTurn = false } = {}) {
     ? res.failed.filter((f) => f && typeof f.name === 'string').map((f) => ({ name: f.name, error: typeof f.error === 'string' ? f.error.slice(0, 200) : 'could not be started' }))
     : [];
   const failedNames = new Set(failed.map((f) => f.name));
+  // Rows the backend left as the session runs them, to take effect on a restart: the session still holds the version it had, so that
+  // one stays in `have` (a later drop of it is still a drop), and the user is told once per state, like a stuck name.
+  const restartNames = new Set((Array.isArray(res.restart) ? res.restart : []).filter((n) => typeof n === 'string' && n));
+  const byName = new Map(desired.map((r) => [r.name, r]));
+  const later = [...restartNames].filter((n) => !fresh.includes(n) && rec.told.get(n) !== (byName.has(n) ? rowKey(byName.get(n)) : 'gone'));
+  for (const n of later) rec.told.set(n, byName.has(n) ? rowKey(byName.get(n)) : 'gone');
+  const restart = [...fresh, ...later];
   // The session holds the pinned rows it had, plus what was sent and taken.
-  if (rows) rec.have = [...rec.have.filter((r) => p.pinned.has(r.name)), ...rows.filter((r) => !failedNames.has(r.name))];
+  if (rows) {
+    rec.have = [...rec.have.filter((r) => p.pinned.has(r.name)), ...rows.filter((r) => !failedNames.has(r.name) && !restartNames.has(r.name)),
+      ...previous.filter((r) => restartNames.has(r.name))];
+  }
   for (const n of fresh) rec.told.set(n, marks.get(n));
-  const added = p.applyAdded.filter((n) => !failedNames.has(n));
-  const changed = p.applyChanged.filter((n) => !failedNames.has(n));
+  const added = p.applyAdded.filter((n) => !failedNames.has(n) && !restartNames.has(n));
+  const changed = p.applyChanged.filter((n) => !failedNames.has(n) && !restartNames.has(n));
   log('info', `[mcp-reload] session=${id} reload applied${failed.length ? `, ${failed.length} server(s) failed` : ''}`);
-  tell(rec, failed.length ? 'warning' : 'info', wording({ added, changed, dropped: p.applyDropped, failed, restart: fresh, reloaded: true, afterTurn }));
-  return { ok: true, reloaded: true, added, changed, dropped: p.applyDropped, failed: failed.map((f) => f.name), restart: fresh };
+  // `reloaded: false`: the backend had nothing it could apply and did not reload; only the restart notice is left to say.
+  const reloaded = res.reloaded !== false;
+  tell(rec, failed.length ? 'warning' : 'info', wording({ added, changed, dropped: p.applyDropped, failed, restart, reloaded, afterTurn }));
+  return { ok: true, reloaded, added, changed, dropped: p.applyDropped, failed: failed.map((f) => f.name), restart };
 }
 
 // One apply at a time per session; a change that comes in meanwhile runs once more after it.

@@ -140,6 +140,9 @@
 // second `!` makes, which is worse than not offering it.
 'use strict';
 
+const mcpSection = require('../pi/mcp-section');
+const mcpInject = require('../pi/mcp-inject');
+
 const LINK_PREFIX = 'switchboard-link:';
 const ASK_PREFIX = 'switchboard-ask:';
 const DISMISS_PREFIX = 'switchboard-dismiss:';
@@ -152,6 +155,14 @@ const NAVIGATED_PREFIX = 'switchboard-navigated:';
 // The internal command that moves the leaf, and the custom entry that makes a plain move durable (#646).
 const NAVIGATE_COMMAND = 'switchboard-navigate';
 const BRANCH_ENTRY = 'switchboard-branch';
+// The two internal commands of the live MCP reload (#910, spec 50) and the marker the answer of either one comes back under.
+// Both answer as a marked notice that precedes the `prompt` response, like the argument completion; the request id is the token.
+const MCP_RELOAD_COMMAND = 'switchboard-mcp-reload';
+const MCP_LIST_COMMAND = 'switchboard-mcp-list';
+const MCP_PREFIX = 'switchboard-mcp:';
+// What one report may carry, so a long list cannot put an unbounded message on the pipe.
+const MCP_SERVERS_CAP = 64;
+const MCP_TOOLS_CAP = 200;
 // How much of a user message comes back for editing. A prompt longer than this is not one somebody retypes.
 const DRAFT_CAP = 100000;
 
@@ -240,6 +251,9 @@ const NO_QUIET_SHELL = 'Pi (GUI) has no quiet shell line: the output of a comman
 // backtick or a `${` in here cannot end or interpolate anything, and no backslash has to survive two
 // languages.
 function commandsSource() {
+  // The registry symbols the two MCP commands reach into: the stdio section's (`../pi/mcp-section.js`) and the http extension's (`../pi/mcp-inject.js`).
+  const sectionKey = JSON.stringify(mcpSection.STATE_KEY);
+  const clientKey = JSON.stringify(mcpInject.STATE_KEY);
   return [
     describeFailure.toString(),
     '',
@@ -254,6 +268,9 @@ function commandsSource() {
     `  const TREE = ${JSON.stringify(TREE_PREFIX)};`,
     `  const NAVIGATED = ${JSON.stringify(NAVIGATED_PREFIX)};`,
     `  const BRANCH_ENTRY = ${JSON.stringify(BRANCH_ENTRY)};`,
+    `  const MCP = ${JSON.stringify(MCP_PREFIX)};`,
+    `  const MCP_SERVERS_CAP = ${MCP_SERVERS_CAP};`,
+    `  const MCP_TOOLS_CAP = ${MCP_TOOLS_CAP};`,
     `  const DRAFT_CAP = ${DRAFT_CAP};`,
     `  const NO_QUIET_SHELL = ${JSON.stringify(NO_QUIET_SHELL)};`,
     `  const LEVELS: string[] = ${JSON.stringify(THINKING_LEVELS)};`,
@@ -584,6 +601,86 @@ function commandsSource() {
     '    }),',
     '  });',
     '',
+    '',
+    // The live reload of the session's MCP servers (#910, spec 50, O11): the app hands the rows over as the ARGUMENT of this command
+    // (measured on Pi 1.8.0: the text of an extension command is not written into the session file), this sets them on the registry
+    // symbols the two server extensions read, and calls `ctx.reload()`, which re-evaluates them. The report goes out BEFORE the
+    // reload: the instance is replaced by it, and what it says afterwards runs from the version being replaced. A refusal is thrown
+    // BEFORE anything is replaced (a turn is running), so it is the one thing said afterwards, and what was set is put back.
+    // Not detached: Pi answers the `prompt` once the handler returns, and the app reads the report when that answer comes.
+    `  pi.registerCommand(${JSON.stringify(MCP_RELOAD_COMMAND)}, {`,
+    '    description: "Switchboard\'s MCP server reload (internal)",',
+    '    handler: async (args: string, ctx: any) => {',
+    '      let req: any = null;',
+    '      try { req = JSON.parse(String(args || "")); } catch { return; }',
+    '      if (!req || typeof req.token !== "string" || !req.token) return;',
+    '      const report = (o: any) => say(ctx, MCP + JSON.stringify(Object.assign({ token: req.token }, o)), "info");',
+    '      if (!ctx || typeof ctx.reload !== "function") { report({ ok: false, error: "This version of Pi cannot reload its extensions from Pi (GUI)." }); return; }',
+    '      if (typeof ctx.isIdle === "function" && !ctx.isIdle()) { report({ ok: false, error: "Wait for the current response to finish before reloading." }); return; }',
+    '      const g: any = globalThis;',
+    '      const failed: any[] = Array.isArray(req.failed) ? req.failed.slice(0, MCP_SERVERS_CAP) : [];',
+    '      const restart: any[] = Array.isArray(req.restart) ? req.restart.slice(0, MCP_SERVERS_CAP) : [];',
+    // Only restarts to name and nothing that can go live: no reload, which would end and restart every server for nothing.
+    '      if (req.live === false) { report({ ok: true, failed, restart, reloaded: false }); return; }',
+    '      const undo: any[] = [];',
+    '      try {',
+    '        if (req.stdio && typeof req.stdio === "object") {',
+    '          const st: any = g[Symbol.for(' + sectionKey + ')];',
+    '          const set: any[] = Array.isArray(req.stdio.set) ? req.stdio.set : [];',
+    '          const gone = new Set<string>([...(Array.isArray(req.stdio.drop) ? req.stdio.drop : []), ...set.map((d: any) => String(d.name))]);',
+    '          if (st && Array.isArray(st.servers)) {',
+    '            const before = st.servers;',
+    '            undo.push(() => { st.servers = before; });',
+    '            st.servers = before.filter((d: any) => !gone.has(String(d && d.name))).concat(set);',
+    '          } else for (const d of set) restart.push({ name: String(d.name), error: "this session started with no stdio server" });',
+    '        }',
+    '        if (req.http && typeof req.http === "object") {',
+    '          const key = Symbol.for(' + clientKey + ');',
+    '          if (!g[key]) g[key] = { headers: {} };',
+    '          const hs = g[key];',
+    '          const was = { skip: hs.skip, extra: hs.extra };',
+    '          undo.push(() => { hs.skip = was.skip; hs.extra = was.extra; });',
+    '          hs.skip = Array.isArray(req.http.skip) ? req.http.skip : [];',
+    '          hs.extra = Array.isArray(req.http.set) ? req.http.set : [];',
+    '        }',
+    '      } catch (err: any) { for (const u of undo) { try { u(); } catch {} } report({ ok: false, error: "Could not hand the servers over: " + failure(err) }); return; }',
+    '      report({ ok: true, failed, restart });',
+    '      try { await ctx.reload(); }',
+    '      catch (err: any) { for (const u of undo) { try { u(); } catch {} } report({ ok: false, error: failure(err) }); }',
+    '    },',
+    '  });',
+    '',
+    // What the dialog lists (#910): each server the two extensions hold and the Pi tools named after it. Pi's own servers (its mcp.json)
+    // are not here: their tool names cannot be taken apart into server and tool.
+    '  const mcpPrefix = (' + mcpSection.mcpToolName.toString() + ');',
+    `  pi.registerCommand(${JSON.stringify(MCP_LIST_COMMAND)}, {`,
+    '    description: "Switchboard\'s MCP server list (internal)",',
+    '    handler: async (args: string, ctx: any) => {',
+    '      let req: any = null;',
+    '      try { req = JSON.parse(String(args || "")); } catch { return; }',
+    '      if (!req || typeof req.token !== "string" || !req.token) return;',
+    '      const g: any = globalThis;',
+    '      let tools: string[] = [];',
+    '      try { tools = (pi.getAllTools() || []).map((t: any) => String(t && t.name)); } catch {}',
+    '      const st: any = g[Symbol.for(' + sectionKey + ')];',
+    '      const hs: any = g[Symbol.for(' + clientKey + ')];',
+    '      const rows: any[] = [];',
+    '      const row = (name: string, kind: string, connecting: boolean) => {',
+    '        const prefix = mcpPrefix(name, "");',
+    '        const mine = tools.filter((t) => t.startsWith(prefix)).map((t) => t.slice(prefix.length));',
+    '        rows.push({ name, kind, tools: mine.slice(0, MCP_TOOLS_CAP), count: mine.length, connecting });',
+    '      };',
+    '      const seen = new Set<string>();',
+    '      if (st && Array.isArray(st.servers)) for (const d of st.servers) { if (d && typeof d.name === "string" && !seen.has(d.name)) { seen.add(d.name); row(d.name, "stdio", !!(st.clients && st.clients.has && st.clients.has(d.name))); } }',
+    '      if (hs) {',
+    '        const skip = new Set<string>(Array.isArray(hs.skip) ? hs.skip : []);',
+    '        const names: string[] = [...(Array.isArray(hs.names) ? hs.names : []).filter((n: any) => !skip.has(n)), ...(Array.isArray(hs.extra) ? hs.extra : []).map((r: any) => r && r.name)];',
+    '        for (const n of names) if (typeof n === "string" && !seen.has(n)) { seen.add(n); row(n, "http", false); }',
+    '      }',
+    '      say(ctx, MCP + JSON.stringify({ token: req.token, servers: rows.slice(0, MCP_SERVERS_CAP) }), "info");',
+    '    },',
+    '  });',
+    '',
     '  for (const name of Object.keys(TUI_ONLY)) {',
     '    pi.registerCommand(name, {',
     '      description: "A command of Pi\'s terminal interface",',
@@ -743,6 +840,36 @@ function parseNavigated(message) {
   } catch { return null; }
 }
 
+// What a report of the two MCP commands says: `{ token, ok, error, failed: [{ name, error }], servers: [...] }`, else null. A reload's
+// report has `ok`; a list's has `servers`. Every text is held to a line and `MESSAGE_CAP`, because a server's failure can name a path.
+function parseMcpReport(message) {
+  const s = String(message == null ? '' : message);
+  if (!s.startsWith(MCP_PREFIX)) return null;
+  try {
+    const v = JSON.parse(s.slice(MCP_PREFIX.length));
+    if (!v || typeof v.token !== 'string' || !v.token) return null;
+    const text = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim().slice(0, MESSAGE_CAP);
+    const list = (a) => (Array.isArray(a) ? a : []);
+    return {
+      token: v.token,
+      ok: v.ok === true,
+      error: text(v.error),
+      failed: list(v.failed).filter((f) => f && typeof f.name === 'string' && f.name).slice(0, MCP_SERVERS_CAP)
+        .map((f) => ({ name: f.name.slice(0, 120), error: text(f.error) })),
+      restart: list(v.restart).filter((f) => f && typeof f.name === 'string' && f.name).slice(0, MCP_SERVERS_CAP)
+        .map((f) => ({ name: f.name.slice(0, 120), error: text(f.error) })),
+      reloaded: v.reloaded !== false,
+      servers: list(v.servers).filter((r) => r && typeof r.name === 'string' && r.name).slice(0, MCP_SERVERS_CAP).map((r) => ({
+        name: r.name.slice(0, 120),
+        kind: r.kind === 'http' ? 'http' : 'stdio',
+        tools: list(r.tools).filter((t) => typeof t === 'string').slice(0, MCP_TOOLS_CAP).map((t) => t.slice(0, 120)),
+        count: Number.isInteger(r.count) && r.count >= 0 ? r.count : 0,
+        connecting: r.connecting === true,
+      })),
+    };
+  } catch { return null; }
+}
+
 // A notice saying Pi stopped waiting on one of these questions: its token, else null.
 function parseDismiss(message) {
   const s = String(message == null ? '' : message);
@@ -760,4 +887,5 @@ module.exports = {
   commandsSource, describeFailure, parseLink, parseAskTitle, parseDismiss, parseCompletions, parseStats,
   parseExport, parseCopy, parseShell, parseTree, parseNavigated,
   TREE_PREFIX, NAVIGATED_PREFIX, NAVIGATE_COMMAND, BRANCH_ENTRY, DRAFT_CAP,
+  MCP_RELOAD_COMMAND, MCP_LIST_COMMAND, MCP_PREFIX, parseMcpReport,
 };

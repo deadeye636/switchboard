@@ -780,9 +780,8 @@ the per-run extension streams a reply for about six seconds, so a turn exists wi
 - **The list can be replaced in the same process.** A command of another extension that sets `servers` on that registry symbol
   and then calls `ctx.reload()` made the added server's tool (`mcp__beta__beta_ping`) appear and, with a later change, made a
   dropped one's disappear. That is a coupling between two per-spawn extensions through a symbol the section already uses, and the
-  rows (with any `env` secrets) would then travel over the RPC pipe. That is the decided channel (spec 50, O11), not a measured
-  one: the script runs `--no-session`, so whether Pi writes an extension command's text into the session transcript is not
-  measured yet (T10 measures it first).
+  rows (with any `env` secrets) would then travel over the RPC pipe. That is the decided channel (spec 50, O11); the condition it
+  was decided under is measured below (T10).
 - **The http extension (#808) carries the URL and the NAME of one environment variable per header, not the value.** The value
   is read once, the variable deleted (`SWITCHBOARD_PI_MCP_*` was gone from the process environment when asked), and the value is
   kept on the `switchboard.pi.mcp-client` registry symbol. After three reloads every request of the http stub (initialize,
@@ -801,6 +800,47 @@ the per-run extension streams a reply for about six seconds, so a turn exists wi
   measuring machine were expired and the only other configured provider is a local one that was not running, and the run would not
   ask for credentials. The refusal is Pi's own guard on the agent state and does not depend on the model, but a turn that is in a
   tool call rather than streaming text was not tried.
+
+**Built (#910, T10), and the O11 condition measured.** `scripts/measure-pi-command-text.js` (Pi 1.8.0, an agent directory of its own,
+a fake provider, a session file kept: no `--no-session`): an extension command sent as an RPC `prompt` with a marker argument
+(`/sb-cmd <marker>`, answered `disposition: "handled"`), then one ordinary turn so that Pi flushes the file. The session file held
+the ordinary turn and **neither the marker nor the command name**: the text of an extension command is not persisted. So the rows go
+**as the argument of the command over the pipe**, with no secret on disk; the O11 fallback (a 0600 file the command reads and deletes)
+is not used.
+
+What is built, all in `src/backends/pi-native/`: two internal commands of the runtime extension (hidden from the app's list, like
+the completion command), `switchboard-mcp-reload` and `switchboard-mcp-list`, each answering as a marked notice
+(`switchboard-mcp:` + JSON, carrying the request id as its token) that precedes the `prompt` response; the session's instance
+(`createInstance`) keeps the reports its decoder read, and `mcpReloadResult` / `serverList` read the one of the response's id. The
+builder `mcpReloadCommand(id, { rows, previous })` is pure.
+
+- **Stdio rows** are replaced by name in the `servers` of the `switchboard.pi.mcp` registry symbol (`STATE_KEY` in
+  `mcp-section.js`); a server taken over from another CLI (`resourcesFrom`) shares that list and stays. A session that started with
+  no stdio server has no section to start one: the row is reported as needing a restart. **Known gap:** a project stdio row with
+  the same name as a server taken over from another CLI is skipped at launch (the source's wins), but the core still counts it as
+  held, so a later reload replaces the source's server by the project's, and dropping the project row drops the source's. The list
+  carries no origin per entry; fixing it needs one.
+- **Http rows without a header** are registered by the runtime extension itself (`pi.registerMcpServer`, every instance), from a list
+  the command sets on the http extension's registry symbol; the http extension skips the launch's registration of a name that left or
+  was replaced (`skip`). No per-spawn file is rewritten: the rpc half does not know the injection file's path and the file also
+  holds the app's own server. **A header row that is new or changed is named for a restart** (O7(a), `restart` in the answer): the
+  core keeps the version the session runs as held, so a later drop of the row is still a drop, and says "Restart the session to
+  apply" once per state at `info`. An unchanged one stays the launch's. A name Pi cannot take at all is a `failure` (warning).
+  When nothing in a change can go live and only restarts are named, the builder sets `live: false` and the command answers
+  without `ctx.reload()` (`reloaded: false`), because a reload ends and restarts every server. A manual reload always runs (the core
+  passes `manual`; the user may want a hung server restarted), and so does one with nothing waiting for a restart.
+- **The reload command** calls `ctx.reload()` only on an idle session (`ctx.isIdle()`), says its report **before** the reload (the
+  instance is replaced by it), puts the lists back and says Pi's refusal if `reload()` throws. Not detached: Pi answers the prompt
+  after the handler returns, and that answer arrives after a successful reload as well (measured, `scripts/measure-pi-mcp-reload-command.js`:
+  the real generators and decoder against a real Pi, fake provider; a reload while a turn streams answers "Wait for the current
+  response to finish before reloading." and the turn runs on).
+- **The dialog** (a bare `/mcp`, the app's) lists the stdio servers of the section and the http servers the two extensions hold,
+  with the tools named `mcp__<server>__<tool>`; Pi's own servers (its `mcp.json`) are not listed, because their tool names cannot
+  be taken apart into server and tool. A stdio server whose client is held but has no tools yet is `starting` (settling).
+- **The core** needed one change: Pi takes its stdio rows through another channel than the injection, so `acceptedRows` left them out
+  of the baseline and of the rows a reload compares. `otherChannelRows` (`src/app/mcp-inject.js`) adds the rows a backend takes
+  per `externalMcpTakes` but not per `acceptsMcpTransports`, to `rowsForRunningSession` and to the launch's `externalRows`
+  (also when nothing is injected); `externalNames` and the emitter are unchanged.
 
 ## A session whose folder is gone (#862)
 

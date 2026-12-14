@@ -229,7 +229,7 @@ test('a manual reload on a notice-only backend sends the request with no rows', 
   const s = setup({ answer: CODEX_LIKE });
   const res = await reload.requestReload('s1', { reason: 'manual' });
   assert.equal(res.ok, true);
-  assert.deepEqual(s.requests, [{ rows: null, previous: null }]);
+  assert.deepEqual(s.requests, [{ rows: null, previous: null, manual: true }]);
 });
 
 test('an idle-only backend holds a manual reload to the idle edge, and an automatic one as well', async () => {
@@ -371,4 +371,43 @@ test('a partial success names the failed server, keeps it out of what the sessio
   await s.flush();
   assert.deepEqual(s.requests[1].rows.map((r) => r.name).sort(), ['bad', 'c', 'good']);
   assert.deepEqual(s.requests[1].previous.map((r) => r.name), ['good']);
+});
+
+test('a row the backend leaves for a restart stays held as the session runs it, is told once, and a later drop still drops it', async () => {
+  const launched = row('h', { headers: { A: '1' } });
+  const changed = row('h', { headers: { A: '2' } });
+  // The backend applies nothing for `h` and says it waits for a restart; it did not reload either.
+  const s = setup({ answer: PI_LIKE, launch: [launched], reply: (plan) => ({ ok: true, restart: (plan.rows || []).some((r) => r.name === 'h') && plan.rows.find((r) => r.name === 'h').headers.A === '2' ? ['h'] : [], reloaded: false }) });
+  s.setDesired([changed]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  assert.equal(s.requests.length, 1);
+  assert.equal(s.notices.length, 1);
+  assert.equal(s.notices[0].level, 'info', 'a restart is not a failure');
+  assert.match(s.notices[0].text, /Restart the session to apply: h\./);
+  assert.doesNotMatch(s.notices[0].text, /reloaded/, 'nothing was reloaded');
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  assert.equal(s.notices.length, 1, 'the same state is not announced twice');
+  s.setDesired([]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  const last = s.requests.at(-1);
+  assert.deepEqual(last.previous.map((r) => r.headers.A), ['1'], 'the session still held the launch version, so its drop is a drop');
+  assert.deepEqual(last.rows, []);
+});
+
+test('a manual reload tells the backend it was asked for, and a settings change does not; failures are named without a reload too', async () => {
+  const s = setup({ answer: PI_LIKE, launch: [row('a')], reply: (plan) => (plan.rows && plan.rows.some((r) => r.name === 'bad') ? { ok: true, failed: [{ name: 'bad', error: 'Pi cannot take this server name' }], reloaded: false } : { ok: true }) });
+  await reload.requestReload('s1', { reason: 'manual' });
+  await s.flush();
+  assert.equal(s.requests.at(-1).manual, true);
+  s.setDesired([row('a'), row('bad')]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  assert.equal(s.requests.at(-1).manual, false);
+  const last = s.notices.at(-1);
+  assert.equal(last.level, 'warning');
+  assert.match(last.text, /One failed: bad: Pi cannot take this server name\./);
+  assert.doesNotMatch(last.text, /reloaded/);
 });

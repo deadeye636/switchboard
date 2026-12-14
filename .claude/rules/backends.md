@@ -575,7 +575,8 @@ answers instead of the core learning its format:
   running" until the session runs. The answer must be a PLAIN object (own members, copied once; a getter is read once):
   a class instance keeps its methods where the copy does not reach, so it is refused, as is a non-object, before the
   child runs. Capability keys the view reads off the declared half (`imageInput`, `shellLines`, …) stay the half's and
-  are not overridden by an instance. codex-native declares one; claude-native and pi-native none.
+  are not overridden by an instance. codex-native and pi-native declare one (pi-native keeps the reports of its two internal MCP
+  commands there, #910); claude-native none.
 - `bootstrap(link)` — optional (#734, spec 49), a Promise: the handshake of a runtime that takes nothing before it. Every
   request of the core waits for it, its line built only then; the handshake's own go through `link`, which does not wait.
   It answers `{ sessionId, notices, context }` (each optional) or `{ error }`, a sentence for the user. A refusal, a throw (worded
@@ -697,8 +698,10 @@ answers instead of the core learning its format:
   (a pair, both or neither) and refuses an action that builds no request. `tools` is the view's own page and
   sends nothing. A server's config never leaves the backend. A backend that already holds the answer declares `serversNow()` on its
   instance (codex-native: the thread's `mcpServer/startupStatus/updated` states; asking would read the config and start a copy of
-  every stdio server) and the core answers from it without a request, in place of `serversCommand` (either one, beside `serverList`). pi-native declares none.
-  `mcpReloadCommand(id, { rows, previous })` + `mcpReloadResult(response)` → `{ ok, error, added, removed }` (a pair, both or neither;
+  every stdio server) and the core answers from it without a request, in place of `serversCommand` (either one, beside `serverList`). pi-native
+  names `servers` for a bare `/mcp` too and answers through an internal list command of its runtime extension (#910).
+  `mcpReloadCommand(id, { rows, previous, manual })` + `mcpReloadResult(response)` → `{ ok, error, added, removed, failed?, restart?, reloaded? }` (a pair, both or neither;
+  `failed` rows are not held, `restart` names rows left as the session runs them (kept as held, told once, #910 T10), `reloaded: false` says nothing was reloaded;
   spec 50, #910) is the live reload of the servers: `rows` are neutral (the core leaves the launch-given ones out), `null` is a
   reload of the runtime's own configuration; the builder is pure (the core calls it twice, probe and real), and the error text
   goes through `safeError` in `rpc-shared.js`. The descriptor's `mcpReload()` answer says what the core may do with it.

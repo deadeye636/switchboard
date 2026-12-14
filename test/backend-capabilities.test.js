@@ -112,7 +112,7 @@ const PINNED = {
     contextFill: 'limited',
     mcpInject: 'limited', // #808: Pi's quartet; each call reaches the approval gate
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
-    mcpReload: 'no',  // spec 50 T1: every backend declines until its own step wires the hooks (claude-native T6, codex-native T8, pi-native T10)
+    mcpReload: 'limited', // spec 50 T10: a reload ends and restarts every server, idle only; a header row and a first stdio server need a restart
     review: 'yes',    // spec 39: reviewProfile with the approval gate on
     task: 'yes',    // spec 41: taskProfile, asks shown on the row
     idleMaintenance: 'limited', // spec 45: the hit verdict is best effort

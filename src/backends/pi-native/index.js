@@ -95,7 +95,7 @@ const capabilities = {
   viewportPaging: { state: 'no', note: 'no terminal — the conversation view scrolls itself' },
   review: { state: 'yes', note: 'a review runs here with the approval gate on; every ask is refused' },
   task: { state: 'yes', note: 'a task runs here with the approval gate on; each ask is shown on the row of the task' },
-  mcpReload: { state: 'no', note: 'not wired yet (spec 50); the rpc hooks and the descriptor answer come with it' },
+  mcpReload: { state: 'limited', note: 'a server added to or dropped from the project list reaches the running session through a reload that ends and restarts every server, held to the idle edge; a stdio server needs the session to have started with one, and a server that needs a header only takes effect after a restart' },
   sessionFlow: { state: 'limited', note: 'read through the reader of the terminal Pi backend: one lane, an approval shows only as a denied call when the gate refused it, and risk marks are a built-in pattern list (heuristic) (spec 46)' },
   idleMaintenance: { state: 'limited', note: 'a cache hit is judged from the turn\'s own figures, measured on small prompts only, so it is best effort' },
 };
@@ -124,6 +124,15 @@ module.exports = {
   // on the other — see `./rpc-protocol.js` for the ops.
   rpc: {
     createDecoder: protocol.createDecoder,
+    // What a session keeps of the reports its MCP commands make (#910): its decoder, the dialog's rows and the reload's answer share it.
+    createInstance: protocol.createInstance,
+    // The session's MCP servers (spec 50, #910): a bare `/mcp` opens the dialog, listed through an internal command of the runtime
+    // extension; the reload hands the rows to another one over the pipe (O11) and answers from what that reports.
+    appCommandOp: protocol.appCommandOp,
+    serversCommand: protocol.serversCommand,
+    serverList: protocol.serverList,
+    mcpReloadCommand: protocol.mcpReloadCommand,
+    mcpReloadResult: protocol.mcpReloadResult,
     // Which line answers a request of the core's (Pi's `response` record). Pi also acknowledges a turn
     // line and answers `get_state`/`get_messages`, so it declares neither `sendAcknowledged: false` nor
     // `entriesFromTranscript`. Nor `gracefulStopMs`: Pi writes each session entry synchronously once the
@@ -234,7 +243,7 @@ module.exports = {
   // Per-spawn MCP prune (spec 36): declines for now; no `buildMcpPrune` until a step wires one.
   providesMcpPrune: false,
   // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.
-  mcpReload: () => null,
+  mcpReload: () => ({ manual: true, auto: 'apply', when: 'idle', removes: 'all' }),
   // The read-only profile a review session starts with (spec 39): the approval gate, so every command, file change
   // and MCP tool is asked for first, and the review runner refuses every ask.
   reviewProfile: () => ({ options: { approvalGate: true } }),

@@ -41,6 +41,9 @@ const TOOL_PREFIX = 'mcp__';
 // cleaned and cut, so it cannot be taken apart into server and tool again. The same registry-symbol shape
 // as the subagent describer (`./subagent-tool.js`): two per-spawn extensions in one process.
 const DESCRIBE_KEY = 'switchboard.mcp.describe';
+// The registry symbol the section keeps its server list and clients on (`servers`, `clients`). The runtime extension of pi-native sets
+// `servers` on it for a live reload (#910, spec 50 O11), so the key is one constant for both files.
+const STATE_KEY = 'switchboard.pi.mcp';
 
 // Pi's tool name for one MCP tool. A plain function, written into the section with `toString()`, so the tests
 // call the same implementation.
@@ -79,11 +82,16 @@ function mcpContent(result, cap) {
   return out;
 }
 
-/** The env the spawn path adds for these servers: `{ [ENV_KEY]: json }`, or null when there are none. */
-function envFor(servers) {
-  const list = (Array.isArray(servers) ? servers : [])
+/** The section's own shape of neutral stdio rows: `{ name, command, args, env }`, a row without a name or command left out. */
+function defsOf(servers) {
+  return (Array.isArray(servers) ? servers : [])
     .filter((s) => s && typeof s.name === 'string' && s.name && typeof s.command === 'string' && s.command)
     .map((s) => ({ name: s.name, command: s.command, args: Array.isArray(s.args) ? s.args.map(String) : [], env: s.env && typeof s.env === 'object' ? s.env : {} }));
+}
+
+/** The env the spawn path adds for these servers: `{ [ENV_KEY]: json }`, or null when there are none. */
+function envFor(servers) {
+  const list = defsOf(servers);
   return list.length ? { [ENV_KEY]: JSON.stringify(list) } : null;
 }
 
@@ -108,7 +116,7 @@ const mcpContent = (${mcpContent.toString()});
 // server list, the running clients and the current generation outlive a module evaluation, while the tools
 // are registered again with every instance (see registerMcpServers).
 const MCP_STATE: any = (() => {
-  const key = Symbol.for("switchboard.pi.mcp");
+  const key = Symbol.for(${JSON.stringify(STATE_KEY)});
   const g: any = globalThis as any;
   if (!g[key]) g[key] = { servers: null, clients: new Map(), generation: 0, exitHooked: false, described: new Map() };
   const state = g[key];
@@ -401,4 +409,4 @@ function registerMcpServers(pi: any) {
 `;
 }
 
-module.exports = { ENV_KEY, TOOL_PREFIX, DESCRIBE_KEY, START_CAP_MS, OUTPUT_CAP, IMPORTS, mcpSection, mcpToolName, mcpContent, envFor };
+module.exports = { ENV_KEY, STATE_KEY, defsOf, TOOL_PREFIX, DESCRIBE_KEY, START_CAP_MS, OUTPUT_CAP, IMPORTS, mcpSection, mcpToolName, mcpContent, envFor };

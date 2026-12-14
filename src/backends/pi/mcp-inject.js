@@ -93,7 +93,12 @@ function extensionSource(servers) {
     '    return;',
     '  }',
     '  const refused: string[] = [];',
+    // A live reload (#910, spec 50) names the servers this file registered at launch that the session no longer holds or now holds
+    // under another row; the runtime extension of pi-native registers the replacements. The names it may start from are published.
+    '  const skip = new Set(Array.isArray(STATE.skip) ? STATE.skip : []);',
+    '  STATE.names = names;',
     '  for (const name of names) {',
+    '    if (skip.has(name)) continue;',
     '    try {',
     '      pi.registerMcpServer(name, { url: SERVERS[name].url, headers: { ...(STATE.headers[name] || {}) }, exposure: "direct" });',
     '    } catch { refused.push(name); }',
@@ -170,4 +175,4 @@ function releaseMcpInjection(cleanup, log) {
   }
 }
 
-module.exports = { buildMcpInjection, releaseMcpInjection, headerEnvVar, extensionSource, STATE_KEY };
+module.exports = { NAME, buildMcpInjection, releaseMcpInjection, headerEnvVar, extensionSource, STATE_KEY };

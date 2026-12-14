@@ -23,7 +23,7 @@ configuration files, and no unasked Claude `reload_plugins`**, which also reload
 
 ## What exists today, and what the measurements change
 
-- **Only claude-native has a server dialog.** `serversCommand`, `serverList`, `serverActionCommand`, `serverActionResult` are in
+- **Only claude-native had a server dialog when this spec was written** (codex-native has one since T8, pi-native since T10). `serversCommand`, `serverList`, `serverActionCommand`, `serverActionResult` are in
   claude-native's `rpc` half (`src/backends/claude-native/rpc-protocol.js:1334`, `:1396`, `:1431`, `:1451`); the core reads them in
   `src/app/agent-rpc.js` (`listServers` `:2505`, `serverAction` `:2522`, `agent-servers` and `agent-server-action` `:2547`). codex-native
   and pi-native declare none of the four, so `/mcp` is not answered by the app there and the sidebar's server rows have nothing to open.
@@ -77,10 +77,10 @@ The core decides **whether, when and for whom**; the backend decides **how**. No
 |---|---|---|---|
 | Takes a new server live | `mcp_set_servers` (works with `--strict-mcp-config`); scope `dynamic`; prompt cache held | `config/mcpServer/reload` re-reads `config.toml` into the running thread; servers already up are not restarted | an extension command calling `ctx.reload()`; restarts **every** server and re-runs extensions |
 | Drops a server live | only one it added itself through `mcp_set_servers` | one dropped from `config.toml` | yes, all |
-| App-given servers | `--mcp-config` file: **cannot** be changed or removed by `mcp_set_servers` | `-c` overrides from #911 (spec 49): fixed for the process, so a change is a notice | per-spawn `-e` file: rewrite, then reload |
+| App-given servers | `--mcp-config` file: **cannot** be changed or removed by `mcp_set_servers` | `-c` overrides from #911 (spec 49): fixed for the process, so a change is a notice | per-spawn `-e` file left as it is: the rows go over the pipe as the reload command's argument (O11), then reload |
 | Manual reload | yes, any time | yes, any time | yes, **idle only** (O3, O8) |
 | Automatic on app-setting change | additions yes; removal or change of a launch-given server: notice "restart to apply" (O2) | notice "restart to apply" for any change, no reload (O1, D10 of the plan) | yes when idle (O3), subject to the header caveat (O7) |
-| Server dialog today | yes | no | no |
+| Server dialog | yes | yes (T8) | yes (T10) |
 
 With #911 the Codex descriptor answers `mcpReload()` with `auto: 'notice'` (not `'none'`): O1 stays as decided, no automatic reload; the
 notice is the same "restart to apply" O2 gives Claude for a launch-given server, because Codex' app-given servers are fixed for the process.
@@ -131,7 +131,7 @@ O1–O9 were decided as recommended; O11 came out of the T9 measurement.
 ## Known gaps (to keep)
 
 Not measured: the cache after a Codex reload (spec 49: undecided), a Pi model call through a reloaded server, a project's
-`.codex/config.toml`, and a Pi reload while a turn runs against a real model (the fake-provider measurement is in spec 30). An app-written MCP row through Pi's extension after a reload is measured there too: stdio rows are not in the file, a new or changed header value cannot reach a running process through the file. Also not measured: whether Pi writes an extension command's text into the session transcript (O11, T10 measures it first).
+`.codex/config.toml`, and a Pi reload while a turn runs against a real model (the fake-provider measurement is in spec 30). An app-written MCP row through Pi's extension after a reload is measured there too: stdio rows are not in the file, a new or changed header value cannot reach a running process through the file. Measured in T10: Pi writes no extension command's text into the session transcript (spec 30), so the rows go over the pipe.
 
 The baseline a session is compared against is the list its launch composed (`handle.launchRows()`). A backend whose launch
 composes no list reads the project's list at its first edge instead, so an edit made between the launch and that edge becomes

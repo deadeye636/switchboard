@@ -2683,7 +2683,7 @@ async function reloadMcp(sessionId, plan) {
     return { ok: false, error: 'This session cannot reload its servers.' };
   }
   const given = plan && typeof plan === 'object' ? plan : {};
-  const args = { rows: Array.isArray(given.rows) ? given.rows : null, previous: Array.isArray(given.previous) ? given.previous : null };
+  const args = { rows: Array.isArray(given.rows) ? given.rows : null, previous: Array.isArray(given.previous) ? given.previous : null, manual: given.manual === true };
   let line = null;
   try { line = rpc.mcpReloadCommand('probe', args); } catch { line = null; }
   if (!line) return { ok: false, error: 'This session cannot reload its servers.' };

@@ -6,8 +6,13 @@ const assert = require('node:assert/strict');
 
 const { harness, stopped, until, agentRpc, piNative } = require('./helpers/agent-rpc-harness');
 
+// The Pi stand-in WITHOUT the reload, server-list and instance members pi-native now declares itself (#910, plan T10): these tests are about the
+// core, with stand-in hooks, and an instance would lay its own over them. pi-native's own are in test/pi-native-mcp-reload.test.js.
+const { createInstance, mcpReloadCommand, mcpReloadResult, serversCommand, serverList, appCommandOp, ...base } = piNative.rpc;
+void [createInstance, mcpReloadCommand, mcpReloadResult, serversCommand, serverList, appCommandOp];
+
 const withHooks = (extra) => ({
-  ...piNative.rpc,
+  ...base,
   mcpReloadCommand: (id, plan) => (extra.seen ? (extra.seen.push(plan), { id, type: 'get_state' }) : { id, type: 'get_state' }),
   mcpReloadResult: (res) => (res && res.success !== false ? { ok: true, text: 'reloaded' } : { ok: false, error: 'refused' }),
 });
@@ -22,7 +27,7 @@ test('a runtime with the hooks reloads, and gets no rows the renderer could have
 });
 
 test('a runtime without the hooks is refused, and so is a session that is not running', async (t) => {
-  const h = harness();
+  const h = harness({ rpc: base });
   t.after(() => stopped(h));
   await until(() => h.rekeys.length === 1);
   assert.deepEqual(await agentRpc.reloadMcp('fake-session'), { ok: false, error: 'This session cannot reload its servers.' });
@@ -30,7 +35,7 @@ test('a runtime without the hooks is refused, and so is a session that is not ru
 });
 
 test('a builder that builds nothing is a refusal', async (t) => {
-  const h = harness({ rpc: { ...piNative.rpc, mcpReloadCommand: () => null, mcpReloadResult: () => ({ ok: true }) } });
+  const h = harness({ rpc: { ...base, mcpReloadCommand: () => null, mcpReloadResult: () => ({ ok: true }) } });
   t.after(() => stopped(h));
   await until(() => h.rekeys.length === 1);
   assert.equal((await agentRpc.reloadMcp('fake-session')).ok, false);
@@ -39,7 +44,7 @@ test('a builder that builds nothing is a refusal', async (t) => {
 test('a builder that throws on the real call answers a fixed sentence, never its own message', async (t) => {
   const h = harness({
     rpc: {
-      ...piNative.rpc,
+      ...base,
       mcpReloadCommand: (id) => { if (id !== 'probe') throw new Error('secret row content'); return { id, type: 'get_state' }; },
       mcpReloadResult: () => ({ ok: true }),
     },
@@ -68,7 +73,7 @@ test('a prompt sent while a reload is in flight is held and goes out when the an
 test('a reload that fails or throws clears the hold', async (t) => {
   let handle = null;
   const h = harness({
-    rpc: { ...piNative.rpc, mcpReloadCommand: (id) => { if (id !== 'probe') throw new Error('x'); return { id, type: 'get_state' }; }, mcpReloadResult: () => ({ ok: true }) },
+    rpc: { ...base, mcpReloadCommand: (id) => { if (id !== 'probe') throw new Error('x'); return { id, type: 'get_state' }; }, mcpReloadResult: () => ({ ok: true }) },
     onMaintenanceEdge: (r) => { if (r.edge === 'start') handle = r.handle; },
   });
   t.after(() => stopped(h));
@@ -91,7 +96,7 @@ test('the IPC goes through the core reload module as a manual reload, not straig
 });
 
 test('the server list carries canReload from the core hook, false without one', async (t) => {
-  const h = harness({ rpc: { ...piNative.rpc, serversCommand: (id) => ({ id, type: 'get_state' }), serverList: () => ({ title: 'MCP servers', rows: [] }) } });
+  const h = harness({ rpc: { ...base, serversCommand: (id) => ({ id, type: 'get_state' }), serverList: () => ({ title: 'MCP servers', rows: [] }) } });
   t.after(() => stopped(h));
   await until(() => h.rekeys.length === 1);
   assert.equal((await agentRpc.listServers('fake-session')).list.canReload, false);

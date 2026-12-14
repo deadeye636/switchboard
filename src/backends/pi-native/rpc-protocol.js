@@ -59,10 +59,11 @@
 'use strict';
 
 const { normalizeTranscriptEntries } = require('../pi/transcript-view');
-const { textOf, argsFromText, oneLineDescription, NOTICES } = require('../rpc-shared');
+const { textOf, argsFromText, oneLineDescription, safeError, NOTICES } = require('../rpc-shared');
+const mcpSection = require('../pi/mcp-section');
 const { parseApprovalTitle, CHOICES } = require('./runtime-extension');
 const { ruleFor, projectLabel, projectNote, PROJECT_CHOICE, answerValueForGate } = require('./approvals');
-const { parseLink, parseAskTitle, parseDismiss, parseCompletions, parseStats, parseExport, parseCopy, parseShell, parseTree, parseNavigated, describeFailure, MESSAGE_CAP, COMPLETE_COMMAND, NAVIGATE_COMMAND, ARGUMENT_COMMANDS, TUI_ONLY } = require('./session-commands');
+const { parseLink, parseAskTitle, parseDismiss, parseCompletions, parseStats, parseExport, parseCopy, parseShell, parseTree, parseNavigated, parseMcpReport, describeFailure, MESSAGE_CAP, COMPLETE_COMMAND, NAVIGATE_COMMAND, MCP_RELOAD_COMMAND, MCP_LIST_COMMAND, ARGUMENT_COMMANDS, TUI_ONLY } = require('./session-commands');
 
 // One Pi AgentMessage -> the neutral entries the viewer draws (usually exactly one). A `user` message is the
 // user's own line and is marked `prompt` (#709); a tool result is drawn under the user's role too, but its
@@ -84,7 +85,7 @@ const DIALOG_METHODS = new Set(['select', 'confirm', 'input', 'editor']);
  * One decoder per running session: it holds the assistant turn being streamed.
  * `decode(line)` takes one parsed stdout record and answers the ops it amounts to (often none).
  */
-function createDecoder({ cwd } = {}) {
+function createDecoder({ cwd, onMcpReport } = {}) {
   let partial = null;   // { role: 'assistant', content: [], timestamp }
   // How the run's last assistant message ended (`stopReason`), for the outcome on its idle edge (spec 39). The last
   // one decides: a failed call Pi retries is followed by the retry's message.
@@ -296,6 +297,9 @@ function createDecoder({ cwd } = {}) {
             completions.set(answered.token, answered.items);
             return [];
           }
+          // The answer of the MCP reload or list command (#910): kept by the session's instance, which reads it when the response comes.
+          const mcp = parseMcpReport(msg.message);
+          if (mcp) { if (typeof onMcpReport === 'function') onMcpReport(mcp); return []; }
           const token = parseDismiss(msg.message);
           if (token) {
             const id = questionTokens.get(token);
@@ -376,7 +380,7 @@ function commandsFromResponse(response) {
   const answers = list.some(c => c && c.source === 'extension' && c.name === COMPLETE_COMMAND);
   const out = [];
   for (const c of list) {
-    if (!c || typeof c.name !== 'string' || !c.name || c.name === COMPLETE_COMMAND || c.name === NAVIGATE_COMMAND) continue;
+    if (!c || typeof c.name !== 'string' || !c.name || c.name === COMPLETE_COMMAND || c.name === NAVIGATE_COMMAND || c.name === MCP_RELOAD_COMMAND || c.name === MCP_LIST_COMMAND) continue;
     if (c.source === 'extension' && Object.prototype.hasOwnProperty.call(TUI_ONLY, c.name)) continue;
     out.push({
       name: c.name,
@@ -384,6 +388,10 @@ function commandsFromResponse(response) {
       kind: KINDS[c.source] || 'command',
       arguments: answers && c.source === 'extension' && ARGUMENT_COMMANDS.includes(c.name),
     });
+  }
+  // A bare `/mcp` is the app's (`appCommandOp`): offered beside Pi's own while the dialog's list command is registered.
+  if (list.some(c => c && c.source === 'extension' && c.name === MCP_LIST_COMMAND) && !out.some(c => c.name === 'mcp')) {
+    out.push({ name: 'mcp', description: 'Show this session\'s MCP servers', kind: 'command', arguments: false });
   }
   return out;
 }
@@ -841,8 +849,133 @@ function assistantTextOf(entry) {
   return text || null;
 }
 
+// --- The session's MCP servers, and their live reload (#910, spec 50) ---
+
+// A bare `/mcp` is the app's: it opens the server dialog. With arguments it goes on as it was.
+function appCommandOp(text) {
+  return /^\s*\/mcp\s*$/.test(String(text == null ? '' : text)) ? { op: 'servers' } : null;
+}
+
+// The servers the extensions hold, asked through an internal command: its report arrives as a marked notice before the response.
+const serversCommand = (id) => ({ id, type: 'prompt', message: `/${MCP_LIST_COMMAND} ${JSON.stringify({ token: String(id) })}` });
+
+// What the reload hands over, from the neutral rows the session should hold (`rows`) and held (`previous`). PURE: the core builds
+// the line twice (a probe and the real one), and nothing is written here. Stdio rows are replaced by name in the section's list; an
+// http row without a header is registered by the runtime extension, and the http extension skips the launch's registration of the same
+// name. An http row WITH a header, new or changed, cannot go live (spec 30: a value reaches the process only through the environment at
+// launch, spec 50 O7), so it is named for a restart (`restart`, not a failure: the session keeps the version it runs) and left as it
+// was. An unchanged header row is not touched. A name Pi cannot take at all is a failure. `live` is false when nothing in the change can
+// go live and only restarts are named: the runtime then skips `ctx.reload()`, which would end and restart every server for nothing.
+const SAME_NAME = /^[A-Za-z0-9_-]+$/;
+const sameHttpRow = (a, b) => !!a && !!b && a.transport === 'http' && b.transport === 'http' && String(a.url) === String(b.url)
+  && JSON.stringify(Object.entries(a.headers || {}).sort()) === JSON.stringify(Object.entries(b.headers || {}).sort());
+const byName = (a, b) => (String(a.name) < String(b.name) ? -1 : String(a.name) > String(b.name) ? 1 : 0);
+function planMcpRows(rows, previous, { manual = false } = {}) {
+  const valid = (list) => (Array.isArray(list) ? list : []).filter((r) => r && typeof r.name === 'string' && r.name);
+  const before = new Map(valid(previous).map((r) => [r.name, r]));
+  const now = valid(rows);
+  const nowNames = new Set(now.map((r) => r.name));
+  const stdioNow = mcpSection.defsOf(now.filter((r) => r.transport === 'stdio'));
+  const stdio = {
+    set: stdioNow,
+    drop: valid(previous).filter((r) => r.transport === 'stdio' && !nowNames.has(r.name)).map((r) => r.name),
+  };
+  const dropped = valid(previous).filter((r) => r.transport === 'http' && !nowNames.has(r.name)).map((r) => r.name);
+  const set = [];
+  const restart = [];
+  const failed = [];
+  let liveHttp = false;
+  for (const r of now) {
+    if (r.transport !== 'http' || !r.url) continue;
+    if (r.headers && Object.keys(r.headers).length) {
+      if (sameHttpRow(before.get(r.name), r)) continue;
+      restart.push({ name: r.name, error: 'its header cannot reach a running Pi session' });
+    } else if (!SAME_NAME.test(r.name)) {
+      failed.push({ name: r.name, error: 'Pi cannot take this server name' });
+    } else {
+      set.push({ name: r.name, url: String(r.url) });
+      if (!sameHttpRow(before.get(r.name), r)) liveHttp = true;
+    }
+  }
+  const stdioBefore = mcpSection.defsOf(valid(previous).filter((r) => r.transport === 'stdio'));
+  const liveStdio = stdio.drop.length > 0
+    || JSON.stringify([...stdioBefore].sort(byName)) !== JSON.stringify([...stdioNow].sort(byName));
+  // A manual reload always runs (the user may want a hung server restarted), and so does one with nothing waiting for a restart.
+  const live = manual || liveStdio || liveHttp || dropped.length > 0 || restart.length === 0;
+  return { stdio, http: { set, skip: [...dropped, ...set.map((r) => r.name)] }, restart, failed, live };
+}
+
+// The reload. `rows: null` is a reload of Pi's own configuration: nothing is handed over. The request id is the token the report comes back under.
+const mcpReloadCommand = (id, { rows, previous, manual } = {}) => {
+  const token = String(id);
+  const body = Array.isArray(rows) ? planMcpRows(rows, previous, { manual: manual === true }) : {};
+  return { id, type: 'prompt', message: `/${MCP_RELOAD_COMMAND} ${JSON.stringify({ token, ...body })}` };
+};
+
+// What the half answers without an instance (nothing reported): the instance below answers from what the session said.
+const NO_REPORT = 'Pi did not report the reload.';
+function mcpReloadResult(response) {
+  const error = response && response.success === false && typeof response.error === 'string' && response.error ? safeError(response.error) : NO_REPORT;
+  return { ok: false, error, added: [], removed: [], failed: [], restart: [] };
+}
+const serverList = () => null;
+
+// The rows of the dialog from one list report. A server with tools is ready; a stdio one Pi's client still holds without tools is
+// starting (the one state that changes by itself); anything else has no tools, which is all that can be said of it.
+function serverRows(report) {
+  const rows = report.servers.map((s) => {
+    const ready = s.count > 0;
+    const starting = !ready && s.connecting;
+    return {
+      name: s.name, scope: '', group: s.kind === 'http' ? 'HTTP servers' : 'Stdio servers', groupOrder: s.kind === 'http' ? 1 : 0,
+      state: ready ? 'ready' : starting ? 'starting' : 'no tools', tone: ready ? 'ok' : 'waiting', needsSignIn: false, settling: starting,
+      tools: s.count, toolList: s.tools.map((name) => ({ name, readOnly: false, destructive: false })),
+      error: '', actions: [],
+    };
+  });
+  return { title: 'MCP servers', rows };
+}
+
+// What one session keeps of the reports its two internal commands made (#910). A plain object, as the core requires: its decoder hands
+// them over, and the response of the same request id reads them. Bounded, not a cache: a report is read once and dropped.
+function createInstance() {
+  const reports = new Map();
+  const take = (response) => {
+    const key = String(response && response.id);
+    const report = reports.get(key) || null;
+    reports.delete(key);
+    return report;
+  };
+  return {
+    createDecoder: (options) => createDecoder({ ...(options || {}), onMcpReport: (report) => { if (reports.size > 16) reports.clear(); reports.set(report.token, report); } }),
+    mcpReloadResult: (response) => {
+      if (!response || response.success === false) return mcpReloadResult(response);
+      const report = take(response);
+      if (!report) return mcpReloadResult(response);
+      return {
+        ok: report.ok, error: report.ok ? '' : (report.error ? safeError(report.error) : 'Pi did not reload.'),
+        added: [], removed: [], failed: report.failed.map((f) => ({ name: f.name, error: safeError(f.error || 'could not be started') })),
+        // Left as the session runs them; the core says "restart to apply" once per state and keeps the running version as held.
+        restart: report.restart.map((f) => f.name),
+        reloaded: report.reloaded,
+      };
+    },
+    serverList: (response) => {
+      if (!response || response.success === false) return null;
+      const report = take(response);
+      return report ? serverRows(report) : null;
+    },
+  };
+}
+
 module.exports = {
   createDecoder,
+  createInstance,
+  appCommandOp,
+  serversCommand,
+  serverList,
+  mcpReloadCommand,
+  mcpReloadResult,
   assistantTextOf,
   responseOf,
   sendCommand,

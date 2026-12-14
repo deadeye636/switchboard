@@ -176,6 +176,21 @@ function acceptedRows({ backend, rows, externalRows, log } = {}) {
   return servers;
 }
 
+// The project's external rows a backend takes through ANOTHER channel than the injection (`externalMcpTakes`, spec 36 slice D): Pi's
+// stdio rows, which its resources extension carries (#633). They never reach the emitter, so `acceptedRows` leaves them out, and a live
+// reload still has to see them: they are part of what the session holds and of what a change can add or drop (#910, plan T10). The same
+// per-row rules as `acceptedRows` (a `cwd` the backend does not take, an empty command or url).
+function otherChannelRows({ backend, rows, externalRows } = {}) {
+  const accepts = backend && Array.isArray(backend.acceptsMcpTransports) ? backend.acceptsMcpTransports : [];
+  const takes = backend && backend.externalMcpTakes;
+  const ext = externalRows instanceof Set ? externalRows : new Set();
+  if (!takes || !Array.isArray(takes.transports)) return [];
+  return (Array.isArray(rows) ? rows : []).filter((row) => ext.has(row)
+    && !accepts.includes(row.transport) && takes.transports.includes(row.transport)
+    && !(row.transport === 'stdio' && row.cwd && takes.cwd !== true)
+    && (row.transport === 'http' ? row.url : row.command));
+}
+
 // The project's external rows a RUNNING session should hold now: the same source and the same filter the launch
 // uses, without the app's own server (its registration is launch-fixed, never redone by a reload, plan 910 O5).
 // Sync, like the source. Answers `{ rows, externalNames }`; a list that could not be read answers
@@ -199,7 +214,7 @@ function rowsForRunningSession({ backend, getSetting, projectPath, getEnv, log }
     externalRows.add(row);
   }
   const rows = acceptedRows({ backend, rows: collected, externalRows, log });
-  return { rows, externalNames: rows.map((r) => r.name) };
+  return { rows: [...rows, ...otherChannelRows({ backend, rows: collected, externalRows })], externalNames: rows.map((r) => r.name) };
 }
 
 // Order-independent, key-sorted serialisation of one row: equal content gives an equal string. Never logged.
@@ -246,8 +261,14 @@ async function composeMcpInjection({ backend, ctx, sources, dir, tag, cwd, optio
   };
   try {
     const externalRows = new Set();
-    const servers = acceptedRows({ backend, rows: await collectRows(sources, ctx, log, externalRows), externalRows, log });
-    if (!servers.length) { releaseSources(); return null; }
+    const collected = await collectRows(sources, ctx, log, externalRows);
+    const servers = acceptedRows({ backend, rows: collected, externalRows, log });
+    // What the backend takes through another channel is no part of the injection; a reload's baseline holds it all the same (#910).
+    const otherRows = otherChannelRows({ backend, rows: collected, externalRows });
+    if (!servers.length) {
+      releaseSources();
+      return otherRows.length ? { args: [], env: null, names: [], externalNames: [], externalRows: otherRows, release() {} } : null;
+    }
 
     const built = await backend.buildMcpInjection({ dir, tag, cwd, servers, options, log });
     if (!built || typeof built !== 'object') { releaseSources(); return null; }
@@ -273,7 +294,7 @@ async function composeMcpInjection({ backend, ctx, sources, dir, tag, cwd, optio
       // The subset that came from the project's own list, for the prune's D-P6 guard (spec 37, O5).
       externalNames: servers.filter((s) => externalRows.has(s)).map((s) => s.name),
       // The same rows, for a live reload's baseline (#910): what the session was actually given. Never logged.
-      externalRows: servers.filter((s) => externalRows.has(s)),
+      externalRows: [...servers.filter((s) => externalRows.has(s)), ...otherRows],
       release,
     };
   } catch (err) {
@@ -283,4 +304,4 @@ async function composeMcpInjection({ backend, ctx, sources, dir, tag, cwd, optio
   }
 }
 
-module.exports = { composeMcpInjection, ownServerSource, externalServersSource, externalServersFor, entryAppliesTo, acceptedRows, rowsForRunningSession, diffRows, rowKey };
+module.exports = { composeMcpInjection, ownServerSource, externalServersSource, externalServersFor, entryAppliesTo, acceptedRows, otherChannelRows, rowsForRunningSession, diffRows, rowKey };

@@ -281,6 +281,7 @@ test('every backend answers the live MCP reload — null declines, an answer nee
 const MCP_RELOAD_PINNED = {
   'claude-native': { manual: true, auto: 'apply', when: 'any', removes: 'dynamic-only' },
   'codex-native': { manual: true, auto: 'notice', when: 'any', removes: 'dynamic-only' },
+  'pi-native': { manual: true, auto: 'apply', when: 'idle', removes: 'all' },
 };
 test('the backends that answer a live MCP reload are the pinned ones, with the pinned answer', () => {
   for (const b of READY) assert.deepEqual(b.mcpReload(), MCP_RELOAD_PINNED[b.id] || null, `${b.id}: mcpReload()`);
