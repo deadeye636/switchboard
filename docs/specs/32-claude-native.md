@@ -506,7 +506,7 @@ each measurement decided:
 - **No change is pushed.** None of the actions emits a line about the server's state, so the dialog asks
   `mcp_status` again after each one and while a server is still connecting.
 
-**A server added while the session runs (#910, measured, not built).** The session knows the servers that existed
+**A server added while the session runs (#910, measured; built, see [spec 50](50-mcp-live-reload.md)).** The session knows the servers that existed
 at its start. A server written into the `--mcp-config` file afterwards is unknown to it: `mcp_reconnect` answers
 `Server not found: <name>`. Two control requests take a new one without a restart, measured on 2.1.330 with Haiku
 by `scripts/measure-claude-mcp-hot-add.js` (a session with `--strict-mcp-config` and nothing else) and

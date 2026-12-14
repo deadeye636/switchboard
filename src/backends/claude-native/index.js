@@ -225,7 +225,7 @@ const capabilities = {
   resourcesFrom: 'no',
   mcpInject: { state: 'yes', note: 'passes a project\'s external servers in a per-session --mcp-config file, and the app\'s own discovery group there when discoveryTools is on; measured on the pipe: listed, and a call arrives as an approval card (spec 37 M3)' },
   mcpPrune: { state: 'yes', note: 'drops every server not given by Switchboard (--strict-mcp-config): the user\'s own servers, a project .mcp.json, plugin servers and claude.ai connectors' },
-  mcpReload: { state: 'limited', note: 'a server added to or dropped from the project list reaches the running session (mcp_set_servers, no restart, the turn is not repeated); a server the launch gave cannot be removed or changed while it runs, so that gives a restart notice' },
+  mcpReload: { state: 'limited', note: 'a server added to or dropped from the project list reaches the running session at its next idle moment (mcp_set_servers, no restart, the turn is not repeated); a server the launch gave cannot be removed or changed while it runs, so that gives a restart notice' },
   review: { state: 'yes', note: 'a review runs here in plan mode; every ask is refused' },
   task: { state: 'yes', note: 'a task runs here in the default permission mode, sent as a flag; each ask is shown on the row of the task' },
   idleMaintenance: { state: 'limited', note: 'a cache miss was never measured here, so a hit is best effort and a miss cannot be called' },

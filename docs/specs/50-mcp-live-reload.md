@@ -1,6 +1,6 @@
 # 50 — MCP servers that change while a session runs
 
-Status: **planned** (#910; with #911, Codex (GUI) handing the app's servers over, built in the same pass, designed in spec 49). Design record written before the build; the as-built part is added by the last step of the plan.
+Status: **built** (#910, plan `docs/plans/910-mcp-live-reload/`, T1-T11; with #911, Codex (GUI) handing the app's servers over, built in the same pass, designed in spec 49). The design record below was written before the build; "As built" says where the build differs.
 Measurements are in the three backend specs, not repeated here: [32](32-claude-native.md) ("A server added while the session
 runs"), [49](49-codex-native.md) (same heading), [30](30-pi-native.md) (same heading).
 
@@ -8,22 +8,23 @@ runs"), [49](49-codex-native.md) (same heading), [30](30-pi-native.md) (same hea
 
 A running pipe-driven session (claude-native, codex-native, pi-native) knows the MCP servers that existed when it started. A server
 added to a project's list afterwards, or one a CLI's own configuration gained, reaches it only after a restart. The three CLIs differ
-in whether they can take it without one (measured, not built).
+in whether they can take it without one (measured in the three backend specs; built, see "As built").
 
 ## Owner decision (2026-12-09): way C
 
 1. A **reload action** in the session's server dialog (the `/mcp` manager, spec 32 "Managing a server from `/mcp` (#728)"), for every
    runtime-driven backend that can do it.
 2. An **automatic reload of running sessions only when the app's own MCP settings change**: the servers the app hands a launch itself
-   (per-spawn injection, spec 34; a project's external servers, spec 36; the discovery, review and task tool groups, specs 35, 37, 39,
-   41). There the app knows exactly what changed.
+   (per-spawn injection, spec 34; a project's external servers, spec 36). There the app knows exactly what changed. O5 narrowed this
+   to the project's external server list and its prune flag: the discovery, review and task tool groups (specs 35, 37, 39, 41) are a
+   session's launch options and do not trigger a reload (see Triggers).
 
 Not taken: the button alone (A); a watcher on every config file with an automatic reload (B). **No watcher on a CLI's own
 configuration files, and no unasked Claude `reload_plugins`**, which also reloads commands, agents and plugins.
 
 ## What exists today, and what the measurements change
 
-- **Only claude-native had a server dialog when this spec was written** (codex-native has one since T8, pi-native since T10). `serversCommand`, `serverList`, `serverActionCommand`, `serverActionResult` are in
+- **Only claude-native had a server dialog when this spec was written** (codex-native has one since T7, pi-native since T10). `serversCommand`, `serverList`, `serverActionCommand`, `serverActionResult` are in
   claude-native's `rpc` half (`src/backends/claude-native/rpc-protocol.js:1334`, `:1396`, `:1431`, `:1451`); the core reads them in
   `src/app/agent-rpc.js` (`listServers` `:2505`, `serverAction` `:2522`, `agent-servers` and `agent-server-action` `:2547`). codex-native
   and pi-native declare none of the four, so `/mcp` is not answered by the app there and the sidebar's server rows have nothing to open.
@@ -80,7 +81,7 @@ The core decides **whether, when and for whom**; the backend decides **how**. No
 | App-given servers | `--mcp-config` file: **cannot** be changed or removed by `mcp_set_servers` | `-c` overrides from #911 (spec 49): fixed for the process, so a change is a notice | per-spawn `-e` file left as it is: the rows go over the pipe as the reload command's argument (O11), then reload |
 | Manual reload | yes, any time | yes, any time | yes, **idle only** (O3, O8) |
 | Automatic on app-setting change | additions yes; removal or change of a launch-given server: notice "restart to apply" (O2) | notice "restart to apply" for any change, no reload (O1, D10 of the plan) | yes when idle (O3), subject to the header caveat (O7) |
-| Server dialog | yes | yes (T8) | yes (T10) |
+| Server dialog | yes | yes (T7) | yes (T10) |
 
 With #911 the Codex descriptor answers `mcpReload()` with `auto: 'notice'` (not `'none'`): O1 stays as decided, no automatic reload; the
 notice is the same "restart to apply" O2 gives Claude for a launch-given server, because Codex' app-given servers are fixed for the process.
@@ -128,6 +129,28 @@ O1–O9 were decided as recommended; O11 came out of the T9 measurement.
   Pi writes no extension command text into the session transcript; if it does, a short-lived 0600 file in the per-spawn
   directory that the command reads and deletes.
 
+## As built
+
+- **The core** (`src/app/mcp-reload.js`, T1-T3) keeps per session the rows it holds (`have`), diffs a project's rows against them
+  (`diffRows` in `src/app/mcp-inject.js`), holds every automatic change to the idle edge (`when: 'idle'` holds a manual reload too), coalesces
+  changes into one reload and one notice, and says "Restart the session to apply" once per state (`told`). The trigger is the
+  settings write door (T4); the dialog's "Reload servers" is `requestReload(sessionId, { reason: 'manual' })` (T5) and reaches the
+  backend as `manual: true`.
+- **The backend's answer** to `mcpReloadCommand` + `mcpReloadResult` is `{ ok, error, added, removed, failed?, restart?, reloaded? }`.
+  `failed` rows are not held and are tried again next time; `restart` rows (added with T10) are left as the session runs them, so
+  the core keeps the running version as held and a later drop of the row is still a drop; `reloaded: false` says the backend had
+  nothing it could apply and did not reload. The notice is `info` unless something failed.
+- **claude-native** (T6): `mcp_set_servers` with the dynamic rows; a launch-given server cannot be dropped or changed and gets
+  the restart notice (O2). Spec 32.
+- **codex-native** (T7, T8): the dialog from the thread's startup notifications (`serversNow`, no `mcpServerStatus/list`);
+  "Reload servers" is `config/mcpServer/reload`; a change to the app's `-c` rows gives only the restart notice (O1, D10). Spec 49.
+- **pi-native** (T9, T10): two internal commands of the runtime extension, one listing the servers and their tools, one taking the
+  rows over the pipe as its argument (O11) and calling `ctx.reload()`, idle only. Header rows that are new or changed come back
+  as `restart` (O7); a change made only of those does not reload Pi, since a reload restarts every server; a manual reload always
+  runs. A session that started with no stdio server has no section to start one, so a new stdio row comes back as `restart`
+  too. The `/mcp` row is offered in Pi's `/` list. Spec 30.
+- **No setting** (O9): the automatic half has no opt-out.
+
 ## Known gaps (to keep)
 
 Not measured: the cache after a Codex reload (spec 49: undecided), a Pi model call through a reloaded server, a project's
@@ -141,3 +164,13 @@ read as changed at the first reload.
 
 The trigger is the settings write door (`persistSettingsBlob`). Deleting a whole project blob (`delete-setting`) tells no
 running session, and switching the prune flag on and back off gives two notices although the launch state never changed.
+
+Pi (GUI): a project stdio row with the same name as a server taken over from another CLI (`resourcesFrom`) is skipped at
+launch, but the core still counts it as held, so a reload can replace or drop the other CLI's server (spec 30). A header row
+that was added (not changed) is not held, so later reloads send it again and get `restart` back; the told mark keeps the notice
+from repeating.
+
+Claude (GUI): "Reload servers" sends the project's list (`mcp_set_servers`), as every reload does for a backend answering
+`auto: 'apply'`. A server added to `.mcp.json`, the user's Claude configuration or a plugin after the start does not reach the
+running session; way C leaves a CLI's own configuration out on purpose, and the `reload_plugins` branch of the builder is not
+reached.

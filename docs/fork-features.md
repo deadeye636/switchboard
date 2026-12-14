@@ -441,6 +441,12 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   its questions to the user arrive as a card. Images pasted or dropped go out with the next turn. The model and the effort are switched from the
   session line (#909). Idle maintenance (spec 45) covers it. Enabled skills and GUI slash commands (#915) are available from the conversation field and sidebar; unsupported TUI commands are refused with the draft kept. The `!` line is not built yet.
   Spec: [`specs/49-codex-native.md`](specs/49-codex-native.md).
+- **MCP servers that change while a GUI session runs (#910, #911)** — Claude (GUI), Codex (GUI) and Pi (GUI) show their
+  servers under `/mcp` with a "Reload servers" action, and a change to a project's MCP server list reaches the running Claude
+  and Pi sessions without a restart, once the session is idle (a reload restarts all of Pi's servers). What a running session
+  cannot take, such as a server the launch gave Claude, a header for Pi, or any change for Codex, whose app-given servers are
+  fixed for the process, gets one "Restart the session to apply" line in the conversation. Codex (GUI) also gets the app's own servers and tool groups
+  at launch (#911). Spec: [`specs/50-mcp-live-reload.md`](specs/50-mcp-live-reload.md).
 - **One row per CLI (#761)** — a CLI and its GUI mode (`Claude` / `Claude (GUI)`, `Codex` / `Codex (GUI)`, `Pi` / `Pi (GUI)`) are one row,
   one launch-defaults page and one project pane, with a mode badge (Terminal, GUI or Both; a click opens the choices) that
   writes the per-id `backendEnabled` flags. Launch fields every mode declares alike are stored once under the CLI; the permission mode

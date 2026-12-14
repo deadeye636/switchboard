@@ -2672,9 +2672,9 @@ async function serverAction(sessionId, name, action, extra) {
 }
 
 // A reload of the session's MCP servers (spec 50). The backend builds the line and words the answer, the core only
-// asks. `plan` is `{ rows, previous }` from the core's reload module (null for both: the backend re-reads its own
-// configuration, which is all a manual reload from the dialog has until that module exists); it never comes from
-// the renderer, so the IPC below passes none. Nothing of a row is logged.
+// asks. `plan` is `{ rows, previous, manual }` from the core's reload module (`src/app/mcp-reload.js`; `rows: null` is a reload
+// of the backend's own configuration, for a backend answering `auto: 'notice'`); it never comes from the renderer, so the IPC
+// below passes none. Nothing of a row is logged.
 async function reloadMcp(sessionId, plan) {
   const state = stateFor(sessionId);
   if (!state) return { ok: false, error: 'This session is not running.' };

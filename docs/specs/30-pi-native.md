@@ -745,7 +745,7 @@ Both Pi backends can take over another CLI's skills, commands, agents, MCP serve
 than stdio, a hook that answers back), is in spec 31, "What comes along and what does not". The parts specific to this backend are the
 questions before a command's shell line and before an MCP tool, described under Approvals above.
 
-## A server added while the session runs (#910, measured, not built)
+## A server added while the session runs (#910, measured; built, see spec 50)
 
 Pi 1.8 has MCP servers of its own (`<agent-dir>/mcp.json`, `.pi/mcp.json` after project trust; Pi's own MCP documentation), beside
 the servers this app hands it through the resources extension (spec 31) and `-e` (#808). Measured on Pi 1.8.0 by
