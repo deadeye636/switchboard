@@ -84,7 +84,7 @@ function listNames(names) {
   return names.length > NAMES_SHOWN ? `${shown} and ${names.length - NAMES_SHOWN} more` : shown;
 }
 
-function wording({ added, dropped, changed = [], failed = [], restart, reloaded, afterTurn }) {
+function wording({ added, dropped, changed = [], failed = [], declined = [], restart, reloaded, afterTurn }) {
   const parts = [];
   if (reloaded) {
     const done = [];
@@ -93,10 +93,11 @@ function wording({ added, dropped, changed = [], failed = [], restart, reloaded,
     if (dropped.length) done.push(`dropped ${listNames(dropped)}`);
     if (failed.length) done.push(`${failed.length === 1 ? 'one' : failed.length} failed: ${failed.slice(0, NAMES_SHOWN).map((f) => `${f.name}: ${f.error}`).join('; ')}`);
     parts.push(`MCP servers reloaded${afterTurn ? ' after the turn' : ''}${done.length ? `: ${done.join('; ')}` : ''}.`);
-  } else if (restart.length || failed.length) {
+  } else if (restart.length || failed.length || declined.length) {
     parts.push('The MCP server list changed.');
     if (failed.length) parts.push(`${failed.length === 1 ? 'One' : failed.length} failed: ${failed.slice(0, NAMES_SHOWN).map((f) => `${f.name}: ${f.error}`).join('; ')}.`);
   }
+  if (declined.length) parts.push(`Not applied: ${declined.slice(0, NAMES_SHOWN).map((f) => `${f.name} (${f.error})`).join('; ')}.`);
   if (restart.length) parts.push(`Restart the session to apply: ${listNames(restart)}.`);
   return parts.join(' ');
 }
@@ -187,19 +188,32 @@ async function applyNow(rec, { force = false, afterTurn = false } = {}) {
   const later = [...restartNames].filter((n) => !fresh.includes(n) && rec.told.get(n) !== (byName.has(n) ? rowKey(byName.get(n)) : 'gone'));
   for (const n of later) rec.told.set(n, byName.has(n) ? rowKey(byName.get(n)) : 'gone');
   const restart = [...fresh, ...later];
+  // Rows the backend will not apply in this session at all (#917: the name belongs to a server the session took from another
+  // CLI). The session does not run them, so they are not held; a restart would not help, so they are said once per state as such.
+  const declinedAll = Array.isArray(res.declined)
+    ? res.declined.filter((f) => f && typeof f.name === 'string' && f.name).map((f) => ({ name: f.name, error: typeof f.error === 'string' ? f.error.slice(0, 200) : 'not applied' }))
+    : [];
+  const declinedNames = new Set(declinedAll.map((f) => f.name));
+  // Dropped from the list, but the server of that name the session runs is not the list's and stays: not a drop to announce.
+  const keptNames = new Set((Array.isArray(res.kept) ? res.kept : []).filter((n) => typeof n === 'string' && n));
+  const dropped = p.applyDropped.filter((n) => !keptNames.has(n));
+  const markOf = (n) => (byName.has(n) ? rowKey(byName.get(n)) : 'gone');
+  const declined = declinedAll.filter((f) => rec.told.get(f.name) !== markOf(f.name));
+  for (const f of declined) rec.told.set(f.name, markOf(f.name));
   // The session holds the pinned rows it had, plus what was sent and taken.
   if (rows) {
-    rec.have = [...rec.have.filter((r) => p.pinned.has(r.name)), ...rows.filter((r) => !failedNames.has(r.name) && !restartNames.has(r.name)),
+    rec.have = [...rec.have.filter((r) => p.pinned.has(r.name)),
+      ...rows.filter((r) => !failedNames.has(r.name) && !restartNames.has(r.name) && !declinedNames.has(r.name)),
       ...previous.filter((r) => restartNames.has(r.name))];
   }
   for (const n of fresh) rec.told.set(n, marks.get(n));
-  const added = p.applyAdded.filter((n) => !failedNames.has(n) && !restartNames.has(n));
-  const changed = p.applyChanged.filter((n) => !failedNames.has(n) && !restartNames.has(n));
+  const added = p.applyAdded.filter((n) => !failedNames.has(n) && !restartNames.has(n) && !declinedNames.has(n));
+  const changed = p.applyChanged.filter((n) => !failedNames.has(n) && !restartNames.has(n) && !declinedNames.has(n));
   log('info', `[mcp-reload] session=${id} reload applied${failed.length ? `, ${failed.length} server(s) failed` : ''}`);
   // `reloaded: false`: the backend had nothing it could apply and did not reload; only the restart notice is left to say.
   const reloaded = res.reloaded !== false;
-  tell(rec, failed.length ? 'warning' : 'info', wording({ added, changed, dropped: p.applyDropped, failed, restart, reloaded, afterTurn }));
-  return { ok: true, reloaded, added, changed, dropped: p.applyDropped, failed: failed.map((f) => f.name), restart };
+  tell(rec, failed.length ? 'warning' : 'info', wording({ added, changed, dropped, failed, declined, restart, reloaded, afterTurn }));
+  return { ok: true, reloaded, added, changed, dropped, failed: failed.map((f) => f.name), declined: declinedAll.map((f) => f.name), restart };
 }
 
 // One apply at a time per session; a change that comes in meanwhile runs once more after it.

@@ -102,6 +102,8 @@ test('#789: a project\'s external servers reach the section: stdio only, expande
   const list = JSON.parse(built.env[mcp.ENV_KEY]);
   assert.deepEqual(list.map((s) => s.name), ['a', 'ok'], 'shared first, then the external stdio server; the rest left out');
   assert.equal(list[0].command, 'node', 'a name the source holds wins');
+  assert.equal(list[0].shared, true, 'the source\'s server is marked as taken over, so a live reload leaves it alone (#917)');
+  assert.equal(list[1].shared, undefined, 'the project\'s own server is not');
   assert.deepEqual(list[1], { name: 'ok', command: 'sample-server', args: ['--flag'], env: { K: SECRET } }, 'expanded value rides the env var');
   // An http row is the quartet's since #808 (`src/backends/pi/mcp-inject.js`): not in this list, and not reported here.
   assert.equal(logged.some((m) => /"web"/.test(m)), false, 'http row left to the quartet, without a log');
@@ -365,4 +367,12 @@ test('every tool name carries the prefix the pi-native gate matches, and the sec
   assert.equal(describe('mcp__demo__echo'), 'Tool echo of the MCP server demo, taken over from another CLI: Echo text');
   assert.equal(describe('bash'), '');
   run.rt.shutdown();
+});
+
+test('defsOf keeps the mark of a server taken over from another CLI, and nothing else of a row (#917)', () => {
+  const mcpSection = require('../src/backends/pi/mcp-section');
+  assert.deepEqual(mcpSection.defsOf([{ name: 'a', command: 'c', shared: true, scope: 'global', path: '/x' }, { name: 'b', command: 'c', shared: 'yes' }]), [
+    { name: 'a', command: 'c', args: [], env: {}, shared: true },
+    { name: 'b', command: 'c', args: [], env: {} },
+  ]);
 });

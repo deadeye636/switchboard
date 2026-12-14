@@ -816,10 +816,12 @@ builder `mcpReloadCommand(id, { rows, previous })` is pure.
 
 - **Stdio rows** are replaced by name in the `servers` of the `switchboard.pi.mcp` registry symbol (`STATE_KEY` in
   `mcp-section.js`); a server taken over from another CLI (`resourcesFrom`) shares that list and stays. A session that started with
-  no stdio server has no section to start one: the row is reported as needing a restart. **Known gap:** a project stdio row with
-  the same name as a server taken over from another CLI is skipped at launch (the source's wins), but the core still counts it as
-  held, so a later reload replaces the source's server by the project's, and dropping the project row drops the source's. The list
-  carries no origin per entry; fixing it needs one.
+  no stdio server has no section to start one: the row is reported as needing a restart. **A server taken over from another CLI
+  is never replaced or dropped** (#917): the launch marks its entry `shared: true` (`session-resources.js`, kept by `defsOf`), and
+  the reload command declines a project row of the same name (`declined` in the answer: not held, said once as "Not applied")
+  and leaves the entry out of every drop (a dropped project row of that name comes back as `kept`, so the notice does not call
+  it dropped). The launch skips such a project row the same way (the source's wins). A change made
+  only of stdio rows (`stdioOnly`) whose every row was declined does not reload Pi.
 - **Http rows without a header** are registered by the runtime extension itself (`pi.registerMcpServer`, every instance), from a list
   the command sets on the http extension's registry symbol; the http extension skips the launch's registration of a name that left or
   was replaced (`skip`). No per-spawn file is rewritten: the rpc half does not know the injection file's path and the file also

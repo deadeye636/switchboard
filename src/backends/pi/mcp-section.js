@@ -82,11 +82,17 @@ function mcpContent(result, cap) {
   return out;
 }
 
-/** The section's own shape of neutral stdio rows: `{ name, command, args, env }`, a row without a name or command left out. */
+/**
+ * The section's own shape of neutral stdio rows: `{ name, command, args, env }`, a row without a name or command left out.
+ * `shared: true` marks a server taken over from another CLI (`resourcesFrom`); a live reload never replaces or drops one (#917).
+ */
 function defsOf(servers) {
   return (Array.isArray(servers) ? servers : [])
     .filter((s) => s && typeof s.name === 'string' && s.name && typeof s.command === 'string' && s.command)
-    .map((s) => ({ name: s.name, command: s.command, args: Array.isArray(s.args) ? s.args.map(String) : [], env: s.env && typeof s.env === 'object' ? s.env : {} }));
+    .map((s) => ({
+      name: s.name, command: s.command, args: Array.isArray(s.args) ? s.args.map(String) : [], env: s.env && typeof s.env === 'object' ? s.env : {},
+      ...(s.shared === true ? { shared: true } : {}),
+    }));
 }
 
 /** The env the spawn path adds for these servers: `{ [ENV_KEY]: json }`, or null when there are none. */

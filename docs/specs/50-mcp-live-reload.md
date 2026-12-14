@@ -136,7 +136,9 @@ O1–O9 were decided as recommended; O11 came out of the T9 measurement.
   changes into one reload and one notice, and says "Restart the session to apply" once per state (`told`). The trigger is the
   settings write door (T4); the dialog's "Reload servers" is `requestReload(sessionId, { reason: 'manual' })` (T5) and reaches the
   backend as `manual: true`.
-- **The backend's answer** to `mcpReloadCommand` + `mcpReloadResult` is `{ ok, error, added, removed, failed?, restart?, reloaded? }`.
+- **The backend's answer** to `mcpReloadCommand` + `mcpReloadResult` is `{ ok, error, added, removed, failed?, restart?, declined?, kept?, reloaded? }`.
+  `declined` (#917) names rows the backend will not apply in this session at all, with the reason: not held, said once as
+  "Not applied".
   `failed` rows are not held and are tried again next time; `restart` rows (added with T10) are left as the session runs them, so
   the core keeps the running version as held and a later drop of the row is still a drop; `reloaded: false` says the backend had
   nothing it could apply and did not reload. The notice is `info` unless something failed.
@@ -166,7 +168,9 @@ The trigger is the settings write door (`persistSettingsBlob`). Deleting a whole
 running session, and switching the prune flag on and back off gives two notices although the launch state never changed.
 
 Pi (GUI): a project stdio row with the same name as a server taken over from another CLI (`resourcesFrom`) is skipped at
-launch, but the core still counts it as held, so a reload can replace or drop the other CLI's server (spec 30). A header row
+launch and declined by every reload (#917, spec 30); until the first reload the core still lists it among the rows the session
+holds. Removing it from the list then drops nothing: the runtime keeps the taken-over server and reports the name as `kept`, so
+the notice does not call it dropped. A header row
 that was added (not changed) is not held, so later reloads send it again and get `restart` back; the told mark keeps the notice
 from repeating.
 

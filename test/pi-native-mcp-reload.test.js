@@ -158,7 +158,7 @@ function boot({ idle = true, reload, section = true, client = false, tools = [] 
   const sandbox = { module: { exports: {} }, JSON, AbortSignal, Symbol, Object, Array, Set, String, Error, Map };
   vm.createContext(sandbox);
   sandbox.exports = sandbox.module.exports;
-  const sectionState = { servers: [{ name: 'taken', command: 'x', args: [], env: {} }, { name: 'old', command: 'x', args: [], env: {} }], clients: new Map([['old', {}]]) };
+  const sectionState = { servers: [{ name: 'taken', command: 'x', args: [], env: {}, shared: true }, { name: 'old', command: 'x', args: [], env: {} }], clients: new Map([['old', {}]]) };
   if (section) sandbox[Symbol.for(mcpSection.STATE_KEY)] = sectionState;
   if (client) sandbox[Symbol.for(mcpInject.STATE_KEY)] = { headers: {}, names: ['launch', 'dropped'] };
   const code = require('esbuild').transformSync(runtimeExtension.extensionSource({ gate: false }), { loader: 'ts', format: 'cjs', target: 'node20' }).code;
@@ -195,7 +195,7 @@ test('the reload command sets the section\'s list (a server taken from another C
   assert.deepEqual(plain(b.sectionState.servers.map((d) => d.name)), ['taken', 'beta']);
   const kinds = b.events.map((e) => (e[0] === 'say' ? 'report' : e[0]));
   assert.deepEqual(kinds, ['report', 'reload'], 'the report goes out BEFORE the reload, which replaces the instance');
-  assert.deepEqual(plain(reports(b.events)[0]), { token: 'r1', ok: true, failed: [], restart: [{ name: 'h', error: 'needs a restart' }] });
+  assert.deepEqual(plain(reports(b.events)[0]), { token: 'r1', ok: true, failed: [], restart: [{ name: 'h', error: 'needs a restart' }], declined: [], kept: [] });
 });
 
 test('a busy session is refused before anything is set, with Pi\'s own words', async () => {
@@ -301,4 +301,56 @@ test('one constant names the section\'s registry symbol, in the generated sectio
   assert.ok(mcpSection.mcpSection().includes(JSON.stringify(mcpSection.STATE_KEY)));
   assert.ok(sessionCommands.commandsSource().includes(JSON.stringify(mcpSection.STATE_KEY)));
   assert.ok(sessionCommands.commandsSource().includes(JSON.stringify(mcpInject.STATE_KEY)));
+});
+
+// --- a server taken over from another CLI (#917) ---
+
+test('a project row named like a server taken from another CLI is declined: the other CLI\'s server is neither replaced nor dropped', async () => {
+  const b = boot();
+  const arg = { token: 'r1', stdio: { set: [stdio('taken'), stdio('beta')], drop: ['taken'] }, http: { set: [], skip: [] } };
+  await b.commands['switchboard-mcp-reload'].handler(JSON.stringify(arg), b.ctx);
+  const servers = plain(b.sectionState.servers);
+  assert.deepEqual(servers.map((d) => d.name), ['taken', 'old', 'beta']);
+  assert.deepEqual(servers[0], { name: 'taken', command: 'x', args: [], env: {}, shared: true }, 'the other CLI\'s definition, untouched');
+  const [r] = reports(b.events);
+  assert.deepEqual(plain(r.declined), [{ name: 'taken', error: 'the name is taken by a server from another CLI' }]);
+  assert.ok(b.events.some((e) => e[0] === 'reload'), 'beta is new, so Pi reloads');
+});
+
+test('a stdio-only change whose every row is declined does not reload Pi', async () => {
+  const b = boot();
+  const arg = { token: 'r1', stdio: { set: [stdio('taken'), { name: 'old', command: 'x', args: [], env: {} }], drop: [] }, http: { set: [], skip: [] }, stdioOnly: true };
+  await b.commands['switchboard-mcp-reload'].handler(JSON.stringify(arg), b.ctx);
+  assert.ok(!b.events.some((e) => e[0] === 'reload'), 'nothing of the session changed');
+  const [r] = reports(b.events);
+  assert.equal(r.reloaded, false);
+  assert.deepEqual(plain(r.declined.map((f) => f.name)), ['taken']);
+  assert.deepEqual(plain(b.sectionState.servers.map((d) => d.name)), ['taken', 'old']);
+});
+
+test('the builder marks a change made only of stdio rows, never a manual one', () => {
+  const only = argOf(protocol.mcpReloadCommand('r1', { rows: [stdio('a')], previous: [] }));
+  assert.equal(only.stdioOnly, true);
+  const manual = argOf(protocol.mcpReloadCommand('r2', { rows: [stdio('a')], previous: [], manual: true }));
+  assert.equal(manual.stdioOnly, false);
+  const withHttp = argOf(protocol.mcpReloadCommand('r3', { rows: [stdio('a'), web('w')], previous: [] }));
+  assert.equal(withHttp.stdioOnly, false);
+});
+
+test('the instance passes declined rows on to the core', () => {
+  const inst = protocol.createInstance();
+  const decoder = inst.createDecoder({ cwd: '.' });
+  decoder.decode(notify(report({ ok: true, failed: [], restart: [], declined: [{ name: 'taken', error: 'the name is taken by a server from another CLI' }] })));
+  const out = inst.mcpReloadResult({ type: 'response', id: 'r1', success: true, data: { disposition: 'handled' } });
+  assert.deepEqual(plain(out.declined), [{ name: 'taken', error: 'the name is taken by a server from another CLI' }]);
+});
+
+test('a dropped project row named like a server taken from another CLI comes back as kept, and that server stays (#917)', async () => {
+  const b = boot();
+  const arg = { token: 'r1', stdio: { set: [stdio('beta')], drop: ['taken', 'old'] }, http: { set: [], skip: [] } };
+  await b.commands['switchboard-mcp-reload'].handler(JSON.stringify(arg), b.ctx);
+  assert.deepEqual(plain(b.sectionState.servers.map((d) => d.name)), ['taken', 'beta']);
+  const [r] = reports(b.events);
+  assert.deepEqual(plain(r.kept), ['taken']);
+  assert.deepEqual(plain(r.declined), []);
 });

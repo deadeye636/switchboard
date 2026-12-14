@@ -88,7 +88,8 @@ function assemble({ dir, tag, sourceId, resolved, subagent, external = [], log }
       skills = resolved.skills || [];
       commands = resolved.commands || [];
       agents = resolved.agents || [];
-      mcpServers = resolved.mcpServers || [];
+      // Marked as taken over from another CLI: a live reload of the project's rows leaves them alone (#917).
+      mcpServers = (resolved.mcpServers || []).map((m) => ({ ...m, shared: true }));
       hooks = resolved.hooks || [];
       dropped = [...(resolved.dropped || [])];
     }

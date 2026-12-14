@@ -902,7 +902,10 @@ function planMcpRows(rows, previous, { manual = false } = {}) {
     || JSON.stringify([...stdioBefore].sort(byName)) !== JSON.stringify([...stdioNow].sort(byName));
   // A manual reload always runs (the user may want a hung server restarted), and so does one with nothing waiting for a restart.
   const live = manual || liveStdio || liveHttp || dropped.length > 0 || restart.length === 0;
-  return { stdio, http: { set, skip: [...dropped, ...set.map((r) => r.name)] }, restart, failed, live };
+  // Only the stdio list changed: the runtime may still find nothing to apply, when every changed row names a server taken over
+  // from another CLI (#917), and then skips the reload.
+  const stdioOnly = !manual && liveStdio && !liveHttp && dropped.length === 0;
+  return { stdio, http: { set, skip: [...dropped, ...set.map((r) => r.name)] }, restart, failed, live, stdioOnly };
 }
 
 // The reload. `rows: null` is a reload of Pi's own configuration: nothing is handed over. The request id is the token the report comes back under.
@@ -957,6 +960,10 @@ function createInstance() {
         added: [], removed: [], failed: report.failed.map((f) => ({ name: f.name, error: safeError(f.error || 'could not be started') })),
         // Left as the session runs them; the core says "restart to apply" once per state and keeps the running version as held.
         restart: report.restart.map((f) => f.name),
+        // Not applied in this session, for good: the core holds none of them and says so once.
+        declined: report.declined.map((f) => ({ name: f.name, error: safeError(f.error || 'not applied') })),
+        // Dropped from the project's list but never running here: the server of that name the session runs stays.
+        kept: report.kept,
         reloaded: report.reloaded,
       };
     },

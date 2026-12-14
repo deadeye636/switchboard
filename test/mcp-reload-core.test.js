@@ -411,3 +411,30 @@ test('a manual reload tells the backend it was asked for, and a settings change 
   assert.match(last.text, /One failed: bad: Pi cannot take this server name\./);
   assert.doesNotMatch(last.text, /reloaded/);
 });
+
+test('a row the backend declines for good is not held and is said once, as not applied rather than as a restart (#917)', async () => {
+  const s = setup({ answer: PI_LIKE, launch: [row('a')], reply: (plan) => ({ ok: true, declined: (plan.rows || []).filter((r) => r.name === 'x').map((r) => ({ name: r.name, error: 'the name is taken by a server from another CLI' })) }) });
+  s.setDesired([row('a'), row('x')]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  assert.equal(s.notices.length, 1);
+  assert.equal(s.notices[0].level, 'info');
+  assert.match(s.notices[0].text, /Not applied: x \(the name is taken by a server from another CLI\)\./);
+  assert.doesNotMatch(s.notices[0].text, /Restart/);
+  assert.doesNotMatch(s.notices[0].text, /added x/);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  assert.deepEqual(s.requests.at(-1).previous.map((r) => r.name), ['a'], 'x is not held');
+  assert.equal(s.notices.filter((n) => /Not applied/.test(n.text)).length, 1, 'said once for the same state');
+});
+
+test('a name the backend reports as kept is not announced as dropped (#917)', async () => {
+  const s = setup({ answer: PI_LIKE, launch: [row('a'), row('x')], reply: (plan) => ({ ok: true, kept: (plan.previous || []).some((r) => r.name === 'x') && !(plan.rows || []).some((r) => r.name === 'x') ? ['x'] : [] }) });
+  s.setDesired([row('b')]);
+  reload.noteSettingsChanged('/p');
+  await s.flush();
+  const text = s.notices.at(-1).text;
+  assert.match(text, /added b/);
+  assert.match(text, /dropped a/);
+  assert.doesNotMatch(text, /x/, 'the server of that name the session runs stays, so it is not called dropped');
+});
