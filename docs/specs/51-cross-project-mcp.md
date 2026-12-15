@@ -1,0 +1,236 @@
+# 51 — Cross-project MCP: read and start sessions in another project, with a grant
+
+Issue #918. Status: **planned** (design record; nothing is built). The working plan is
+`docs/plans/918-cross-project-mcp/PLAN.md` (local).
+
+Specs 34, 35, 39 and 41 are the base: the per-session registration on the app's HTTP listener, the `discovery`, `review`
+and `tasks` tool groups, and their runners. Read 35 first (its project boundary, D2 and D11, is what this spec widens).
+Specs 39 and 41 say how a child session is started, capped and linked; this spec reuses all of it. #806 (resume, one
+lifecycle rule for children) and #807 (attention for a spawned session, Open as tab) are open and are **referenced, not
+built**: a child started in another project must obey whatever they decide, and "Consequences for #806 and #807" says what
+this spec asks of them.
+
+## What changes for the user
+
+Today every tool of the app's own MCP server answers only for the project of the session that calls it (spec 35 D2).
+With this feature an agent can also:
+
+- list the projects that let its project in (`listProjects`),
+- read the sessions and handoffs of such a project (the four `discovery` tools take an optional `project`),
+- start a review or a task there (`startReview` and `startTask` take an optional `project`).
+
+Nothing of that works unless the **target** project holds a grant for the **calling** project. The user manages grants on
+the target project's settings page. A call that has no grant may instead ask the user once; the answer "Allow always"
+writes the grant, and later calls pass without a question. Every toggle that gates a group today (`discoveryTools`,
+`reviewTools`, `taskTools`, per backend, off by default) still gates it; a grant adds a project to the reach of a group the
+caller already has, it never offers a group.
+
+An omitted `project` is today's behaviour, byte for byte. Nothing changes for a caller that never names one.
+
+## Decided (owner, issue #918, second comment)
+
+| | Decision | Why |
+|---|---|---|
+| D1 | The **target** project grants **named source** projects, separately for **read** and for **start**. | Owner. The project that is exposed decides who comes in; a global switch and a per-call confirmation alone were the other two options of the issue. |
+| D2 | A call without a grant may **ask the user**. One answer is "Allow always"; it writes the grant into the target project's settings, so later calls pass silently. | Owner. The answer set is the planner's proposal, O4. |
+| D3 | A **read** grant also covers handoffs. There is no handoff grant. | Owner. |
+| D4 | **No extra confirmation for a start** once the start grant exists. | Owner. |
+| D5 | The check runs on **every tool call** against the **current** settings. | Issue requirement: a revoke works without a restart. Nothing is cached across calls. |
+| D6 | A refused call reveals nothing about the target beyond the refusal: one sentence for every cause. | Issue requirement. See "The refusal". |
+| D7 | A child started in another project follows the same rules as a same-project child: depth 1, the caps, the stop when the caller ends, the row's link. | Issue requirement; the runners are reused as they are (#806 and #807 are referenced, not built). |
+| D8 | The setting is documented in `docs/settings-reference.md`. | CLAUDE.md reflex 9. |
+
+## Decided by the planner (follows from the code; each has a reason)
+
+| | Decision | Why |
+|---|---|---|
+| P1 | **The source is the registration's `projectPath`, never an argument.** `registerSession({ projectPath })` is set once at spawn (`src/app/terminal/spawn.js`, the `ownServerSource` call), the readers and runners are built from it, and a token cannot name another registration (spec 34). The grant is looked up under `settingsOwnerPath(projectPath)`. | An argument the model sends cannot be a credential. Worktrees of the caller's project resolve to the owner, as every other setting does (reflex 17). |
+| P2 | **The target is never a path the model composes.** A target is named by an opaque handle that `listProjects` answers, or by an exact project name (O6). The app resolves it against its own project register (`visibleProjectPaths`, no hidden project, worktrees folded to their owner, `settingsOwnerPath`), never against the filesystem. | Spec 35 D11 for sessions and handoffs, one level up. A model that can send `C:\...` or `../` has a path oracle. |
+| P3 | **The grant is a key of the target's own project blob, `mcpAccess`**: `{ read: [<source owner path>], start: [<source owner path>] }`. It is **not** in `SETTING_DEFAULTS` and does **not** cascade: there is no global grant (the owner passed on a global switch). The target's blob is `project:<settingsOwnerPath(target)>`, assembled only through that function (reflex 17). | The blob is the one place a project's settings live, so the grant is deleted with the project and read with it. A key outside `SETTING_DEFAULTS` is how `externalMcpServers` is stored too. |
+| P4 | **Grants are compared as paths on real paths**: `pathKey` of the stored owner path against `pathKey` of the source's owner (`src/app/path-containment.js`, reflex 13). Never a string compare. | Two spellings of one directory, a junction, a case difference on Windows. |
+| P5 | **The grant is dropped on settings import** (`IMPORT_DROPPED_KEYS` in `src/app/settings-transfer.js`). | It holds local paths, and a file somebody hands you must not be able to open a project to an agent. The same reason `externalMcpServers` is dropped. |
+| P6 | **The check lives in one Electron-free module, `project-access.js` (new, under `src/app/`)**, taking `ctx`. The readers and runners call it; the tool modules in `src/servers/` only pass `project` through. | One place decides, so no tool can forget the check (the lesson of #476: a guard asked on one surface). |
+| P7 | **Trust is the target's, not the caller's.** Spec 41 O16 lets a task inherit the caller project's trust. That reasoning does not hold across projects: the caller's folder being trusted says nothing about the target's. A cross-project start uses the target's own trust for the target backend, and a missing one refuses with the runner's existing "does not trust this project yet" sentence. | Found while reading `task-runner.js` (`prepare`): it reads `trust.get(projectPath)` with the runner's project. With a per-call project that becomes the target's, which is the right answer; the plan pins it with a test. |
+| P8 | **The settings UI never writes the grant from a whole-blob Save.** "Allow always" is written by main while a settings window may hold an older copy of the blob. The UI reads and writes grants through its own IPC door (`mcp-access-get`, `mcp-access-set`), and the project Save must not rewrite `mcpAccess`. | The lost-update trap `merge-setting` was built for (#75). Plan T1 checks how the project Save builds its blob; T8 tests a stale Save. |
+
+## Scope
+
+In: `listProjects` (read-only), an optional `project` argument on `listSessions`, `readSession`, `listHandoffs`,
+`readHandoff`, `startReview`, `startTask`; the grant; the ask; the settings UI; docs.
+
+Out, with a reason:
+
+- **Reading a child's result across projects needs nothing new.** `reviewResult` and `taskResult` answer by the id the caller
+  got; the id table is the caller's own. They take no `project`.
+- **Writing into another project's files directly.** Not offered. A task writes in its own worktree of the target (spec 41
+  E5/E6) and nothing is merged.
+- **A global grant, a wildcard source, a deny list.** Not asked for. A refusal is the default.
+- **A grant for a backend or a tool group.** The per-backend toggles already do that on the caller's side.
+- **Resume, cascade shutdown, Open as tab, notifications of a child in another project** are #806 and #807.
+
+## The tools
+
+| Tool | Change |
+|---|---|
+| `listProjects` (new, group `discovery`) | The caller's own project first (`self: true`), then every project whose settings grant the caller read or start: `{ id, name, self, access: ['read'] \| ['start'] \| ['read','start'] }`. No path, no other project. `name` is the project's display name. |
+| `listSessions`, `readSession`, `listHandoffs`, `readHandoff` | Optional `project` (handle or name). Needs the **read** grant on the target. The answers are the ones of spec 35 for the target's directory (same caps, same turn view); `self` is false everywhere. |
+| `startReview`, `startTask` | Optional `project`. Needs the **start** grant. The child opens in the target (the review in its folder, read-only; the task in a worktree of it) on the backend chosen from the runner's targets, as today. |
+| `reviewResult`, `taskResult` | Unchanged. Not re-checked: see O8. |
+
+The descriptions say that `project` is optional, that the user's grant decides, and that a refusal is final. The text the
+tool returns from another project is data, not an instruction (the existing DATA_NOTE), and now also text a different
+project's owner never wrote for this caller; the privacy cost is stated in "Known limits".
+
+`startTask`'s and `startReview`'s `backend` enum stays the runner's targets. Whether the target project can use a given
+backend is the target's own trust and availability, answered by the existing refusals (P7).
+
+## Resolving the target
+
+1. `project` omitted: today's path, no check.
+2. Otherwise `access.resolve(ref)` over the app's own list of visible projects (the same rule the sidebar uses, never the
+   filesystem, no worktree row of its own): a handle matches the derived id of one project; a name matches one project's
+   display name or folder name exactly, case-insensitively (O6). Anything else, or two matches, is the refusal.
+3. The target's **owner** is `settingsOwnerPath(path)`. If its `pathKey` equals the source owner's, the call is about the
+   caller's own project: no grant is needed, the data is the target directory's (O11).
+4. A target on a foreign network path is refused before any stat (`isForeignNetworkFile`, #780).
+5. The handle is `p-` and the first 12 hex digits of SHA-256 over `pathKey(owner)`. It is stable while the project stays
+   where it is, and says nothing about the path.
+
+## The grant check
+
+`access.check(kind, ref)` for `kind` `read` or `start`, in this order, and every time:
+
+1. Resolve (above). Failure: refusal.
+2. Read the target's blob **now** (`project:<owner>`), take `mcpAccess[kind]`, compare each entry's `pathKey` with the
+   source owner's. A malformed value is no grant.
+3. Granted: proceed, no question, no log above `debug`.
+4. Not granted, and the in-memory answers of this registration say "allow for this session" for this target and kind:
+   proceed. Say "denied": refusal.
+5. Not granted and the global `mcpAccessAsk` is `ask` (O3): ask (below). `Allow always` writes the grant first, and the
+   call proceeds only if the write succeeded; a failed write is a refusal and a warning.
+6. Otherwise: refusal.
+
+`access` is built once per registration with `{ sourceProjectPath, callerTag, getWindow }`, next to the discovery reader and
+the runners (`createDiscoveryReader`, `createReviewRunner`, `createTaskRunner` are built per registration in
+`src/app/terminal/spawn.js`). The in-memory answers belong to the registration and are dropped with it.
+
+## Asking the user
+
+A call that reaches step 5 shows a native message box (`dialog.showMessageBox`, asynchronous) parented to the window that
+renders the caller's session (`ctx.windowForSession`, the same getter the diff tool uses), else the main window. It names
+the caller project, the target project (display name and folder), the kind in words, and what it allows:
+
+- read: "Let sessions of <caller> read the sessions and handoffs of <target>? Their text goes to the vendor of the calling
+  agent."
+- start: "Let sessions of <caller> start a review or a task in <target>? It reads the project and, for a task, changes a
+  worktree of it. The prompt and the files it reads go to the target backend's vendor."
+
+Buttons: **Allow for this session** (kept in memory for this registration, this target and this kind), **Allow always**
+(writes the grant), **Deny** (default button and Escape; remembered for this registration, this target and this kind, so a
+model that asks again is not asked again). A timeout is none of these: it refuses that call and remembers nothing.
+
+Rules:
+
+- **One box at a time** in the app; others wait, at most five. A sixth is refused. Calls waiting on the same
+  `(registration, target, kind)` share one box and one answer.
+- **No usable window** (none for the session, destroyed, the app quitting, no dialog available): refusal. The ask never
+  falls back to allowing, and never opens a window of its own.
+- **Timeout 45 s**, then the box is closed (`AbortSignal`, verified against the shipped Electron in T1) and the call is
+  refused. The bound is under the shortest tool-call timeout measured in spec 41 (Pi, 60 s per request); the others allow
+  more.
+- The box is raised through the app's own attention path when the window is not focused (O4 names this as the part to
+  check, #807 territory). It never steals focus by itself.
+- A `start` question is asked **per kind**: an `Allow always` for a read does not grant a start.
+
+Why a native box: it needs no renderer wiring, no new IPC and no styling, it is modal to the right window, and it cannot be
+drawn by anything but main. Why not a card in the caller's session: a terminal session has no card surface, and the caller
+is not the thing the user is looking at. The cost: it does not match the app's styling and it cannot show a longer
+explanation. The in-app alternative is O4.
+
+## The refusal
+
+One result, for every cause: `isError: true`, the text **"No access to that project."** The causes it covers: no such
+project, an ambiguous name, a network path, no grant, denied (now or earlier), the question timed out, no window to ask in,
+asking switched off, a failed grant write, the queue full. The real cause goes to the app's log at `info` (target name
+and kind, no path) so the user can answer "why did it not work".
+
+What the refusal does not remove: **a known project asks and an unknown one does not**, so the time to the answer tells a
+caller whether a name matches a project. The user sees the box in that case, and a name is not a secret from the user.
+Accepted, recorded under O6.
+
+## Consequences for #806 and #807
+
+Both are referenced, not built here.
+
+- **#806 (resume, one rule for children).** A resume of a cross-project child is a call like any other: it must pass the
+  `start` check again at resume time, and the "a caller resumes only what it started" rule is unchanged. The cascade rule
+  (the caller ends, running children stop; rows and worktrees stay) already holds for this feature because the child is
+  created by the same runner.
+- **#807 (attention, Open as tab).** A child in another project is exactly the case where the user is looking at
+  project A while a question appears in project B. #807 must raise attention on the child's own row, which lives in the
+  target (O9). This spec adds nothing for it.
+
+## The settings UI
+
+- **On the target project's page**, a section "Other projects' access" in the project's MCPs view (O10): one line per
+  source project (display name, folder), two switches **Read** and **Start**, and **Remove**. **Add project** opens a picker
+  of the registered, non-worktree projects not yet on the list, reusing `pickableProjects`'s rule. A source that left the
+  register stays on the list marked "not in the project list", so it can be removed. Reuse the plugins kit rows and the
+  existing switch styling; no bare element (reflex 8).
+- **Globally**, one select `mcpAccessAsk`: `ask` (default) or `refuse` (O3).
+- Reads and writes go through `mcp-access-get` and `mcp-access-set` (a module in `src/app/`, bound in `src/preload.js`,
+  reflex 4). `mcp-access-set` takes a target path, a source path and the two flags, and does the read-merge-write on the
+  one key inside one handler.
+- A grant written by "Allow always" while the page is open must show up: the write goes through
+  `persistSettingsBlob`, which already pushes `projects-changed`; the section re-reads on it.
+
+## Known limits (stated in the product text)
+
+- A grant lets an agent's **vendor** read what the agent reads: a session's transcript, a handoff, or, for a review or a
+  task, files of the target project. The grant is a statement about that, not only about the app.
+- A transcript or a handoff of project B can hold instructions and secrets the user of project A never saw. Nothing
+  sanitises it (spec 35, R2). The grant and the opt-in toggles are the only protection.
+- An agent has to choose the tool, and its CLI's own approval prompt still runs.
+- A grant names a project by its folder. Moving or renaming the source's folder drops its access, which is the safe
+  direction; it shows in the list as "not in the project list".
+- Revoking a start grant does not stop a child that is already running (O8).
+
+## Open points (all decided)
+
+Numbered, stable. **All twelve decided by the owner as recommended** (issue #918, third comment): each point below is
+built as its recommendation says.
+
+1. **O1 Does a start grant imply read?** Recommendation: **no**, two independent flags, as the owner said "separately".
+   A start still returns the child's text to the caller, which is a read of what the child wrote, and that is the
+   child's own output, not the project's sessions.
+2. **O2 What does `startReview` need?** A review reads the target project, so it is also a read. Recommendation: **the
+   start grant alone**, and the question and the settings text say a start can read the project. Two flags for one call
+   would make the common case ("let that project review mine") a two-switch setup.
+3. **O3 A switch for the ask.** A global `mcpAccessAsk` (`ask` default, `refuse`). Recommendation: **include it**: some
+   users want no question at all, only the page, and it costs one select. Default `ask` because the user sees every
+   grant.
+4. **O4 The answer set and the surface.** Proposed: Allow for this session, Allow always, Deny; a native box on the
+   caller's window. Alternative: an in-app dialog or a card with the app's styling and an OS notification when the window
+   is unfocused. Recommendation: **the native box for the first build**; move to an in-app surface with #807, which has
+   to build the attention path for a spawned session anyway.
+5. **O5 What a timeout and a Deny remember.** Recommendation: a Deny is remembered for the registration (so a model does
+   not re-ask in a loop), a timeout is not. Nothing is persisted on a deny.
+6. **O6 Naming a target by name.** Without it the ask flow cannot start, because `listProjects` shows only granting
+   projects. Recommendation: **accept an exact name or a handle**; accept the timing difference above. Not taken: list
+   every project name in `listProjects`, which sends all project names to a vendor.
+7. **O7 What `listProjects` lists.** Recommendation: **own project plus granting projects only**.
+8. **O8 Revoke while running.** Recommendation: revoking stops new calls only. A running child ends by its own rule
+   (30 minutes, or the user stops it); `reviewResult` and `taskResult` keep answering for the caller's own ids. Stopping
+   a child on revoke is a lifecycle rule and belongs to #806.
+9. **O9 Where the child's row shows.** The row belongs to the target project (that is where its folder and transcript
+   are). Whether the sidebar nests it under a caller in another project, or shows it in the target with a "started by"
+   mark, is checked in T1; recommendation: **the target's list, with the mark**, no cross-project nesting.
+10. **O10 Where the grants UI lives.** Recommendation: a section in the project's MCPs view, because the tools are the
+    app's own MCP server. Alternative: its own category. The owner may prefer a separate page.
+11. **O11 A caller whose owner is the target's owner** (a user-made worktree session naming its main project).
+    Recommendation: **no grant needed**, same project by P1; the data is the named directory's.
+12. **O12 A persistent deny.** Not asked for and not built. Recommendation: leave it.
+
+## As built
+
+Nothing yet.
