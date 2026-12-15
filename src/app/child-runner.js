@@ -18,6 +18,7 @@
 
 const crypto = require('crypto');
 const { cutText } = require('../session/turn-view');
+const { REFUSAL: NO_ACCESS } = require('./project-access');
 
 const MAX_PROMPT = 16000;
 const MAX_TEXT = 32768;           // code points (spec 39 O21)
@@ -44,11 +45,13 @@ const TERMINAL = new Set(['done', 'failed', 'timeout', 'stopped']);
  *   project(rec, base)       optional: the result a poll answers, from the shared one
  *   keepText(state)          optional: which end states carry the text in `result` besides done and timeout
  * }
- * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx }. `maxMs` is a test seam for the cap (spec 39, M7): it only
+ * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx, access }. `maxMs` is a test seam for the cap (spec 39, M7): it only
  * shortens it, to one second at the least; anything that is not a number below the policy's cap keeps the cap.
- * -> { targets(), start({ backend, prompt }), result(id), release() }
+ * `access` is optional (`project-access.js` `forCaller`, spec 51): a start naming a `project` asks `access.check('start', ref)`
+ * first and then runs against the target's path (prepare, cwd, stored model); without it a named project is refused.
+ * -> { targets(), start({ backend, prompt, project }), result(id), release() }
  */
-function createChildRunner(policy, { projectPath, callerTag, callerIsChild = false, maxMs, ctx } = {}) {
+function createChildRunner(policy, { projectPath, callerTag, callerIsChild = false, maxMs, ctx, access } = {}) {
   const S = policy.sentences;
   const capMs = Number.isFinite(maxMs) && maxMs > 0 && maxMs < policy.maxMs ? Math.max(1000, Math.floor(maxMs)) : policy.maxMs;
   // The timeout sentence names the cap that applied, so a shortened one for a measurement does not name the full cap.
@@ -176,8 +179,23 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     finish(rec, 'timeout', timeoutSentence);
   }
 
+  // A start naming a `project` (spec 51): the target's path after `access.check('start', ref)`. Without an `access` any
+  // non-empty ref is refused (fail closed) with the one refusal sentence the check itself answers.
+  async function checkedTarget(ref) {
+    if (!access || typeof access.check !== 'function') return { ok: false, error: NO_ACCESS };
+    let res;
+    try { res = await access.check('start', ref); } catch (err) {
+      log.warn(`${tag} the access check failed: ${err && err.name}`);
+      return { ok: false, error: NO_ACCESS };
+    }
+    if (!res || res.ok !== true || typeof res.path !== 'string' || !res.path) {
+      return { ok: false, error: res && typeof res.text === 'string' && res.text ? res.text : NO_ACCESS };
+    }
+    return { ok: true, path: res.path };
+  }
+
   /** -> { ok: true, accepted } | { ok: false, error } */
-  async function start({ backend, prompt } = {}) {
+  async function start({ backend, prompt, project } = {}) {
     if (released) return { ok: false, error: S.callerEnded };
     if (callerIsChild) return { ok: false, error: S.callerIsChild };
     if (quitting()) return { ok: false, error: S.quitting };
@@ -186,6 +204,19 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     if (text.length > MAX_PROMPT) return { ok: false, error: S.longPrompt };
     const target = targets().find((t) => t && t.id === backend);
     if (!target) return { ok: false, error: S.noTarget };
+    // The grant is checked before the caps are looked at or counted: a refused start leaves nothing behind.
+    let startPath = projectPath;
+    if (typeof project === 'string' && project.trim() !== '') {
+      // A start the caps would refuse anyway raises no dialog; the same checks run again below, after the await (the race).
+      const busy = [...records.values()].find((r) => r.state === 'running');
+      if (busy) return { ok: false, error: S.alreadyRunning(busy.id) };
+      if (policy.running.size >= policy.appCap) return { ok: false, error: S.appCap };
+      const checked = await checkedTarget(project);
+      if (!checked.ok) return { ok: false, error: checked.error };
+      if (released) return { ok: false, error: S.callerEnded };
+      if (quitting()) return { ok: false, error: S.quitting };
+      startPath = checked.path;
+    }
     const mine = [...records.values()].find((r) => r.state === 'running');
     if (mine) return { ok: false, error: S.alreadyRunning(mine.id) };
     if (policy.running.size >= policy.appCap) return { ok: false, error: S.appCap };
@@ -228,10 +259,10 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
       return { ok: false, error };
     };
 
-    let cwd = projectPath;
+    let cwd = startPath;
     if (typeof policy.prepare === 'function') {
       let ready = null;
-      try { ready = await policy.prepare(rec, { target, projectPath }); } catch (err) {
+      try { ready = await policy.prepare(rec, { target, projectPath: startPath }); } catch (err) {
         log.warn(`${tag} the preparation threw: ${err.message}`);
         ready = { ok: false, error: S.notStarted };
       }
@@ -239,7 +270,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
       if (rec.state !== 'running') return refuse(rec.reason || S.notStarted);
       if (quitting()) return refuse(S.quitting);
       if (!ready || ready.ok !== true) return refuse((ready && ready.error) || S.notStarted);
-      cwd = ready.cwd || projectPath;
+      cwd = ready.cwd || startPath;
     }
 
     // The profile wins over the stored defaults: session options are merged last (spec 39, "Design", step 1). `buildLaunch`
@@ -248,7 +279,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     // (measured; it raises Haiku to Sonnet either way). None set sends an empty `model`, and the CLI decides (O15).
     // `spawnedBy` keeps the child from getting a group of the app's own server (depth 1).
     let model = '';
-    try { model = typeof ctx.storedModel === 'function' ? String(ctx.storedModel(target.id, projectPath) || '') : ''; } catch { model = ''; }
+    try { model = typeof ctx.storedModel === 'function' ? String(ctx.storedModel(target.id, startPath) || '') : ''; } catch { model = ''; }
     const sessionOptions = {
       backendId: target.id,
       ...(target.options || {}),

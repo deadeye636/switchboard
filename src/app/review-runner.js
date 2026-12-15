@@ -77,8 +77,8 @@ const POLICY = {
  * only shortens it, to one second at the least; anything that is not a number below 10 minutes keeps 10 minutes.
  * -> { targets(), start({ backend, prompt }), result(id), release() }
  */
-function createReviewRunner({ projectPath, callerTag, callerIsReview = false, maxMs, ctx } = {}) {
-  return createChildRunner(POLICY, { projectPath, callerTag, callerIsChild: callerIsReview, maxMs, ctx });
+function createReviewRunner({ projectPath, callerTag, callerIsReview = false, maxMs, ctx, access } = {}) {
+  return createChildRunner(POLICY, { projectPath, callerTag, callerIsChild: callerIsReview, maxMs, ctx, access });
 }
 
 // For the tests: the app-wide count starts empty in each file.

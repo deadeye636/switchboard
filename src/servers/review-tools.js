@@ -41,6 +41,7 @@ function reviewTools(targets) {
         properties: {
           backend,
           prompt: { type: 'string', description: `What to review and what to look for. At most ${MAX_PROMPT} characters; name the files.` },
+          project: { type: 'string', description: 'Optional. Another project, by an id from listProjects or by its exact name, to start there instead of in this project. Needs the user\'s start grant on that project; a refusal is final. Omit it for this project.' },
         },
         required: ['backend', 'prompt'],
       },
@@ -75,7 +76,8 @@ async function run(toolName, args, { runner, log } = {}) {
     if (toolName === 'startReview') {
       if (!nonEmpty(a.backend)) return fail('backend must be a non-empty string');
       if (typeof a.prompt !== 'string') return fail('prompt must be a string');
-      const res = await runner.start({ backend: a.backend, prompt: a.prompt });
+      if (a.project !== undefined && a.project !== null && typeof a.project !== 'string') return fail('project must be a string');
+      const res = await runner.start({ backend: a.backend, prompt: a.prompt, ...(nonEmpty(a.project) ? { project: a.project } : {}) });
       if (!res || res.ok !== true) return fail(res && nonEmpty(res.error) ? res.error : FAILED);
       return ok(res.accepted);
     }

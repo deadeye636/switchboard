@@ -211,11 +211,12 @@ function createPolicy(ctx) {
 }
 
 /**
- * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx }. `maxMs` shortens the 30-minute cap for a measurement.
+ * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx, access }. `maxMs` shortens the 30-minute cap for a measurement.
+ * With a `project` on a start the worktree and the trust read are the target's (spec 51, P7).
  * -> { targets(), start({ backend, prompt }), result(id), release() }
  */
-function createTaskRunner({ projectPath, callerTag, callerIsChild = false, maxMs, ctx } = {}) {
-  return createChildRunner(createPolicy(ctx || {}), { projectPath, callerTag, callerIsChild, maxMs, ctx });
+function createTaskRunner({ projectPath, callerTag, callerIsChild = false, maxMs, ctx, access } = {}) {
+  return createChildRunner(createPolicy(ctx || {}), { projectPath, callerTag, callerIsChild, maxMs, ctx, access });
 }
 
 // For the tests: the app-wide count starts empty in each file.

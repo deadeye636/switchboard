@@ -261,7 +261,7 @@ one that does not exist give the same sentence. Since #918 T5 a call may name a 
 per registration like the discovery reader. It opens the review session through `openTerminal` with the target's
 read-only profile as session options, follows it with `agentRpc.observe` (no view), sends one turn, keeps the last
 assistant text, refuses every ask, and stops the session through `terminal/stop-session.js`. The caller polls
-`result(id)`; 10 minutes, 32 768 code points, one review per caller and three in the app. Every effect arrives through
+`result(id)`; 10 minutes, 32 768 code points, one review per caller and three in the app. Since #918 T6 `start` may name a `project` (see `child-runner.js`). Every effect arrives through
 `ctx`; it imports no backend folder and names no backend. Since #804 it is the review's POLICY over `child-runner.js`),
 `task-actions.js` (what the user can do with a task's row — #804 T8, spec 41: `task-remove-worktree` takes a session id,
 never a path; the worktree is the session's own folder and must be an `app_worktree` row, a live session in it is refused,
@@ -269,12 +269,12 @@ uncommitted changes answer `dirty` and only `force` removes them. The branch sta
 `child-runner.js` (the machinery a session uses to start another and follow it — #804, spec 41: the id table, the per-caller
 and app-wide caps, the timers, the end of a turn, the stop path, the caller ending, once for reviews and tasks. A policy
 supplies the sentences, the caps, the preamble, the launch options, the observer's own members, an optional `prepare` /
-`discard` around the spawn and the result's projection),
+`discard` around the spawn and the result's projection. Since #918 T6 a start may name a `project`: with an optional `access` (`project-access.js` `forCaller`) it asks `check('start', ref)` after the cheap argument checks and before the caps are looked at or counted, then uses the target's path for `policy.prepare`, the spawn `cwd` and `storedModel`; without `access` a named project is refused with `REFUSAL`. A refused check leaves no record; caps, the depth marker, the link and the stop on the caller's end are unchanged),
 `task-runner.js` (a WRITING task on another backend — #804, spec 41 T5 + T6: the task's policy over `child-runner.js`. A
 worktree from `task-worktree.js` before the spawn, the caller project's trust granted to it (O16), `spawnKind: 'task'`
 so the session is not silenced; its observer answers no question (the card and the attention are the core's), says
 `answersFromMemory: false`, arms a 10-minute bound per open question and ends the task `failed` past it; `result`
-projects `needs-input` while one is open. 30 minutes, one per caller, three in the app. Wired in `src/main.js` as
+projects `needs-input` while one is open. With a `project` on the start (#918 T6) the trust read (O16) and the worktree are the target's: `prepare` is handed the target path, so a target the backend does not trust answers `untrusted` and makes no worktree. 30 minutes, one per caller, three in the app. Wired in `src/main.js` as
 `createTaskRunner` and built per registration by the spawn for the `tasks` tool group, `src/servers/task-tools.js`),
 `path-completion.js` (what an `@` in a session's text input completes to — #643; the project's files, by
 `readdir` for a named directory and by a bounded, cached, ASYNCHRONOUS walk for a bare name — a synchronous one
