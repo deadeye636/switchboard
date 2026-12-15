@@ -18,6 +18,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+const appToolTexts = require('../app-tool-texts');
 const parser = require('./parser');
 const resources = require('./resources');
 const mcpInject = require('./mcp-inject');
@@ -130,15 +131,15 @@ const configFields = [
   { id: 'addDirs', label: 'Additional directories', type: 'text', default: '',
     description: 'Comma-separated extra directories to add to the workspace, alongside the project.' },
   { id: 'diffTool', label: 'Offer the diff tool', type: 'toggle', default: false, appliesAt: 'spawn',
-    description: 'Offers Switchboard\'s diff-review tool to the agent through a per-session MCP server registered in the project\'s .agents folder. It is an offer, not a redirect: the agent has to choose the tool, agy\'s own approval prompt still runs, and Switchboard never edits your files — an accepted change is applied by the agent\'s own tool.' },
+    ...appToolTexts.diffTool({ via: 'a per-session MCP server registered in the project\'s .agents folder', approval: 'agy\'s own approval prompt still runs' }) },
   { id: 'discoveryTools', label: 'Offer the session discovery tools', type: 'toggle', default: false, appliesAt: 'spawn',
-    description: 'Offers read-only discovery tools (list this project\'s sessions, read the last turns of one, list and read its handoff packets) to the agent through the same per-session MCP server as the diff tool. What an agent reads there may come from sessions of ANY backend in the same project, so a conversation of one vendor can reach another vendor\'s model. It is an offer: the agent has to choose the tool, agy\'s own approval prompt still runs, and nothing is written.' },
+    ...appToolTexts.discoveryTools({ via: 'the same per-session MCP server as the diff tool', approval: 'agy\'s own approval prompt still runs' }) },
   // Spec 39 via #808 (E13 b): the `review` group in the same per-session plugin bundle. Handle and poll, so agy's
   // tool-call timeout (measured, spec 41 P4) never meets a long call: `startReview` answers an id at once.
   { id: 'reviewTools', label: 'Offer the review tools', type: 'toggle', default: false, appliesAt: 'spawn',
-    description: "Offers two tools that let this agent ask another backend's agent for a review: startReview and reviewResult. When the agent uses them, Switchboard starts a session of that backend in this folder, as a row in the sidebar under this one, sends it the agent's prompt, and gives the answer back. The prompt and any file of this project that the other agent reads go to that backend's vendor, and the run uses that backend's account and quota. The other agent runs read-only (Claude's plan mode, Pi's approval gate; Switchboard refuses every action it asks about), one review at a time, for at most 10 minutes. Read-only is enforced by those modes, not by a sandbox. It is an offer: the agent has to choose the tool, and agy's own approval prompt still runs." },
+    ...appToolTexts.reviewTools({ approval: 'agy\'s own approval prompt still runs' }) },
   { id: 'taskTools', label: 'Offer the task tools', type: 'toggle', default: false, appliesAt: 'spawn',
-    description: "Offers two tools that let this agent hand a task that may change files to another backend's agent: startTask and taskResult. When the agent uses them, Switchboard makes a git worktree of this project on a branch of its own (in Switchboard's data folder, outside the project), starts a session of that backend there, as a row in the sidebar under this one, sends it the agent's prompt, and gives its summary and the branch back. The prompt and any file of this project that the other agent reads go to that backend's vendor, and the run uses that backend's account and quota. Nothing is merged into the project. The other agent starts in a mode that asks before edits and commands (Claude's default mode, Pi's approval gate), and each question waits for you on its row: unanswered after 10 minutes, it is refused and the task ends. The worktree and the questions are what Switchboard asks of that CLI, not a sandbox: its own allow rules can let an edit or a command through without a question, and a path outside the worktree is not blocked. It starts only in a project the target backend already trusts. One task at a time, for at most 30 minutes. It is an offer: the agent has to choose the tool, and agy's own approval prompt still runs." },
+    ...appToolTexts.taskTools({ approval: 'agy\'s own approval prompt still runs' }) },
 ];
 
 /** A comma-separated text field -> a list. Empty entries are dropped, not passed as empty flags. */

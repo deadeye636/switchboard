@@ -18,6 +18,7 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 const { readSessionFile, readSessionFileIncremental, enumerateSessionFiles, resolveJsonlPath, subagentSessionId, readSubagentMeta, PARSER_SCHEMA_VERSION: readerVersion, openedWithCommand: readerOpenedWithCommand, readModelFromTail } = require('./session-reader');
+const appToolTexts = require('../app-tool-texts');
 const transcriptView = require('./transcript-view');
 // The per-spawn hook settings that tie a /clear to its terminal (#223).
 const liveBinding = require('./live-binding');
@@ -170,12 +171,12 @@ const configFields = [
   // than the `--ide` bridge (claude-native has no bridge, and takes this field by reference). No `diffTool`
   // here: diffs stay on `--ide`. The wording names no bridge for that reason.
   { id: 'discoveryTools', label: 'Offer the session discovery tools', type: 'toggle', default: false, appliesAt: 'spawn',
-    description: 'Offers read-only discovery tools (list this project\'s sessions, read the last turns of one, list and read its handoff packets) to Claude through a per-session MCP server named switchboard. What Claude reads there may come from sessions of ANY backend in the same project, so another vendor\'s conversation reaches Anthropic\'s model. It is an offer: Claude has to choose the tool, its own permission rules still apply (in auto mode a read-only call may run without a prompt), and nothing is written.' },
+    ...appToolTexts.discoveryTools({ via: 'a per-session MCP server named switchboard', vendorNote: 'another vendor\'s conversation reaches Anthropic\'s model', approval: 'its own permission rules still apply (in auto mode a read-only call may run without a prompt)' }) },
   // Spec 39: the `review` group, over the same per-session `--mcp-config` row (claude-native takes it by reference).
   { id: 'reviewTools', label: 'Offer the review tools', type: 'toggle', default: false, appliesAt: 'spawn',
-    description: "Offers two tools that let this agent ask another backend's agent for a review: startReview and reviewResult. When the agent uses them, Switchboard starts a session of that backend in this folder, as a row in the sidebar under this one, sends it the agent's prompt, and gives the answer back. The prompt and any file of this project that the other agent reads go to that backend's vendor, and the run uses that backend's account and quota. The other agent runs read-only (Claude's plan mode, Pi's approval gate; Switchboard refuses every action it asks about), one review at a time, for at most 10 minutes. Read-only is enforced by those modes, not by a sandbox. It is an offer: the agent has to choose the tool, and its own permission rules still apply." },
+    ...appToolTexts.reviewTools({ approval: 'its own permission rules still apply' }) },
   { id: 'taskTools', label: 'Offer the task tools', type: 'toggle', default: false, appliesAt: 'spawn',
-    description: "Offers two tools that let this agent hand a task that may change files to another backend's agent: startTask and taskResult. When the agent uses them, Switchboard makes a git worktree of this project on a branch of its own (in Switchboard's data folder, outside the project), starts a session of that backend there, as a row in the sidebar under this one, sends it the agent's prompt, and gives its summary and the branch back. The prompt and any file of this project that the other agent reads go to that backend's vendor, and the run uses that backend's account and quota. Nothing is merged into the project. The other agent starts in a mode that asks before edits and commands (Claude's default mode, Pi's approval gate), and each question waits for you on its row: unanswered after 10 minutes, it is refused and the task ends. The worktree and the questions are what Switchboard asks of that CLI, not a sandbox: its own allow rules can let an edit or a command through without a question, and a path outside the worktree is not blocked. It starts only in a project the target backend already trusts. One task at a time, for at most 30 minutes. It is an offer: the agent has to choose the tool, and its own permission rules still apply." },
+    ...appToolTexts.taskTools({ approval: 'its own permission rules still apply' }) },
   // Named for what it does NOW (#559). The CLI stopped auto-continuing a question by default and grew a
   // setting of its own for it, so this field no longer switches that behaviour off — it switches it on,
   // for one session, which is the thing the CLI can only do globally. `0` and empty are NOT the same
