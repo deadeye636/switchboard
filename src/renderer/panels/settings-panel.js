@@ -274,13 +274,15 @@
         .filter(b => b.usage && b.usage.read === true)
         .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id)));
     } catch { /* no list, no rows — the thresholds below still render */ }
+    // The "?" button; the field builders below and the two-pane markup further down share it.
+    const help = `<button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button>`;
     const usageBackendRowsHtml = usageCapable.map(b => `
         <div class="settings-field">
           <div class="settings-field-info">
-            <span class="settings-label"><span class="settings-usage-backend-icon backend-icon-slot" data-icon="${escapeHtml(b.icon || b.id)}" data-size="16"></span>${escapeHtml(b.label || b.id)}</span>
+            <div class="settings-field-header"><span class="settings-label"><span class="settings-usage-backend-icon backend-icon-slot" data-icon="${escapeHtml(b.icon || b.id)}" data-size="16"></span>${escapeHtml(b.label || b.id)}</span>${b.usage.live ? '' : help}</div>
             <div class="settings-description">${b.usage.live
               ? 'Fetched live, so the bar shows the current figure.'
-              : 'Read from its own session files — the figure is as of its last run, and the bar dims it once it is older than an hour.'}</div>
+              : 'Read from its session files; the figure is as of its last run.'}</div>${b.usage.live ? '' : '\n            <div class="settings-more">The bar dims the figure once it is older than an hour.</div>'}
           </div>
           <div class="settings-field-control">
             <label class="settings-toggle"><input type="checkbox" class="sv-usage-backend" data-backend="${escapeHtml(b.id)}" ${usageSelection[b.id] === false ? '' : 'checked'}><span class="settings-toggle-slider"></span></label>
@@ -537,7 +539,6 @@
     const svBtn = (sel) => settingsViewer.querySelector(sel);
 
     // Small building blocks for the two-pane layout.
-    const help = `<button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button>`;
     const advChev = `<svg class="settings-adv-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg>`;
 
     // --- Two-pane wiring: category nav, live search, "?" help toggles ---

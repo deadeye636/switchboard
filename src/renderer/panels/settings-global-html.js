@@ -1285,7 +1285,10 @@ ${window.settingsInstructions.sectionHtml('global')}
                 </div>
                 <div class="settings-tagdef-error" hidden></div>
               </div>
-              <div class="settings-hint"><b>Hidden</b> keeps the tag on its assignments but drops it from the filter bar and the suggestions. <b>Disabled</b> stops it being assigned and hides its chips everywhere; the assignments survive, so re-enabling restores them. Changes here apply immediately — Save and Cancel do not affect them.</div>
+              <div class="settings-field-info">
+                <div class="settings-field-header"><div class="settings-hint">Hidden drops a tag from the filter bar and suggestions; Disabled stops it being assigned.</div>${help}</div>
+                <div class="settings-more"><b>Hidden</b> keeps the tag on its assignments but drops it from the filter bar and the suggestions. <b>Disabled</b> stops it being assigned and hides its chips everywhere; the assignments survive, so re-enabling restores them. Changes here apply immediately — Save and Cancel do not affect them.</div>
+              </div>
             </section>
 
             <!-- ===== Usage & Notifications ===== -->
@@ -1302,8 +1305,9 @@ ${window.settingsInstructions.sectionHtml('global')}
                 ${usageBackendRowsHtml}
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Usage colours — short-cycle limits (%)</span>
-                    <div class="settings-description"><span class="settings-usage-scale"><i style="background:#3ecf5a"></i><i style="background:#e0a13c"></i><i style="background:#e05a5a"></i></span>Limits that refill within hours — the ones you can run into today (Claude's 5h window). Green below the first value, orange from there, red at or above the second. Defaults 60 / 80.</div>
+                    <div class="settings-field-header"><span class="settings-label">Usage colours — short-cycle limits (%)</span>${help}</div>
+                    <div class="settings-description"><span class="settings-usage-scale"><i style="background:#3ecf5a"></i><i style="background:#e0a13c"></i><i style="background:#e05a5a"></i></span>Orange and red thresholds for limits that refill within hours, like Claude's 5h window.</div>
+                    <div class="settings-more">These are the limits you can run into today. Green below the first value, orange from there, red at or above the second. Defaults 60 / 80.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-usage-5h-warn" min="1" max="99" value="${usage5hWarnValue}" title="Orange from this %">
@@ -1312,8 +1316,9 @@ ${window.settingsInstructions.sectionHtml('global')}
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Usage colours — long-cycle limits &amp; quota (%)</span>
-                    <div class="settings-description"><span class="settings-usage-scale"><i style="background:#3ecf5a"></i><i style="background:#e0a13c"></i><i style="background:#e05a5a"></i></span>Limits that refill over days, and the credit pool. Same green / orange / red scale. Defaults 75 / 90.</div>
+                    <div class="settings-field-header"><span class="settings-label">Usage colours — long-cycle limits &amp; quota (%)</span>${help}</div>
+                    <div class="settings-description"><span class="settings-usage-scale"><i style="background:#3ecf5a"></i><i style="background:#e0a13c"></i><i style="background:#e05a5a"></i></span>Orange and red thresholds for limits that refill over days, and the credit pool.</div>
+                    <div class="settings-more">Same green / orange / red scale as above. Defaults 75 / 90.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-usage-7d-warn" min="1" max="99" value="${usage7dWarnValue}" title="Orange from this %">
@@ -1326,8 +1331,9 @@ ${window.settingsInstructions.sectionHtml('global')}
                      ones set above, so the icon and the bar never disagree. -->
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Usage icon in the system tray</span>
-                    <div class="settings-description">A second tray icon showing the backend's worst usage window as a ring. Off by default. On macOS the number sits beside the icon in the menu bar; elsewhere it is drawn into the icon.</div>
+                    <div class="settings-field-header"><span class="settings-label">Usage icon in the system tray</span>${help}</div>
+                    <div class="settings-description">A second tray icon showing the backend's worst usage window; off by default.</div>
+                    <div class="settings-more">On macOS the number sits beside the icon in the menu bar; elsewhere it is drawn into the icon.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-usage-tray" ${usageTrayEnabledValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -1335,8 +1341,9 @@ ${window.settingsInstructions.sectionHtml('global')}
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Which backend the icon shows</span>
-                    <div class="settings-description">Only backends shown in the bar above can appear. A fixed choice that is switched off falls back to the first one shown, rather than leaving the tray empty.</div>
+                    <div class="settings-field-header"><span class="settings-label">Which backend the icon shows</span>${help}</div>
+                    <div class="settings-description">Only backends shown in the bar above can appear.</div>
+                    <div class="settings-more">A fixed choice that is switched off falls back to the first one shown, rather than leaving the tray empty.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-usage-tray-mode">
@@ -1351,8 +1358,9 @@ ${window.settingsInstructions.sectionHtml('global')}
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Icon style</span>
-                    <div class="settings-description">The ring spends the pixels on the reading and stays legible at 16 px; the badge spends them on the number. Neither is better — pick the one you can read on your screen.</div>
+                    <div class="settings-field-header"><span class="settings-label">Icon style</span>${help}</div>
+                    <div class="settings-description">Ring or badge; pick the one you can read on your screen.</div>
+                    <div class="settings-more">The ring spends the pixels on the reading and stays legible at 16 px; the badge spends them on the number. Neither is better.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-usage-tray-style">
@@ -1385,8 +1393,9 @@ ${window.settingsInstructions.sectionHtml('global')}
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Alert sound</span>
-                    <div class="settings-description">Play a short chime when a session needs you. Press <code>${escapeHtml(nextAttentionShortcutLabel)}</code> to jump to the next one.</div>
+                    <div class="settings-field-header"><span class="settings-label">Alert sound</span>${help}</div>
+                    <div class="settings-description">Play a short chime when a session needs you.</div>
+                    <div class="settings-more">Press <code>${escapeHtml(nextAttentionShortcutLabel)}</code> to jump to the next one.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-attention-sound" ${attentionSoundValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -1407,8 +1416,9 @@ ${window.settingsInstructions.sectionHtml('global')}
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Show "While you were away"</span>
-                    <div class="settings-description">When you come back to the machine, put one entry in the attention inbox listing every session that changed while you were away.</div>
+                    <div class="settings-field-header"><span class="settings-label">Show "While you were away"</span>${help}</div>
+                    <div class="settings-description">Add one inbox entry listing every session that changed while you were away.</div>
+                    <div class="settings-more">The entry appears in the attention inbox when you come back to the machine.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-away-summary" ${awaySummaryValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -1472,7 +1482,10 @@ ${window.settingsInstructions.sectionHtml('global')}
                 </div>`).join('')}
               </div>`;
               }).join('')}
-              <div class="settings-hint">At least one modifier (${scIsMac ? 'Cmd' : 'Ctrl'}, ${scIsMac ? 'Option' : 'Alt'} or Shift) is required, except for a function key — F1 to F24 stand on their own. Press Esc to cancel, or click a shortcut again to reset it to defaults.</div>
+              <div class="settings-field-info">
+                <div class="settings-field-header"><div class="settings-hint">A shortcut needs a modifier key, except F1 to F24.</div>${help}</div>
+                <div class="settings-more">At least one modifier (${scIsMac ? 'Cmd' : 'Ctrl'}, ${scIsMac ? 'Option' : 'Alt'} or Shift) is required, except for a function key — F1 to F24 stand on their own. Press Esc to cancel, or click a shortcut again to reset it to defaults.</div>
+              </div>
             </section>
 
             <!-- ===== Handoff ===== -->

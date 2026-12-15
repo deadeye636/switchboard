@@ -250,18 +250,6 @@ function descriptorItems() {
 // ---------------------------------------------------------------------------------------------------------
 
 const PENDING_SEED = {
-  T6: [
-    "global/tags/note: Hidden keeps the tag on",
-    "global/usage/Codex",
-    "global/usage/Usage colours — short-cycle limits (%)",
-    "global/usage/Usage colours — long-cycle limits & quota (%)",
-    "global/usage/Usage icon in the system tray",
-    "global/usage/Which backend the icon shows",
-    "global/usage/Icon style",
-    "global/usage/Alert sound",
-    "global/usage/Show \"While you were away\"",
-    "global/shortcuts/note: At least one modifier (Ctrl,",
-  ],
   T7: [
     "global/idle-maintenance/Maintenance while idle",
     "global/idle-maintenance/Minutes between refreshes",
