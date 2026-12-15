@@ -166,6 +166,18 @@
       if (text) n.textContent = text;
       return n;
     };
+    // One short note and a "?" with the rest.
+    const pointerNote = (shortText, moreText) => {
+      const info = make('div', 'settings-field-info');
+      const head = make('div', 'settings-field-header');
+      const help = make('button', 'settings-help', '?');
+      help.type = 'button';
+      help.setAttribute('aria-expanded', 'false');
+      help.setAttribute('aria-label', 'More info');
+      head.append(make('span', 'settings-hint', shortText), help);
+      info.append(head, make('div', 'settings-more', moreText));
+      return info;
+    };
     const go = make('button', 'settings-action-btn');
     go.type = 'button';
     const open = async (target, path, message, confirmLabel, details) => {
@@ -177,7 +189,7 @@
       window.api.openSettingsWindow(target, path, { cat: CAT });
     };
     if (scope === 'project') {
-      box.appendChild(make('span', 'settings-hint', 'This project\'s files. The files that apply to every project are in the global settings.'));
+      box.appendChild(pointerNote('This project\'s instruction files.', 'The files that apply to every project are in the global settings.'));
       go.textContent = 'Open the global instructions';
       go.addEventListener('click', () => open('global', null,
         'This window switches to the global settings. Changes here that you have not saved are lost.', 'Open global settings'), { signal });
@@ -185,7 +197,7 @@
       return null;
     }
     const ext = window.settingsExternalMcp;
-    box.appendChild(make('span', 'settings-hint', 'The files that apply to every project. A project\'s own files are in its settings.'));
+    box.appendChild(pointerNote('The instruction files that apply to every project.', 'A project\'s own files are in its settings.'));
     if (!ext || typeof ext.fillPicker !== 'function') return null;
     const picker = make('select', 'settings-select');
     picker.setAttribute('aria-label', 'Project whose instruction files to open');

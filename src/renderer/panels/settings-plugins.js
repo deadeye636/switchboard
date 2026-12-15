@@ -78,8 +78,9 @@
           <div class="settings-section">
             <div class="settings-field settings-field-wide">
               <div class="settings-field-info">
-                <span class="settings-label">Open a project's MCP servers</span>
-                <div class="settings-description">There is no machine-wide MCP list: each project keeps its own, and every session of that project gets it. Pick a project to open its settings on its MCP servers.</div>
+                <div class="settings-field-header"><span class="settings-label">Open a project's MCP servers</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+                <div class="settings-description">There is no machine-wide MCP list: each project keeps its own.</div>
+                <div class="settings-more">Every session of a project gets that project's list. Pick a project to open its settings on its MCP servers.</div>
               </div>
               <div class="settings-field-control"><div class="sv-mcp-row" id="sv-plugins-mcps-pick"></div></div>
             </div>

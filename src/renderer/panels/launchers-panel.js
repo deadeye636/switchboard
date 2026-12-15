@@ -282,8 +282,8 @@
             disabled
           )).join('')
         : `<div class="settings-field"><div class="settings-field-info"><div class="settings-description launcher-empty">${isProject
-            ? 'No terminal tools yet. Add one here, or define a global tool that every project inherits.'
-            : 'No terminal tools yet. Add one — it becomes available in every project\'s launch menu.'}</div></div></div>`;
+            ? 'No terminal tools yet; add one here or in the global settings.'
+            : 'No terminal tools yet; add one for every project\'s launch menu.'}</div></div></div>`;
 
       box.innerHTML = `
         <div class="settings-section">
@@ -291,9 +291,14 @@
             <span>Custom launchers</span>
             ${isProject && ctx.useGlobalCheckbox ? ctx.useGlobalCheckbox('customLaunchers') : ''}
           </div>
-          <div class="settings-hint">${isProject
-            ? 'Saved commands for this project\'s launch menu. Global tools are inherited; overriding one here changes it for this project only.'
-            : 'Saved commands — any script or command line — offered in every project\'s launch menu, under Terminal. A project can override an entry or add its own.'}</div>
+          <div class="settings-field-info">
+            <div class="settings-field-header"><div class="settings-hint">${isProject
+              ? 'Saved commands for this project\'s launch menu.'
+              : 'Saved commands offered in every project\'s launch menu, under Terminal.'}</div><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+            <div class="settings-more">${isProject
+              ? 'Global tools are inherited; overriding one here changes it for this project only.'
+              : 'A command can be any script or command line. A project can override an entry or add its own.'}</div>
+          </div>
           ${rows}
           <div class="settings-field">
             <div class="settings-field-control">

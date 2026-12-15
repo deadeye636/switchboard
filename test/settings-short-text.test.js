@@ -250,22 +250,6 @@ function descriptorItems() {
 // ---------------------------------------------------------------------------------------------------------
 
 const PENDING_SEED = {
-  T8: [
-    "global/launchers/note: Saved commands — any script",
-    "global/launchers/note: No terminal tools yet. Add",
-    "global/mcp-addons/note: Found means the program is",
-    "global/mcp-addons/Search the MCP registry",
-    "global/plugins-mcps/Open a project\'s MCP servers",
-    "global/instructions/note: The files that apply to",
-    "project/launchers/note: Saved commands for this project\'s",
-    "project/launchers/note: No terminal tools yet. Add",
-    "project/mcp/note: The switch turns a server",
-    "project/mcp/Start sessions with only this project\'s MCP servers",
-    "project/mcp/Servers (JSON)",
-    "project/mcp-addons/note: Found means the program is",
-    "project/mcp-addons/Search the MCP registry",
-    "project/instructions/note: This project\'s files. The files",
-  ],
   T9: [
     "global/backends/note: No templates yet. A template",
     "global/backends/Default for new sessions",

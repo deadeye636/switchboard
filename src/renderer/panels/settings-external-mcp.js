@@ -265,6 +265,15 @@
     return n;
   }
 
+  /** The "?" that opens the `.settings-more` of its own `.settings-field-info`. */
+  function helpButton() {
+    const b = node('button', 'settings-help', '?');
+    b.type = 'button';
+    b.setAttribute('aria-expanded', 'false');
+    b.setAttribute('aria-label', 'More info');
+    return b;
+  }
+
   function cardButton(label, onClick, signal, opts) {
     const b = node('button', 'settings-action-btn' + (opts && opts.danger ? ' danger' : ''), label);
     b.type = 'button';
@@ -641,7 +650,10 @@
           <div id="${CARDS_ID}" class="sv-mcp-cards"></div>
           <div class="sv-mcp-add"><button type="button" class="settings-action-btn" id="${ADD_ID}" disabled>Add server</button> <button type="button" class="settings-action-btn" id="${CHECK_ID}">Check again</button> <span id="${CHECK_NOTE_ID}" class="settings-hint" style="padding-left:8px;"></span></div>
           <div id="${FORM_ID}"></div>
-          <div class="settings-hint" style="padding-left:0;">The switch turns a server off for this project without deleting it. Add or edit a server with the form; the JSON view below holds the same list, and a change in either shows in the other. Leave Backends empty to give a server to every backend, or pick the ones that should get it. A server marked as not used at launch blocks Save until you fix or remove it. Changes are stored when you press Save.</div>
+          <div class="settings-field-info">
+            <div class="settings-field-header"><div class="settings-hint" style="padding-left:0;">The switch turns a server off for this project without deleting it; changes are stored on Save.</div><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+            <div class="settings-more">Add or edit a server with the form; the JSON view below holds the same list, and a change in either shows in the other. Leave Backends empty to give a server to every backend, or pick the ones that should get it. A server marked as not used at launch blocks Save until you fix or remove it.</div>
+          </div>
         </div>
         <div class="settings-section">
           <div class="settings-section-title">Other projects' access</div>
@@ -657,9 +669,9 @@
           <div class="settings-field">
             <div class="settings-field-info">
               <div class="settings-field-header"><span class="settings-label">Start sessions with only this project's MCP servers</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
-              <div class="settings-description">Hides every MCP server the CLI would load itself, so only the servers added above remain. Takes effect on the next session you start. Nothing in the CLI's own settings or config is changed.</div>
+              <div class="settings-description">Hides every MCP server the CLI would load itself, so only the servers added above remain.</div>
               <div class="settings-hint" id="${PRUNE_SUMMARY_ID}" style="padding-left:0;"></div>
-              <div class="settings-more" id="${PRUNE_MORE_ID}"><div id="${PRUNE_LIST_ID}"></div></div>
+              <div class="settings-more" id="${PRUNE_MORE_ID}">Takes effect on the next session you start. Nothing in the CLI's own settings or config is changed.<div id="${PRUNE_LIST_ID}"></div></div>
             </div>
             <div class="settings-field-control">
               <label class="settings-toggle"><input type="checkbox" id="${PRUNE_ID}" ${prune === true ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -671,9 +683,9 @@
           <div class="settings-section">
           <div class="settings-field settings-field-wide">
             <div class="settings-field-info">
-              <span class="settings-label">Servers (JSON)</span>
-              <div class="settings-description">A JSON array. Each entry has a <code>name</code> and a <code>transport</code>: <code>"stdio"</code> with a <code>command</code> (and optional <code>args</code>, <code>env</code>, <code>cwd</code>), or <code>"http"</code> with a <code>url</code> (and optional <code>headers</code>). Optional on both: <code>enabled</code>, <code>backends</code>.</div>
-              <div class="settings-more">Keep secrets out of the list: write <code>\${VAR}</code> references in <code>env</code> and <code>headers</code>, not the value. A stdio entry is a command started at launch. Servers behind OAuth are not supported. Takes effect on the next session you start.</div>
+              <div class="settings-field-header"><span class="settings-label">Servers (JSON)</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+              <div class="settings-description">A JSON array; each entry has a <code>name</code> and a <code>transport</code> (<code>"stdio"</code> or <code>"http"</code>).</div>
+              <div class="settings-more"><code>"stdio"</code> takes a <code>command</code> (and optional <code>args</code>, <code>env</code>, <code>cwd</code>); <code>"http"</code> takes a <code>url</code> (and optional <code>headers</code>). Optional on both: <code>enabled</code>, <code>backends</code>. Keep secrets out of the list: write <code>\${VAR}</code> references in <code>env</code> and <code>headers</code>, not the value. A stdio entry is a command started at launch. Servers behind OAuth are not supported. Takes effect on the next session you start.</div>
             </div>
             <div class="settings-field-control">
               <textarea class="settings-input" id="${TEXT_ID}" spellcheck="false" placeholder='[{ "name": "docs", "transport": "http", "url": "https://example.com/mcp" }]' style="width:100%;min-height:180px;font-family:monospace;font-size:12px;line-height:1.5;resize:vertical;box-sizing:border-box;">${escapeHtml(toText(list))}</textarea>
@@ -692,9 +704,6 @@
     host.textContent = '';
     const summary = body.querySelector('#' + PRUNE_SUMMARY_ID);
     if (summary) summary.textContent = '';
-    const more = body.querySelector('#' + PRUNE_MORE_ID);
-    const toggle = more && more.closest('.settings-field-info') && more.closest('.settings-field-info').querySelector('.settings-help');
-    if (toggle) toggle.style.display = pruneRows && pruneRows.length ? '' : 'none'; // nothing behind the ? until the list is read
     if (!pruneRows) return;
     if (summary && pruneRows.length) {
       const yes = pruneRows.filter(r => r.state === 'yes').length;
@@ -1020,10 +1029,16 @@
     };
     // The category's own hint comes first: a settings search hides the first hint outside a field, and the line
     // beside Check again must stay with its button.
-    catalog.appendChild(node('div', 'settings-hint',
-      'Found means the program is on PATH; nothing was started. Copy a command and run it in your own terminal: '
+    const catalogNote = node('div', 'settings-field-info');
+    const catalogHead = node('div', 'settings-field-header');
+    catalogHead.appendChild(node('div', 'settings-hint', 'Found means the program is on PATH; nothing was started.'));
+    catalogHead.appendChild(helpButton());
+    catalogNote.appendChild(catalogHead);
+    catalogNote.appendChild(node('div', 'settings-more',
+      'Copy a command and run it in your own terminal: '
       + 'Switchboard installs and removes nothing. uvx can run a server without installing it; that form is not checked here. '
       + 'Add to project opens that project\'s settings with the server filled in; installing is per machine, using it is per project.'));
+    catalog.appendChild(catalogNote);
     const actions = node('div', 'sv-mcp-add');
     const again = cardButton('Check again', () => runAddonsCheck(), signal);
     actions.appendChild(again);
@@ -1073,10 +1088,13 @@
     const registry = node('div', 'settings-section');
     const field = node('div', 'settings-field settings-field-wide sv-addon-search');
     const rInfo = node('div', 'settings-field-info');
-    rInfo.appendChild(node('span', 'settings-label', 'Search the MCP registry'));
-    rInfo.appendChild(node('div', 'settings-description',
-      'Results come from the official MCP Registry and are not reviewed. They are text to read and copy: nothing is '
-      + 'installed, run or added to a project from here.'));
+    const rHead = node('div', 'settings-field-header');
+    rHead.appendChild(node('span', 'settings-label', 'Search the MCP registry'));
+    rHead.appendChild(helpButton());
+    rInfo.appendChild(rHead);
+    rInfo.appendChild(node('div', 'settings-description', 'Results come from the official MCP Registry and are not reviewed.'));
+    rInfo.appendChild(node('div', 'settings-more',
+      'They are text to read and copy: nothing is installed, run or added to a project from here.'));
     field.appendChild(rInfo);
     const rControl = node('div', 'settings-field-control');
     const bar = node('div', 'sv-mcp-row');

@@ -94,7 +94,7 @@ test('one row per catalog entry, as a settings field; its page holds the licence
     }
     // Every button is a styled one: the kit's row buttons have their own rules, every other is a settings button.
     for (const b of body.querySelectorAll('button')) {
-      const kitRow = b.classList.contains('plugins-row-open') || b.classList.contains('plugins-row-gear');
+      const kitRow = b.classList.contains('plugins-row-open') || b.classList.contains('plugins-row-gear') || b.classList.contains('settings-help');
       assert.ok(kitRow || b.classList.contains('settings-action-btn'), b.textContent);
     }
     assert.equal(body.querySelector('details'), null, 'no disclosure: the settings search would force it open');
