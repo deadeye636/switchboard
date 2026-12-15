@@ -18,6 +18,7 @@ node scripts/drive-app.js console [seconds]           # renderer console (defaul
 node scripts/drive-app.js dims ["<sessionId>"]        # active terminal geometry: cols/rows, cell box, WebGL state
 node scripts/drive-app.js shot [out.png]              # screenshot the window (default app.png)
 node scripts/drive-app.js --target=settings shot s.png  # …a SECOND window, by title or URL
+node scripts/mcp-call.js <mcp-config.json> <tool> '<json>'  # call an app MCP tool as a session, no model (dev tool; header has details)
 node scripts/ax-names.js "<selector>"                 # what a screen reader is told: role + accessible name (AX tree)
 pwsh -NoProfile -File scripts/demo-window.ps1 -Action move -Width 1567 -Height 902  # place/size the dev or demo window (Windows)
 pwsh -NoProfile -File scripts/demo-window.ps1 -Action close -ProcessId <pid>         # close it the way a user does (WM_CLOSE)
@@ -320,11 +321,12 @@ Same reason as the drag. `el.dispatchEvent(new KeyboardEvent(...))` reaches what
 script picked; it does not go through the browser's key pipeline, so xterm's
 `attachCustomKeyEventHandler` and the PTY behind it are never exercised. CDP's
 **`Input.dispatchKeyEvent`** is the real thing: focus the terminal's `.xterm-helper-textarea`, dispatch
-`rawKeyDown` + `keyUp`, and both halves become observable. `scripts/press-key.js` does exactly that for any
+the key, and both halves become observable. `scripts/press-key.js` does exactly that for any
 selector: `node scripts/press-key.js ".xterm-helper-textarea" PageUp`, or `... ".ssb-grip" ArrowDown 1` for Alt+Down
 (the last argument is CDP's modifier mask: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift). It also takes a sequence and named modifiers,
 `... "#flow-scroller" "End,Enter,Tab"` or `... - "Shift+Tab"` (`-` keeps the focus), so a keyboard-reach check is one call;
 an unknown modifier is refused rather than dropped.
+A key that produces a character (Enter, Space, a printable character) goes as `keyDown` with `text`: Chromium activates a focused button on Enter or Space at the char stage, which a bare `rawKeyDown` + `keyUp` never reaches. Keys without text (Escape, arrows, Tab, F-keys, PageUp) stay `rawKeyDown` + `keyUp`.
 
 Both halves is the point. For any terminal key, ask who got it:
 

@@ -3,7 +3,7 @@
 //
 // `el.dispatchEvent(new KeyboardEvent(...))` reaches the listener the script picked and nothing else; it never goes
 // through the browser's key pipeline (docs/ai/driving-the-app.md, "A key press has to be a real key press"). This
-// focuses an element and sends CDP's `Input.dispatchKeyEvent` (rawKeyDown + keyUp), so every listener sees what a
+// focuses an element and sends CDP's `Input.dispatchKeyEvent`, so every listener sees what a
 // keyboard would give it. Written for #829's Alt+ArrowUp / Alt+ArrowDown on the session sidebar's grip.
 //
 //   node scripts/press-key.js [--target=<substring>] "<selector>" <keys> [modifiers]
@@ -14,7 +14,10 @@
 //                " " or Space, or one character; any other name is sent without a key code. A key may carry
 //                `Shift+`, `Ctrl+`, `Alt+` or `Meta+` in front (Shift+Tab, Alt+ArrowDown, Ctrl++); a letter with
 //                Shift (named or in the mask) is sent as the capital. A comma is sendable only alone (","), not inside
-//                a sequence. No text is typed: each press is rawKeyDown + keyUp.
+//                a sequence. A key that produces a character (Enter, Space, one printable character) is sent as keyDown
+//                with `text`, so Chromium runs the char/keypress stage too: that stage is what activates a focused button on
+//                Enter or Space and what types into an input. A key without text (Escape, arrows, Tab, F-keys, PageUp,
+//                Backspace, Delete, ...) is rawKeyDown + keyUp. With Ctrl, Alt or Meta held a key makes no text, as on a keyboard.
 //   [modifiers]  CDP's bit mask: 1 Alt, 2 Ctrl, 4 Meta, 8 Shift; add them up (default 0); applies to every key
 //   --target     matches a window by title or URL, as drive-app.js's flag does; without it, the first page
 //
@@ -30,6 +33,13 @@ const KEY_CODES = {
   // The two keys that open a context menu (#835): Shift+F10 (modifier 8) and the context-menu key.
   F10: 121, ContextMenu: 93,
 };
+
+/** The text a key press produces, or '' for a key that only raises key events (it then goes as rawKeyDown). */
+function textOf(key, modifiers) {
+  if (modifiers & 7) return '';   // Alt, Ctrl, Meta: a shortcut, not a character
+  if (key === 'Enter') return '\r';
+  return key.length === 1 ? key : '';
+}
 
 function keyCodeOf(key) {
   if (KEY_CODES[key] != null) return KEY_CODES[key];
@@ -119,7 +129,9 @@ async function main() {
     else {
       for (const p of presses) {
         const base = { key: p.key, code: p.key, windowsVirtualKeyCode: keyCodeOf(p.key), modifiers: p.modifiers };
-        await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base });
+        const text = textOf(p.key, p.modifiers);
+        // keyDown + text makes Chromium run the char stage; rawKeyDown never does.
+        await send('Input.dispatchKeyEvent', text ? { type: 'keyDown', ...base, text, unmodifiedText: text } : { type: 'rawKeyDown', ...base });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
         if (presses.length > 1) await new Promise((r) => setTimeout(r, 60));   // let the page's handlers run in between
       }
