@@ -1406,7 +1406,6 @@ const projectAccessWiring = projectAccess.wire({
   projectStates: () => getProjectStates(),
   displayNames: () => getProjectDisplayNames(),
   isForeignNetworkFile: (p) => isForeignNetworkFile(p),
-  dialog,
   isQuitting: () => appQuitting,
   // A grant was written: every window is told (the settings window gets no `projects-changed`), none is excluded.
   notifyAccessChanged: () => {

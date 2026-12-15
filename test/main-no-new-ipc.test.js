@@ -114,7 +114,7 @@ A NEW IPC handler does not go in src/main.js. Pick the module that owns the area
   src/app/task-actions.js        a task's row: remove the worktree it worked in, named by the session (#804)
   src/app/stats.js               the Stats page: its filter, range, folds and payload (#877), and its usage windows (#883)
   src/app/stats-export.js        the Stats page saved to a file (CSV of a table, JSON of all): full re-query, save dialog, safe-write (#877)
-  src/app/project-access.js      what other projects' sessions may reach in a project: the grant, its settings door and the project picker (#918)
+  src/app/project-access.js      what other projects' sessions may reach in a project: the grant, its settings door, the project picker and the answer to its in-app question (#918)
 
 None of the above? A NEW src/app/<area>.js — not main.js.
 

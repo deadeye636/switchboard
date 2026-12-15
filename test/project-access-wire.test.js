@@ -1,6 +1,7 @@
 'use strict';
 // #918 T7: the wiring `main.js` calls. The secret once, a throw turns cross-project access off with a warning that
-// names no path, `isForeignNetworkFile` reaches both the store and the check, and the ask's Electron parts.
+// names no path, `isForeignNetworkFile` reaches both the store and the check, and the ask's window door (T7b: an in-app
+// box in the asked window, flash, cancel, answer by `event.sender`).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const pa = require('../src/app/project-access');
@@ -20,7 +21,6 @@ function baseCtx(over = {}) {
     displayNames: () => new Map(),
     exists: () => true,
     isForeignNetworkFile: (p) => { seen.foreign.push(p); return false; },
-    dialog: { showMessageBox: async () => ({ response: 2 }) },
     isQuitting: () => false,
     log: { warn: (m) => lines.warn.push(m), info: (m) => lines.info.push(m), debug() {} },
     ...over,
@@ -101,52 +101,157 @@ test('a guard that is missing fails closed: the granted project is absent withou
   assert.equal(rowsWithout.length, 1, 'only the own project without the guard');
 });
 
+function fakeContents() {
+  const wc = {
+    sent: [], listeners: new Map(), destroyed: false, crashed: false,
+    loading: false, isLoading: () => wc.loading,
+    isDestroyed: () => wc.destroyed, isCrashed: () => wc.crashed,
+    send: (ch, payload) => { wc.sent.push([ch, payload]); },
+    on: (ev, fn) => { wc.listeners.set(ev, [...(wc.listeners.get(ev) || []), fn]); },
+    removeListener: (ev, fn) => { wc.listeners.set(ev, (wc.listeners.get(ev) || []).filter((f) => f !== fn)); },
+    emit: (ev, ...a) => { for (const f of [...(wc.listeners.get(ev) || [])]) f(...a); },
+    count: () => [...wc.listeners.values()].reduce((n, l) => n + l.length, 0),
+  };
+  return wc;
+}
+
 function fakeWindow(over = {}) {
-  const w = { flashed: 0, destroyed: false, minimized: false, visible: true, focused: true,
+  const wc = fakeContents();
+  const w = { flashes: [], destroyed: false, minimized: false, visible: true, focused: true, webContents: wc,
     isDestroyed: () => w.destroyed, isMinimized: () => w.minimized, isVisible: () => w.visible, isFocused: () => w.focused,
-    flashFrame: (on) => { if (on) w.flashed++; } };
+    flashFrame: (on) => { w.flashes.push(on); } };
   return Object.assign(w, over);
 }
 
-test('askUser flashes the frame only for an unfocused window and shows the box with cancelId and signal', async () => {
-  const shown = [];
-  const { askUser } = pa.electronParts({ dialog: { showMessageBox: async (win, o) => { shown.push({ win, o }); return { response: 1 }; } } });
-  const signal = new AbortController().signal;
-  const focused = fakeWindow();
-  const r1 = await askUser({ window: focused, message: 'm', detail: 'd', buttons: ['a', 'b', 'c'], defaultId: 2, cancelId: 2, signal });
-  assert.equal(focused.flashed, 0);
-  assert.equal(r1.response, 1);
-  assert.equal(shown[0].win, focused);
-  assert.equal(shown[0].o.cancelId, 2);
-  assert.equal(shown[0].o.signal, signal);
-  assert.deepEqual(shown[0].o.buttons, ['a', 'b', 'c']);
-  const away = fakeWindow({ focused: false });
-  await askUser({ window: away, message: 'm', detail: 'd', buttons: ['a'], defaultId: 0, cancelId: 0, signal });
-  assert.equal(away.flashed, 1);
+const ASK = { message: 'm', detail: 'd', buttons: ['a', 'b', 'c'], defaultId: 2, cancelId: 2 };
+
+test('askUser sends the ask to the window and settles with the index the same web contents answers', async () => {
+  const { askUser, answer } = pa.electronParts({ newId: () => 'ask-1' });
+  const win = fakeWindow();
+  const pending = askUser({ window: win, ...ASK });
+  assert.deepEqual(win.webContents.sent, [['project-access-ask', { id: 'ask-1', message: 'm', detail: 'd', buttons: ['a', 'b', 'c'] }]]);
+  assert.deepEqual(answer({ sender: win.webContents }, 'ask-1', 1), { ok: true });
+  assert.equal((await pending).response, 1);
+  assert.equal(win.webContents.count(), 0, 'its listeners are gone with it');
+  assert.deepEqual(answer({ sender: win.webContents }, 'ask-1', 0), { ok: false }, 'a settled id is ignored');
 });
 
-test('windowUsable is false for a destroyed, minimised or hidden window and for none', () => {
-  const { windowUsable } = pa.electronParts({ dialog: {} });
+test('an answer from another window, for an unknown id or with a bad index is ignored', async () => {
+  const { askUser, answer } = pa.electronParts({ newId: () => 'x' });
+  const win = fakeWindow();
+  const other = fakeWindow();
+  const pending = askUser({ window: win, ...ASK });
+  assert.deepEqual(answer({ sender: other.webContents }, 'x', 0), { ok: false });
+  assert.deepEqual(answer({ sender: win.webContents }, 'nope', 0), { ok: false });
+  assert.deepEqual(answer({ sender: win.webContents }, 'x', 3), { ok: false });
+  assert.deepEqual(answer({ sender: win.webContents }, 'x', 'a'), { ok: false });
+  assert.deepEqual(answer({}, 'x', 0), { ok: false });
+  assert.deepEqual(answer({ sender: win.webContents }, 'x', 0), { ok: true });
+  assert.equal((await pending).response, 0);
+});
+
+test('the abort sends the cancel push and settles with the cancel response, without an answer', async () => {
+  const { askUser, answer } = pa.electronParts({ newId: () => 'c1' });
+  const win = fakeWindow();
+  const ac = new AbortController();
+  const pending = askUser({ window: win, ...ASK, signal: ac.signal });
+  ac.abort();
+  assert.equal((await pending).response, 2);
+  assert.deepEqual(win.webContents.sent[1], ['project-access-ask-cancel', 'c1']);
+  assert.deepEqual(answer({ sender: win.webContents }, 'c1', 0), { ok: false });
+  const again = new AbortController();
+  again.abort();
+  assert.equal((await askUser({ window: fakeWindow(), ...ASK, signal: again.signal })).response, 2, 'an already aborted signal settles at once');
+});
+
+test('flash: only when not focused, stopped when the ask settles (answer, abort, refusal)', async () => {
+  const { askUser, answer } = pa.electronParts({ newId: () => 'f' });
+  const focused = fakeWindow();
+  const p1 = askUser({ window: focused, ...ASK });
+  answer({ sender: focused.webContents }, 'f', 0);
+  await p1;
+  assert.deepEqual(focused.flashes, []);
+  const away = fakeWindow({ focused: false });
+  const p2 = askUser({ window: away, ...ASK });
+  assert.deepEqual(away.flashes, [true]);
+  answer({ sender: away.webContents }, 'f', 2);
+  await p2;
+  assert.deepEqual(away.flashes, [true, false]);
+  const ac = new AbortController();
+  const gone = fakeWindow({ focused: false });
+  const p3 = askUser({ window: gone, ...ASK, signal: ac.signal });
+  ac.abort();
+  await p3;
+  assert.deepEqual(gone.flashes, [true, false]);
+  const nav = fakeWindow({ focused: false });
+  const p4 = askUser({ window: nav, ...ASK });
+  nav.webContents.emit('render-process-gone');
+  await assert.rejects(p4);
+  assert.deepEqual(nav.flashes, [true, false]);
+  const throwing = fakeWindow({ focused: false, flashFrame: () => { throw new Error('gone'); } });
+  const p5 = askUser({ window: throwing, ...ASK });
+  throwing.webContents.emit('destroyed');
+  await assert.rejects(p5);
+});
+
+test('a minimised or hidden window is asked (flash, box waits); a destroyed one and a gone renderer refuse at once', async () => {
+  const { askUser, windowUsable, answer } = pa.electronParts({ newId: () => 'm' });
   assert.equal(windowUsable(fakeWindow()), true);
+  assert.equal(windowUsable(fakeWindow({ minimized: true, focused: false })), true);
+  assert.equal(windowUsable(fakeWindow({ visible: false, focused: false })), true);
   assert.equal(windowUsable(fakeWindow({ destroyed: true })), false);
-  assert.equal(windowUsable(fakeWindow({ minimized: true })), false);
-  assert.equal(windowUsable(fakeWindow({ visible: false })), false);
   assert.equal(windowUsable(null), false);
   assert.equal(windowUsable({ isDestroyed() { throw new Error('gone'); } }), false);
+  const dead = fakeWindow(); dead.webContents.destroyed = true;
+  assert.equal(windowUsable(dead), false);
+  const crashed = fakeWindow(); crashed.webContents.crashed = true;
+  assert.equal(windowUsable(crashed), false);
+  const min = fakeWindow({ minimized: true, focused: false });
+  const pending = askUser({ window: min, ...ASK });
+  assert.deepEqual(min.flashes, [true]);
+  assert.equal(min.webContents.sent[0][0], 'project-access-ask');
+  answer({ sender: min.webContents }, 'm', 2);
+  assert.equal((await pending).response, 2);
+  await assert.rejects(askUser({ window: dead, ...ASK }));
+  await assert.rejects(askUser({ window: fakeWindow({ destroyed: true }), ...ASK }));
 });
 
-test('askUser stops the flash when the box settles, only if it started it', async () => {
-  const flashes = [];
-  const mk = (focused) => fakeWindow({ focused, flashFrame: (on) => flashes.push(on) });
-  const ok = pa.electronParts({ dialog: { showMessageBox: async () => ({ response: 0 }) } });
-  await ok.askUser({ window: mk(false), message: 'm', buttons: ['a'], defaultId: 0, cancelId: 0 });
-  assert.deepEqual(flashes, [true, false]);
-  flashes.length = 0;
-  await ok.askUser({ window: mk(true), message: 'm', buttons: ['a'], defaultId: 0, cancelId: 0 });
-  assert.deepEqual(flashes, [], 'a focused window never flashed, so nothing to stop');
-  const failing = pa.electronParts({ dialog: { showMessageBox: async () => { throw new Error('closed'); } } });
-  await assert.rejects(() => failing.askUser({ window: mk(false), message: 'm', buttons: ['a'], defaultId: 0, cancelId: 0 }));
-  assert.deepEqual(flashes, [true, false], 'stopped also when the box fails');
-  const throwing = { isFocused: () => false, flashFrame: (on) => { if (!on) throw new Error('gone'); } };
-  await assert.doesNotReject(() => ok.askUser({ window: throwing, message: 'm', buttons: ['a'], defaultId: 0, cancelId: 0 }));
+test('a window whose page is still loading cannot take the ask: refused at once, nothing sent', async () => {
+  const { askUser, windowUsable } = pa.electronParts({ newId: () => 'l' });
+  const win = fakeWindow(); win.webContents.loading = true;
+  assert.equal(windowUsable(win), false);
+  await assert.rejects(askUser({ window: win, ...ASK }));
+  assert.deepEqual(win.webContents.sent, []);
+  win.webContents.loading = false;
+  assert.equal(windowUsable(win), true);
+});
+
+test('a reload, a crash or a closing window settles the open ask as not answered; a frame or in-page navigation does not', async () => {
+  const { askUser } = pa.electronParts({ newId: () => 'n' });
+  for (const [ev, arg] of [['did-start-navigation', { isMainFrame: true, isSameDocument: false }], ['render-process-gone'], ['destroyed']]) {
+    const win = fakeWindow();
+    const pending = askUser({ window: win, ...ASK });
+    win.webContents.emit(ev, arg);
+    await assert.rejects(pending, undefined, ev);
+    assert.equal(win.webContents.count(), 0);
+  }
+  const win = fakeWindow();
+  const pending = askUser({ window: win, ...ASK });
+  win.webContents.emit('did-start-navigation', { isMainFrame: false, isSameDocument: false });
+  win.webContents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: true });
+  assert.equal(win.webContents.count(), 3, 'still waiting');
+  const sent = fakeWindow();
+  sent.webContents.send = () => { throw new Error('boom'); };
+  await assert.rejects(askUser({ window: sent, ...ASK }));
+  win.webContents.emit('destroyed');
+  await assert.rejects(pending);
+});
+
+test('registerIpc answers project-access-answer through the wired door; unwired it answers not ok', async () => {
+  const ipc = { handlers: new Map(), handle(ch, fn) { this.handlers.set(ch, fn); } };
+  pa.registerIpc(ipc);
+  assert.ok(ipc.handlers.has('project-access-answer'));
+  const { ctx } = baseCtx();
+  pa.wire(ctx);
+  assert.deepEqual(await ipc.handlers.get('project-access-answer')({ sender: {} }, 'nope', 0), { ok: false });
 });

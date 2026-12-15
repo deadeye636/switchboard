@@ -91,6 +91,14 @@
       // lost by closing it. For a dialog holding WORK — a handoff packet an agent just spent tokens and
       // minutes producing — a stray click beside it throws that away, unrecoverably. Those opt out.
       dismissible: options.dismissible !== false,
+      // Does Escape close it? By default exactly what `dismissible` says. A question the user must answer on purpose
+      // (project access, #918) turns the backdrop off and keeps Escape, because there Escape IS an answer (Deny).
+      escapeDismisses: options.escapeDismisses === undefined ? options.dismissible !== false : options.escapeDismisses !== false,
+      // Does Enter outside a button confirm? By default yes. A question whose confirm is NOT the safe answer (project access,
+      // #918) turns it off: Enter then only presses the button that has the focus.
+      enterConfirms: options.enterConfirms !== false,
+      // An AbortSignal that closes the dialog from outside (answer `false`), for a question main withdraws.
+      signal: options.signal && typeof options.signal.addEventListener === 'function' ? options.signal : null,
     };
   }
 
@@ -251,7 +259,12 @@
 
       // A dialog with a checkbox answers TWO questions, so it resolves with both. Without one the result
       // stays the bare true/false/'secondary'/'tertiary' every existing caller reads.
-      function close(result) {
+      let closed = false;
+      function close(result, viaKey = false) {
+        // Once: a later abort of `signal`, or a second key, must not run the teardown again.
+        if (closed) return;
+        closed = true;
+        if (normalized.signal) normalized.signal.removeEventListener('abort', onAbort);
         // A prompt resolves with the TEXT, or null when it was dismissed — a caller that asked for a
         // name has nothing to do with `true`. Everything else keeps the shape it always had.
         if (normalized.prompt) {
@@ -260,17 +273,28 @@
         } else {
           closeControlDialog(overlay, onKey, normalized.checkbox ? { confirmed: result, checked } : result, resolve);
         }
-        releaseFocus();
+        // A dialog closed by a KEY gives the caret back one task later: the same key's keypress and keyup are still on
+        // their way, and a dialog underneath must not take them on its focused button (#918).
+        if (viaKey) setTimeout(releaseFocus, 0);
+        else releaseFocus();
       }
+
+      function onAbort() { close(false); }
 
       function onKey(event) {
         // Tab is the shared trap's (`trapControlDialogFocus`, above), on its own listener.
         if (event.key === 'Tab') return;
+        // Only the TOPMOST dialog answers the keyboard, as in the Tab trap: a dialog stacked over this one must not
+        // close or answer it with the key meant for the one on top.
+        const overlays = document.querySelectorAll('.control-dialog-overlay');
+        if (overlays[overlays.length - 1] !== overlay) return;
         // Escape throws the dialog away exactly like a backdrop click does, so a dialog that holds work
         // has to be safe from both. It is not "one is deliberate and the other is not": Escape is a
         // reflex, and the packet it discards took an agent minutes and tokens to write. An explicit
         // button is the only way out of those.
-        if (event.key === 'Escape' && normalized.dismissible) close(false);
+        if (event.key === 'Escape' && normalized.escapeDismisses) { event.preventDefault(); close(false, true); }
+        // A dialog that must be answered on purpose: Enter presses the focused button and does nothing else.
+        if (event.key === 'Enter' && !normalized.enterConfirms) return;
         // Enter on ANOTHER of the dialog's buttons answers with THAT button, not the confirm (#501). The
         // button's own activation already does it; this handler runs first, so without the bail-out a
         // dialog opened on "Single" would still answer "All" and `initialFocus` would be decoration.
@@ -279,8 +303,8 @@
         // walks straight past the state the button is greyed out for.
         // …and Enter INSIDE the prompt confirms it, which is what a one-field dialog is for. The
         // general rule still stands for every other input: Enter in a form field is not a submit.
-        if (event.key === 'Enter' && textInput && event.target === textInput && !confirmBtn.disabled) close(true);
-        else if (event.key === 'Enter' && !event.target.matches('textarea,input') && !confirmBtn.disabled) close(true);
+        if (event.key === 'Enter' && textInput && event.target === textInput && !confirmBtn.disabled) { event.preventDefault(); close(true, true); }
+        else if (event.key === 'Enter' && !event.target.matches('textarea,input') && !confirmBtn.disabled) { event.preventDefault(); close(true, true); }
       }
 
       if (cancelBtn) cancelBtn.addEventListener('click', () => close(false));
@@ -293,6 +317,10 @@
         });
       }
       document.addEventListener('keydown', onKey);
+      if (normalized.signal) {
+        if (normalized.signal.aborted) close(false);
+        else normalized.signal.addEventListener('abort', onAbort, { once: true });
+      }
       // A disabled confirm cannot take focus, and the dialog must not open with focus nowhere. The
       // checkbox is what makes it pressable, so that is where the user is put.
       // A prompt opens with the cursor in the field — the dialog exists to be typed into, and putting

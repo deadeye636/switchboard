@@ -121,9 +121,14 @@ the runners (`createDiscoveryReader`, `createReviewRunner`, `createTaskRunner` a
 
 ## Asking the user
 
-A call that reaches step 5 shows a native message box (`dialog.showMessageBox`, asynchronous) parented to the window that
-renders the caller's session (`ctx.windowForSession`, the same getter the diff tool uses), else the main window. It names
-the caller project, the target project (display name and folder), the kind in words, and what it allows:
+A call that reaches step 5 shows an **in-app dialog in the app's own style** (O4), drawn by the renderer of the window that
+renders the caller's session (`ctx.windowForSession`, the same getter the diff tool uses), else the main window; only that
+window draws it. Main pushes `project-access-ask` `{ id, message, detail, buttons }` to the window's web contents, the
+renderer (`src/renderer/dialogs/project-access-ask.js`) opens it with the dialog kit `showControlDialog` and answers through
+`project-access-answer` `(id, index)`; the abort (deadline, release, quit) pushes `project-access-ask-cancel` `id`, which
+closes the box without an answer. An answer for an unknown or settled id, from a window other than the one asked, or with an
+index that names no button is ignored. The box has the DOM hook `.control-dialog-overlay[data-project-access-ask]`, so
+`scripts/drive-app.js` can press it. It names the caller project, the target project (display name and folder), the kind in words, and what it allows:
 
 - read: "Let sessions of <caller> read the sessions and handoffs of <target>? Their text goes to the vendor of the calling
   agent."
@@ -131,18 +136,23 @@ the caller project, the target project (display name and folder), the kind in wo
   worktree of it. The prompt and the files it reads go to the target backend's vendor."
 
 Buttons: **Allow for this session** (kept in memory for this registration, this target and this kind), **Allow always**
-(writes the grant), **Deny** (default button and Escape; remembered for this registration, this target and this kind, so a
-model that asks again is not asked again). A timeout is none of these: it refuses that call and remembers nothing.
+(writes the grant), **Deny** (the button the box opens on, so Enter on it denies, and Escape; remembered for this registration, this
+target and this kind, so a model that asks again is not asked again). A click beside the box answers nothing, and Enter with the focus anywhere but a button (after such a click) does nothing: the user
+answers on purpose, and only the topmost dialog takes the keyboard. The dialog kit draws the three as confirm, secondary and cancel button, so on screen Deny comes first and Allow for
+this session last; the answer index is the order above. A timeout is none of these: it refuses that call and remembers nothing.
+The message and the detail sentence are one paragraph.
 
 Rules:
 
 - **One box at a time** in the app; others wait, at most five. A sixth is refused. Calls waiting on the same
   `(registration, target, kind)` share one box and one answer.
-- **No usable window** (none for the session, destroyed, minimised, not visible, the app quitting, no dialog available): refusal. The ask never
-  falls back to allowing, and never opens a window of its own.
+- **No usable window** (none for the session, a destroyed window, a renderer that is gone, has crashed or is still loading (its listener may not be bound, so the push could be lost), the app quitting): refusal. Known residual: a loaded renderer that never bound the listener (or drops the push) is not detected; that ask waits for the 45 s deadline.
+  The ask never falls back to allowing, and never opens a window of its own. A **minimised or hidden** window is not refused (O16):
+  the box is shown in it, the taskbar entry flashes, and the 45 s deadline keeps running. A window that reloads, navigates (main
+  frame), crashes or closes while the ask is open settles it as refused and not remembered, like a timeout.
 - **Timeout 45 s per call, from the moment it is queued.** It covers the wait in the queue, the box and the grant
   write: a call still queued at its deadline is refused without ever showing a box, a box showing at it is closed
-  (`signal` of `showMessageBox`, present in the shipped Electron, T1), and a write that has not returned is given up
+  (the cancel push), and a write that has not returned is given up
   (the grant may still land; that call is refused, the next one passes on it). Calls sharing one box share the first
   call's deadline. An abort and Escape both come back as the cancel response, so the module keeps its own "timed out"
   flag and sets `cancelId` to the Deny button; the box is also raced against its own end, so an `askUser` that ignored
@@ -151,15 +161,17 @@ Rules:
 - **A registration that ends** (`release`) ends its asks: a queued one is refused without a box, a box on screen is
   closed, and a call whose "Allow always" write was under way is refused (the grant the user chose stays). Before its
   box, a queued call re-reads the target's grant and the ask switch: granted meanwhile passes, asking switched off refuses.
-- When the caller's window is not focused, `askUser` calls `win.flashFrame(true)` before it shows the box (O14). T1 found no
+- When the caller's window is not focused (a minimised one included), `askUser` calls `win.flashFrame(true)` before it sends the
+  ask and stops the flash when the ask settles, whichever way (O14, O16). T1 found no
   main-side attention call in `src/app/notifications.js` or `src/app/hooks.js` to reuse, so this is the whole raise in this
   build: a taskbar flash, no focus steal. The full attention path for a spawned session stays with #807.
 - A `start` question is asked **per kind**: an `Allow always` for a read does not grant a start.
 
-Why a native box: it needs no renderer wiring, no new IPC and no styling, it is modal to the right window, and it cannot be
-drawn by anything but main. Why not a card in the caller's session: a terminal session has no card surface, and the caller
-is not the thing the user is looking at. The cost: it does not match the app's styling and it cannot show a longer
-explanation. The in-app alternative is O4.
+Why an in-app dialog and not a native box (owner decision during T10, O4): it matches the app's styling and the click test can
+drive it. It is drawn in the renderer of the asked window only, never in the others. The cost: one more IPC door
+(`project-access-answer`) and a renderer module, and the question depends on a renderer that is alive, which is why a reload
+or a crash settles the ask. Why not a card in the caller's session: a terminal session has no card surface, and the caller is
+not the thing the user is looking at.
 
 ## The refusal
 
@@ -222,7 +234,7 @@ Both are referenced, not built here.
 ## Open points (all decided)
 
 Numbered, stable. **O1 to O12 decided by the owner as recommended** (issue #918, third comment); **O13 and O14 decided by
-the owner after the T1 spike**, **O15 after the T2 verifier**: each point below is built as it says.
+the owner after the T1 spike**, **O15 after the T2 verifier**, **O16 and the change of O4 by the owner during T10**: each point below is built as it says.
 
 1. **O1 Does a start grant imply read?** Recommendation: **no**, two independent flags, as the owner said "separately".
    A start still returns the child's text to the caller, which is a read of what the child wrote, and that is the
@@ -233,10 +245,10 @@ the owner after the T1 spike**, **O15 after the T2 verifier**: each point below 
 3. **O3 A switch for the ask.** A global `mcpAccessAsk` (`ask` default, `refuse`). Recommendation: **include it**: some
    users want no question at all, only the page, and it costs one select. Default `ask` because the user sees every
    grant.
-4. **O4 The answer set and the surface.** Proposed: Allow for this session, Allow always, Deny; a native box on the
-   caller's window. Alternative: an in-app dialog or a card with the app's styling and an OS notification when the window
-   is unfocused. Recommendation: **the native box for the first build**; move to an in-app surface with #807, which has
-   to build the attention path for a spawned session anyway.
+4. **O4 The answer set and the surface.** Decided (owner, during T10; first decided as the native box, changed): Allow for this
+   session, Allow always, Deny, in an **in-app dialog in the app's own style** on the caller's window (the dialog kit, no new
+   styling), so it can also be driven by `scripts/drive-app.js`. Deny is the default and Escape; a backdrop click does not
+   answer. The full attention path for a spawned session stays with #807.
 5. **O5 What a timeout and a Deny remember.** Recommendation: a Deny is remembered for the registration (so a model does
    not re-ask in a loop), a timeout is not. Nothing is persisted on a deny.
 6. **O6 Naming a target by name.** Without it the ask flow cannot start, because `listProjects` shows only granting
@@ -278,13 +290,17 @@ the owner after the T1 spike**, **O15 after the T2 verifier**: each point below 
     process racing on an empty folder takes the first one's key; an unusable file is unlinked and replaced. No
     secret, no handle and no resolution at all, by name included (fails closed). Cost: handles change after a fresh install or a new data folder; a session
     then asks `listProjects` again or names the project.
+16. **O16 A minimised caller window.** Decided (owner, during T10): a minimised (or hidden, not destroyed) caller window no
+    longer refuses at once. The box is shown in that window, the taskbar entry flashes (O14: flash when not focused, stop when
+    settled) and the 45 s per-call deadline keeps running. Only a destroyed or closed window, or one whose renderer cannot take
+    the ask, refuses at once.
 
 ## As built
 
 Code: `src/app/project-access.js` (the check, the ask, the grant store and its three doors, `wire`), the per-call
 `project` in `src/app/discovery-reader.js` and `src/app/child-runner.js` (reviews and tasks), the tool schemas in
 `src/servers/discovery-tools.js`, `src/servers/review-tools.js` and `src/servers/task-tools.js`, the settings section in
-`src/renderer/panels/settings-mcp-access.js`. Every point of D1 to D8, P1 to P8 and O1 to O15 is built as written above;
+`src/renderer/panels/settings-mcp-access.js`. Every point of D1 to D8, P1 to P8 and O1 to O16 is built as written above;
 what follows is what the build added or pinned down.
 
 - **An empty or whitespace-only `project` is an omitted one**: the call answers for the caller's own project. Naming the

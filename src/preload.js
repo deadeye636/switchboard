@@ -588,6 +588,19 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('mcp-access-changed', handler);
     return () => ipcRenderer.removeListener('mcp-access-changed', handler);
   },
+  // The cross-project access question, drawn by the renderer (#918, spec 51 O4): the ask, its cancel, and the answer (the
+  // index of the pressed button). The two listeners return the unsubscribe.
+  onProjectAccessAsk: (callback) => {
+    const handler = (_event, ask) => callback(ask);
+    ipcRenderer.on('project-access-ask', handler);
+    return () => ipcRenderer.removeListener('project-access-ask', handler);
+  },
+  onProjectAccessAskCancel: (callback) => {
+    const handler = (_event, id) => callback(id);
+    ipcRenderer.on('project-access-ask-cancel', handler);
+    return () => ipcRenderer.removeListener('project-access-ask-cancel', handler);
+  },
+  answerProjectAccessAsk: (id, response) => ipcRenderer.invoke('project-access-answer', id, response),
   onProjectsChanged: (callback) => {
     ipcRenderer.on('projects-changed', () => callback());
   },

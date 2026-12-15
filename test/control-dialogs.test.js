@@ -144,3 +144,16 @@ test('an explicit empty cancel label means no cancel button, and the dialog call
 
   assert.equal(controlDialogKicker(normalizeControlDialogOptions({ title: 'Delete', tone: 'danger' })), 'Destructive Action');
 });
+
+test('escapeDismisses follows dismissible unless it is set, so a question can keep Escape and drop the backdrop (#918)', () => {
+  assert.equal(normalizeControlDialogOptions({}).escapeDismisses, true);
+  assert.equal(normalizeControlDialogOptions({ dismissible: false }).escapeDismisses, false);
+  assert.equal(normalizeControlDialogOptions({ dismissible: false, escapeDismisses: true }).escapeDismisses, true);
+  assert.equal(normalizeControlDialogOptions({ escapeDismisses: false }).escapeDismisses, false);
+  assert.equal(normalizeControlDialogOptions({}).signal, null);
+});
+
+test('enterConfirms defaults to true and is off only when asked (#918)', () => {
+  assert.equal(normalizeControlDialogOptions({}).enterConfirms, true);
+  assert.equal(normalizeControlDialogOptions({ enterConfirms: false }).enterConfirms, false);
+});

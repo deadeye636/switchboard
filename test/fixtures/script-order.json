@@ -117,6 +117,7 @@
     "session-sidebar.js",
     "settings-project-tags.js",
     "dialogs.js",
+    "project-access-ask.js",
     "welcome-tour.js",
     "handoff.js",
     "sidebar-events.js",

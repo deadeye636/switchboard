@@ -194,9 +194,11 @@ function resolve(ref, rows, secret) {
 //   secret                 Buffer   the per-install secret; missing = every cross-project call refuses (O15)
 //   getProjectBlob(owner)  object   the target's settings blob, read NOW on every check
 //   mcpAccessAsk()         string   the global 'ask' (default) | 'refuse' (O3)
-//   windowUsable(window)   boolean  false for none, destroyed, minimised or not visible
-//   askUser(opts)          Promise<{ response }>  main's native box (T7): { window, message, detail, buttons,
-//                          defaultId, cancelId, signal }; the answer is the index of the pressed button
+//   windowUsable(window)   boolean  false for none, a destroyed window or a renderer that cannot take the ask;
+//                          minimised or hidden is usable (the ask waits there, the taskbar entry flashes, O16)
+//   askUser(opts)          Promise<{ response }>  the in-app box in the asked window (T7b): { window, message, detail,
+//                          buttons, defaultId, cancelId, signal }; the answer is the index of the pressed button;
+//                          a rejection means "not answered, not remembered" 
 //   writeGrant(target, source, { read?, start? }) => true | { ok } | Promise of either (T4)
 //   isQuitting()           boolean
 //   setTimer(fn, ms) / clearTimer(t)   the clock, as `child-runner.js` takes it; no clock of its own is read
@@ -659,6 +661,7 @@ function createAccessStore(ctx) {
 }
 
 let store = null;
+let asks = null; // the ask's door to the window (`electronParts`), set by `wire`
 
 function init(context) {
   store = createAccessStore(context);
@@ -676,43 +679,118 @@ function mcpAccessAsk() {
 
 function registerIpc(ipc) {
   const unready = { ok: false, error: 'Project access is not available yet.' };
+  // The answer to an ask the app drew in a window (T7b, O4). An unknown or settled id, or a window other than the one asked, is ignored.
+  ipc.handle('project-access-answer', (event, id, response) => (asks ? asks.answer(event, id, response) : { ok: false }));
   ipc.handle('mcp-access-get', (_event, arg) => (store ? store.getAccess(arg && arg.projectPath) : unready));
   ipc.handle('mcp-access-set', (_event, arg) => (store ? store.setAccess(arg || {}) : unready));
   ipc.handle('mcp-access-projects', (_event, arg) => (store ? store.projects(arg) : []));
 }
 
 /**
- * What the ask needs of Electron, through `dialog` (so the module stays loadable under `node --test`).
- * `askUser` flashes the taskbar entry first when the window is not focused (spec 51 O14: no focus steal; the full
- * attention path is #807) and shows the box modal to that window; `signal` closes it at the timeout. `windowUsable` is
- * "not destroyed, not minimised, visible": a window the user cannot see is no window to ask in.
+ * The ask's door to the window (T7b, spec 51 O4, O14, O16). The question is drawn by the renderer of the window that
+ * shows the caller's session (`dialogs/project-access-ask.js`), in the app's own dialog style:
+ *   main -> renderer  `project-access-ask`         { id, message, detail, buttons }
+ *   main -> renderer  `project-access-ask-cancel`  id            (closes the open box without answering)
+ *   renderer -> main  `project-access-answer`      (id, index)   an `ipc.handle` in `registerIpc`
+ * `askUser` flashes the taskbar entry when the window is not focused (no focus steal; the full attention path is
+ * #807) and stops flashing when the ask settles. A minimised or hidden window is asked like any other: the box waits
+ * in it and the caller's 45 s deadline keeps running. It REJECTS (not answered, so not remembered) when the window
+ * or its renderer is gone, cannot be sent to, reloads or crashes while the ask is open. `signal` (deadline, release,
+ * quit) sends the cancel push and settles with the cancel response. An answer counts only from the web contents the
+ * ask was sent to, once, with an index that names a button.
+ * `windowUsable` is false only for none, a destroyed window and a renderer that is gone, has crashed or is still loading
+ * (its listener may not be bound yet; refusing at once beats a push that is lost).
  */
-function electronParts({ dialog } = {}) {
+function electronParts({ log, newId } = {}) {
+  const lg = log || { info() {}, warn() {}, debug() {} };
+  const makeId = typeof newId === 'function' ? newId : () => crypto.randomUUID();
+  const pending = new Map(); // id -> { contents, buttons, settle }
+
+  const contentsOf = (window) => {
+    try { return window && window.webContents ? window.webContents : null; } catch { return null; }
+  };
   function windowUsable(window) {
-    try { return !!window && !window.isDestroyed() && !window.isMinimized() && window.isVisible(); } catch { return false; }
-  }
-  async function askUser({ window, message, detail, buttons, defaultId, cancelId, signal } = {}) {
-    let flashed = false;
-    try { if (!window.isFocused()) { window.flashFrame(true); flashed = true; } } catch { /* a flash is a courtesy */ }
     try {
-      return await dialog.showMessageBox(window, {
-        type: 'question', message, detail, buttons, defaultId, cancelId, noLink: true, signal,
-      });
-    } finally {
-      // The box is answered, aborted or failed: the taskbar entry stops flashing with it.
-      if (flashed) { try { window.flashFrame(false); } catch { /* best effort */ } }
-    }
+      if (!window || window.isDestroyed()) return false;
+      const wc = contentsOf(window);
+      if (wc && ((typeof wc.isDestroyed === 'function' && wc.isDestroyed()) || (typeof wc.isCrashed === 'function' && wc.isCrashed()))) return false;
+      // A page still loading may not have bound its listener yet, so the push would be lost and the ask would wait for the deadline.
+      if (wc && typeof wc.isLoading === 'function' && wc.isLoading()) return false;
+      return true;
+    } catch { return false; }
   }
-  return { askUser, windowUsable };
+
+  function askUser({ window, message, detail, buttons, cancelId, signal } = {}) {
+    if (!windowUsable(window)) return Promise.reject(new Error('no window'));
+    const wc = contentsOf(window);
+    if (!wc || typeof wc.send !== 'function') return Promise.reject(new Error('no renderer'));
+    const list = Array.isArray(buttons) ? buttons.map(String) : [];
+    const cancel = Number.isInteger(cancelId) && cancelId >= 0 && cancelId < list.length ? cancelId : list.length - 1;
+    const id = String(makeId());
+    return new Promise((resolve, reject) => {
+      let done = false;
+      let flashed = false;
+      const listeners = [];
+      const on = (event, fn) => {
+        try { if (typeof wc.on === 'function') { wc.on(event, fn); listeners.push([event, fn]); } } catch { /* a closing window */ }
+      };
+      const settle = (how) => {
+        if (done) return;
+        done = true;
+        pending.delete(id);
+        if (signal && typeof signal.removeEventListener === 'function') signal.removeEventListener('abort', onAbort);
+        for (const [event, fn] of listeners) { try { wc.removeListener(event, fn); } catch { /* gone */ } }
+        if (flashed) { try { window.flashFrame(false); } catch { /* best effort */ } }
+        how();
+      };
+      const refuse = (why) => settle(() => reject(new Error(why)));
+      function onAbort() {
+        settle(() => {
+          try { if (!wc.isDestroyed()) wc.send('project-access-ask-cancel', id); } catch { /* the box dies with its window */ }
+          resolve({ response: cancel });
+        });
+      }
+      pending.set(id, {
+        contents: wc,
+        count: list.length,
+        answer: (response) => settle(() => resolve({ response })),
+      });
+      // The page leaving (a reload, a navigation, a crash, the window closing) takes the box with it.
+      on('did-start-navigation', (e) => { if (e && (e.isSameDocument || e.isMainFrame === false)) return; refuse('navigated'); });
+      on('render-process-gone', () => refuse('renderer gone'));
+      on('destroyed', () => refuse('window closed'));
+      if (signal) {
+        if (signal.aborted) { onAbort(); return; }
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      try { if (!window.isFocused()) { window.flashFrame(true); flashed = true; } } catch { /* a flash is a courtesy */ }
+      try {
+        wc.send('project-access-ask', { id, message: String(message || ''), detail: String(detail || ''), buttons: list });
+      } catch (err) {
+        lg.warn(`[project-access] the ask could not be sent: ${err && err.name}`);
+        refuse('send failed');
+      }
+    });
+  }
+
+  /** The renderer's answer. `event.sender` must be the web contents the ask went to. */
+  function answer(event, id, response) {
+    const entry = typeof id === 'string' ? pending.get(id) : null;
+    if (!entry || !event || event.sender !== entry.contents) return { ok: false };
+    if (!Number.isInteger(response) || response < 0 || response >= entry.count) return { ok: false };
+    entry.answer(response);
+    return { ok: true };
+  }
+  return { askUser, windowUsable, answer };
 }
 
 /**
  * The one wiring point `main.js` calls (spec 51, T7): hands the store its inputs (`init`), makes the per-install
- * secret once (O15) and builds the access module. A secret that cannot be made disables cross-project access (`forCaller`
+ * secret once (O15) and builds the access module and the ask's door to the window (`electronParts`). A secret that cannot be made disables cross-project access (`forCaller`
  * answers null, so no registration gets a check and a `project` argument is refused) with one warning that carries the
  * error code and no path; the grant doors and the own project keep working. Answers `{ forCaller, shutdown }`.
  * ctx: dataDir, db accessors (getProjectBlob, persistProjectBlob, getGlobalSettings, projectStates, displayNames),
- * exists, isForeignNetworkFile, dialog, isQuitting, log, and optionally setTimer/clearTimer/handleSecret.
+ * exists, isForeignNetworkFile, isQuitting, log, and optionally setTimer/clearTimer/handleSecret.
  */
 function wire(ctx) {
   const log = ctx.log || { info() {}, warn() {}, debug() {} };
@@ -737,12 +815,15 @@ function wire(ctx) {
     log.warn(`[project-access] cross-project access is off: no handle secret (${(err && err.code) || (err && err.name) || 'error'})`);
     return { forCaller: () => null, shutdown() {} };
   }
+  const parts = electronParts({ log });
+  asks = parts;
   const access = createProjectAccess({
     secret,
     getProjectBlob: ctx.getProjectBlob,
     mcpAccessAsk,
     writeGrant,
-    ...electronParts({ dialog: ctx.dialog }),
+    askUser: parts.askUser,
+    windowUsable: parts.windowUsable,
     isQuitting: ctx.isQuitting,
     setTimer: ctx.setTimer,
     clearTimer: ctx.clearTimer,

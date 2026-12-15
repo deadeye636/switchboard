@@ -210,3 +210,72 @@ test('a dialog closing on top of another gives the keyboard back to the one unde
     await first;
   } finally { t.destroy(); }
 });
+
+test('Escape closes only the topmost of two stacked dialogs (#918)', async () => {
+  const t = setup();
+  try {
+    let first = 'open'; let second = 'open';
+    t.show({ title: 'First' }).then(r => { first = r; });
+    t.show({ title: 'Second' }).then(r => { second = r; });
+    await t.tick();
+    t.doc.dispatchEvent(new t.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await t.tick();
+    assert.equal(second, false);
+    assert.equal(first, 'open', 'the one underneath did not take the key');
+    assert.equal(t.doc.querySelectorAll('.control-dialog').length, 1);
+    t.doc.dispatchEvent(new t.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await t.tick();
+    assert.equal(first, false);
+  } finally { t.destroy(); }
+});
+
+test('a signal aborted after the dialog closed does not run the teardown again (#918)', async () => {
+  const t = setup();
+  try {
+    const ac = new t.window.AbortController();
+    const behind = t.doc.getElementById('behind');
+    behind.focus(); // the caret a second teardown would hand back to
+    const removed = [];
+    const remove = ac.signal.removeEventListener.bind(ac.signal);
+    ac.signal.removeEventListener = (...a) => { removed.push(a[0]); return remove(...a); };
+    const done = t.show({ title: 'Q', signal: ac.signal });
+    await t.tick();
+    t.dialog().querySelector('.control-dialog-confirm').click();
+    assert.equal(await done, true);
+    assert.deepEqual(removed, ['abort'], 'the listener is taken off on a normal close');
+    const other = t.doc.createElement('button'); t.doc.body.appendChild(other); other.focus();
+    ac.abort();
+    await t.tick();
+    assert.equal(t.doc.activeElement, other, 'releaseFocus did not run a second time');
+    // and an abort while open still closes it with false
+    const ac2 = new t.window.AbortController();
+    const open = t.show({ title: 'R', signal: ac2.signal });
+    ac2.abort();
+    assert.equal(await open, false);
+  } finally { t.destroy(); }
+});
+
+test('a key that closes a dialog is prevented and hands the caret back one task later (#918)', async () => {
+  const t = setup();
+  try {
+    const behind = t.doc.getElementById('behind');
+    behind.focus();
+    const done = t.show({ title: 'Q' });
+    await t.tick();
+    const esc = new t.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    t.doc.dispatchEvent(esc);
+    assert.equal(esc.defaultPrevented, true);
+    assert.notEqual(t.doc.activeElement, behind, 'not handed back inside the keydown');
+    assert.equal(await done, false);
+    await t.tick();
+    assert.equal(t.doc.activeElement, behind, 'handed back after the task');
+
+    const done2 = t.show({ title: 'R' });
+    await t.tick();
+    const enter = new t.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    t.dialog().querySelector('.control-dialog-confirm').dispatchEvent(enter);
+    // Enter on the confirm button itself is the button's own activation; the document-level handler confirms it too.
+    assert.equal(await done2, true);
+    assert.equal(enter.defaultPrevented, true);
+  } finally { t.destroy(); }
+});
