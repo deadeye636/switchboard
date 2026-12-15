@@ -163,3 +163,16 @@ test('the backends-list projection hands a field\'s more on untouched', () => {
   const out = resourceSources.projectFields(sourced);
   assert.equal(out[0].more, 'kept', 'a field the projection rewrites keeps its more');
 });
+
+// #919 G1: only a `more` with newlines (the per-mode paragraphs) keeps them; every other .settings-more collapses
+// whitespace, so a pill row spread over indented lines is not drawn with line breaks. jsdom has no cascade for the
+// stylesheet, so this pins the selector and the class moreHtml sets.
+test('white-space: pre-line is scoped to .settings-more-paras, which moreHtml sets only for a multi-line more', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'renderer', 'style.css'), 'utf8');
+  const rule = (sel) => new RegExp(sel.replace(/[.]/g, '\\.') + '\\s*\\{([^}]*)\\}').exec(css);
+  assert.ok(!/white-space:\s*pre-line/.test(rule('.settings-more')[1]), 'the base .settings-more does not keep newlines');
+  assert.match(rule('.settings-more.settings-more-paras')[1], /white-space:\s*pre-line/);
+  const mc = require('../src/renderer/lib/model-choices');
+  assert.match(mc.moreHtml({ more: 'A: one\n\nB: two' }), /class="settings-more settings-more-paras"/);
+  assert.doesNotMatch(mc.moreHtml({ more: 'one line' }), /settings-more-paras/);
+});

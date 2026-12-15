@@ -7244,13 +7244,15 @@ mark.jsonl-search-hit-active {
   margin-top: 8px;
   font-size: 12px; color: #b0b0c4;
   line-height: 1.5;
-  white-space: pre-line;
   padding: 9px 11px;
   background: rgba(128,136,255,0.06);
   border-left: 2px solid #8088ff;
   border-radius: 0 6px 6px 0;
 }
 .settings-more.open { display: block; }
+/* Only a block whose text carries newlines on purpose (the per-mode paragraphs, `moreHtml`) keeps them; the
+   other .settings-more blocks (pill rows, markup spread over indented lines) must collapse whitespace. */
+.settings-more.settings-more-paras { white-space: pre-line; }
 .settings-more b { color: #e0e0f0; font-weight: 600; }
 .settings-more code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

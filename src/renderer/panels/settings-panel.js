@@ -900,7 +900,7 @@
                 ${help}
                 ${useGlobalCheckbox('skillsDir')}
               </div>
-              <div class="settings-description">Where this project's own skills live, offered in every session; a relative or absolute path.</div>
+              <div class="settings-description">Where this project's own skills live, offered in every session; relative to the project root, or absolute.</div>
               <div class="settings-more">A skill is a folder holding <code>SKILL.md</code>, or a single markdown file. These are handed over as text, because they belong to no CLI — the CLI's own skills are offered beside them and run through its own command.</div>
             </div>
             <div class="settings-field-control">

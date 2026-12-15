@@ -450,7 +450,7 @@
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Mouse mode</span>${help}</div>
                     <div class="settings-description">How the mouse works in terminals: Native, Select or Off.</div>
-                    <div class="settings-more"><b>Native</b>: xterm default; the program receives clicks, drags and wheel. <b>Select</b>: mouse tracking stays on so the wheel scrolls the TUI content natively, but a left-drag forces a local text selection and the program stops seeing left-clicks — links stay clickable. <b>Off</b>: Switchboard strips the mouse-tracking escape sequences, so left-drag always selects but the TUI receives no mouse events (the wheel won't scroll an alt-screen TUI). Open terminals update immediately.</div>
+                    <div class="settings-more"><b>Native</b>: xterm default; the program receives clicks, drags and wheel. Select text with Shift+drag. <b>Select</b>: mouse tracking stays on so the wheel scrolls the TUI content natively, but a left-drag forces a local text selection and the program stops seeing left-clicks — links stay clickable; this is the PowerShell/conhost feel. <b>Off</b>: Switchboard strips the mouse-tracking escape sequences, so left-drag always selects but the TUI receives no mouse events (the wheel won't scroll an alt-screen TUI). Open terminals update immediately.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-mouse-reporting">

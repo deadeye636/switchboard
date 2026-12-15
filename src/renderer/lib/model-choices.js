@@ -187,7 +187,9 @@
 
   /** The hidden `.settings-more` block of a field's `more` (plain text, escaped), or ''. */
   function moreHtml(field) {
-    return field && field.more ? `<div class="settings-more">${escapeAttr(field.more)}</div>` : '';
+    if (!field || !field.more) return '';
+    const paras = String(field.more).includes('\n') ? ' settings-more-paras' : '';
+    return `<div class="settings-more${paras}">${escapeAttr(field.more)}</div>`;
   }
 
   // A click on a "?" opens the `.settings-more` of its own `.settings-field-info`. One delegated listener per root:

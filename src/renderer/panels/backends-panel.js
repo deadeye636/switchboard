@@ -824,7 +824,8 @@
     return `
       <details class="settings-adv backend-env-adv">
         <summary><svg class="settings-adv-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg>Environment variables</summary>
-        <div class="backend-env-hint">Given to every ${esc(backend.label)} session. Secrets belong in a <code>$VAR</code> reference (e.g. <code>$MY_TOKEN</code>), resolved from your environment when the CLI starts — Switchboard never writes a secret to disk.</div>
+        ${shortNoteHtml(`Given to every ${esc(backend.label)} session; keep secrets in a <code>$VAR</code> reference.`,
+          'For example <code>$MY_TOKEN</code>, resolved from your environment when the CLI starts. Switchboard never writes a secret to disk.', 'backend-env-hint')}
         <div class="backend-env-rows" data-env-for="${esc(backend.id)}">${rows}</div>
         <button type="button" class="backend-btn bde-env-add" data-backend="${esc(backend.id)}">+ Add variable</button>
       </details>`;
@@ -1089,7 +1090,8 @@
         </div>
         <details class="settings-adv backend-env-adv" open>
           <summary><svg class="settings-adv-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg>Advanced — environment variables</summary>
-          <div class="backend-env-hint">Secrets belong in a <code>$VAR</code> reference (e.g. <code>$DEEPSEEK_API_KEY</code>), resolved from your environment at launch. A literal key is rejected.</div>
+          ${shortNoteHtml('Keep secrets in a <code>$VAR</code> reference; a literal key is rejected.',
+            'For example <code>$DEEPSEEK_API_KEY</code>, resolved from your environment at launch.', 'backend-env-hint')}
           <div class="backend-env-rows" id="be-env-rows"></div>
           <button type="button" class="backend-btn" id="be-env-add">+ Add variable</button>
         </details>

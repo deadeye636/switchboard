@@ -61,8 +61,9 @@
         </div>
         <div class="settings-field settings-field-wide">
           <div class="settings-field-info">
-            <span class="settings-label">Command</span>
-            <div class="settings-description">Any command or script — <code>npm run dev</code>, <code>git fetch --all</code>, <code>./scripts/seed.ps1</code>, a bare exe. It runs in your terminal shell, exactly as if you typed it.</div>
+            <div class="settings-field-header"><span class="settings-label">Command</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+            <div class="settings-description">Any command or script; it runs in your terminal shell as if you typed it.</div>
+            <div class="settings-more">Examples: <code>npm run dev</code>, <code>git fetch --all</code>, <code>./scripts/seed.ps1</code>, a bare exe.</div>
           </div>
           <div class="settings-field-control">
             <input type="text" class="settings-input" id="lc-command" value="${esc((seed && seed.command) || '')}" spellcheck="false" placeholder="npm run dev">
@@ -70,8 +71,9 @@
         </div>
         <div class="settings-field">
           <div class="settings-field-info">
-            <span class="settings-label">Run in</span>
-            <div class="settings-description">A terminal tab is monitored like any other session. An external window is launch-and-forget — Switchboard does not watch it.</div>
+            <div class="settings-field-header"><span class="settings-label">Run in</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+            <div class="settings-description">A terminal tab is monitored like a session; an external window is not.</div>
+            <div class="settings-more">A terminal tab is monitored like any other session. An external window is launch-and-forget: Switchboard does not watch it.</div>
           </div>
           <div class="settings-field-control">
             <select class="settings-select" id="lc-run-mode">
@@ -91,7 +93,10 @@
         </div>
         <details class="settings-adv backend-env-adv">
           <summary><svg class="settings-adv-chev" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M9 6l6 6-6 6"/></svg>Environment variables</summary>
-          <div class="backend-env-hint">Secrets belong in a <code>$VAR</code> reference (e.g. <code>$MY_TOKEN</code>), resolved from your environment when the tool starts. Switchboard never writes a secret to disk.</div>
+          <div class="settings-field-info">
+            <div class="settings-field-header"><div class="backend-env-hint">Keep secrets in a <code>$VAR</code> reference.</div><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+            <div class="settings-more">For example <code>$MY_TOKEN</code>, resolved from your environment when the tool starts. Switchboard never writes a secret to disk.</div>
+          </div>
           <div class="backend-env-rows" id="lc-env-rows"></div>
           <button type="button" class="backend-btn" id="lc-env-add">+ Add variable</button>
         </details>
@@ -101,6 +106,7 @@
           <button class="settings-save-btn" id="lc-save">Save tool</button>
         </div>`;
 
+      window.modelChoices.bindHelp(dialog);
       document.body.appendChild(overlay);
 
       const nameInput = dialog.querySelector('#lc-name');

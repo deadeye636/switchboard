@@ -1092,9 +1092,9 @@
     rHead.appendChild(node('span', 'settings-label', 'Search the MCP registry'));
     rHead.appendChild(helpButton());
     rInfo.appendChild(rHead);
-    rInfo.appendChild(node('div', 'settings-description', 'Results come from the official MCP Registry and are not reviewed.'));
+    rInfo.appendChild(node('div', 'settings-description', 'Results come from the official MCP Registry, are not reviewed, and nothing is installed or run from here.'));
     rInfo.appendChild(node('div', 'settings-more',
-      'They are text to read and copy: nothing is installed, run or added to a project from here.'));
+      'Results are text to read and copy; nothing is added to a project from here.'));
     field.appendChild(rInfo);
     const rControl = node('div', 'settings-field-control');
     const bar = node('div', 'sv-mcp-row');

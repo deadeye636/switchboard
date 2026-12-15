@@ -3,7 +3,7 @@
 //
 // WHAT THIS GUARDS:
 //   Text a user reads WITHOUT opening a "?" in the two settings windows: every `.settings-description` and
-//   every `.settings-hint` note (field descriptions and section notes alike, #919 O3), plus every backend
+//   every `.settings-hint` note and `.backend-env-hint` line (field descriptions and section notes alike, #919 O3), plus every backend
 //   descriptor's `configFields[].description` and `integrations.fields[].description` (those are drawn by
 //   the panel from the descriptor, so the descriptor is where the text has to be short). A visible text may
 //   have at most MAX_WORDS words and one sentence. Text inside `.settings-more` does not count: that is where
@@ -18,7 +18,8 @@
 //
 // WHAT IT CANNOT SEE (say so rather than imply coverage):
 //   - Text a page draws only after a fetch or a deeper click: a profile's endpoint fields, the template editor
-//     dialog, the plugins and marketplace rows loaded from main. The same limit as the word count of a dynamic
+//     dialog (the launcher editor IS opened and read, per window), the static text of the Configure and Resume
+//     dialogs, the plugins and marketplace rows loaded from main, and anything else not rendered by the steps below. The same limit as the word count of a dynamic
 //     `${}`: it counts as one word.
 //   - A backend's launch page (opened by its gear in the global window, and its `backend:*` pane in the project
 //     window) IS read, except the rows drawn from descriptor `configFields`: those are measured at the
@@ -135,6 +136,17 @@ async function renderWindow(scope) {
   const seen = new Map();
   const items = collect(scope, body, seen);
   if (scope === 'global') items.push(...await collectGearPages(body, seen));
+  // The launcher editor is a dialog on document.body, opened from the Custom launchers panel (#919 G3).
+  const editor = window.launchersPanel.openEditor({}, []);
+  await wait(30);
+  const dlg = window.document.querySelector('.launcher-editor');
+  assert.ok(dlg, 'the launcher editor did not open');
+  collectFrom(scope, 'launcher-editor', dlg, seen, items);
+  assert.ok(dlg.querySelector('.settings-help'), 'the launcher editor carries its "?" buttons');
+  dlg.querySelector('.settings-help').click();
+  assert.ok(dlg.querySelector('.settings-more.open'), 'a "?" in the launcher editor opens its text (bindHelp reaches the dialog)');
+  dlg.querySelector('#lc-cancel').click();
+  await editor;
   window.close();
   return items;
 }
@@ -169,13 +181,13 @@ function labelText(label) {
 // `<window>/<category>/note: <first five words>` for a note that belongs to no field (so editing a note's opening
 // words renames its key); a field's key is its label, which stays put while the text under it is edited.
 function collectFrom(scope, catId, root, seen, out) {
-  for (const el of root.querySelectorAll('.settings-description, .settings-hint')) {
+  for (const el of root.querySelectorAll('.settings-description, .settings-hint, .backend-env-hint')) {
     if (el.closest('.settings-more') || isDescriptorDescription(el)) continue;
     const text = visibleText(el);
     if (!text) continue;
     const field = el.closest('.settings-field');
     const label = field && field.querySelector('.settings-label');
-    const isNote = el.classList.contains('settings-hint');
+    const isNote = el.classList.contains('settings-hint') || el.classList.contains('backend-env-hint');
     let name;
     if (label) name = labelText(label) + (isNote ? ' (note)' : '');
     else name = 'note: ' + text.split(' ').slice(0, 5).join(' ');
