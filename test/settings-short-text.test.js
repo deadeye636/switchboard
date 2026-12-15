@@ -250,24 +250,6 @@ function descriptorItems() {
 // ---------------------------------------------------------------------------------------------------------
 
 const PENDING_SEED = {
-  T11: [
-    "descriptor:codex/model",
-    "descriptor:codex/effort",
-    "descriptor:codex/profile",
-    "descriptor:codex/localProvider",
-    "descriptor:codex/configOverrides",
-    "descriptor:agy/model",
-    "descriptor:agy/mode",
-    "descriptor:agy/effort",
-    "descriptor:agy/skipPermissions",
-    "descriptor:hermes/model",
-    "descriptor:hermes/provider",
-    "descriptor:hermes/acceptHooks",
-    "descriptor:hermes/yolo",
-    "descriptor:hermes/ignoreUserConfig",
-    "descriptor:codex-native/model",
-    "descriptor:codex-native/effort",
-  ],
   T12: [
     "descriptor:pi/provider",
     "descriptor:pi/tools",

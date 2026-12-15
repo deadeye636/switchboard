@@ -78,7 +78,7 @@ function cliHomeEnv() {
 // removes approvals AND the sandbox at once is a different thing, and Switchboard is not that place.
 const configFields = [
   { id: 'model', label: 'Model', type: 'text', default: '', modelDiscovery: true,
-    description: 'Model the agent should use. Empty = Codex\' own default.' },
+    description: 'Model the agent should use; empty uses Codex\' own default.' },
   // #878. Sent as the config override `model_reasoning_effort` (Codex has no flag for it). The catalog lists the
   // levels each model takes (`./models.js`), and the form narrows to those (`choicesPerModel`). Measured: a level
   // the model does not list is not refused — `ultra` on a model whose highest is `max` ran the turn.
@@ -88,7 +88,8 @@ const configFields = [
     choices: ['', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
     choiceLabels: { '': 'Codex\' default', xhigh: 'Extra high' },
     default: '', choicesPerModel: 'model',
-    description: 'How hard the model reasons before it answers. Only the levels the chosen model takes are offered. Empty = Codex\' own setting (config.toml, else the model\'s default).' },
+    description: 'How hard the model reasons before it answers.',
+    more: 'Only the levels the chosen model takes are offered. Empty uses Codex\' own setting (config.toml, else the model\'s default).' },
   // #617 — the CLI dropped `untrusted` and `on-failure`. Measured against codex-cli 0.153.2 and 0.154.0:
   // `-a, --ask-for-approval` lists on-request and never and nothing else, so a session launched with
   // either of the old values dies at spawn ("invalid value 'untrusted' for --ask-for-approval", exit 2).
@@ -106,18 +107,20 @@ const configFields = [
     choices: ['read-only', 'workspace-write', 'danger-full-access'], default: 'workspace-write',
     description: 'What model-generated commands may touch.' },
   { id: 'profile', label: 'Codex config profile', type: 'text', default: '',
-    description: 'Codex\' OWN profile: layers $CODEX_HOME/<name>.config.toml over its base config. Not a Switchboard template.' },
+    description: 'The name of one of Codex\' own profiles; not a Switchboard template.',
+    more: 'Codex layers the file NAME.config.toml from its home folder (CODEX_HOME) over its base config.' },
   { id: 'search', label: 'Web search', type: 'toggle', default: false,
     description: 'Give the model Codex\' native web-search tool (no per-call approval).' },
   { id: 'oss', label: 'Local (open-source) provider', type: 'toggle', default: false,
     description: 'Run against a local model instead of the hosted one.' },
   { id: 'localProvider', label: 'Local provider', type: 'select',
     choices: ['', 'lmstudio', 'ollama'], choiceLabels: { '': 'Codex decides' }, default: '',
-    description: 'Which local runtime to use. Only applies with the local provider above.' },
+    description: 'Which local runtime to use; only applies with the local provider above.' },
   { id: 'addDirs', label: 'Additional directories', type: 'text', default: '',
     description: 'Comma-separated extra directories Codex may write to, alongside the project.' },
   { id: 'configOverrides', label: 'Config overrides', type: 'text', default: '',
-    description: 'Codex `-c key=value` overrides, comma-separated (e.g. plan_mode_reasoning_effort=high). Dotted paths address nested values.' },
+    description: 'Extra Codex -c key=value overrides, comma-separated.',
+    more: 'Example: plan_mode_reasoning_effort=high. Dotted paths address nested values.' },
   { id: 'diffTool', label: 'Offer the diff tool', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.diffTool({ via: 'a per-session MCP server passed to Codex with `-c`', approval: 'Codex\' own approval prompt still runs' }) },
   { id: 'discoveryTools', label: 'Offer the session discovery tools', type: 'toggle', default: false, appliesAt: 'spawn',
