@@ -532,6 +532,12 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   task, which then still reports what it said and its branch. Thirty minutes, one per caller, three in the app. The
   task's row sits in its worktree's block with a Task pill naming its caller, and offers the task's changes and the
   removal of its worktree (the branch stays); the caller's row counts its tasks and a click shows the newest. Spec: [`specs/41-task-sessions.md`](specs/41-task-sessions.md).
+- **Cross-project MCP access (#918)** — a session's `discovery`, `review` and `tasks` tools take an optional `project`
+  (an id from `listProjects` or an exact name, never a path). The target project holds the grant, `mcpAccess` in its own
+  settings, separately for read (sessions and handoffs) and start (review and task), and it is checked on every call, so a
+  revoke needs no restart. Without a grant the app may ask on the caller's window (allow for the session, allow always,
+  deny; global `mcpAccessAsk`). The grant is dropped on settings import and a project Save cannot change it. A cross-project
+  start uses the target's own trust. Every refusal is the same sentence. Spec: [`specs/51-cross-project-mcp.md`](specs/51-cross-project-mcp.md).
 - **External MCP servers per project (#789, slices A and B)** — a project can list MCP servers that exist elsewhere
   (a stdio launch, an HTTP endpoint), and each session started in it gets them for that launch only. Nothing is
   written to the CLI's own config. It reaches Codex, agy, Claude (terminal) and Pi; Hermes has no per-launch

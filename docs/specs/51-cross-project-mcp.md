@@ -1,6 +1,6 @@
 # 51 — Cross-project MCP: read and start sessions in another project, with a grant
 
-Issue #918. Status: **planned** (design record; nothing is built). The working plan is
+Issue #918. Status: **built** (T2 to T8; "As built" at the end records what the code does and the one known gap). The working plan is
 `docs/plans/918-cross-project-mcp/PLAN.md` (local).
 
 Specs 34, 35, 39 and 41 are the base: the per-session registration on the app's HTTP listener, the `discovery`, `review`
@@ -198,9 +198,15 @@ Both are referenced, not built here.
   settings window's snapshot cannot undo it.
 - Reads and writes go through `mcp-access-get`, `mcp-access-set` and `mcp-access-projects` (a module in `src/app/`, bound in
   `src/preload.js`, reflex 4). `mcp-access-set` takes a target path, a source path and the two flags, and does the read-merge-write on the
-  one key inside one handler.
-- A grant written by "Allow always" while the page is open must show up: the write goes through
-  `persistSettingsBlob`, which already pushes `projects-changed`; the section re-reads on it.
+  one key inside one handler. `mcp-access-projects` takes `{ projectPath }`: main leaves out that project itself and the
+  sources already granted (O13).
+- A grant written by "Allow always" while the page is open must show up. The settings window gets no `projects-changed`,
+  so the write does not rely on it: main sends `mcp-access-changed` to every window after every stored grant change
+  (`updateGrants`, so "Allow always" and `mcp-access-set` both; a write that changes nothing sends nothing). The preload
+  binding `window.api.onMcpAccessChanged(cb)` returns the unsubscribe. The section subscribes once per bind and releases
+  on the bind's signal, so an Apply rebuild leaves no listener.
+- The section's long text sits behind the `?` toggle (owner request). The vendor sentence is in that text and in the ask
+  box's own wording.
 
 ## Known limits (stated in the product text)
 
@@ -275,4 +281,27 @@ the owner after the T1 spike**, **O15 after the T2 verifier**: each point below 
 
 ## As built
 
-Nothing yet.
+Code: `src/app/project-access.js` (the check, the ask, the grant store and its three doors, `wire`), the per-call
+`project` in `src/app/discovery-reader.js` and `src/app/child-runner.js` (reviews and tasks), the tool schemas in
+`src/servers/discovery-tools.js`, `src/servers/review-tools.js` and `src/servers/task-tools.js`, the settings section in
+`src/renderer/panels/settings-mcp-access.js`. Every point of D1 to D8, P1 to P8 and O1 to O15 is built as written above;
+what follows is what the build added or pinned down.
+
+- **An empty or whitespace-only `project` is an omitted one**: the call answers for the caller's own project. Naming the
+  own project explicitly passes without a grant (O11) and answers with `self: false`, because the data is the named
+  directory's.
+- **A refused call leaves no trace in the target.** A start that is refused is refused after the cheap argument checks
+  and before the caps are looked at or counted, so it leaves no record and uses no slot.
+- **Revocation by settings writes.** `delete-setting` and a non-object `set-setting` on a project key revoke all grants of
+  that project. This is revocation only, never a grant. A project Save and a `merge-setting` partial cannot change the
+  grant (P8, `reattachProjectGrant` in `src/app/settings.js`).
+- **Limit.** One target's blob holds at most `MAX_GRANTS` sources per kind; a write past it is refused with a sentence the
+  settings section shows.
+- **A removal that changes nothing** in `mcp-access-set` answers `{ ok: true }` without writing or pushing.
+- **A stored entry the network guard refuses** is never stat-ed. It matches no live source, compares by its exact string
+  and stays removable (`entryKey`).
+- **No secret, no cross-project access.** If the handle secret cannot be made at start (O15), `wire` logs one warning and
+  every call that names a project is refused; the settings doors keep working.
+- **Known gap (O9).** A cross-project review shows no pill on the caller; only `reviewResult` reaches it.
+- **Known difference.** `projectList` keeps auto-hidden projects, unlike the sidebar (O13). A project the sidebar tidied
+  away can still be named and granted.

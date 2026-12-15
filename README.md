@@ -201,6 +201,11 @@ chart rather than a row of zeroes.
   task. The worktree is not a sandbox, and the target's own allow rules still apply. Off by default, for the same
   vendor reason as the review.
   → [`docs/specs/41-task-sessions.md`](docs/specs/41-task-sessions.md)
+- **Reach another project from a session** — the app's own MCP tools can list projects, read the sessions and handoffs of
+  another project, and start a review or a task there, but only where that project's settings grant the calling project
+  (read and start separately). A call without a grant asks you once, and "Allow always" writes the grant; you manage the
+  list on the target project's MCPs page. Any refusal is one sentence that says nothing about the target.
+  → [`docs/specs/51-cross-project-mcp.md`](docs/specs/51-cross-project-mcp.md)
 - **External MCP servers per project** — list MCP servers (a stdio launch or an HTTP endpoint) in a project's
   settings, as a one-line row per server with an on/off switch and a form to add or edit one; an *Edit as JSON* view
   holds the same list. Its sessions start with them for that launch only. Works for Codex, agy, Claude and Pi; Hermes
