@@ -414,6 +414,9 @@ noticing.
   were there had been wrong for a while. A category another module fills in later counts nothing and
   shows nothing. `data-count-own="1"` opts an entry out: a project's backend shows how many launch options
   it **overrides**, because every backend has the same fields and that is the question the screen answers.
+- **A field's text is one short line; the rest sits behind the "?" toggle** (`.settings-help` / `.settings-more`, `bindHelp`
+  in `src/renderer/lib/model-choices.js`). Do not write a paragraph under a label; `test/settings-short-text.test.js`
+  refuses it (spec 26, #919).
 - **A backend's resources are read when its pane is SHOWN, never before.** A filesystem walk per backend
   before anyone has looked is what the closed disclosures avoided until #490, and the pane keeps that
   promise a different way: `showCat` fires `settings-cat-shown`, the pane opens its own disclosure, and

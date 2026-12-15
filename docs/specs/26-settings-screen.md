@@ -119,6 +119,19 @@ file. Cancel, Save, Apply, Hide Project, Remove Project, the search and the hand
 `leave()` first. A refusing page stops the action and the screen switches to it. The search also sends each view back
 to its list and clears the view's own filter, so every row is searched.
 
+## One short line per field, the reasons behind a "?" (#919)
+
+A field or note shows one short sentence under its label, at most 20 words. The reasons, edge cases and consent
+wording behind it go in a second text that a "?" toggle opens. The markup is `.settings-help` (the toggle) and
+`.settings-more` (the hidden text); one implementation, `bindHelp` in `src/renderer/lib/model-choices.js`, serves the
+settings window and the dialogs. A backend descriptor's `configFields` entry carries both: `description` is the line,
+`more` is the rest (plain text). Where a field has per-mode wording, `fieldSplit` in `src/shared/backend-modes.js`
+yields `moreModes` and each mode's `more` is shown under that mode's label. The app tool toggle texts are written once,
+in `src/backends/app-tool-texts.js`.
+
+`test/settings-short-text.test.js` holds the rule. Its allow-list is a ratchet: an entry is a permanent, reasoned
+exception, and an entry that no longer needs to be there fails the test, so the list can only shrink.
+
 ## What it cost, and what caught it
 
 The suite stayed green through the whole change, including through that defect: nothing tests

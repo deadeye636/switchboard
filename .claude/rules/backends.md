@@ -1061,6 +1061,10 @@ launch, so a plain Codex session carried `-a on-request -s workspace-write` alth
 chosen neither, overruling their own `config.toml` in silence. **Write a default that matches what
 that CLI already does** — it is a description of the CLI, not a wish.
 
+A field's `description` is ONE short sentence; the reasons and edge cases go in `more` (plain text, no markup), shown behind
+the "?" toggle. `test/settings-short-text.test.js` enforces it (spec 26). The app tool toggle texts live once, in
+`src/backends/app-tool-texts.js`.
+
 `test/backend-config-fields.test.js` also refuses a declared option that changes nothing (a control
 that lies), unless it says why: `appliesAt: 'spawn'` (`app/terminal/spawn.js` applies it, not the
 argv), `requires: '<other>'` (meaningless on its own), or `appliesAt: 'runtime'` (#731: the core reads it

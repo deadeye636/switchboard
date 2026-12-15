@@ -396,14 +396,12 @@ spec 35's cross-vendor flow, one step stronger: there the *caller* read another 
 agent reads the user's *files*. Same-vendor targets (claude-native calling claude-native) send nothing new beyond a second
 session's cost (O4).
 
-The toggle text (the Configure dialog, `configFields` description; the settings-reference row repeats it):
-
-> Offers two tools that let this agent ask another backend's agent for a review: `startReview` and `reviewResult`. When the
-> agent uses them, Switchboard starts a session of that backend in this folder, as a row in the sidebar under this one, sends it
-> the agent's prompt, and gives the answer back. The prompt and any file of this project that the other agent reads go to
-> that backend's vendor, and the run uses that backend's account and quota. The other agent runs read-only (Claude's plan mode,
-> Pi's approval gate; Switchboard refuses every action it asks about), one review at a time, for at most 10 minutes. Read-only
-> is enforced by those modes, not by a sandbox. It is an offer: the agent has to choose the tool, and its own permission rules still apply.
+The toggle text is `description` (one short line) plus `more` (behind the "?" toggle, spec 26), both built by `reviewTools`
+in `src/backends/app-tool-texts.js`. The consent content stays in `more` and must keep saying: the prompt and any file of
+this project that the other agent reads go to that backend's vendor; the run uses that backend's account and quota; the
+other agent runs read-only through its own modes (Claude's plan mode, Pi's approval gate), one review at a time, for at most
+10 minutes; read-only is enforced by those modes, not by a sandbox; and it is an offer the agent has to choose, with its own
+permission rules still applying.
 
 Off by default; no confirm dialog (spec 35 O10 precedent, O17).
 
