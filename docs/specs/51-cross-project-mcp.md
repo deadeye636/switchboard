@@ -45,13 +45,13 @@ An omitted `project` is today's behaviour, byte for byte. Nothing changes for a 
 | | Decision | Why |
 |---|---|---|
 | P1 | **The source is the registration's `projectPath`, never an argument.** `registerSession({ projectPath })` is set once at spawn (`src/app/terminal/spawn.js`, the `ownServerSource` call), the readers and runners are built from it, and a token cannot name another registration (spec 34). The grant is looked up under `settingsOwnerPath(projectPath)`. | An argument the model sends cannot be a credential. Worktrees of the caller's project resolve to the owner, as every other setting does (reflex 17). |
-| P2 | **The target is never a path the model composes.** A target is named by an opaque handle that `listProjects` answers, or by an exact project name (O6). The app resolves it against its own project register (`visibleProjectPaths`, no hidden project, worktrees folded to their owner, `settingsOwnerPath`), never against the filesystem. | Spec 35 D11 for sessions and handoffs, one level up. A model that can send `C:\...` or `../` has a path oracle. |
+| P2 | **The target is never a path the model composes.** A target is named by an opaque handle that `listProjects` answers, or by an exact project name (O6). The app resolves it against its own project register through the one project-list rule of O13 (`projectList`, defined once in `project-access.js`), never against the filesystem. | Spec 35 D11 for sessions and handoffs, one level up. A model that can send `C:\...` or `../` has a path oracle. |
 | P3 | **The grant is a key of the target's own project blob, `mcpAccess`**: `{ read: [<source owner path>], start: [<source owner path>] }`. It is **not** in `SETTING_DEFAULTS` and does **not** cascade: there is no global grant (the owner passed on a global switch). The target's blob is `project:<settingsOwnerPath(target)>`, assembled only through that function (reflex 17). | The blob is the one place a project's settings live, so the grant is deleted with the project and read with it. A key outside `SETTING_DEFAULTS` is how `externalMcpServers` is stored too. |
 | P4 | **Grants are compared as paths on real paths**: `pathKey` of the stored owner path against `pathKey` of the source's owner (`src/app/path-containment.js`, reflex 13). Never a string compare. | Two spellings of one directory, a junction, a case difference on Windows. |
 | P5 | **The grant is dropped on settings import** (`IMPORT_DROPPED_KEYS` in `src/app/settings-transfer.js`). | It holds local paths, and a file somebody hands you must not be able to open a project to an agent. The same reason `externalMcpServers` is dropped. |
 | P6 | **The check lives in one Electron-free module, `project-access.js` (new, under `src/app/`)**, taking `ctx`. The readers and runners call it; the tool modules in `src/servers/` only pass `project` through. | One place decides, so no tool can forget the check (the lesson of #476: a guard asked on one surface). |
 | P7 | **Trust is the target's, not the caller's.** Spec 41 O16 lets a task inherit the caller project's trust. That reasoning does not hold across projects: the caller's folder being trusted says nothing about the target's. A cross-project start uses the target's own trust for the target backend, and a missing one refuses with the runner's existing "does not trust this project yet" sentence. | Found while reading `task-runner.js` (`prepare`): it reads `trust.get(projectPath)` with the runner's project. With a per-call project that becomes the target's, which is the right answer; the plan pins it with a test. |
-| P8 | **The settings UI never writes the grant from a whole-blob Save.** "Allow always" is written by main while a settings window may hold an older copy of the blob. The UI reads and writes grants through its own IPC door (`mcp-access-get`, `mcp-access-set`), and the project Save must not rewrite `mcpAccess`. | The lost-update trap `merge-setting` was built for (#75). Plan T1 checks how the project Save builds its blob; T8 tests a stale Save. |
+| P8 | **A project Save cannot change or drop the grant; main re-attaches it.** T1 found that the project Save builds its blob from `{}` and writes the whole value (`persistSettings` in `src/renderer/panels/settings-panel.js`; the re-base on the stored blob there is for the global scope only), and the form does not carry `mcpAccess`, so a Save would delete the grant every time, not only from a stale copy. The design: the `set-setting` handler in `src/app/settings.js` reads the stored blob of every `project:` key it is asked to write and copies the stored `mcpAccess` over whatever the renderer sent (absent in the stored blob: the key is removed from the written value). The grant has exactly one writer, the grant door (`mcp-access-set`, and "Allow always" through `writeGrant`, both in `project-access.js`); that door does its read-merge-write of the one key and persists through `persistSettingsBlob` directly, **not** through `set-setting`, so the re-attach never overrides it. Both run synchronously on the main process (T4 checks that `persistSettingsBlob` has no await), so a Save and a grant write cannot interleave. The UI reads and writes grants only through `mcp-access-get` and `mcp-access-set`. Removing a project deletes its blob and its grants with it; that is not a Save and is not re-attached. | The lost-update trap `merge-setting` was built for (#75), one step worse: the whole-blob write never carried the key. The re-attach is the one place that closes it for every writer of a `project:` key, including a stale settings window. T4 tests it; T8 tests it at the UI level. |
 
 ## Scope
 
@@ -67,6 +67,10 @@ Out, with a reason:
 - **A global grant, a wildcard source, a deny list.** Not asked for. A refusal is the default.
 - **A grant for a backend or a tool group.** The per-backend toggles already do that on the caller's side.
 - **Resume, cascade shutdown, Open as tab, notifications of a child in another project** are #806 and #807.
+- **A pill on the caller for a cross-project review.** Not built, and nothing in this spec adds it: a review row nests under
+  its caller only when both are in one sidebar list (O9), so the caller shows no pill for a review it started in another
+  project; only `reviewResult` reaches it. A cross-project task is reached through the caller's "N tasks" chip, which scans
+  every project.
 
 ## The tools
 
@@ -87,14 +91,15 @@ backend is the target's own trust and availability, answered by the existing ref
 ## Resolving the target
 
 1. `project` omitted: today's path, no check.
-2. Otherwise `access.resolve(ref)` over the app's own list of visible projects (the same rule the sidebar uses, never the
-   filesystem, no worktree row of its own): a handle matches the derived id of one project; a name matches one project's
+2. Otherwise `access.resolve(ref)` over the project list of O13 (`projectList`: registered, not hidden, not missing, not a
+   worktree; auto-hidden ones included; the one rule the settings picker uses too, never a filesystem search): a handle matches the derived id of one project; a name matches one project's
    display name or folder name exactly, case-insensitively (O6). Anything else, or two matches, is the refusal.
 3. The target's **owner** is `settingsOwnerPath(path)`. If its `pathKey` equals the source owner's, the call is about the
    caller's own project: no grant is needed, the data is the target directory's (O11).
 4. A target on a foreign network path is refused before any stat (`isForeignNetworkFile`, #780).
-5. The handle is `p-` and the first 12 hex digits of SHA-256 over `pathKey(owner)`. It is stable while the project stays
-   where it is, and says nothing about the path.
+5. The handle is `p-` and the first 12 hex digits of an HMAC-SHA-256 over `pathKey(owner)`, keyed with a per-install
+   secret (O15). It is stable on this machine while the project stays where it is, and says nothing about the path: a
+   model cannot hash a guessed path itself to confirm where a project lives.
 
 ## The grant check
 
@@ -102,7 +107,7 @@ backend is the target's own trust and availability, answered by the existing ref
 
 1. Resolve (above). Failure: refusal.
 2. Read the target's blob **now** (`project:<owner>`), take `mcpAccess[kind]`, compare each entry's `pathKey` with the
-   source owner's. A malformed value is no grant.
+   source owner's. A malformed value is no grant; inside a valid list a malformed entry (not a string, empty, or a relative path) is dropped and the rest still grants.
 3. Granted: proceed, no question, no log above `debug`.
 4. Not granted, and the in-memory answers of this registration say "allow for this session" for this target and kind:
    proceed. Say "denied": refusal.
@@ -133,13 +138,15 @@ Rules:
 
 - **One box at a time** in the app; others wait, at most five. A sixth is refused. Calls waiting on the same
   `(registration, target, kind)` share one box and one answer.
-- **No usable window** (none for the session, destroyed, the app quitting, no dialog available): refusal. The ask never
+- **No usable window** (none for the session, destroyed, minimised, not visible, the app quitting, no dialog available): refusal. The ask never
   falls back to allowing, and never opens a window of its own.
-- **Timeout 45 s**, then the box is closed (`AbortSignal`, verified against the shipped Electron in T1) and the call is
-  refused. The bound is under the shortest tool-call timeout measured in spec 41 (Pi, 60 s per request); the others allow
+- **Timeout 45 s**, then the box is closed (`signal` of `showMessageBox`, present in the shipped Electron, T1) and the call is
+  refused. An abort and Escape both come back as the cancel response, so the module keeps its own "timed out" flag and sets
+  `cancelId` to the Deny button. The bound is under the shortest tool-call timeout measured in spec 41 (Pi, 60 s per request); the others allow
   more.
-- The box is raised through the app's own attention path when the window is not focused (O4 names this as the part to
-  check, #807 territory). It never steals focus by itself.
+- When the caller's window is not focused, `askUser` calls `win.flashFrame(true)` before it shows the box (O14). T1 found no
+  main-side attention call in `src/app/notifications.js` or `src/app/hooks.js` to reuse, so this is the whole raise in this
+  build: a taskbar flash, no focus steal. The full attention path for a spawned session stays with #807.
 - A `start` question is asked **per kind**: an `Allow always` for a read does not grant a start.
 
 Why a native box: it needs no renderer wiring, no new IPC and no styling, it is modal to the right window, and it cannot be
@@ -168,18 +175,22 @@ Both are referenced, not built here.
   created by the same runner.
 - **#807 (attention, Open as tab).** A child in another project is exactly the case where the user is looking at
   project A while a question appears in project B. #807 must raise attention on the child's own row, which lives in the
-  target (O9). This spec adds nothing for it.
+  target (O9). This spec adds only the taskbar flash of O14 for the grant question, nothing for the child.
 
 ## The settings UI
 
 - **On the target project's page**, a section "Other projects' access" in the project's MCPs view (O10): one line per
   source project (display name, folder), two switches **Read** and **Start**, and **Remove**. **Add project** opens a picker
-  of the registered, non-worktree projects not yet on the list, reusing `pickableProjects`'s rule. A source that left the
-  register stays on the list marked "not in the project list", so it can be removed. Reuse the plugins kit rows and the
-  existing switch styling; no bare element (reflex 8).
-- **Globally**, one select `mcpAccessAsk`: `ask` (default) or `refuse` (O3).
-- Reads and writes go through `mcp-access-get` and `mcp-access-set` (a module in `src/app/`, bound in `src/preload.js`,
-  reflex 4). `mcp-access-set` takes a target path, a source path and the two flags, and does the read-merge-write on the
+  of the projects of the O13 rule that are not yet on the list. The renderer applies **no filter of its own** (not
+  `pickableProjects`): it asks main through `mcp-access-projects`, which answers `{ path, label }` rows from `projectList`, so
+  a project that can be granted is always one that can be named, and the reverse. `mcp-access-get` marks each listed source
+  with `listed: false` when it is not in that list (computed in main), and the row shows "not in the project list", so it can
+  be removed. Reuse the plugins kit rows and the existing switch styling; no bare element (reflex 8).
+- **Globally**, one select `mcpAccessAsk`: `ask` (default) or `refuse` (O3), in the global MCPs view (`plugins-mcps`, T1:
+  the app's own MCP texts have no other global home), written through `merge-setting` for the global scope so the open
+  settings window's snapshot cannot undo it.
+- Reads and writes go through `mcp-access-get`, `mcp-access-set` and `mcp-access-projects` (a module in `src/app/`, bound in
+  `src/preload.js`, reflex 4). `mcp-access-set` takes a target path, a source path and the two flags, and does the read-merge-write on the
   one key inside one handler.
 - A grant written by "Allow always" while the page is open must show up: the write goes through
   `persistSettingsBlob`, which already pushes `projects-changed`; the section re-reads on it.
@@ -197,8 +208,8 @@ Both are referenced, not built here.
 
 ## Open points (all decided)
 
-Numbered, stable. **All twelve decided by the owner as recommended** (issue #918, third comment): each point below is
-built as its recommendation says.
+Numbered, stable. **O1 to O12 decided by the owner as recommended** (issue #918, third comment); **O13 and O14 decided by
+the owner after the T1 spike**, **O15 after the T2 verifier**: each point below is built as it says.
 
 1. **O1 Does a start grant imply read?** Recommendation: **no**, two independent flags, as the owner said "separately".
    A start still returns the child's text to the caller, which is a read of what the child wrote, and that is the
@@ -224,12 +235,36 @@ built as its recommendation says.
    a child on revoke is a lifecycle rule and belongs to #806.
 9. **O9 Where the child's row shows.** The row belongs to the target project (that is where its folder and transcript
    are). Whether the sidebar nests it under a caller in another project, or shows it in the target with a "started by"
-   mark, is checked in T1; recommendation: **the target's list, with the mark**, no cross-project nesting.
+   mark, is checked in T1; recommendation: **the target's list, with the mark**, no cross-project nesting. T1 confirmed it
+   with no renderer change. **Known gap:** a review row nests only under a caller in the same item list, so a
+   cross-project review shows **no pill on the caller**; only `reviewResult` reaches it. A cross-project task is reached
+   through the caller's "N tasks" chip. Not fixed here.
 10. **O10 Where the grants UI lives.** Recommendation: a section in the project's MCPs view, because the tools are the
     app's own MCP server. Alternative: its own category. The owner may prefer a separate page.
 11. **O11 A caller whose owner is the target's owner** (a user-made worktree session naming its main project).
     Recommendation: **no grant needed**, same project by P1; the data is the named directory's.
 12. **O12 A persistent deny.** Not asked for and not built. Recommendation: leave it.
+13. **O13 One project-list rule, used by the target resolution and by the settings picker.** Decided (owner, after T1).
+    Defined once in main as `projectList(ctx)` in `project-access.js` (new, under `src/app/`); it returns `{ path, name }`
+    rows. A project is in the list when it is **registered**, **not hidden** by the user, **not missing** (its folder exists on
+    disk; a network path that `isForeignNetworkFile` refuses counts as missing) and **not a worktree** (`worktreeRootOf`
+    says it has a root other than itself). **Auto-hidden projects are in the list.** Reason: the sidebar's auto-hide is a
+    display tidy-up after inactivity, reversible and not the user's statement, whereas `hidden` is; a grant that silently
+    stopped working, or a project that could not be named, because a timer hid it would surprise in both directions, and a
+    grant is explicit anyway. `name` is the display name (`ctx.db.getProjectDisplayNames()`), else the folder name. Both
+    consumers call this one function: `resolve` over it, and the picker through `mcp-access-projects`; the renderer has no
+    rule of its own, so grantable equals nameable. It deliberately differs from the sidebar (`isVisible` also drops
+    auto-hidden) and from `visibleProjectPaths` in `src/app/instruction-files.js`, so neither is reused.
+14. **O14 Attention for the grant question.** Decided (owner, after T1): when the caller's window is not focused, `askUser`
+    calls `win.flashFrame(true)` before showing the box, in this build. The full attention path for a spawned session
+    stays with #807.
+15. **O15 The handle is keyed.** Decided (owner, after the T2 verifier): an unsalted hash of the path let a model
+    confirm a guessed path offline. The handle is an HMAC with 32 random bytes kept in the data folder as
+    `project-handle.key`, created once: written complete into a temp file with mode 0600 (on Windows the data
+    folder's ACL is what protects it) and hard-linked to its name, so the name never shows half a key and a second
+    process racing on an empty folder takes the first one's key; an unusable file is unlinked and replaced. No
+    secret, no handle and no resolution at all, by name included (fails closed). Cost: handles change after a fresh install or a new data folder; a session
+    then asks `listProjects` again or names the project.
 
 ## As built
 
