@@ -7244,6 +7244,7 @@ mark.jsonl-search-hit-active {
   margin-top: 8px;
   font-size: 12px; color: #b0b0c4;
   line-height: 1.5;
+  white-space: pre-line;
   padding: 9px 11px;
   background: rgba(128,136,255,0.06);
   border-left: 2px solid #8088ff;

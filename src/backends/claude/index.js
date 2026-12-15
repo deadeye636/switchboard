@@ -121,9 +121,10 @@ const configFields = [
       'dangerously-skip': 'Dangerous Skip — skip every safety prompt',
     },
     default: 'default',
-    description: 'Which tool calls Claude asks about before running them. Default sends nothing: the mode in your Claude settings applies, and without one Claude starts in auto mode (since Claude Code 2.1.284, where the model supports it; older versions ask each time).' },
+    description: 'Which tool calls Claude asks about before running them.',
+    more: 'Default sends nothing: the mode in your Claude settings applies, and without one Claude starts in auto mode (since Claude Code 2.1.284, where the model supports it; older versions ask each time).' },
   { id: 'model', label: 'Model', type: 'text', default: '', modelDiscovery: true,
-    description: 'An alias (opus, fable, sonnet, haiku) or a model id. Empty = Claude\'s own default.' },
+    description: 'An alias (opus, fable, sonnet, haiku) or a model id; empty uses Claude\'s own default.' },
   // #878. `--effort` applies to an interactive session too (its help carries no "only works with --print").
   // `choicesPerModel`: the form narrows the levels to the ones the chosen model lists (`listModels` answers them
   // per model, ./models.js); a model typed by hand gets the whole list. Measured: a level the model does not take
@@ -132,7 +133,8 @@ const configFields = [
     choices: ['', 'low', 'medium', 'high', 'xhigh', 'max'],
     choiceLabels: { '': "Claude's default", low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' },
     default: '', choicesPerModel: 'model',
-    description: 'How hard the model thinks before it answers. Only the levels the chosen model takes are offered. Empty = Claude\'s own setting.' },
+    description: 'How hard the model thinks before it answers.',
+    more: 'Only the levels the chosen model takes are offered. Empty uses Claude\'s own setting.' },
   { id: 'worktree', label: 'Git worktree', type: 'toggle', default: false },
   // `requires`: this option only means anything while another one is on. Declared, so the generated UI
   // and the contract test both know it — an option that silently does nothing on its own is exactly the
@@ -155,9 +157,11 @@ const configFields = [
   // takes Switchboard's own attention hook with it, so busy/ready falls back to the terminal heuristic.
   // The per-spawn `--settings` binding still applies — restricted honours that one.
   { id: 'restricted', label: 'Restricted mode', type: 'toggle', default: false,
-    description: "Removes the tools that run commands or code, and WebFetch. Also ignores your settings files — which turns off Switchboard's attention hook — and refuses the Bypass permission mode: that combination fails to start." },
+    description: 'Removes the tools that run commands or code, and WebFetch.',
+    more: "Also ignores your settings files, which turns off Switchboard's attention hook, and refuses the Bypass permission mode: that combination fails to start." },
   { id: 'autocompact', label: 'Auto-compact window', type: 'text', default: '',
-    description: 'When the CLI compacts by itself: `auto`, or a size from 100k to 1M (`500k`, `200000`, or `200` as shorthand). An unparseable value stops the session from starting. Empty = the CLI decides.' },
+    description: 'When the CLI compacts by itself: auto, or a size from 100k to 1M; empty lets the CLI decide.',
+    more: 'Examples: 500k, 200000, or 200 as shorthand. An unparseable value stops the session from starting.' },
   // `appliesAt: 'spawn'`: NOT part of the argv this function builds. main.js applies these at the spawn
   // site — mcpEmulation starts the MCP bridge and appends `--ide`, and afkTimeoutSec becomes an env var.
   // They are still this backend's options and still cascade like any other; they just do not land in
@@ -182,7 +186,8 @@ const configFields = [
   // for one session, which is the thing the CLI can only do globally. `0` and empty are NOT the same
   // answer: both send no variable, but `0` wins its scope and empty falls through to the wider one.
   { id: 'afkTimeoutSec', label: 'Question auto-continue after (s)', type: 'number', default: '', appliesAt: 'spawn',
-    description: 'Let this session answer its own AskUserQuestion dialog after N seconds, with whatever is selected so far. `0` = not here, whatever a wider scope says. Empty = inherit that wider scope, and if nothing is set anywhere the CLI decides (it does not auto-continue unless its own "Question auto-continue timeout" setting says so).' },
+    description: 'Let this session answer its own AskUserQuestion dialog after N seconds, with whatever is selected so far.',
+    more: '0 means not here, whatever a wider scope says. Empty inherits that wider scope; if nothing is set anywhere the CLI decides (it does not auto-continue unless its own "Question auto-continue timeout" setting says so).' },
 ];
 
 // Build the Claude argv exactly as main.js:3052-3086 does today. Returns a clean argv array (the
@@ -1324,7 +1329,9 @@ description:
         domId: 'sv-attention-hooks',
         type: 'toggle',
         label: 'Claude Code hooks for attention',
-        description: 'More reliable attention detection than the terminal check alone. Catches permission and tool prompts the terminal heuristic can miss. Adds a reversible hook to <code>~/.claude/settings.json</code>; turning this off removes it again.',
+        description: 'More reliable attention detection than the terminal check alone.',
+        // Plain text: `integrationsHtml` writes `description` raw and `more` escaped, so no markup in either.
+        more: 'Catches permission and tool prompts the terminal heuristic can miss. Adds a reversible hook to ~/.claude/settings.json; turning this off removes it again.',
       },
     ],
   },

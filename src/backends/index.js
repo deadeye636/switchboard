@@ -53,8 +53,8 @@ const UNIVERSAL_FIELDS = [
     // Applied by main.js at the spawn site: it PREFIXES the command line, so it is not part of the argv
     // this backend's buildLaunch returns.
     appliesAt: 'spawn',
-    description: 'Runs in the shell immediately before the CLI, on the same line — e.g. `nvm use 20 &&` or '
-      + '`aws-vault exec profile --`. Setting one makes the session start through a shell instead of '
+    description: 'A shell command that runs on the same line, right before the CLI, e.g. nvm use 20 &&.',
+    more: 'Another example: aws-vault exec profile --. Setting one makes the session start through a shell instead of '
       + 'spawning the binary directly.',
   },
 ];

@@ -596,7 +596,15 @@
   //
   // `backend` is the descriptor the row STORES under (`data-backend`): the owner for a field the modes share.
   // `inherited` is what the project would read from the global scope for that id (`launchLayer`).
-  function inlineFieldRow(backend, f, own, inherited, notes) {
+  // A shared field has one "?", but its modes may word the longer text differently (`backendModes.fieldSplit`
+  // lists them as `moreModes`). Each mode's text goes in as its own paragraph, headed by the mode's label.
+  function withModeMore(f, moreModes) {
+    if (!Array.isArray(moreModes) || !moreModes.length) return f;
+    return { ...f, more: moreModes.map(m => `${m.label}: ${m.more}`).join('\n\n') };
+  }
+
+  function inlineFieldRow(backend, f, own, inherited, notes, moreModes) {
+    f = withModeMore(f, moreModes);
     const overridden = own[f.id] !== undefined && own[f.id] !== null;
     const value = overridden ? own[f.id]
       : (inherited[f.id] !== undefined ? inherited[f.id] : f.default);
@@ -628,7 +636,7 @@
       const own = (id) => (ownDefaults && ownDefaults[id]) || {};
       const inheritedOf = (b) => backendModes.launchLayer(globalDefaults || {}, b, byId);
       const sharedRows = split.shared
-        .map(({ field, notes }) => inlineFieldRow(group.owner, field, own(group.owner.id), inheritedOf(group.owner), notes)).join('');
+        .map(({ field, notes, moreModes }) => inlineFieldRow(group.owner, field, own(group.owner.id), inheritedOf(group.owner), notes, moreModes)).join('');
       const sections = group.modes.filter(m => modes.shown.has(m.id)).map(m => {
         const b = members.find(x => x.id === m.id);
         const rows = split.own[b.id].map(f => inlineFieldRow(b, f, own(b.id), inheritedOf(b), [])).join('');
@@ -711,7 +719,8 @@
   // One launch-option row of the global page. `backend` is the descriptor whose id the row STORES under
   // (`data-backend`): for a field the CLI's modes share that is the owner (#761), whichever mode's gear opened
   // the page. `notes` are the per-mode description lines of a shared field, data from the descriptors.
-  function launchFieldRow(backend, f, stored, disabled, notes) {
+  function launchFieldRow(backend, f, stored, disabled, notes, moreModes) {
+    f = withModeMore(f, moreModes);
     const set = stored[f.id] !== undefined;              // undefined = not set; '' / false ARE set
     const value = set ? stored[f.id] : f.default;
     return `
@@ -746,7 +755,7 @@
       const group = modes.group;
       const split = backendModes.fieldSplit(group);
       const members = [group.owner, ...group.drivers];
-      const sharedRows = split.shared.map(({ field, notes }) => launchFieldRow(group.owner, field, stored, disabled, notes)).join('');
+      const sharedRows = split.shared.map(({ field, notes, moreModes }) => launchFieldRow(group.owner, field, stored, disabled, notes, moreModes)).join('');
       const sections = group.modes.filter(m => modes.shown.has(m.id)).map(m => {
         const b = members.find(x => x.id === m.id);
         const own = (defaults && defaults[b.id]) || {};

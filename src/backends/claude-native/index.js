@@ -40,7 +40,8 @@ const configFields = [
     choices: PERMISSION_MODES,
     choiceLabels: Object.fromEntries(PERMISSION_MODES.map(c => [c, (claudePermission.choiceLabels || {})[c] || c])),
     default: 'default',
-    description: 'Which tool calls Claude asks about before running them. Default sends nothing: the mode in your Claude settings applies, and without one Claude picks its own (auto mode on current versions, where the model supports it).' },
+    description: 'Which tool calls Claude asks about before running them.',
+    more: 'Default sends nothing: the mode in your Claude settings applies, and without one Claude picks its own (auto mode on current versions, where the model supports it).' },
   // Claude's own declarations (#878): the same model list and effort levels, stored once for both modes because
   // the fields are identical (src/shared/backend-modes.js). `--effort` on the pipe: the running session's
   // `get_settings` answered the level the launch sent (measured, docs/backend-formats.md).
@@ -56,7 +57,8 @@ const configFields = [
   // use that hook — its busy state comes from the stream — so that half is left out; the refusal of Bypass is
   // the same CLI check and stays (measured: "bypassPermissions not supported in restricted mode", exit 1).
   { id: 'restricted', label: 'Restricted mode', type: 'toggle', default: false,
-    description: 'Removes the tools that run commands or code, and WebFetch. Also ignores your settings files, and refuses the Bypass permission mode: that combination fails to start.' },
+    description: 'Removes the tools that run commands or code, and WebFetch.',
+    more: 'Also ignores your settings files, and refuses the Bypass permission mode: that combination fails to start.' },
   ...['autocompact'].map(id => claude.configFields.find(f => f.id === id)).filter(Boolean),
   // Spec 37: the piped CLI takes the same `--mcp-config` row, so the discovery offer is Claude's own field.
   ...['discoveryTools', 'reviewTools', 'taskTools'].map(id => claude.configFields.find(f => f.id === id)).filter(Boolean),
@@ -65,7 +67,8 @@ const configFields = [
   // spec 32), and this option is the way OUT: an opt-out whose default, off, sends nothing — the configFields
   // rule (a default describes, it is never sent). Each suggestion is a model call of its own; hence the switch.
   { id: 'promptSuggestionsOff', label: 'Turn off prompt suggestions', type: 'toggle', default: false,
-    description: 'After a turn, Claude suggests a next prompt; Tab takes it into the input. Each suggestion is a small model call of its own — switch this on to stop them.' },
+    description: 'Stops Claude from suggesting a next prompt after each turn.',
+    more: 'Tab takes a suggestion into the input. Each suggestion is a small model call of its own, so switching this on saves those calls.' },
   // NOT offered, and why (#685):
   // - `mcpEmulation` starts the IDE bridge and adds `--ide` at the terminal spawn site. A piped session asks
   //   its approvals over the pipe (`--permission-prompt-tool stdio`) and draws them on a card, so a diff review

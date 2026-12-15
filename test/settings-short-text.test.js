@@ -250,28 +250,6 @@ function descriptorItems() {
 // ---------------------------------------------------------------------------------------------------------
 
 const PENDING_SEED = {
-  T10: [
-    "descriptor:claude/permissionMode",
-    "descriptor:claude/model",
-    "descriptor:claude/effort",
-    "descriptor:claude/restricted",
-    "descriptor:claude/autocompact",
-    "descriptor:claude/afkTimeoutSec",
-    "descriptor:claude/preLaunchCmd",
-    "descriptor:claude/integration attentionHooks",
-    "global/backends:claude/Claude Code hooks for attention",
-
-    "descriptor:codex/preLaunchCmd",
-    "descriptor:agy/preLaunchCmd",
-    "descriptor:hermes/preLaunchCmd",
-    "descriptor:pi/preLaunchCmd",
-    "descriptor:claude-native/permissionMode",
-    "descriptor:claude-native/model",
-    "descriptor:claude-native/effort",
-    "descriptor:claude-native/restricted",
-    "descriptor:claude-native/autocompact",
-    "descriptor:claude-native/promptSuggestionsOff",
-  ],
   T11: [
     "descriptor:codex/model",
     "descriptor:codex/effort",
@@ -327,12 +305,10 @@ for (const [step, keys] of Object.entries(PENDING_SEED)) {
 // exempts anything is stale, like a pending key).
 const PERMANENT = {
   about: 'The About block is a credits and runtime panel, not a field: its prose is not a setting description (#919 D6).',
-  'backend-mode-note': 'The pinned per-mode backend notes say what a mode removes and are deliberately visible; test/backends-panel-modes.test.js pins that (#919 D6).',
 };
 
 function isPermanentlyExempt(item) {
   if (item.cat === 'about') return 'about';
-  if (item.el && item.el.classList.contains('backend-mode-note')) return 'backend-mode-note';
   return null;
 }
 

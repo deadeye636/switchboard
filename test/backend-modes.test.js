@@ -140,8 +140,10 @@ test('a note rides with a shared field only for a driver whose description diffe
   }
   const claudePair = PAIRS.find(g => fieldOf(g.owner, 'restricted'));
   const restricted = modes.fieldSplit(claudePair).shared.find(s => s.field.id === 'restricted');
-  assert.ok(fieldOf(claudePair.owner, 'restricted').description !== fieldOf(claudePair.drivers[0], 'restricted').description);
-  assert.equal(restricted.notes.length, 1, 'D11: restricted carries the driver\'s note');
+  // #919: the short lines are now the same; the modes differ in `more`, which rides along labelled per mode.
+  assert.equal(restricted.notes.length, 0, 'D11: no visible note once the short description is the same');
+  assert.deepEqual(restricted.moreModes.map(m => m.id), claudePair.modes.map(m => m.id), 'D11: each mode\'s `more` is kept');
+  for (const m of restricted.moreModes) assert.equal(m.more, fieldOf(BY_ID[m.id], 'restricted').more);
   const fx = fakeGroup();
   const g = modes.cliGroups(fx.list)[0];
   const split = modes.fieldSplit(g);

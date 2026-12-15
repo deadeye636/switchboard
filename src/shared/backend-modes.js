@@ -159,10 +159,10 @@
   /**
    * What the CLI's page shows once and what it shows per mode. Shared fields (`sharedIdsOfGroup`) carry the
    * owner's declaration plus a note for each driver whose description differs (`{ id, label, description }`,
-   * data from the descriptor). `own` holds, per id, the fields that id's section shows: its declared fields
+   * data from the descriptor), and `moreModes` (each mode's own `more`, labelled) when the modes' `more` differ. `own` holds, per id, the fields that id's section shows: its declared fields
    * that are not shared, in declaration order.
    *
-   * @returns {{ shared: { field: object, notes: object[] }[], own: Object<string, object[]> }}
+   * @returns {{ shared: { field: object, notes: object[], moreModes: { id: string, label: string, more: string }[] }[], own: Object<string, object[]> }}
    */
   function fieldSplit(group) {
     const owner = group.owner;
@@ -177,7 +177,18 @@
           notes.push({ id: d.id, label: mode ? mode.label : d.id, description: theirs.description || '' });
         }
       }
-      return { field, notes };
+      // The longer text (`more`) per mode, only when the modes disagree: the page draws one "?" for a shared field,
+      // so a mode's own `more` would be lost unless it is listed with its label.
+      const moreModes = [];
+      let moreDiffers = false;
+      for (const m of group.modes) {
+        const member = m.id === owner.id ? owner : drivers.find(d => d.id === m.id);
+        const f = member ? fieldsOf(member).find(x => x.id === field.id) : null;
+        const more = (f && f.more) || '';
+        if (more !== (field.more || '')) moreDiffers = true;
+        if (more) moreModes.push({ id: m.id, label: m.label, more });
+      }
+      return { field, notes, moreModes: moreDiffers ? moreModes : [] };
     });
     const own = {};
     for (const b of [owner, ...drivers]) own[b.id] = fieldsOf(b).filter(f => !sharedIds.has(f.id));

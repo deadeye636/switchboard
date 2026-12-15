@@ -136,6 +136,23 @@ test('shared controls carry the owner id, own controls their mode id, and nothin
   } finally { ctx.close(); }
 });
 
+test('a shared field whose modes word only the longer text differently: each mode\'s text sits behind the "?", labelled, and no visible note is drawn', async () => {
+  const R = { id: 'restricted', label: 'Restricted', type: 'toggle', default: false, description: 'Same short line.' };
+  const D = base('cli-d', 'CLI D', { configFields: [MODEL, { ...R, more: 'Terminal wording of the rest.' }] });
+  const D_GUI = base('cli-d-gui', 'CLI D (GUI)', { transcriptsOf: 'cli-d', modeLabel: 'GUI', configFields: [MODEL, { ...R, more: 'GUI wording of the rest.' }] });
+  const ctx = await setup([D, D_GUI]);
+  try {
+    const page = openGear(ctx, 'cli-d');
+    assert.ok(input(page, 'cli-d', 'restricted'), 'the field is shared, stored under the owner');
+    assert.equal(page.querySelector('.backend-mode-note'), null, 'the short description is the same, so no visible note');
+    const more = page.querySelector('.settings-more');
+    assert.ok(more, 'the "?" block is drawn');
+    assert.ok(page.querySelector('.settings-help'), 'with its "?" button');
+    assert.match(more.textContent, /Terminal: Terminal wording of the rest\./);
+    assert.match(more.textContent, /GUI: GUI wording of the rest\./);
+  } finally { ctx.close(); }
+});
+
 test('a Pi-shaped pair: the driver-only gate and rules sit in the GUI section and keep their requires link', async () => {
   const ctx = await setup([B, B_GUI]);
   try {
