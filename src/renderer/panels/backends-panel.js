@@ -847,12 +847,21 @@
   // previous message as the "fresh" packet).
   const firstLine = (text) => String(text || '').split('\n')[0].trim();
 
+  // A note under a section title: one short line (`short`) and the rest (`more`, markup) behind a "?" (#919).
+  // The wiring is the one the settings screen and the template dialog already bind.
+  const shortNoteHtml = (short, more, cls = 'settings-hint') => `
+        <div class="settings-field-info">
+          <div class="settings-field-header"><div class="${cls}">${short}</div><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+          <div class="settings-more">${more}</div>
+        </div>`;
+
   function promptOverridesHtml(backend, values, globals) {
-    const row = (kind, id, label, hint, value, placeholder) => `
+    const row = (kind, id, label, hint, more, value, placeholder) => `
         <div class="settings-field settings-field-wide">
           <div class="settings-field-info">
-            <span class="settings-label">${esc(label)}</span>
+            <div class="settings-field-header"><span class="settings-label">${esc(label)}</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
             <div class="settings-description">${hint}</div>
+            <div class="settings-more">${more}</div>
           </div>
           <div class="settings-field-control">
             <textarea class="settings-input backend-prompt-override" rows="4"
@@ -864,19 +873,24 @@
     return `
       <div class="settings-section">
         <div class="settings-section-title">Handoff</div>
-        <div class="settings-hint">A handoff is written either by THIS session's agent (it summarises what it holds) or by a NEW one (it reads this session's transcript). Each has its own prompt; leave a field empty to use the global one.</div>
+        ${shortNoteHtml('A handoff is written by this session\'s agent or by a new one; empty uses the global prompt.',
+          'THIS session\'s agent summarises what it holds; a NEW one reads this session\'s transcript. Each has its own prompt, and a field left empty uses the global one.')}
         ${row('summarise', 'sum', `Summarise prompt — asked of a ${backend.label} session`,
-          `Sent to the ${esc(backend.label)} agent that ran the session. A slash command is sent to it exactly as you write it — use ${esc(backend.label)}'s own command or skill here.`,
+          `Sent to the ${esc(backend.label)} agent that ran the session.`,
+          `A slash command is sent to it exactly as you write it — use ${esc(backend.label)}'s own command or skill here.`,
           (values || {}).summarise, (globals || {}).summarise)}
         ${row('read', 'read', `Read prompt — given to a new ${backend.label} session`,
-          `Sent to a fresh ${esc(backend.label)} agent that reads the old session's transcript. <code>{transcript}</code> is the path it can open.`,
+          `Sent to a fresh ${esc(backend.label)} agent that reads the old session's transcript.`,
+          '<code>{transcript}</code> is the path it can open.',
           (values || {}).read, (globals || {}).read)}
       </div>
       <div class="settings-section">
         <div class="settings-section-title">Plan</div>
-        <div class="settings-hint">What the command palette's <b>Write a plan</b> action types into a ${esc(backend.label)} session. Leave it empty to use the global prompt.</div>
+        ${shortNoteHtml(`Typed into a ${esc(backend.label)} session by Write a plan; empty uses the global prompt.`,
+          'This is what the command palette\'s <b>Write a plan</b> action types.')}
         ${row('plan', 'plan', `Plan prompt — asked of a ${backend.label} session`,
-          `Sent to the ${esc(backend.label)} agent, which writes the file itself. <code>{planPath}</code> is where this project keeps plans. This override matters more here than it does for handoffs: a CLI with a plan mode of its own names its files differently from one that has none.`,
+          `Sent to the ${esc(backend.label)} agent, which writes the plan file itself.`,
+          `<code>{planPath}</code> is where this project keeps plans. This override matters more here than it does for handoffs: a CLI with a plan mode of its own names its files differently from one that has none.`,
           (values || {}).plan, (globals || {}).plan)}
       </div>`;
   }
@@ -997,11 +1011,12 @@
 
       dialog.innerHTML = `
         <h3>${isNew ? 'New template' : 'Edit template'}</h3>
-        <div class="settings-hint">A template is a named set of defaults for a backend — <em>Codex with this model and sandbox</em>, or <em>Claude Code pointed at another endpoint</em>. It launches that backend's binary; its launch options live on its own page, reachable from the gear on its row.</div>
+        ${shortNoteHtml('A template is a named set of defaults that launches its backend\'s binary.',
+          'For example <em>Codex with this model and sandbox</em>, or <em>Claude Code pointed at another endpoint</em>. Its launch options live on the backend\'s own page, reachable from the gear on its row.')}
         <div class="settings-field">
           <div class="settings-field-info">
             <span class="settings-label">Backend</span>
-            <div class="settings-description">Which CLI this template runs. Its launch options and its session store are that backend's.</div>
+            <div class="settings-description">Which CLI this template runs; its options and sessions are that backend's.</div>
           </div>
           <div class="settings-field-control">
             <select class="settings-select" id="be-base" ${isNew ? '' : 'disabled'}>
@@ -1009,7 +1024,7 @@
             </select>
           </div>
         </div>
-        ${isNew ? '' : '<div class="settings-hint">A template cannot change backend after it is created — its existing sessions belong to the one it was launched with.</div>'}
+        ${isNew ? '' : '<div class="settings-hint">The backend is fixed once created: its sessions belong to the one it launched with.</div>'}
         <div class="settings-field">
           <div class="settings-field-info">
             <span class="settings-label">Name</span>
@@ -1036,7 +1051,8 @@
              all, while Codex's first field had one (#190). Title + fields: paintOptions() below. -->
         <div class="settings-section">
           <div class="settings-section-title" id="be-options-title"></div>
-          <div class="settings-hint">What this template starts its backend with. An option you leave on <em>Use the backend's default</em> follows that backend's own settings — now and after you change them.</div>
+          ${shortNoteHtml('What this template starts its backend with.',
+            'An option you leave on <em>Use the backend\'s default</em> follows that backend\'s own settings — now and after you change them.')}
           <!-- Hidden on a base that declares no endpoint variables: there they would be two boxes
                writing variables that CLI never reads. -->
           <div id="be-endpoint" ${baseHasEndpoint() ? '' : 'hidden'}>
@@ -1051,8 +1067,9 @@
             </div>
             <div class="settings-field">
               <div class="settings-field-info">
-                <span class="settings-label">Endpoint fast model</span>
-                <div class="settings-description">The small/fast model, redirected to this endpoint. Leave empty to reuse the model above — never leave it pointing at Anthropic, that would send the host key to the wrong endpoint.</div>
+                <div class="settings-field-header"><span class="settings-label">Endpoint fast model</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+                <div class="settings-description">The small/fast model, redirected to this endpoint; empty reuses the model above.</div>
+                <div class="settings-more">Never leave it pointing at Anthropic: that would send the host key to the wrong endpoint.</div>
               </div>
               <div class="settings-field-control">
                 <input type="text" class="settings-input" id="be-haiku" value="${esc(haikuSeed)}" placeholder="same as Model">
@@ -1711,7 +1728,8 @@
         ${templatesDirty ? '<div class="settings-notice backend-caveat">Your template changes are applied when you save your settings.</div>' : ''}
         ${profileBackends.length
           ? profileBackends.map(profileRow).join('')
-          : '<div class="settings-field"><div class="settings-field-info"><div class="settings-description">No templates yet. A template is a named set of defaults for a backend — <em>Codex with this model and sandbox</em>, or <em>Claude Code pointed at another endpoint</em>. Start from one below.</div></div></div>'}
+          : `<div class="settings-field">${shortNoteHtml('No templates yet; start one from the list below.',
+              'A template is a named set of defaults for a backend — <em>Codex with this model and sandbox</em>, or <em>Claude Code pointed at another endpoint</em>.', 'settings-description')}</div>`}
       </div>
 
       <div class="settings-section">
@@ -1728,8 +1746,9 @@
       <div class="settings-section">
         <div class="settings-field">
           <div class="settings-field-info">
-            <span class="settings-label">Default for new sessions</span>
-            <div class="settings-description">What a plain new-session action launches. Only enabled backends and the templates that run on them are listed.</div>
+            <div class="settings-field-header"><span class="settings-label">Default for new sessions</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+            <div class="settings-description">What a plain new-session action launches.</div>
+            <div class="settings-more">Only enabled backends and the templates that run on them are listed.</div>
             <div class="settings-notice backend-caveat" id="sv-no-backend-warning" hidden>No backend is enabled — nothing can be launched until you switch one on. Your existing sessions stay visible and searchable.</div>
           </div>
           <div class="settings-field-control">
