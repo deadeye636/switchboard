@@ -14,7 +14,7 @@ const bridge = require('../src/servers/mcp-bridge');
 const { DISCOVERY_TOOLS } = require('../src/servers/discovery-tools');
 
 const log = { info() {}, debug() {}, warn() {}, error() {} };
-const NAMES = ['listSessions', 'readSession', 'listHandoffs', 'readHandoff'];
+const NAMES = ['listProjects', 'listSessions', 'readSession', 'listHandoffs', 'readHandoff'];
 let seq = 0;
 
 function fakeReader(overrides = {}) {

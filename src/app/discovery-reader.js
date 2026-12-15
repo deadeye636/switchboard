@@ -16,6 +16,8 @@
 
 const path = require('path');
 const { samePath, pathKey } = require('./path-containment');
+// The one refusal sentence; a project named without a usable access object gets the same one.
+const { REFUSAL: NO_ACCESS } = require('./project-access');
 const { buildTurnView, DEFAULTS: TURN_DEFAULTS, MAXIMA: TURN_MAXIMA } = require('../session/turn-view');
 
 const NO_SUCH_SESSION = 'No such session in this project.';
@@ -69,12 +71,14 @@ function capabilityState(descriptor, id) {
  *   backends           the registry (`get(id)`) — the only source of a backend's label and transcript reader
  *   handoffs           { getHandoffs(projectPath), isAllowedHandoffPath(file, projectPath) }
  *   isForeignNetworkFile  (path) => boolean — a network path is refused before any stat
+ *   access             optional `projectAccess.forCaller(...)` ({ listProjects, check }); without it a call naming a
+ *                      `project` is refused (#918). Its check runs before any data of another project is read
  *   log                electron-log
  */
 function createDiscoveryReader(deps = {}) {
   const { projectPath, log } = deps;
   // A string, or a getter for a caller whose id moves after the launch (a re-key); read per call.
-  const callerId = () => (typeof deps.callerSessionId === 'function' ? deps.callerSessionId() : (deps.callerSessionId || null));
+  const ownCallerId = () => (typeof deps.callerSessionId === 'function' ? deps.callerSessionId() : (deps.callerSessionId || null));
   const warn = (message, err) => {
     try { if (log && log.warn) log.warn(`[discovery] ${message}${err ? `: ${err && err.message ? err.message : err}` : ''}`); } catch {}
   };
@@ -82,204 +86,249 @@ function createDiscoveryReader(deps = {}) {
     try { if (log && log.error) log.error(`[discovery] ${what}`); } catch {}
     return { ok: false, error: UNAVAILABLE };
   };
-  const hasProject = typeof projectPath === 'string' && projectPath.trim() !== '';
+  // One reader per project: the caller's own (`projectPath`, the old code unchanged) or, for a call with a
+  // `project`, the checked target (#918). `selfId` marks the caller's own session in a row; none for a target.
+  function readerFor(projectPath, callerId) {
+    const hasProject = typeof projectPath === 'string' && projectPath.trim() !== '';
 
-  function labelOf(backendId) {
-    try {
-      const d = deps.backends && deps.backends.get(backendId);
-      return (d && d.label) || backendId;
-    } catch { return backendId; }
-  }
-
-  function isLive(sessionId) {
-    const s = deps.activeSessions && deps.activeSessions.get && deps.activeSessions.get(sessionId);
-    return !!s && !s.exited;
-  }
-
-  function rowOf(row, meta) {
-    const m = meta && meta.get ? meta.get(row.sessionId) : null;
-    const backendId = row.backendId || null;
-    return {
-      id: row.sessionId,
-      backend: { id: backendId, label: labelOf(backendId) },
-      title: cap((m && m.name) || row.aiTitle || row.summary || row.firstPrompt || '', TITLE_CAP),
-      firstPrompt: cap(row.firstPrompt || '', FIRST_PROMPT_CAP),
-      state: isLive(row.sessionId) ? 'running' : 'stopped',
-      lastActivity: iso(row.lastEntryAt || row.modified),
-      startedAt: iso(row.startedAt || row.created),
-      turns: row.userMessageCount || 0,
-      messages: row.messageCount || 0,
-      self: row.sessionId === callerId(),
-    };
-  }
-
-  /** The project's sessions, newest activity first — subagent and archived rows left out. Re-derived per call. */
-  function derive() {
-    if (typeof deps.getCachedSessions !== 'function' || typeof deps.getSessionMeta !== 'function') return null;
-    const rows = deps.getCachedSessions() || [];
-    const meta = deps.getSessionMeta() || new Map();
-    const key = pathKey(projectPath);
-    if (!key) return [];
-    const out = [];
-    for (const row of rows) {
-      if (!row || !row.sessionId || !row.projectPath) continue;
-      if (row.parentSessionId || row.agentId) continue;
-      const m = meta.get ? meta.get(row.sessionId) : null;
-      if (m && m.archived) continue;
-      if (pathKey(row.projectPath) !== key) continue;
-      out.push({ row, view: rowOf(row, meta) });
-    }
-    out.sort((a, b) => String(b.view.lastActivity || '').localeCompare(String(a.view.lastActivity || '')));
-    return out;
-  }
-
-  function listSessions(args = {}) {
-    if (!hasProject) return { ok: false, error: NO_PROJECT };
-    try {
-      const all = derive();
-      if (!all) return unavailable('listSessions: the session reader is missing');
-      const limit = clamp(args.limit, LIMITS.sessions.def, LIMITS.sessions.max);
-      return { ok: true, total: all.length, sessions: all.slice(0, limit).map((e) => e.view) };
-    } catch (err) {
-      warn('listSessions failed', err);
-      return { ok: false, error: UNAVAILABLE };
-    }
-  }
-
-  async function readSession(args = {}) {
-    if (!hasProject) return { ok: false, error: NO_PROJECT };
-    try {
-      const all = derive();
-      if (!all) return unavailable('readSession: the session reader is missing');
-      const id = typeof args.sessionId === 'string' ? args.sessionId : '';
-      // The listing is the allow-list: a session of another project and one that does not exist are both
-      // simply absent from it, and answer the same sentence.
-      const hit = id ? all.find((e) => e.row.sessionId === id) : null;
-      if (!hit) return { ok: false, error: NO_SUCH_SESSION };
-      // The row's project is the caller's by the key compare above; the real-path compare is the guard.
-      if (!samePath(hit.row.projectPath, projectPath)) return { ok: false, error: NO_SUCH_SESSION };
-
-      const descriptor = deps.backends && deps.backends.get(hit.row.backendId);
-      const state = capabilityState(descriptor, 'turnDigest');
-      if (!descriptor || typeof descriptor.readTurnDigest !== 'function' || state === 'no') {
-        return { ok: true, session: hit.view, available: false, reason: 'No transcript view is available for this backend.' };
-      }
-      const turns = clamp(args.turns, TURN_DEFAULTS.turns, TURN_MAXIMA.turns);
-      const maxMessages = Math.min(MAX_MESSAGES, turns * MESSAGES_PER_TURN);
-      let digest = null;
+    function labelOf(backendId) {
       try {
-        digest = await descriptor.readTurnDigest(hit.row, { maxMessages, signal: AbortSignal.timeout(DIGEST_TIMEOUT_MS) });
+        const d = deps.backends && deps.backends.get(backendId);
+        return (d && d.label) || backendId;
+      } catch { return backendId; }
+    }
+
+    function isLive(sessionId) {
+      const s = deps.activeSessions && deps.activeSessions.get && deps.activeSessions.get(sessionId);
+      return !!s && !s.exited;
+    }
+
+    function rowOf(row, meta) {
+      const m = meta && meta.get ? meta.get(row.sessionId) : null;
+      const backendId = row.backendId || null;
+      return {
+        id: row.sessionId,
+        backend: { id: backendId, label: labelOf(backendId) },
+        title: cap((m && m.name) || row.aiTitle || row.summary || row.firstPrompt || '', TITLE_CAP),
+        firstPrompt: cap(row.firstPrompt || '', FIRST_PROMPT_CAP),
+        state: isLive(row.sessionId) ? 'running' : 'stopped',
+        lastActivity: iso(row.lastEntryAt || row.modified),
+        startedAt: iso(row.startedAt || row.created),
+        turns: row.userMessageCount || 0,
+        messages: row.messageCount || 0,
+        self: callerId ? row.sessionId === callerId() : false,
+      };
+    }
+
+    /** The project's sessions, newest activity first — subagent and archived rows left out. Re-derived per call. */
+    function derive() {
+      if (typeof deps.getCachedSessions !== 'function' || typeof deps.getSessionMeta !== 'function') return null;
+      const rows = deps.getCachedSessions() || [];
+      const meta = deps.getSessionMeta() || new Map();
+      const key = pathKey(projectPath);
+      if (!key) return [];
+      const out = [];
+      for (const row of rows) {
+        if (!row || !row.sessionId || !row.projectPath) continue;
+        if (row.parentSessionId || row.agentId) continue;
+        const m = meta.get ? meta.get(row.sessionId) : null;
+        if (m && m.archived) continue;
+        if (pathKey(row.projectPath) !== key) continue;
+        out.push({ row, view: rowOf(row, meta) });
+      }
+      out.sort((a, b) => String(b.view.lastActivity || '').localeCompare(String(a.view.lastActivity || '')));
+      return out;
+    }
+
+    function listSessions(args = {}) {
+      if (!hasProject) return { ok: false, error: NO_PROJECT };
+      try {
+        const all = derive();
+        if (!all) return unavailable('listSessions: the session reader is missing');
+        const limit = clamp(args.limit, LIMITS.sessions.def, LIMITS.sessions.max);
+        return { ok: true, total: all.length, sessions: all.slice(0, limit).map((e) => e.view) };
       } catch (err) {
-        warn(`readTurnDigest failed for a ${hit.row.backendId} session`, err);
-        return { ok: true, session: hit.view, available: false, reason: 'The transcript could not be read.' };
+        warn('listSessions failed', err);
+        return { ok: false, error: UNAVAILABLE };
       }
-      if (!digest || !Array.isArray(digest.messages)) {
-        return { ok: true, session: hit.view, available: false, reason: 'No transcript view is available for this session.' };
-      }
-      const view = buildTurnView(digest.messages, {
-        turns: args.turns,
-        roles: args.roles,
-        maxCharsPerTurn: args.maxCharsPerTurn,
-        partial: digest.partial === true,
-      });
-      const result = {
-        ok: true, session: hit.view, available: true,
-        turns: view.turns, returned: view.returned, omitted: view.omitted, partial: view.partial,
-      };
-      if (view.partial || view.omitted > 0) {
-        result.note = 'Older history exists that this call did not return.';
-      }
-      return result;
-    } catch (err) {
-      warn('readSession failed', err);
-      return { ok: false, error: UNAVAILABLE };
     }
-  }
 
-  /** The id of a packet: its path relative to the project root, with forward slashes. */
-  function handoffId(filePath) {
-    return path.relative(path.resolve(projectPath), filePath).split(path.sep).join('/');
-  }
+    async function readSession(args = {}) {
+      if (!hasProject) return { ok: false, error: NO_PROJECT };
+      try {
+        const all = derive();
+        if (!all) return unavailable('readSession: the session reader is missing');
+        const id = typeof args.sessionId === 'string' ? args.sessionId : '';
+        // The listing is the allow-list: a session of another project and one that does not exist are both
+        // simply absent from it, and answer the same sentence.
+        const hit = id ? all.find((e) => e.row.sessionId === id) : null;
+        if (!hit) return { ok: false, error: NO_SUCH_SESSION };
+        // The row's project is the caller's by the key compare above; the real-path compare is the guard.
+        if (!samePath(hit.row.projectPath, projectPath)) return { ok: false, error: NO_SUCH_SESSION };
 
-  function derivedHandoffs() {
-    const h = deps.handoffs;
-    if (!h || typeof h.getHandoffs !== 'function' || typeof h.isAllowedHandoffPath !== 'function') return null;
-    return (h.getHandoffs(projectPath) || []).map((row) => ({ row, id: handoffId(row.filePath) }));
-  }
-
-  function listHandoffs(args = {}) {
-    if (!hasProject) return { ok: false, error: NO_PROJECT };
-    try {
-      const all = derivedHandoffs();
-      if (!all) return unavailable('listHandoffs: the handoff reader is missing');
-      const limit = clamp(args.limit, LIMITS.handoffs.def, LIMITS.handoffs.max);
-      return {
-        ok: true,
-        total: all.length,
-        handoffs: all.slice(0, limit).map(({ row, id }) => ({
-          id,
-          title: row.title,
-          modified: row.modified,
-          createdAt: row.createdAt || null,
-          backend: row.backendId || null,
-          bytes: Buffer.byteLength(row.content || '', 'utf8'),
-        })),
-      };
-    } catch (err) {
-      warn('listHandoffs failed', err);
-      return { ok: false, error: UNAVAILABLE };
-    }
-  }
-
-  // An id that is not a plain relative `.md` path under the project root is refused before anything is
-  // resolved: no `..`, no absolute or drive path, no backslash, no network prefix.
-  function plainRelativeId(id) {
-    if (typeof id !== 'string' || id === '' || id.length > 1024) return false;
-    if (id.includes('\\') || id.includes('\0') || id.startsWith('/') || /^[A-Za-z]:/.test(id)) return false;
-    if (id.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')) return false;
-    return id.toLowerCase().endsWith('.md');
-  }
-
-  function readHandoff(args = {}) {
-    if (!hasProject) return { ok: false, error: NO_PROJECT };
-    try {
-      const id = args.id;
-      if (!plainRelativeId(id)) return { ok: false, error: NO_SUCH_HANDOFF };
-      const resolved = path.resolve(projectPath, id);
-      // A network path is refused before any stat (#780); then it must be an allowed handoff path of THIS
-      // project and be in the fresh listing.
-      if (typeof deps.isForeignNetworkFile === 'function' && deps.isForeignNetworkFile(resolved)) {
-        return { ok: false, error: NO_SUCH_HANDOFF };
+        const descriptor = deps.backends && deps.backends.get(hit.row.backendId);
+        const state = capabilityState(descriptor, 'turnDigest');
+        if (!descriptor || typeof descriptor.readTurnDigest !== 'function' || state === 'no') {
+          return { ok: true, session: hit.view, available: false, reason: 'No transcript view is available for this backend.' };
+        }
+        const turns = clamp(args.turns, TURN_DEFAULTS.turns, TURN_MAXIMA.turns);
+        const maxMessages = Math.min(MAX_MESSAGES, turns * MESSAGES_PER_TURN);
+        let digest = null;
+        try {
+          digest = await descriptor.readTurnDigest(hit.row, { maxMessages, signal: AbortSignal.timeout(DIGEST_TIMEOUT_MS) });
+        } catch (err) {
+          warn(`readTurnDigest failed for a ${hit.row.backendId} session`, err);
+          return { ok: true, session: hit.view, available: false, reason: 'The transcript could not be read.' };
+        }
+        if (!digest || !Array.isArray(digest.messages)) {
+          return { ok: true, session: hit.view, available: false, reason: 'No transcript view is available for this session.' };
+        }
+        const view = buildTurnView(digest.messages, {
+          turns: args.turns,
+          roles: args.roles,
+          maxCharsPerTurn: args.maxCharsPerTurn,
+          partial: digest.partial === true,
+        });
+        const result = {
+          ok: true, session: hit.view, available: true,
+          turns: view.turns, returned: view.returned, omitted: view.omitted, partial: view.partial,
+        };
+        if (view.partial || view.omitted > 0) {
+          result.note = 'Older history exists that this call did not return.';
+        }
+        return result;
+      } catch (err) {
+        warn('readSession failed', err);
+        return { ok: false, error: UNAVAILABLE };
       }
+    }
+
+    /** The id of a packet: its path relative to the project root, with forward slashes. */
+    function handoffId(filePath) {
+      return path.relative(path.resolve(projectPath), filePath).split(path.sep).join('/');
+    }
+
+    function derivedHandoffs() {
       const h = deps.handoffs;
-      if (!h || typeof h.isAllowedHandoffPath !== 'function' || typeof h.getHandoffs !== 'function') {
-        return unavailable('readHandoff: the handoff reader is missing');
-      }
-      if (!h.isAllowedHandoffPath(resolved, projectPath)) return { ok: false, error: NO_SUCH_HANDOFF };
-      const hit = derivedHandoffs().find((e) => e.id === id);
-      if (!hit) return { ok: false, error: NO_SUCH_HANDOFF };
+      if (!h || typeof h.getHandoffs !== 'function' || typeof h.isAllowedHandoffPath !== 'function') return null;
+      return (h.getHandoffs(projectPath) || []).map((row) => ({ row, id: handoffId(row.filePath) }));
+    }
 
-      const chars = Array.from(hit.row.content || '');
-      const offset = Math.min(chars.length, Math.max(0, Math.floor(Number(args.offset)) || 0));
-      const maxChars = clamp(args.maxChars, LIMITS.handoffChars.def, LIMITS.handoffChars.max);
-      const slice = chars.slice(offset, offset + maxChars);
+    function listHandoffs(args = {}) {
+      if (!hasProject) return { ok: false, error: NO_PROJECT };
+      try {
+        const all = derivedHandoffs();
+        if (!all) return unavailable('listHandoffs: the handoff reader is missing');
+        const limit = clamp(args.limit, LIMITS.handoffs.def, LIMITS.handoffs.max);
+        return {
+          ok: true,
+          total: all.length,
+          handoffs: all.slice(0, limit).map(({ row, id }) => ({
+            id,
+            title: row.title,
+            modified: row.modified,
+            createdAt: row.createdAt || null,
+            backend: row.backendId || null,
+            bytes: Buffer.byteLength(row.content || '', 'utf8'),
+          })),
+        };
+      } catch (err) {
+        warn('listHandoffs failed', err);
+        return { ok: false, error: UNAVAILABLE };
+      }
+    }
+
+    // An id that is not a plain relative `.md` path under the project root is refused before anything is
+    // resolved: no `..`, no absolute or drive path, no backslash, no network prefix.
+    function plainRelativeId(id) {
+      if (typeof id !== 'string' || id === '' || id.length > 1024) return false;
+      if (id.includes('\\') || id.includes('\0') || id.startsWith('/') || /^[A-Za-z]:/.test(id)) return false;
+      if (id.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')) return false;
+      return id.toLowerCase().endsWith('.md');
+    }
+
+    function readHandoff(args = {}) {
+      if (!hasProject) return { ok: false, error: NO_PROJECT };
+      try {
+        const id = args.id;
+        if (!plainRelativeId(id)) return { ok: false, error: NO_SUCH_HANDOFF };
+        const resolved = path.resolve(projectPath, id);
+        // A network path is refused before any stat (#780); then it must be an allowed handoff path of THIS
+        // project and be in the fresh listing.
+        if (typeof deps.isForeignNetworkFile === 'function' && deps.isForeignNetworkFile(resolved)) {
+          return { ok: false, error: NO_SUCH_HANDOFF };
+        }
+        const h = deps.handoffs;
+        if (!h || typeof h.isAllowedHandoffPath !== 'function' || typeof h.getHandoffs !== 'function') {
+          return unavailable('readHandoff: the handoff reader is missing');
+        }
+        if (!h.isAllowedHandoffPath(resolved, projectPath)) return { ok: false, error: NO_SUCH_HANDOFF };
+        const hit = derivedHandoffs().find((e) => e.id === id);
+        if (!hit) return { ok: false, error: NO_SUCH_HANDOFF };
+
+        const chars = Array.from(hit.row.content || '');
+        const offset = Math.min(chars.length, Math.max(0, Math.floor(Number(args.offset)) || 0));
+        const maxChars = clamp(args.maxChars, LIMITS.handoffChars.def, LIMITS.handoffChars.max);
+        const slice = chars.slice(offset, offset + maxChars);
+        return {
+          ok: true,
+          id,
+          title: hit.row.title,
+          offset,
+          returned: slice.length,
+          total: chars.length,
+          more: offset + slice.length < chars.length,
+          text: slice.join(''),
+        };
+      } catch (err) {
+        warn('readHandoff failed', err);
+        return { ok: false, error: UNAVAILABLE };
+      }
+    }
+
+    return { listSessions, readSession, listHandoffs, readHandoff };
+  }
+
+  const own = readerFor(projectPath, ownCallerId);
+
+  // A call naming a `project` (spec 51): nothing is read before `access.check('read', ref)` passed. Without an
+  // `access` any non-empty project is refused (fail closed). The refusal sentence is the one the check answers.
+  const named = (args) => (args && typeof args.project === 'string' && args.project.trim() !== '' ? args.project : null);
+  async function forTarget(ref, method, args) {
+    if (!deps.access || typeof deps.access.check !== 'function') return { ok: false, error: NO_ACCESS };
+    let res;
+    try { res = await deps.access.check('read', ref); } catch (err) { warn(`${method}: the access check failed`, { message: err && err.name }); return { ok: false, error: NO_ACCESS }; }
+    if (!res || res.ok !== true || typeof res.path !== 'string') return { ok: false, error: res && typeof res.text === 'string' && res.text ? res.text : NO_ACCESS };
+    return readerFor(res.path, null)[method](args);
+  }
+  const route = (method) => (args = {}) => (named(args) === null ? own[method](args) : forTarget(named(args), method, args));
+
+  /** The caller's own project first, then every project granting it read or start: `{ id, name, self, access }`. No path. */
+  async function listProjects() {
+    try {
+      if (!deps.access || typeof deps.access.listProjects !== 'function') return { ok: false, error: UNAVAILABLE };
+      const rows = await deps.access.listProjects();
+      if (!Array.isArray(rows)) return { ok: false, error: UNAVAILABLE };
       return {
         ok: true,
-        id,
-        title: hit.row.title,
-        offset,
-        returned: slice.length,
-        total: chars.length,
-        more: offset + slice.length < chars.length,
-        text: slice.join(''),
+        projects: rows.map((r) => {
+          const row = { name: r.name, self: r.own === true, access: [...(r.read ? ['read'] : []), ...(r.start ? ['start'] : [])] };
+          return typeof r.handle === 'string' && r.handle ? { id: r.handle, ...row } : row;
+        }),
       };
     } catch (err) {
-      warn('readHandoff failed', err);
+      warn('listProjects failed', err);
       return { ok: false, error: UNAVAILABLE };
     }
   }
 
-  return { listSessions, readSession, listHandoffs, readHandoff };
+  return {
+    listSessions: route('listSessions'),
+    readSession: route('readSession'),
+    listHandoffs: route('listHandoffs'),
+    readHandoff: route('readHandoff'),
+    listProjects,
+  };
 }
 
 module.exports = { createDiscoveryReader, NO_SUCH_SESSION, NO_SUCH_HANDOFF, UNAVAILABLE, LIMITS };

@@ -39,7 +39,7 @@ const claude = require('../src/backends/claude');
 const claudeNative = require('../src/backends/claude-native');
 
 const log = { info() {}, debug() {}, warn() {}, error() {} };
-const TOOLS = ['listSessions', 'readSession', 'listHandoffs', 'readHandoff'];
+const TOOLS = ['listProjects', 'listSessions', 'readSession', 'listHandoffs', 'readHandoff'];
 
 // ---- fixture: two projects, sessions of two (invented) backend ids, one long transcript, handoffs ----------
 handoffs.init({

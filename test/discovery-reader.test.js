@@ -313,3 +313,103 @@ test('the module is db-free and electron-free, and names no backend', () => {
   assert.ok(!/require\(['"][^'"]*db\/db['"]\)/.test(src));
   assert.ok(!/['"](claude|codex|pi|hermes|agy)['"]/.test(src));
 });
+
+// ── #918 T5: a call naming another project ───────────────────────────────────
+
+const REFUSAL_TEXT = 'No access to that project.';
+
+function fakeAccess(grants, calls = []) {
+  return {
+    check: async (kind, ref) => {
+      calls.push([kind, ref]);
+      const g = grants[ref];
+      return g && g[kind] === true ? { ok: true, path: g.path, name: g.name, owner: g.path } : { ok: false, isError: true, text: REFUSAL_TEXT };
+    },
+    listProjects: async () => [
+      { name: 'Mine', own: true, read: true, start: true }, // no handle: a refused source
+      { handle: 'p-aaaaaaaaaaaa', name: 'Other', own: false, read: true, start: false },
+      { handle: 'p-bbbbbbbbbbbb', name: 'Starter', own: false, read: false, start: true },
+    ],
+  };
+}
+
+test('#918: a granted read answers the target project, not the caller, and self is false', async () => {
+  const mine = tempProject('sbd-mine-');
+  const other = tempProject('sbd-other-');
+  const rows = [sessionRow('mine-1', mine), sessionRow('other-1', other)];
+  const calls = [];
+  const r = readerFor(mine, { rows, caller: 'mine-1', extra: { access: fakeAccess({ other: { read: true, path: other, name: 'Other' } }, calls) } });
+  const own = r.listSessions({});
+  assert.deepEqual(own.sessions.map((s) => s.id), ['mine-1']);
+  assert.equal(own.sessions[0].self, true);
+  const viaTarget = await r.listSessions({ project: 'other' });
+  assert.deepEqual(viaTarget.sessions.map((s) => s.id), ['other-1']);
+  assert.equal(viaTarget.sessions[0].self, false);
+  assert.deepEqual(calls, [['read', 'other']]);
+  // the caller's own session id with the target's project is the "no such session" sentence
+  const miss = await r.readSession({ project: 'other', sessionId: 'mine-1' });
+  assert.deepEqual(miss, { ok: false, error: NO_SUCH_SESSION });
+});
+
+test('#918: no grant, a start-only grant, or no access object give the one refusal sentence and read nothing', async () => {
+  const mine = tempProject('sbd-mine-');
+  const other = tempProject('sbd-other-');
+  const counts = { sessions: 0, handoffs: 0 };
+  const spy = {
+    getHandoffs: () => { counts.handoffs += 1; return []; },
+    isAllowedHandoffPath: () => { counts.handoffs += 1; return true; },
+  };
+  const rows = () => { counts.sessions += 1; return [sessionRow('x', other)]; };
+  const make = (access) => createDiscoveryReader({
+    projectPath: mine, getCachedSessions: rows, getSessionMeta: () => new Map(), handoffs: spy, isForeignNetworkFile: () => false, access, log,
+  });
+  const refusal = { ok: false, error: REFUSAL_TEXT };
+  // refused WITH an access object: no grant at all, and a start-only grant (read false)
+  const withAccess = make(fakeAccess({ start: { start: true, read: false, path: other, name: 'Other' } }));
+  for (const project of ['nope', 'start']) {
+    assert.deepEqual(await withAccess.listSessions({ project }), refusal);
+    assert.deepEqual(await withAccess.readSession({ project, sessionId: 'x' }), refusal);
+    assert.deepEqual(await withAccess.listHandoffs({ project }), refusal);
+    assert.deepEqual(await withAccess.readHandoff({ project, id: 'a.md' }), refusal);
+  }
+  // no access object at all
+  assert.deepEqual(await make(undefined).listSessions({ project: 'anything' }), refusal);
+  assert.equal(counts.sessions, 0);
+  assert.equal(counts.handoffs, 0);
+  // an empty project is "omitted": the old path
+  assert.equal(make(undefined).listSessions({ project: '  ' }).ok, true);
+  assert.equal(counts.sessions, 1);
+});
+
+test('#918: a handoff id escaping the target root is refused, and the target path is what the handoff reader is asked', async () => {
+  const mine = tempProject('sbd-mine-');
+  const other = tempProject('sbd-other-');
+  initHandoffs(other);
+  const asked = [];
+  const spy = {
+    getHandoffs: (p) => { asked.push(['get', p]); return []; },
+    isAllowedHandoffPath: (f, p) => { asked.push(['allowed', p]); return false; },
+  };
+  const netSeen = [];
+  const r = readerFor(mine, { rows: [], extra: { handoffs: spy, isForeignNetworkFile: (p) => { netSeen.push(p); return false; }, access: fakeAccess({ other: { read: true, path: other, name: 'Other' } }) } });
+  assert.deepEqual(await r.readHandoff({ project: 'other', id: '../escape.md' }), { ok: false, error: NO_SUCH_HANDOFF });
+  await r.readHandoff({ project: 'other', id: 'docs/a.md' });
+  assert.ok(asked.every(([, p]) => p === other));
+  assert.ok(netSeen.length && netSeen.every((p) => p.startsWith(other)));
+});
+
+test('#918: listProjects maps rows to { id, name, self, access }, tolerates a missing handle and shows no path', async () => {
+  const mine = tempProject('sbd-mine-');
+  const r = readerFor(mine, { rows: [], extra: { access: fakeAccess({}) } });
+  const res = await r.listProjects();
+  assert.deepEqual(res, {
+    ok: true,
+    projects: [
+      { name: 'Mine', self: true, access: ['read', 'start'] },
+      { id: 'p-aaaaaaaaaaaa', name: 'Other', self: false, access: ['read'] },
+      { id: 'p-bbbbbbbbbbbb', name: 'Starter', self: false, access: ['start'] },
+    ],
+  });
+  assert.ok(!JSON.stringify(res).includes(mine));
+  assert.equal((await readerFor(mine, { rows: [] }).listProjects()).ok, false);
+});
