@@ -1180,8 +1180,28 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           if (mcpOptions.reviewTools === true && declares('reviewTools')) mcpGroups.push('review');
           if (mcpOptions.taskTools === true && declares('taskTools')) mcpGroups.push('tasks');
         }
+        // Cross-project access (#918, spec 51): one check per registration that has a group which uses it, none for a
+        // session a review or task started (it has no groups at all), released with the registration. A throw or a
+        // missing factory leaves the groups without it: a `project` argument is then refused, the own project works.
+        let access = null;
+        if (mcpGroups.some((g) => g === 'discovery' || g === 'review' || g === 'tasks') && typeof ctx.projectAccessFor === 'function' && typeof backend.buildMcpInjection === 'function') {
+          try {
+            access = ctx.projectAccessFor({
+              sourceProjectPath: projectPath,
+              callerTag: terminalTag,
+              getWindow: () => {
+                let sid;
+                try { sid = (session && session.realSessionId) || sessionId; } catch { sid = sessionId; }
+                return ctx.windowForSession ? ctx.windowForSession(sid) : ctx.getMainWindow();
+              },
+            }) || null;
+          } catch (err) {
+            ctx.log.warn(`[spawn] the project access could not be built: ${err && err.name}`);
+          }
+        }
         const discovery = mcpGroups.includes('discovery') && typeof ctx.createDiscoveryReader === 'function'
           ? ctx.createDiscoveryReader({
+            ...(access ? { access } : {}),
             // A getter: a backend that names its own session after the launch (a new Codex thread) re-keys the session,
             // and the list marks the caller by the id it has NOW (`realSessionId`, set by the shared re-key).
             projectPath, callerSessionId: () => { try { return (session && session.realSessionId) || sessionId; } catch { return sessionId; } },
@@ -1192,7 +1212,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // best-effort: a factory that throws starts the session without the group.
         let review = null;
         if (mcpGroups.includes('review') && typeof ctx.createReviewRunner === 'function' && typeof backend.buildMcpInjection === 'function') {
-          try { review = ctx.createReviewRunner({ projectPath, callerTag: terminalTag }); } catch (err) {
+          try { review = ctx.createReviewRunner({ projectPath, callerTag: terminalTag, ...(access ? { access } : {}) }); } catch (err) {
             ctx.log.warn(`[spawn] the review runner could not be built: ${err && err.name}`);
           }
         }
@@ -1200,7 +1220,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // The task runner (spec 41) the same way: one per registration, built only where the injection can run.
         let tasks = null;
         if (mcpGroups.includes('tasks') && typeof ctx.createTaskRunner === 'function' && typeof backend.buildMcpInjection === 'function') {
-          try { tasks = ctx.createTaskRunner({ projectPath, callerTag: terminalTag }); } catch (err) {
+          try { tasks = ctx.createTaskRunner({ projectPath, callerTag: terminalTag, ...(access ? { access } : {}) }); } catch (err) {
             ctx.log.warn(`[spawn] the task runner could not be built: ${err && err.name}`);
           }
         }
@@ -1208,7 +1228,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         const injection = await composeMcpInjection({
           backend, ctx, dir: ctx.bindingDir, tag: terminalTag, cwd: projectPath, options: mcpOptions,
           sources: [ownServerSource({
-            backend, groups: mcpGroups, discovery, review, tasks, registerSession: ctx.registerMcpHttpSession, sessionId, projectPath,
+            backend, groups: mcpGroups, discovery, review, tasks, access, registerSession: ctx.registerMcpHttpSession, sessionId, projectPath,
             // Honour the id the bridge passes (`entry.getWindow(entry.sessionId)`): a backend that adopts
             // its own session id re-keys the registration, and a closure over the launch-time id would then
             // resolve a window that no longer exists — the diff is sent nowhere, silently (#330).

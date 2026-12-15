@@ -304,6 +304,9 @@ function registerQuitHandlers(ctx) {
     try { ctx.stopVcsPoll?.(); } catch { /* best effort */ }
     try { ctx.stopIdleMaintenance?.(); } catch { /* best effort */ }
     try { ctx.stopMcpReload?.(); } catch { /* best effort */ }
+    // A cross-project ask (#918) waiting or showing: refused and its box closed, so no dialog holds the quit and no answer
+    // reads the settings after `closeDb()`.
+    try { ctx.shutdownProjectAccess?.(); } catch { /* best effort */ }
     // The issues refresh timers (#882): a tick starts a CLI and reads the settings, so it ends before `will-quit` closes the database.
     try { ctx.stopForgeIssues?.(); } catch { /* best effort */ }
 

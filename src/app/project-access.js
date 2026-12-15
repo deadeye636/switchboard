@@ -658,8 +658,78 @@ function registerIpc(ipc) {
   ipc.handle('mcp-access-projects', () => (store ? store.projects() : []));
 }
 
+/**
+ * What the ask needs of Electron, through `dialog` (so the module stays loadable under `node --test`).
+ * `askUser` flashes the taskbar entry first when the window is not focused (spec 51 O14: no focus steal; the full
+ * attention path is #807) and shows the box modal to that window; `signal` closes it at the timeout. `windowUsable` is
+ * "not destroyed, not minimised, visible": a window the user cannot see is no window to ask in.
+ */
+function electronParts({ dialog } = {}) {
+  function windowUsable(window) {
+    try { return !!window && !window.isDestroyed() && !window.isMinimized() && window.isVisible(); } catch { return false; }
+  }
+  async function askUser({ window, message, detail, buttons, defaultId, cancelId, signal } = {}) {
+    let flashed = false;
+    try { if (!window.isFocused()) { window.flashFrame(true); flashed = true; } } catch { /* a flash is a courtesy */ }
+    try {
+      return await dialog.showMessageBox(window, {
+        type: 'question', message, detail, buttons, defaultId, cancelId, noLink: true, signal,
+      });
+    } finally {
+      // The box is answered, aborted or failed: the taskbar entry stops flashing with it.
+      if (flashed) { try { window.flashFrame(false); } catch { /* best effort */ } }
+    }
+  }
+  return { askUser, windowUsable };
+}
+
+/**
+ * The one wiring point `main.js` calls (spec 51, T7): hands the store its inputs (`init`), makes the per-install
+ * secret once (O15) and builds the access module. A secret that cannot be made disables cross-project access (`forCaller`
+ * answers null, so no registration gets a check and a `project` argument is refused) with one warning that carries the
+ * error code and no path; the grant doors and the own project keep working. Answers `{ forCaller, shutdown }`.
+ * ctx: dataDir, db accessors (getProjectBlob, persistProjectBlob, getGlobalSettings, projectStates, displayNames),
+ * exists, isForeignNetworkFile, dialog, isQuitting, log, and optionally setTimer/clearTimer/handleSecret.
+ */
+function wire(ctx) {
+  const log = ctx.log || { info() {}, warn() {}, debug() {} };
+  const shared = {
+    projectStates: ctx.projectStates,
+    displayNames: ctx.displayNames,
+    exists: ctx.exists || ((p) => fs.existsSync(p)),
+    isForeignNetworkFile: ctx.isForeignNetworkFile,
+  };
+  init({
+    getProjectBlob: ctx.getProjectBlob,
+    persistProjectBlob: ctx.persistProjectBlob,
+    getGlobalSettings: ctx.getGlobalSettings,
+    ...shared,
+    log,
+  });
+  let secret;
+  try {
+    secret = (ctx.handleSecret || handleSecret)(ctx.dataDir);
+  } catch (err) {
+    log.warn(`[project-access] cross-project access is off: no handle secret (${(err && err.code) || (err && err.name) || 'error'})`);
+    return { forCaller: () => null, shutdown() {} };
+  }
+  const access = createProjectAccess({
+    secret,
+    getProjectBlob: ctx.getProjectBlob,
+    mcpAccessAsk,
+    writeGrant,
+    ...electronParts({ dialog: ctx.dialog }),
+    isQuitting: ctx.isQuitting,
+    setTimer: ctx.setTimer,
+    clearTimer: ctx.clearTimer,
+    ...shared,
+    log,
+  });
+  return { forCaller: (opts) => access.forCaller(opts), shutdown: () => access.shutdown() };
+}
+
 module.exports = {
   projectList, readGrants, handleSecret, handleOf, resolve, folderNameOf, SECRET_FILE,
   createProjectAccess, REFUSAL, ASK_TIMEOUT_MS, MAX_PENDING, BUTTONS,
-  createAccessStore, entryKey, askModeOf, MAX_GRANTS, init, registerIpc, writeGrant, mcpAccessAsk,
+  createAccessStore, entryKey, askModeOf, MAX_GRANTS, init, registerIpc, writeGrant, mcpAccessAsk, electronParts, wire,
 };

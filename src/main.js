@@ -1394,6 +1394,24 @@ settings.init({
 });
 settings.registerIpc(ipcMain);
 
+// Other projects' access (#918, spec 51): the grant store and its three IPC doors, and the access module the spawn path
+// builds one `forCaller` from per registration. This file only passes what the module needs; the secret, the ask and the
+// window checks are the module's (`wire`). A secret that cannot be made turns cross-project access off with a warning.
+const projectAccess = require('./app/project-access');
+const projectAccessWiring = projectAccess.wire({
+  dataDir: require('./db/connection').DATA_DIR,
+  getProjectBlob: settings.getProjectBlob,
+  persistProjectBlob: settings.persistProjectBlob,
+  getGlobalSettings: () => getSetting('global'),
+  projectStates: () => getProjectStates(),
+  displayNames: () => getProjectDisplayNames(),
+  isForeignNetworkFile: (p) => isForeignNetworkFile(p),
+  dialog,
+  isQuitting: () => appQuitting,
+  log,
+});
+projectAccess.registerIpc(ipcMain);
+
 // Where a handoff packet lives (#468). Files in the project rather than rows in the database, so this
 // module owns the directories, the file format, and getting the old rows out of the table before it goes.
 //
@@ -2478,6 +2496,8 @@ spawn.init({
   shutdownMcpServer,
   // Spec 34: the app's own HTTP MCP endpoint, for the per-spawn injection's "own server" source.
   registerMcpHttpSession: (opts) => require('./servers/mcp-http').registerSession(opts),
+  // #918: one access check per registration that has a group using it (null when cross-project access is off).
+  projectAccessFor: (opts) => projectAccessWiring.forCaller(opts),
   // #507: the project-scoped reader behind the discovery tools, one per registration ({ projectPath, callerSessionId }).
   createDiscoveryReader: (scope) => require('./app/discovery-reader').createDiscoveryReader({ ...scope, getCachedSessions: getAllCached, getSessionMeta: getAllMeta, activeSessions, backends, handoffs, isForeignNetworkFile: (p) => isForeignNetworkFile(p), log }),
   // Spec 39: the review runner behind the review tools, one per registration ({ projectPath, callerTag }).
@@ -2662,6 +2682,7 @@ const lifecycleCtx = {
   stopVcsPoll: () => vcsPoll.stop(),
   stopIdleMaintenance: () => idleMaintenance.stop(),
   stopMcpReload: () => mcpReload.stop(),
+  shutdownProjectAccess: () => projectAccessWiring.shutdown(),
   stopForgeIssues: () => forgeIssues.stop(),
   stopProjectsWatcher,
   stopBackendWatchers,

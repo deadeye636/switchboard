@@ -155,3 +155,19 @@ test('the module names no backend id', () => {
   }
   assert.ok(!/require\([^)]*\b(electron|\/db\/)/.test(src));
 });
+
+test('own server: the registration\'s project access is released with it, once, also when nothing registers (#918)', async () => {
+  const backend = fakeBackend();
+  const { fn } = stubRegister();
+  let released = 0;
+  const access = { release: () => { released++; } };
+  const source = ownServerSource({ backend, groups: ['discovery'], access, registerSession: fn, sessionId: 's', projectPath: '/p', getWindow: () => null });
+  await composeMcpInjection({ backend, ctx: { log: makeLog() }, sources: [source], options: {} });
+  source.release();
+  source.release();
+  assert.strictEqual(released, 1);
+  const idle = { release: () => { released++; } };
+  const none = ownServerSource({ backend, groups: [], access: idle, registerSession: fn, sessionId: 's', projectPath: '/p' });
+  none.release();
+  assert.strictEqual(released, 2);
+});

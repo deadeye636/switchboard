@@ -51,8 +51,9 @@ async function collectRows(sources, ctx, log, externalRows) {
 // `groups` is the list of tool groups the caller computed from the launch's toggles (spec 35, D7); an empty
 // list registers nothing. `discovery` is the project-scoped reader the caller built for the `discovery`
 // group, `review` the review runner for the `review` group (spec 39); each is handed to the registration only when its
-// group is on. `tasks` is the task runner for the `tasks` group (spec 41), handed over and released the same way.
-function ownServerSource({ backend, groups, discovery, review, tasks, registerSession, sessionId, projectPath, getWindow, log } = {}) {
+// group is on. `tasks` is the task runner for the `tasks` group (spec 41), handed over and released the same way; `access` is the registration's
+// cross-project check (#918, spec 51, `project-access.js` `forCaller`), released with it.
+function ownServerSource({ backend, groups, discovery, review, tasks, access, registerSession, sessionId, projectPath, getWindow, log } = {}) {
   const groupList = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
   const lg = { debug: noop, info: noop, warn: noop, ...(log || {}) };
   let registration = null;
@@ -87,6 +88,12 @@ function ownServerSource({ backend, groups, discovery, review, tasks, registerSe
     tasks = null;
     if (taskRunner && typeof taskRunner.release === 'function') {
       try { taskRunner.release(); } catch (err) { lg.warn(`[mcp-inject] the task runner could not be released: ${err && err.name}`); }
+    }
+    // The registration's cross-project answers (#918, spec 51) go with it; once, on every path like the runners.
+    const projectAccess = access;
+    access = null;
+    if (projectAccess && typeof projectAccess.release === 'function') {
+      try { projectAccess.release(); } catch (err) { lg.warn(`[mcp-inject] the project access could not be released: ${err && err.name}`); }
     }
   };
   return source;

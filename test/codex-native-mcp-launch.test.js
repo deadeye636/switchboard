@@ -45,14 +45,15 @@ const BLOB = {
   ],
 };
 
-function setup({ startAgentProcess } = {}) {
+function setup({ startAgentProcess, backendOverride } = {}) {
+  const be = backendOverride || backend;
   const lines = [];
   const ctx = {
     activeSessions: new Map(),
     getMainWindow: () => ({ isDestroyed: () => false, webContents: { send() {} } }),
     getAppQuitting: () => false,
     liveStoreRef: new Map(), liveBusy: new Map(), cleanPtyEnv: {}, projectsDir: 'D:/nope', bindingDir: 'D:/nope',
-    backends: { get: (id) => (id === backend.id ? backend : null), isLaunchable: () => true, backendCoreEnv: () => ({}) },
+    backends: { get: (id) => (id === be.id ? be : null), isLaunchable: () => true, backendCoreEnv: () => ({}) },
     sessionBackends: { get: () => null, record: () => {} },
     getSetting: (k) => (k === 'global' ? {} : k === 'project:' + CWD ? BLOB : {}),
     effectiveSettings: () => ({ shellProfile: 'auto' }),
@@ -67,8 +68,13 @@ function setup({ startAgentProcess } = {}) {
     cleanupSecretRefsForSession: () => {},
     ensureProjectAdded: () => {},
     registerMcpHttpSession: async (o) => { ctx.registered.push(o); return { url: 'http://127.0.0.1:1/mcp', token: TOKEN, release: () => { ctx.registrationReleased++; } }; },
+    createReviewRunner: (scope) => { const r = { scope, release() {} }; ctx.reviewRunners.push(r); return r; },
+    createTaskRunner: (scope) => { const r = { scope, release() {} }; ctx.taskRunners.push(r); return r; },
+    reviewRunners: [], taskRunners: [],
     createDiscoveryReader: (scope) => { const r = { scope }; ctx.readers.push(r); return r; },
-    registered: [], registrationReleased: 0, readers: [],
+    // #918: the per-registration cross-project check; the fake counts what is built and what is released.
+    projectAccessFor: (opts) => { const a = { opts, released: 0, release() { this.released++; } }; ctx.accesses.push(a); return a; },
+    registered: [], registrationReleased: 0, readers: [], accesses: [],
     windowForSession: () => null,
     startMcpServer: async () => null,
     shutdownMcpServer: () => {},
@@ -164,4 +170,71 @@ test('a terminal Codex and codex-native are given the same server names for one 
   const a = await names(codex);
   assert.deepEqual(await names(codexNative), a);
   assert.deepEqual(a, ['docs', 'tool', 'odd']);
+});
+
+test('a launch without the groups builds no project access', async () => {
+  const ctx = setup();
+  const r = await open('cn-acc-1', { discoveryTools: false });
+  assert.equal(r.ok, true);
+  assert.equal(ctx.accesses.length, 0);
+});
+
+test('a launch with discovery builds one access, hands it to the reader and releases it with the registration', async () => {
+  const ctx = setup();
+  const r = await open('cn-acc-2');
+  assert.equal(r.ok, true);
+  assert.equal(ctx.accesses.length, 1);
+  const access = ctx.accesses[0];
+  assert.equal(access.opts.sourceProjectPath, CWD);
+  assert.equal(typeof access.opts.callerTag, 'string');
+  assert.equal(typeof access.opts.getWindow, 'function');
+  assert.equal(ctx.readers.at(-1).scope.access, access);
+  assert.equal(access.released, 0);
+  fakePty.exit(0);
+  assert.equal(access.released, 1);
+  fakePty.exit(0);
+  assert.equal(access.released, 1);
+});
+
+test('a spawned child (spawnedBy) gets no groups and so no project access', async () => {
+  const ctx = setup();
+  const r = await open('cn-acc-3', { spawnedBy: 'parent-session' });
+  assert.equal(r.ok, true);
+  assert.equal(ctx.accesses.length, 0);
+});
+
+test('a factory that answers null leaves the reader without access and the session starts', async () => {
+  const ctx = setup();
+  ctx.projectAccessFor = () => null;
+  spawn.init(ctx);
+  const r = await open('cn-acc-4');
+  assert.equal(r.ok, true);
+  assert.ok(!ctx.readers.at(-1).scope.access);
+});
+
+test('the one access object reaches the discovery reader, the review runner and the task runner; the groups are those without it', async () => {
+  const ctx = setup();
+  const r = await open('cn-acc-5', { reviewTools: true, taskTools: true });
+  assert.equal(r.ok, true);
+  assert.equal(ctx.accesses.length, 1, 'one access for the registration');
+  const access = ctx.accesses[0];
+  assert.equal(ctx.readers.at(-1).scope.access, access);
+  assert.equal(ctx.reviewRunners.length, 1);
+  assert.equal(ctx.taskRunners.length, 1);
+  assert.equal(ctx.reviewRunners[0].scope.access, access);
+  assert.equal(ctx.taskRunners[0].scope.access, access);
+  const withAccess = ctx.registered.at(-1).groups.slice();
+  const bare = setup();
+  bare.projectAccessFor = undefined;
+  spawn.init(bare);
+  await open('cn-acc-6', { reviewTools: true, taskTools: true });
+  assert.deepEqual(bare.registered.at(-1).groups, withAccess, 'the groups are the same without access');
+  assert.ok(withAccess.includes('review') && withAccess.includes('tasks') && withAccess.includes('discovery'), withAccess.join());
+});
+
+test('a backend that cannot build an injection gets no access (nothing would release it)', async () => {
+  const ctx = setup({ backendOverride: { ...backend, buildMcpInjection: undefined } });
+  const r = await open('cn-acc-7');
+  assert.equal(r.ok, true);
+  assert.equal(ctx.accesses.length, 0);
 });
