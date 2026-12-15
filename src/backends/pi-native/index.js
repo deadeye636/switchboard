@@ -49,17 +49,17 @@ const configFields = [
   // core names neither the key nor the backend.
   { id: 'approvalGate', label: 'Ask before commands, file changes and MCP tools', type: 'toggle', default: true,
     appliesAt: 'spawn', appliedBy: 'buildRuntimeExtension',
-    description: 'Every bash or PowerShell command, file edit, file write, subagent run and MCP tool call waits for your answer: allow once, allow for '
-      + 'the rest of this session, always allow in this project, or refuse. A convenience, not a security boundary — the check runs inside '
-      + 'the agent\'s own process, and a Pi started outside Switchboard asks nothing.' },
+    description: 'Asks before every command, file change, subagent run and MCP tool call; a convenience, not a security boundary.',
+    more: 'Each one waits for your answer: allow once, allow for the rest of this session, always allow in this project, or refuse. '
+      + 'The check runs inside the agent\'s own process, and a Pi started outside Switchboard asks nothing.' },
   // #731: the rules "Always allow in this project" writes, read by the core whenever the gate asks
   // (`rpc.approvalRulesOption`), so an edit here reaches a running session at its next question.
   { id: approvals.RULES_OPTION, label: 'Allowed in this project', type: 'lines', default: '',
     appliesAt: 'runtime', perSession: false, requires: 'approvalGate',
-    description: 'Calls the approval gate lets through without asking, one rule per line. An approval card\'s "Always allow in '
-      + 'this project" adds one. A rule is a tool (edit, write, an MCP tool) or a shell command, written bash(npm test); '
+    description: 'Calls the approval gate lets through without asking, one rule per line.',
+    more: 'An approval card\'s "Always allow in this project" adds one. A rule is a tool (edit, write, an MCP tool) or a shell command, written bash(npm test); '
       + 'a command ending in * allows every command that starts the same way unless the rest chains, pipes, redirects or '
-      + 'substitutes (; & | > < ` $( ), and bash(*) allows every bash command, those included.' },
+      + 'substitutes (a semicolon, ampersand, pipe, angle bracket, backtick or $( ), and bash(*) allows every bash command, those included.' },
 ];
 
 function stripNotOffered(options) {

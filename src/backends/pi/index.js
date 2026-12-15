@@ -92,7 +92,7 @@ const configFields = [
   { id: 'model', label: 'Model', type: 'text', default: '', modelDiscovery: true,
     description: 'Model pattern or id — supports "provider/id" and an optional ":<thinking>" suffix.' },
   { id: 'provider', label: 'Provider', type: 'text', default: '',
-    description: 'Provider name. Empty = Pi\'s own default.' },
+    description: 'Provider name; empty uses Pi\'s own default.' },
   { id: 'thinking', label: 'Thinking level', type: 'select',
     choices: ['', 'off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
     choiceLabels: { '': 'Pi\'s default' },
@@ -103,9 +103,11 @@ const configFields = [
   { id: 'models', label: 'Model cycle list', type: 'text', default: '',
     description: 'Comma-separated model patterns for Pi\'s Ctrl+P cycling (`--models`).' },
   { id: 'tools', label: 'Tools (allowlist)', type: 'text', default: '',
-    description: 'Comma-separated tool names to enable. Empty = whatever Pi picks, which since 0.84.4 is its `defaultTools` setting when one is configured.' },
+    description: 'Comma-separated tool names to enable; empty lets Pi pick.',
+    more: 'Since Pi 0.84.4, what Pi picks is its defaultTools setting when one is configured.' },
   { id: 'excludeTools', label: 'Tools (denylist)', type: 'text', default: '',
-    description: 'Comma-separated tool names to disable. Applies to built-in, extension and custom tools.' },
+    description: 'Comma-separated tool names to disable.',
+    more: 'Applies to built-in, extension and custom tools.' },
   { id: 'noTools', label: 'Disable tools', type: 'toggle', default: false,
     description: 'Start Pi with all tools disabled by default (`--no-tools`).' },
   // Applied at the spawn site rather than in `buildLaunch`, because the flag names a directory that has
@@ -113,15 +115,18 @@ const configFields = [
   // and that this backend really reads the option, instead of demanding the core name it (#569).
   { id: 'conventionPrompts', label: 'Handoff and plan commands', type: 'toggle', default: true,
     appliesAt: 'spawn', appliedBy: 'buildPromptTemplates',
-    description: 'Offer /handoff and /plan inside the session, carrying this project\'s own document directories. A template of your own with the same name takes precedence over the one Switchboard passes.' },
+    description: 'Offers /handoff and /plan inside the session, using this project\'s own document directories.',
+    more: 'A template of your own with the same name takes precedence over the one Switchboard passes.' },
   // #634: a `subagent` tool, passed per spawn the same way. OFF by default — it lets the model start a
   // second Pi process with its own context and its own bill, on a call nobody typed.
   { id: 'subagentTool', label: 'Subagent tool', type: 'toggle', default: false,
     appliesAt: 'spawn', appliedBy: 'buildSessionResources',
-    description: 'Give the session a `subagent` tool that hands one task at a time to an agent defined as a markdown file, run as a separate Pi process with a fresh context. Each run is a second model session with its own cost, shown in the tool result.' },
+    description: 'Adds a subagent tool that hands a task to an agent defined as a markdown file.',
+    more: 'Each agent runs as a separate Pi process with a fresh context. Each run is a second model session with its own cost, shown in the tool result.' },
   { id: 'subagentAgentsDir', label: 'Subagent definitions', type: 'text', default: '',
     appliesAt: 'spawn', appliedBy: 'buildSessionResources', requires: 'subagentTool',
-    description: 'Directory holding the agent definitions (`.md` files with `name`, `description` and optional `tools` and `model` in the frontmatter). Empty = Pi\'s own `agents` directory under its agent directory. A relative path is taken from the project.' },
+    description: 'Directory holding the agent definitions; empty uses the agents directory under Pi\'s agent directory.',
+    more: 'Definitions are .md files with name, description and optional tools and model in the frontmatter. A relative path is taken from the project.' },
   // #632: take over another backend's skills and commands. ONE source at a time — two
   // would collide by name and nobody could tell which one ran. The choices are the backends that offer
   // something, which only the core can list without naming them here — so the field declares where its
@@ -132,7 +137,8 @@ const configFields = [
     choicesFrom: 'sharedResourceSources',
     choiceLabels: { '': 'None (Pi\'s own)' }, default: '',
     appliesAt: 'spawn', appliedBy: 'buildSessionResources',
-    description: 'Also offer the skills and commands you keep for another CLI in this session. Pi\'s own still load, and one of its own wins over a source\'s of the same name. A command\'s inline shell lines run only where its own allowed-tools permit them, as in that CLI. A project\'s own directories are passed only when Pi trusts the project. Its agents come along only while the subagent tool is on, and a tool that has no counterpart in Pi is left out. Its MCP servers come along only while "MCP servers from the source" is on, and its hooks only while "Hooks from the source" is on.',
+    description: 'Also offers the skills and commands you keep for another CLI in this session.',
+    more: 'Pi\'s own still load, and one of its own wins over a source\'s of the same name. A command\'s inline shell lines run only where its own allowed-tools permit them, as in that CLI. A project\'s own directories are passed only when Pi trusts the project. Its agents come along only while the subagent tool is on, and a tool that has no counterpart in Pi is left out. Its MCP servers come along only while "MCP servers from the source" is on, and its hooks only while "Hooks from the source" is on.',
     // #645: two of the four kinds need a second switch, and both switches are off until somebody turns
     // them on — choosing a source must start neither a model session nor a process nobody asked for
     // (`./session-resources.js`, `declinesSharedResource`). That is deliberate and stays; what is missing
@@ -150,13 +156,15 @@ const configFields = [
   // that by upgrading. Read by `buildSessionResources` (`./session-resources.js`), like the source itself.
   { id: 'sourceHooks', label: 'Hooks from the source', type: 'toggle', default: false,
     appliesAt: 'spawn', appliedBy: 'buildSessionResources',
-    description: 'Run the commands the chosen source has attached to its own lifecycle when this session reaches the matching moment: the session opening, a tool call finishing, and the agent going idle. Only hooks that run a command come along — a hook that answers back, blocks or feeds context in does not, and neither does one whose moment or whose tools have no counterpart in Pi. A project\'s own hooks come along only when Pi trusts the project. Each runs with the session\'s environment and is given up to the timeout the source set for it; nothing waits for it.' },
+    description: 'Runs the commands the chosen source attached to its own lifecycle, when this session reaches the matching moment.',
+    more: 'The moments are the session opening, a tool call finishing, and the agent going idle. Only hooks that run a command come along — a hook that answers back, blocks or feeds context in does not, and neither does one whose moment or whose tools have no counterpart in Pi. A project\'s own hooks come along only when Pi trusts the project. Each runs with the session\'s environment and is given up to the timeout the source set for it; nothing waits for it.' },
   // #633: start the source's MCP servers and offer their tools. OFF by default — every server is a process
   // started on the user's behalf, and the setting nobody should acquire by upgrading. Read by
   // `buildSessionResources` (`./session-resources.js`), like the source itself.
   { id: 'mcpServers', label: 'MCP servers from the source', type: 'toggle', default: false,
     appliesAt: 'spawn', appliedBy: 'buildSessionResources',
-    description: 'Start the MCP servers the chosen source has configured and offer their tools in this session. Only servers started as a local process (stdio) come along. A project\'s own servers come along only when Pi trusts the project and you approved them in that CLI. In the terminal backend nothing asks before an MCP tool runs, and in the runtime-driven one only while "Ask before commands, file changes and MCP tools" is on.' },
+    description: 'Starts the MCP servers the chosen source has configured and offers their tools in this session.',
+    more: 'Only servers started as a local process (stdio) come along. A project\'s own servers come along only when Pi trusts the project and you approved them in that CLI. In the terminal backend nothing asks before an MCP tool runs, and in the runtime-driven one only while "Ask before commands, file changes and MCP tools" is on.' },
   { id: 'noBuiltinTools', label: 'Disable built-in tools', type: 'toggle', default: false,
     description: 'Disable Pi\'s built-in tools but keep extension/custom tools enabled (`--no-builtin-tools`).' },
   { id: 'approval', label: 'Project trust for this run', type: 'select',
@@ -172,7 +180,8 @@ const configFields = [
   // separator for exactly that and refuses a theme name containing it. `light/dark` reads like a keyword
   // and is not one; it happens to work because those are the names of two built-ins.
   { id: 'useTheme', label: 'Interactive theme', type: 'text', default: '',
-    description: 'Pi theme for this run. One name, or `light-name/dark-name` to pair one of each. Empty = the theme Pi is configured with.' },
+    description: 'Pi theme for this run; empty uses the theme Pi is configured with.',
+    more: 'Give one name, or light-name/dark-name to pair a light and a dark theme.' },
   { id: 'noContextFiles', label: 'Ignore AGENTS.md / CLAUDE.md', type: 'toggle', default: false,
     description: 'Do not load the project\'s context files for this session.' },
   // Spec 35 and 39 via #808 (E13 c): the app's own `discovery` and `review` groups, over the quartet below and Pi's

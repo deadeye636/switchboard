@@ -250,29 +250,6 @@ function descriptorItems() {
 // ---------------------------------------------------------------------------------------------------------
 
 const PENDING_SEED = {
-  T12: [
-    "descriptor:pi/provider",
-    "descriptor:pi/tools",
-    "descriptor:pi/excludeTools",
-    "descriptor:pi/conventionPrompts",
-    "descriptor:pi/subagentTool",
-    "descriptor:pi/subagentAgentsDir",
-    "descriptor:pi/resourcesFrom",
-    "descriptor:pi/sourceHooks",
-    "descriptor:pi/mcpServers",
-    "descriptor:pi/useTheme",
-    "descriptor:pi-native/provider",
-    "descriptor:pi-native/tools",
-    "descriptor:pi-native/excludeTools",
-    "descriptor:pi-native/conventionPrompts",
-    "descriptor:pi-native/subagentTool",
-    "descriptor:pi-native/subagentAgentsDir",
-    "descriptor:pi-native/resourcesFrom",
-    "descriptor:pi-native/sourceHooks",
-    "descriptor:pi-native/mcpServers",
-    "descriptor:pi-native/approvalGate",
-    "descriptor:pi-native/approvalRules",
-  ],
 };
 
 const PENDING = {};
