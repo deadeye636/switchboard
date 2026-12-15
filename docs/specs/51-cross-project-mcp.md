@@ -140,10 +140,17 @@ Rules:
   `(registration, target, kind)` share one box and one answer.
 - **No usable window** (none for the session, destroyed, minimised, not visible, the app quitting, no dialog available): refusal. The ask never
   falls back to allowing, and never opens a window of its own.
-- **Timeout 45 s**, then the box is closed (`signal` of `showMessageBox`, present in the shipped Electron, T1) and the call is
-  refused. An abort and Escape both come back as the cancel response, so the module keeps its own "timed out" flag and sets
-  `cancelId` to the Deny button. The bound is under the shortest tool-call timeout measured in spec 41 (Pi, 60 s per request); the others allow
-  more.
+- **Timeout 45 s per call, from the moment it is queued.** It covers the wait in the queue, the box and the grant
+  write: a call still queued at its deadline is refused without ever showing a box, a box showing at it is closed
+  (`signal` of `showMessageBox`, present in the shipped Electron, T1), and a write that has not returned is given up
+  (the grant may still land; that call is refused, the next one passes on it). Calls sharing one box share the first
+  call's deadline. An abort and Escape both come back as the cancel response, so the module keeps its own "timed out"
+  flag and sets `cancelId` to the Deny button; the box is also raced against its own end, so an `askUser` that ignored
+  the abort cannot hold the queue. The bound is under the shortest tool-call timeout measured in spec 41 (Pi, 60 s per
+  request); the others allow more.
+- **A registration that ends** (`release`) ends its asks: a queued one is refused without a box, a box on screen is
+  closed, and a call whose "Allow always" write was under way is refused (the grant the user chose stays). Before its
+  box, a queued call re-reads the target's grant and the ask switch: granted meanwhile passes, asking switched off refuses.
 - When the caller's window is not focused, `askUser` calls `win.flashFrame(true)` before it shows the box (O14). T1 found no
   main-side attention call in `src/app/notifications.js` or `src/app/hooks.js` to reuse, so this is the whole raise in this
   build: a taskbar flash, no focus steal. The full attention path for a spawned session stays with #807.
