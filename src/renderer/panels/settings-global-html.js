@@ -395,7 +395,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Font</span>${help}</div>
-                    <div class="settings-description">Use a monospace font. Live-adjust the size with ${isMacPlatform ? '⌘' : 'Ctrl'} + / − / 0.</div>
+                    <div class="settings-description">Monospace font for terminals; ${isMacPlatform ? '⌘' : 'Ctrl'} + / − / 0 resizes it live.</div>
                     <div class="settings-more">Proportional fonts break column alignment. The font must be installed; an unknown name falls back silently. Pick <b>Custom</b> to enter your own family below.</div>
                   </div>
                   <div class="settings-field-control">
@@ -418,8 +418,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Font size</span>
-                    <div class="settings-description">Pixels, 8 to 28. A session without a terminal scales its conversation to match.</div>
+                    <div class="settings-field-header"><span class="settings-label">Font size</span>${help}</div>
+                    <div class="settings-description">Terminal font size in pixels, 8 to 28.</div>
+                    <div class="settings-more">A session without a terminal scales its conversation to match.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-terminal-font-size" min="8" max="28" value="${terminalFontSizeValue}">
@@ -448,7 +449,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Mouse mode</span>${help}</div>
-                    <div class="settings-description">Native: apps like Claude's TUI get mouse events — select text with Shift+drag. Select: left-drag selects text locally while the wheel still scrolls the TUI (PowerShell/conhost feel). Off: strip mouse tracking entirely — plain drag selects, the TUI gets no mouse events.</div>
+                    <div class="settings-description">How the mouse works in terminals: Native, Select or Off.</div>
                     <div class="settings-more"><b>Native</b>: xterm default; the program receives clicks, drags and wheel. <b>Select</b>: mouse tracking stays on so the wheel scrolls the TUI content natively, but a left-drag forces a local text selection and the program stops seeing left-clicks — links stay clickable. <b>Off</b>: Switchboard strips the mouse-tracking escape sequences, so left-drag always selects but the TUI receives no mouse events (the wheel won't scroll an alt-screen TUI). Open terminals update immediately.</div>
                   </div>
                   <div class="settings-field-control">
@@ -480,7 +481,7 @@
                   <div class="settings-field">
                     <div class="settings-field-info">
                       <div class="settings-field-header"><span class="settings-label">GPU rendering (WebGL)</span>${help}</div>
-                      <div class="settings-description">Render terminals via the GPU. Substantially lower CPU load for heavy output.</div>
+                      <div class="settings-description">Render terminals on the GPU for lower CPU load with heavy output.</div>
                       <div class="settings-more">Auto uses WebGL and automatically falls back to the DOM renderer for all terminals once the GPU/driver drops or corrupts a WebGL context. On forces WebGL; Off always uses the DOM renderer. Pick Off if you still see rendering glitches (silent atlas corruption emits no event, so Auto can't catch that case).</div>
                     </div>
                     <div class="settings-field-control">
@@ -519,8 +520,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">External editor</span>${help}</div>
-                    <div class="settings-description">Command or path used to open files externally (Ctrl/Cmd+click a terminal file link, the right-click menu, or the file panel's open-external button). Empty = your OS default app.</div>
-                    <div class="settings-more">Examples: <code>code</code>, <code>subl</code>, <code>notepad++</code>, or a full path. The file path is passed as the first argument (no shell). Falls back to the OS default when empty or if the command fails.</div>
+                    <div class="settings-description">Command or path that opens files externally; empty = your OS default app.</div>
+                    <div class="settings-more">Used for Ctrl/Cmd+click on a terminal file link, the right-click menu and the file panel's open-external button. Examples: <code>code</code>, <code>subl</code>, <code>notepad++</code>, or a full path. The file path is passed as the first argument (no shell). Falls back to the OS default when empty or if the command fails.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-external-editor" placeholder="OS default" value="${escapeHtml(externalEditorValue)}">
@@ -529,7 +530,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Clicking a file link opens</span>${help}</div>
-                    <div class="settings-description">What a plain click on a terminal file link does. Ctrl/Cmd+click always opens the other one.</div>
+                    <div class="settings-description">What a plain click on a terminal file link opens; Ctrl/Cmd+click opens the other.</div>
                     <div class="settings-more"><b>Internal panel</b>: the built-in file viewer/editor. <b>External editor</b>: the configured external editor (or your OS default). Either way, holding Ctrl/Cmd while clicking opens the opposite target.</div>
                   </div>
                   <div class="settings-field-control">
@@ -542,8 +543,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Previewable files open as</span>${help}</div>
-                    <div class="settings-description">How files with a rendered view, such as Markdown or HTML, first open in the internal editor. The preview toggle in the viewer still overrides this per file.</div>
-                    <div class="settings-more"><b>Code</b>: the source editor. <b>Rendered preview</b>: the read-only rendered view. This only sets the initial mode; switching in the viewer is remembered per viewer as before.</div>
+                    <div class="settings-description">How Markdown, HTML and similar files first open in the internal editor.</div>
+                    <div class="settings-more">The preview toggle in the viewer still overrides this per file. <b>Code</b>: the source editor. <b>Rendered preview</b>: the read-only rendered view. This only sets the initial mode; switching in the viewer is remembered per viewer as before.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-markdown-default-view">
@@ -559,8 +560,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Source editor</span>${help}</div>
-                    <div class="settings-description">Whether a previewable file's source editor carries the formatting bar. Applies to Markdown and HTML; other files have no bar either way.</div>
-                    <div class="settings-more"><b>With formatting bar</b>: the <i>edit</i> mode, two rows of formatting buttons above the editor. <b>Plain editor</b>: the <i>text</i> mode, the same editor without them. Both remain reachable from the viewer; this only sets which one a file opens in.</div>
+                    <div class="settings-description">Whether the source editor of Markdown and HTML files has the formatting bar.</div>
+                    <div class="settings-more">Other files have no bar either way. <b>With formatting bar</b>: the <i>edit</i> mode, two rows of formatting buttons above the editor. <b>Plain editor</b>: the <i>text</i> mode, the same editor without them. Both remain reachable from the viewer; this only sets which one a file opens in.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-editor-toolbar-mode">
@@ -572,8 +573,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Where the formatting bar sits</span>${help}</div>
-                    <div class="settings-description">The bar's placement in the source editor. The commands are the same in all three.</div>
-                    <div class="settings-more"><b>Under the toolbar</b>: a strip in the layout, wrapping to a second line when the panel is narrow. <b>Floating over the editor</b>: the same strip as a tile in the top-right corner, with the text scrolling beneath it. <b>Beside the selection</b>: nothing until text is selected, then a popup next to it; the block commands — headings, lists, tables — sit behind its <i>more</i> button, since they have no selection to attach to.</div>
+                    <div class="settings-description">Where the formatting bar sits in the source editor.</div>
+                    <div class="settings-more">The commands are the same in all three. <b>Under the toolbar</b>: a strip in the layout, wrapping to a second line when the panel is narrow. <b>Floating over the editor</b>: the same strip as a tile in the top-right corner, with the text scrolling beneath it. <b>Beside the selection</b>: nothing until text is selected, then a popup next to it; the block commands — headings, lists, tables — sit behind its <i>more</i> button, since they have no selection to attach to.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-editor-toolbar-placement">
@@ -599,7 +600,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">HTML formatting in Markdown</span>${help}</div>
-                    <div class="settings-description">Offer underline, text colour, highlight and alignment while editing Markdown. These write HTML tags into the file.</div>
+                    <div class="settings-description">Offer underline, text colour, highlight and alignment in Markdown; they write HTML tags.</div>
                     <div class="settings-more">Markdown has no syntax of its own for them, so the buttons write <code>&lt;u&gt;</code>, <code>&lt;span style&gt;</code>, <code>&lt;mark&gt;</code> and <code>&lt;div align&gt;</code>. The preview renders those, but GitHub, Pandoc and static site generators may not. Turn this off to keep a file portable. Colours come from a fixed palette either way. Does not affect HTML files, where tags are the format.</div>
                   </div>
                   <div class="settings-field-control">
@@ -621,8 +622,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Plan directories</span>${help}</div>
-                    <div class="settings-description">Where a project's plans are read from, comma separated and relative to the project root. Every directory that exists is listed; nothing is created.</div>
-                    <div class="settings-more">The default for every project, overridable in a project's own settings. Switchboard does not produce plans, so this is what lets a directory a project already uses show up beside the one its CLIs write to.</div>
+                    <div class="settings-description">Where a project's plans are read from, comma-separated and relative to the project root.</div>
+                    <div class="settings-more">Every directory that exists is listed; nothing is created. The default for every project, overridable in a project's own settings. Switchboard does not produce plans, so this is what lets a directory a project already uses show up beside the one its CLIs write to.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-plan-dir-names" placeholder=".plans, docs/plans" value="${escapeHtml(planDirNamesValue)}">
@@ -631,8 +632,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Plans directory</span>${help}</div>
-                    <div class="settings-description">Where a project keeps its plan documents, relative to the project root. The default for every project; a project can override it in its own settings, where there is also a button that points its CLIs at it.</div>
-                    <div class="settings-more">Switchboard lists what it finds and never writes a plan itself. A dot-directory keeps plans out of the repository by default, which matters because a plan body is written by a tool that knows nothing about what may not be published.</div>
+                    <div class="settings-description">Where a project keeps its plan documents, relative to the project root.</div>
+                    <div class="settings-more">The default for every project; a project can override it in its own settings, where a button also points its CLIs at it. Switchboard lists what it finds and never writes a plan itself. A dot-directory keeps plans out of the repository by default, which matters because a plan body is written by a tool that knows nothing about what may not be published.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-plan-dir" placeholder=".plans" value="${escapeHtml(planDirValue)}">
@@ -641,8 +642,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Plan insert template</span>${help}</div>
-                    <div class="settings-description">What the plan picker types into the prompt. The plan itself is never inserted — an agent reads it with its own file tools.</div>
-                    <div class="settings-more">Placeholders: <code>{path}</code> the full path, <code>{title}</code> the plan's heading, <code>{filename}</code> the file name. Leave empty for the default.</div>
+                    <div class="settings-description">What the plan picker types into the prompt.</div>
+                    <div class="settings-more">The plan itself is never inserted — an agent reads it with its own file tools. Placeholders: <code>{path}</code> the full path, <code>{title}</code> the plan's heading, <code>{filename}</code> the file name. Leave empty for the default.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-plan-insert-template" placeholder="Follow the plan at {path}" value="${escapeHtml(planInsertTemplateValue)}">
@@ -651,8 +652,9 @@
 
                 <div class="settings-field settings-field-wide">
                   <div class="settings-field-info">
-                    <span class="settings-label">Plan prompt — asked of this session's agent</span>
-                    <div class="settings-description">What the command palette's <b>Write a plan</b> action types into the agent. It writes the file itself — the app never writes a plan — so the prompt is what carries the convention. Placeholders: <code>{planDir}</code> the directory relative to the project, <code>{planPath}</code> its full path, <code>{today}</code>, <code>{goal}</code>, <code>{project}</code>. Clear the field to restore the default. A slash command (e.g. <code>/plan</code>) runs that agent's own skill and is told the directory on a line of its own; a backend that needs different wording gets its own prompt on its <b>Backends</b> page.</div>
+                    <div class="settings-field-header"><span class="settings-label">Plan prompt — asked of this session's agent</span>${help}</div>
+                    <div class="settings-description">What the command palette's <b>Write a plan</b> action types into the agent.</div>
+                    <div class="settings-more">The agent writes the file itself — the app never writes a plan — so the prompt is what carries the convention. Placeholders: <code>{planDir}</code> the directory relative to the project, <code>{planPath}</code> its full path, <code>{today}</code>, <code>{goal}</code>, <code>{project}</code>. Clear the field to restore the default. A slash command (e.g. <code>/plan</code>) runs that agent's own skill and is told the directory on a line of its own; a backend that needs different wording gets its own prompt on its <b>Backends</b> page.</div>
                   </div>
                   <div class="settings-field-control">
                     <textarea class="settings-input" id="sv-plan-prompt" spellcheck="false" style="width:100%;min-height:180px;font-family:monospace;font-size:12px;line-height:1.5;resize:vertical;box-sizing:border-box;">${escapeHtml(planPromptValue)}</textarea>
@@ -665,8 +667,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Skills directory</span>${help}</div>
-                    <div class="settings-description">Where the app's own skills live — offered in every session whatever CLI is running there. Empty = the <code>skills</code> directory beside the database.</div>
-                    <div class="settings-more">A skill is a folder holding <code>SKILL.md</code>, or a single markdown file. A project can point somewhere else in its own settings, where a relative path is read from the project root.</div>
+                    <div class="settings-description">Where the app's own skills live; empty = the <code>skills</code> directory beside the database.</div>
+                    <div class="settings-more">They are offered in every session, whatever CLI runs there. A skill is a folder holding <code>SKILL.md</code>, or a single markdown file. A project can point somewhere else in its own settings, where a relative path is read from the project root.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-skills-dir" placeholder="the app's own skills" value="${escapeHtml(skillsDirValue)}">
@@ -675,8 +677,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Skill insert template</span>${help}</div>
-                    <div class="settings-description">What the skill picker types when the CLI in the terminal has no skill command of its own, and for every skill of the app's own. A CLI that can run a skill gets its own invocation instead.</div>
-                    <div class="settings-more">Placeholders: <code>{path}</code> the full path to <code>SKILL.md</code>, <code>{name}</code> the skill's name. Leave empty for the default.</div>
+                    <div class="settings-description">What the skill picker types when the CLI has no skill command of its own.</div>
+                    <div class="settings-more">Also used for every skill of the app's own. A CLI that can run a skill gets its own invocation instead. Placeholders: <code>{path}</code> the full path to <code>SKILL.md</code>, <code>{name}</code> the skill's name. Leave empty for the default.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-skill-insert-template" placeholder="Use the skill at {path}" value="${escapeHtml(skillInsertTemplateValue)}">
@@ -685,8 +687,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Task insert template</span>${help}</div>
-                    <div class="settings-description">What the task picker and the session sidebar's task rows type into the prompt. Shift keeps to the bare title.</div>
-                    <div class="settings-more">Placeholders: <code>{title}</code> the task's title, <code>{id}</code> its number, <code>{status}</code> <code>open</code> or <code>in_progress</code>, <code>{note}</code> its note (empty when it has none). Leave empty for the default.</div>
+                    <div class="settings-description">What the task picker and the sidebar's task rows type into the prompt.</div>
+                    <div class="settings-more">Shift keeps to the bare title. Placeholders: <code>{title}</code> the task's title, <code>{id}</code> its number, <code>{status}</code> <code>open</code> or <code>in_progress</code>, <code>{note}</code> its note (empty when it has none). Leave empty for the default.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-task-insert-template" placeholder="{title} (task #{id})" value="${escapeHtml(taskInsertTemplateValue)}">
@@ -695,8 +697,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Picking a skill runs it</span>${help}</div>
-                    <div class="settings-description">The skill picker submits the line it types. Off leaves it in the prompt with the cursor after it, so you can add to it first.</div>
-                    <div class="settings-more">On by default, and deliberately unlike the variable and plan pickers: those insert material into a sentence you are still writing, while picking a skill is asking for it to run.</div>
+                    <div class="settings-description">The skill picker submits the line it types; off leaves it in the prompt.</div>
+                    <div class="settings-more">Off puts the cursor after the line so you can add to it first. On by default, and deliberately unlike the variable and plan pickers: those insert material into a sentence you are still writing, while picking a skill is asking for it to run.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-submit-skill-on-pick" ${submitSkillOnPickValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -713,8 +715,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Handoff directories</span>${help}</div>
-                    <div class="settings-description">Where a project's handoff packets are read from, comma separated and relative to the project root. Every directory that exists is listed; nothing is created.</div>
-                    <div class="settings-more">The default for every project, overridable in a project's own settings. The list is what lets a packet a handoff skill wrote into a project show up beside the ones this app saved.</div>
+                    <div class="settings-description">Where a project's handoff packets are read from, comma-separated and relative to the project root.</div>
+                    <div class="settings-more">Every directory that exists is listed; nothing is created. The default for every project, overridable in a project's own settings. The list is what lets a packet a handoff skill wrote into a project show up beside the ones this app saved.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-handoff-dir-names" placeholder=".handoffs, docs/handoffs" value="${escapeHtml(handoffDirNamesValue)}">
@@ -723,8 +725,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Save handoffs to</span>${help}</div>
-                    <div class="settings-description">The one directory a new packet is written to, relative to the project root. Created on the first save.</div>
-                    <div class="settings-more">Its own setting rather than the first entry above, so reordering the read list cannot silently move where future packets land. A dot-directory by default, because a packet is full of paths and machine names.</div>
+                    <div class="settings-description">The directory a new packet is written to, relative to the project root.</div>
+                    <div class="settings-more">Created on the first save. Its own setting rather than the first entry above, so reordering the read list cannot silently move where future packets land. A dot-directory by default, because a packet is full of paths and machine names.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-handoff-dir" placeholder=".handoffs" value="${escapeHtml(handoffDirValue)}">
@@ -733,8 +735,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Handoff insert template</span>${help}</div>
-                    <div class="settings-description">What the handoff picker types into the prompt. The packet itself is never inserted — an agent reads it with its own file tools.</div>
-                    <div class="settings-more">Placeholders: <code>{path}</code> the full path, <code>{title}</code> the packet's heading, <code>{filename}</code> the file name. Leave empty for the default.</div>
+                    <div class="settings-description">What the handoff picker types into the prompt.</div>
+                    <div class="settings-more">The packet itself is never inserted — an agent reads it with its own file tools. Placeholders: <code>{path}</code> the full path, <code>{title}</code> the packet's heading, <code>{filename}</code> the file name. Leave empty for the default.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-handoff-insert-template" placeholder="Continue from the handoff at {path}" value="${escapeHtml(handoffInsertTemplateValue)}">
@@ -744,8 +746,9 @@
               <div class="settings-section">
                 <div class="settings-field settings-field-wide">
                   <div class="settings-field-info">
-                    <span class="settings-label">Summarise prompt — asked of this session's agent</span>
-                    <div class="settings-description">Sent to the agent that ran this session: it summarises the state it already holds. Placeholders: {goal} {project} {sessionId} {metrics}, plus <code>{handoffDir}</code> the save directory relative to the project and <code>{handoffPath}</code> its full path. Clear the field to restore the default. A slash command (e.g. <code>/handoff</code>) runs that agent's own skill, which decides where it writes — such a prompt is sent with the directory on a line of its own, unless it names it already. Each CLI has its own skill, so give a backend its own prompt on its <b>Backends</b> page when it needs a different one.</div>
+                    <div class="settings-field-header"><span class="settings-label">Summarise prompt — asked of this session's agent</span>${help}</div>
+                    <div class="settings-description">Sent to the agent that ran this session, so it summarises the state it holds.</div>
+                    <div class="settings-more">Placeholders: {goal} {project} {sessionId} {metrics}, plus <code>{handoffDir}</code> the save directory relative to the project and <code>{handoffPath}</code> its full path. Clear the field to restore the default. A slash command (e.g. <code>/handoff</code>) runs that agent's own skill, which decides where it writes — such a prompt is sent with the directory on a line of its own, unless it names it already. Each CLI has its own skill, so give a backend its own prompt on its <b>Backends</b> page when it needs a different one.</div>
                   </div>
                   <div class="settings-field-control">
                     <textarea class="settings-input" id="sv-handoff-prompt" spellcheck="false" style="width:100%;min-height:200px;font-family:monospace;font-size:12px;line-height:1.5;resize:vertical;box-sizing:border-box;">${escapeHtml(handoffPromptValue)}</textarea>
@@ -754,8 +757,9 @@
 
                 <div class="settings-field settings-field-wide">
                   <div class="settings-field-info">
-                    <span class="settings-label">Read prompt — given to a new session</span>
-                    <div class="settings-description">Sent to a FRESH agent that reads the old session's transcript and writes the handoff itself — nothing is resumed, and the old session spends nothing. <code>{transcript}</code> is the path it can read (a backend whose history lives in a database, like Hermes, has it exported for this). Other placeholders: {goal} {project} {sessionId} {metrics}, plus <code>{handoffDir}</code> and <code>{handoffPath}</code> for the save directory. Clear the field to restore the default.</div>
+                    <div class="settings-field-header"><span class="settings-label">Read prompt — given to a new session</span>${help}</div>
+                    <div class="settings-description">Sent to a fresh agent that reads the old session's transcript and writes the handoff.</div>
+                    <div class="settings-more">Nothing is resumed, and the old session spends nothing. <code>{transcript}</code> is the path it can read (a backend whose history lives in a database, like Hermes, has it exported for this). Other placeholders: {goal} {project} {sessionId} {metrics}, plus <code>{handoffDir}</code> and <code>{handoffPath}</code> for the save directory. Clear the field to restore the default.</div>
                   </div>
                   <div class="settings-field-control">
                     <textarea class="settings-input" id="sv-handoff-read-prompt" spellcheck="false" style="width:100%;min-height:180px;font-family:monospace;font-size:12px;line-height:1.5;resize:vertical;box-sizing:border-box;">${escapeHtml(handoffReadPromptValue)}</textarea>
@@ -782,7 +786,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Secret temp-file sweep (minutes)</span>${help}</div>
-                    <div class="settings-description">Also delete secret temp files older than this many minutes. 0 = off.</div>
+                    <div class="settings-description">Also delete secret temp files older than this many minutes; 0 = off.</div>
                     <div class="settings-more">Extra age-based cleanup on top of session-stop/quit. Keep at 0 unless you want short-lived refs — set too low it can delete a ref before a long-running prompt uses it.</div>
                   </div>
                   <div class="settings-field-control">
@@ -882,8 +886,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Fold projects idle for (days)</span>
-                    <div class="settings-description">How stale a project has to be for Auto to start it collapsed. 0 = collapse nothing. Used by Auto only.</div>
+                    <div class="settings-field-header"><span class="settings-label">Fold projects idle for (days)</span>${help}</div>
+                    <div class="settings-description">Days without activity before Auto starts a project collapsed; 0 = collapse nothing.</div>
+                    <div class="settings-more">Used by Auto only.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-collapse-age" min="0" max="365" value="${collapseAgeValue}">
@@ -940,8 +945,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Auto-close delay (seconds)</span>
-                    <div class="settings-description">How long the exit banner shows first. 0 = close immediately. Ignored when auto-close is Never.</div>
+                    <div class="settings-field-header"><span class="settings-label">Auto-close delay (seconds)</span>${help}</div>
+                    <div class="settings-description">Seconds the exit banner shows before the tab closes; 0 = close immediately.</div>
+                    <div class="settings-more">Ignored when auto-close is Never.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-tab-autoclose-delay" min="0" max="120" value="${tabAutoCloseDelayValue}">
@@ -955,7 +961,7 @@
                   <div class="settings-field">
                     <div class="settings-field-info">
                       <div class="settings-field-header"><span class="settings-label">Live-render background sessions</span>${help}</div>
-                      <div class="settings-description">Parse a background session's output as it arrives instead of replaying it on switch. No catch-up jump when you come back to it.</div>
+                      <div class="settings-description">Parse a background session's output as it arrives, so switching back has no catch-up jump.</div>
                       <div class="settings-more">On: the output of a session that is open but not on top is parsed as it arrives (a few times a second), so switching to it shows the current screen with nothing to catch up. Off: it is held as raw bytes and written in one go when you switch, which jumps the view to the bottom and costs memory while it waits. Neither setting changes what is <i>drawn</i> — a covered terminal is never painted. Applies in tabs and panes mode, where every open terminal stays mounted; a grid card scrolled out of view always buffers, because it is not laid out at all.</div>
                     </div>
                     <div class="settings-field-control">
@@ -974,8 +980,9 @@
               <div class="settings-section">
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Show GitHub or GitLab issues</span>
-                    <div class="settings-description">Lists a project's open issues, read-only, in Tasks &amp; notes. Reads them through the gh or glab CLI and its login when that view opens. A project can differ, and chooses its remote, in its own settings.</div>
+                    <div class="settings-field-header"><span class="settings-label">Show GitHub or GitLab issues</span>${help}</div>
+                    <div class="settings-description">List a project's open issues, read-only, in Tasks &amp; notes.</div>
+                    <div class="settings-more">Reads them through the gh or glab CLI and its login when that view opens. A project can differ, and chooses its remote, in its own settings.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-forge-enabled" ${forgeEnabledValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -983,8 +990,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Issue provider</span>
-                    <div class="settings-description">Auto decides from the remote's host. A self-hosted name that says neither needs a choice.</div>
+                    <div class="settings-field-header"><span class="settings-label">Issue provider</span>${help}</div>
+                    <div class="settings-description">Auto decides from the remote's host.</div>
+                    <div class="settings-more">A self-hosted host whose name says neither GitHub nor GitLab needs a choice.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-forge-provider">
@@ -996,8 +1004,10 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Path to gh</span>
-                    <div class="settings-description">Empty looks it up on PATH. For this machine, so no project overrides it. <span id="sv-forge-gh-note"></span></div>
+                    <div class="settings-field-header"><span class="settings-label">Path to gh</span>${help}</div>
+                    <div class="settings-description">Empty looks it up on PATH; this machine only.</div>
+                    <div class="settings-more">No project overrides it.</div>
+                    <div class="settings-description" id="sv-forge-gh-note"></div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-forge-gh-path" placeholder="gh" value="${escapeHtml(forgeGhPathValue)}" autocomplete="off" spellcheck="false">
@@ -1006,8 +1016,10 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Path to glab</span>
-                    <div class="settings-description">Empty looks it up on PATH. For this machine, so no project overrides it. <span id="sv-forge-glab-note"></span></div>
+                    <div class="settings-field-header"><span class="settings-label">Path to glab</span>${help}</div>
+                    <div class="settings-description">Empty looks it up on PATH; this machine only.</div>
+                    <div class="settings-more">No project overrides it.</div>
+                    <div class="settings-description" id="sv-forge-glab-note"></div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" class="settings-input" id="sv-forge-glab-path" placeholder="glab" value="${escapeHtml(forgeGlabPathValue)}" autocomplete="off" spellcheck="false">
@@ -1035,8 +1047,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Favorites as a separate list</span>${help}</div>
-                    <div class="settings-description">On: reach favorites via the star filter. Off: pin them on top of the list.</div>
-                    <div class="settings-more">On: favorites are not shown in the main list — only via the star filter in the toolbar. Off: favorites are pinned on top of the list with a divider, and the star filter is hidden.</div>
+                    <div class="settings-description">Favorites sit behind the star filter, or are pinned on top when off.</div>
+                    <div class="settings-more">On: favorites are not shown in the main list, only via the star filter in the toolbar. Off: favorites are pinned on top with a divider, and the star filter is hidden.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-favorites-own-list" ${favoritesOwnListValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -1045,7 +1057,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Add projects automatically</span>${help}</div>
-                    <div class="settings-description">On: every project you use with Claude Code shows up on its own. Off: add them yourself with +.</div>
+                    <div class="settings-description">Projects with sessions appear on their own; off means add them with +.</div>
                     <div class="settings-more">On: every project a session is discovered in appears automatically, from any backend. Off: the current projects stay and new ones no longer appear on their own — add them with the + button (starting a session from Switchboard also adds its project). Switching back on restores full auto-discovery.</div>
                   </div>
                   <div class="settings-field-control">
@@ -1069,8 +1081,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Show second line</span>${help}</div>
-                    <div class="settings-description">Add a line under each project header with the project's tags as coloured dots, and the branch &amp; change counts when those are on.</div>
-                    <div class="settings-more">Hover a dot to see its tag. Projects only; a worktree never gets one. A project with nothing to show on the line gets no extra row. With "Show branch &amp; change counts" (Version control) on, a project shows that badge here and drops its git button.</div>
+                    <div class="settings-description">Add a line under each project header with its tags as coloured dots.</div>
+                    <div class="settings-more">Shows the branch &amp; change counts there too when those are on. Hover a dot to see its tag. Projects only; a worktree never gets one. A project with nothing to show on the line gets no extra row. With "Show branch &amp; change counts" (Version control) on, a project shows that badge here and drops its git button.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-sidebar-second-line" ${sidebarProjectSecondLineValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -1102,8 +1114,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Show background tasks</span>
-                    <div class="settings-description">Mark a session row with how many shells and agents still run in its background ("◉ 2"). Only sessions whose backend reports it, such as the Claude GUI.</div>
+                    <div class="settings-field-header"><span class="settings-label">Show background tasks</span>${help}</div>
+                    <div class="settings-description">Mark a session row with how many shells and agents still run in its background.</div>
+                    <div class="settings-more">Shown as "◉ 2". Only sessions whose backend reports it, such as the Claude GUI.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-show-background-tasks" ${showBackgroundTasksValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -1124,9 +1137,10 @@
                 </div>
                 <div class="settings-field" id="sv-vcs-badge-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Show branch &amp; change counts</span>
-                    <div class="settings-description">Off shows only the git button (opens the changes window); on adds the branch and file-count badge under the header. With “Show second line” on, a project shows it in that line instead, where it replaces the git button.</div>
-                    <div class="settings-hint" id="sv-vcs-badge-requires"${sidebarProjectSecondLineValue ? ' hidden' : ''}>With “Show second line” on (Projects &amp; sidebar → Sidebar), a project shows the badge in that line.</div>
+                    <div class="settings-field-header"><span class="settings-label">Show branch &amp; change counts</span>${help}</div>
+                    <div class="settings-description">Off shows only the git button; on adds the branch and file-count badge under the header.</div>
+                    <div class="settings-more">The git button opens the changes window. With “Show second line” on, a project shows the badge in that line instead, where it replaces the git button.</div>
+                    <div class="settings-description" id="sv-vcs-badge-requires"${sidebarProjectSecondLineValue ? ' hidden' : ''}>With “Show second line” on (Projects &amp; sidebar → Sidebar), a project shows the badge in that line.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-vcs-badge" ${vcsShowBadgeValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -1178,8 +1192,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Subagent row layout</span>${help}</div>
-                    <div class="settings-description">How each subagent row is laid out. The per-type colour is kept in every option.</div>
-                    <div class="settings-more"><b>Title first, type demoted</b>: title on its own line, the type small in the meta line (calmest). <b>Three lines</b>: title, then a small type badge, then the stats. <b>Badge only when non-default</b>: a badge only when the type differs from general-purpose.</div>
+                    <div class="settings-description">How each subagent row is laid out.</div>
+                    <div class="settings-more">The per-type colour is kept in every option. <b>Title first, type demoted</b>: title on its own line, the type small in the meta line (calmest). <b>Three lines</b>: title, then a small type badge, then the stats. <b>Badge only when non-default</b>: a badge only when the type differs from general-purpose.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-subagent-layout">
@@ -1192,7 +1206,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Hide orphan subagents older than (days)</span>${help}</div>
-                    <div class="settings-description">Drop stale entries from the "Orphan subagents" group in the sidebar. 0 = never hide.</div>
+                    <div class="settings-description">Hide stale entries in the sidebar's "Orphan subagents" group; 0 = never hide.</div>
                     <div class="settings-more">An orphan is a subagent whose parent session no longer exists — its transcript outlives the session that spawned it, and those pile up over months. This only hides rows; nothing is deleted, and lowering the value brings them back. Subagents nested under a visible parent are never affected.</div>
                   </div>
                   <div class="settings-field-control">
@@ -1206,8 +1220,8 @@
               <div class="settings-section">
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Max visible sessions</span>
-                    <div class="settings-description">Show this many before collapsing the rest behind "+N older". 0 = no limit.</div>
+                    <div class="settings-field-header"><span class="settings-label">Max visible sessions</span></div>
+                    <div class="settings-description">Sessions shown before the rest collapse behind "+N older"; 0 = no limit.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-visible-count" min="0" max="100" value="${visCountValue}">
@@ -1215,8 +1229,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Hide sessions older than (days)</span>
-                    <div class="settings-description">Older sessions collapse behind "+N older" even if under the count limit. 0 = no limit.</div>
+                    <div class="settings-field-header"><span class="settings-label">Hide sessions older than (days)</span>${help}</div>
+                    <div class="settings-description">Older sessions collapse behind "+N older"; 0 = no limit.</div>
+                    <div class="settings-more">This applies even when the session count is under its limit.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-max-age" min="0" max="365" value="${maxAgeValue}">
@@ -1225,7 +1240,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <span class="settings-label">Auto-hide inactive projects after (days)</span>
-                    <div class="settings-description">Projects with no session activity for this many days are moved to Hidden automatically. 0 disables it.</div>
+                    <div class="settings-description">Projects with no session activity for this many days move to Hidden; 0 = off.</div>
                     <div class="settings-more">The project stays available under "Hidden Projects" (with an <b>auto</b> badge) and can be restored anytime. Restoring or re-adding a project restarts its timer.</div>
                   </div>
                   <div class="settings-field-control">
