@@ -81,6 +81,18 @@ function readGrants(blob) {
   return { read: list(raw.read), start: list(raw.start) };
 }
 
+/**
+ * The compare key of a stored grant entry, or null when the network guard refuses it. A stored entry is data from a
+ * blob (a hand edit, an old grant), so it may name a share, and `pathKey` stats: a refused entry is never handed to it.
+ * It has no key, so it never matches a live source as a grant (the check, the listing); the writers compare it by
+ * exact string only, which keeps it removable. A missing or throwing guard counts as refusing.
+ */
+function entryKey(entry, isForeign) {
+  let foreign = true;
+  try { foreign = typeof isForeign !== 'function' || !!isForeign(entry); } catch { foreign = true; }
+  return foreign ? null : pathKey(entry);
+}
+
 const SECRET_FILE = 'project-handle.key';
 const SECRET_BYTES = 32;
 
@@ -274,13 +286,16 @@ function createProjectAccess(ctx) {
     };
   }
 
-  const granted = (blob, kind, sourceKey) => readGrants(blob)[kind].some(e => pathKey(e) === sourceKey);
+  const isForeign = (p) => (typeof ctx.isForeignNetworkFile === 'function' ? ctx.isForeignNetworkFile(p) : true);
+  const listHas = (list, sourceKey) => sourceKey !== null && list.some(e => entryKey(e, isForeign) === sourceKey);
+  const granted = (blob, kind, sourceKey) => listHas(readGrants(blob)[kind], sourceKey);
 
   function forCaller({ sourceProjectPath, callerTag, getWindow } = {}) {
     const tag = `[project-access] ${callerTag || 'caller'}`;
     const registration = nextRegistration++;
     const sourceOwner = settingsOwnerPath(sourceProjectPath);
-    const sourceKey = pathKey(sourceOwner);
+    // Null for a source the network guard refuses: nothing is ever granted to it, and nothing stats it.
+    const sourceKey = entryKey(sourceOwner, isForeign);
     const answers = new Map(); // `${target key}|${kind}` -> 'session' | 'deny'
     let released = false;
     const jobs = new Set(); // this registration's asks in flight
@@ -410,15 +425,15 @@ function createProjectAccess(ctx) {
     async function listProjects() {
       const rows = [];
       const own = { name: nameOf(sourceOwner), own: true, read: true, start: true };
-      if (secret) own.handle = handleOf(sourceOwner, secret);
+      if (secret && sourceKey !== null) own.handle = handleOf(sourceOwner, secret); // a refused source is never hashed (that stats it)
       rows.push(own);
       if (!secret) return rows;
       for (const row of projectList(ctx)) {
         const owner = settingsOwnerPath(row.path);
         if (pathKey(owner) === sourceKey) continue;
         const grants = readGrants(await readBlob(owner));
-        const read = grants.read.some(e => pathKey(e) === sourceKey);
-        const start = grants.start.some(e => pathKey(e) === sourceKey);
+        const read = listHas(grants.read, sourceKey);
+        const start = listHas(grants.start, sourceKey);
         if (!read && !start) continue;
         rows.push({ handle: handleOf(owner, secret), name: row.name, own: false, read, start });
       }
@@ -439,7 +454,212 @@ function createProjectAccess(ctx) {
   return { forCaller, shutdown };
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// The grant store, its write door and the IPC door (T4, spec 51 P3, P8, O3, O13). What `ctx` adds for `init`:
+//   getProjectBlob(owner)             the stored settings blob of a project owner path (`settings.js` builds the key)
+//   persistProjectBlob(owner, value)  settings.js's one door to disk (scrub, `projects-changed` push). It has no await,
+//                                     so a grant write and a Save on the main process cannot interleave (P8).
+//   getGlobalSettings()               the stored `global` blob (for `mcpAccessAsk`)
+//   projectStates / exists / isForeignNetworkFile / displayNames   the four members `projectList` takes
+//   log
+// Revocation doors (by design, not changed here): `delete-setting` on a `project:` key and a `set-setting` with a value that is no
+// object replace the whole blob, so they revoke every grant of that project. They can only take access away, never give it.
+// The grant has exactly ONE writer: this store. A project Save never carries it (`settings.js` re-attaches the stored
+// one on every `project:` write), so the settings screen reads and writes it only through the doors below.
+// ---------------------------------------------------------------------------------------------------------------
+
+const MAX_GRANTS = 200; // sources per kind in one target's blob
+
+const ASK_MODES = ['ask', 'refuse'];
+
+/** The global `mcpAccessAsk` as a value: only 'ask' and 'refuse' exist; anything else (absent, wrong type) is 'ask'. */
+function askModeOf(value) {
+  return ASK_MODES.includes(value) ? value : 'ask';
+}
+
+function createAccessStore(ctx) {
+  const log = (ctx && ctx.log) || { info() {}, warn() {}, debug() {} };
+
+  const isForeign = (p) => {
+    try { return typeof ctx.isForeignNetworkFile !== 'function' || !!ctx.isForeignNetworkFile(p); } catch { return true; }
+  };
+  const keyOf = (p) => pathKey(settingsOwnerPath(p));
+  const ek = (e) => entryKey(e, isForeign);
+  // Two entries are one when the strings are equal or both are allowed and share a key; a refused one is never stat-ed.
+  const sameEntry = (a, b) => {
+    if (a === b) return true;
+    const ka = ek(a);
+    return ka !== null && ka === ek(b);
+  };
+  const plainObject = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
+  const blobOf = (owner) => plainObject(ctx.getProjectBlob(owner));
+
+  /** The register row of a path as the owner key sees it, or null. The network guard comes before pathKey touches the disk. */
+  function registeredOwner(p) {
+    if (typeof p !== 'string' || !p || !path.isAbsolute(p) || isForeign(p)) return null;
+    const want = keyOf(p);
+    for (const [candidate, state] of entriesOf(ctx.projectStates())) {
+      if (!candidate || !state || !state.registered || isForeign(candidate)) continue;
+      if (keyOf(candidate) === want) return settingsOwnerPath(candidate);
+    }
+    return null;
+  }
+
+  function nameFor(p, names) {
+    const shown = names.get(p);
+    return typeof shown === 'string' && shown.trim() ? shown.trim() : folderNameOf(p);
+  }
+
+  /** Read-merge-write of the one key. `change(grants)` edits `{ read, start }` and returns false to refuse. */
+  function updateGrants(owner, change) {
+    const blob = blobOf(owner);
+    const grants = readGrants(blob);
+    const verdict = change(grants);
+    if (verdict === false) return false;
+    if (verdict === NO_CHANGE) return true; // nothing to store, so nothing is written or pushed
+    const next = { ...blob };
+    if (grants.read.length || grants.start.length) next.mcpAccess = { read: grants.read, start: grants.start };
+    else delete next.mcpAccess;
+    ctx.persistProjectBlob(owner, next);
+    return true;
+  }
+
+  const NO_CHANGE = 'no-change';
+  const setFlag = (list, sourceOwner, on) => {
+    const at = list.findIndex(e => sameEntry(e, sourceOwner));
+    if (on && at < 0) { if (list.length >= MAX_GRANTS) return false; list.push(sourceOwner); }
+    if (!on && at >= 0) list.splice(at, 1);
+    return true;
+  };
+
+  /**
+   * The grant writer T3's "Allow always" calls: sets the flags named in `flags` (`{ read: true }` adds, `false` removes)
+   * for `source` in the blob of `target`'s owner and touches nothing else. -> `{ ok: true }` | `{ ok: false }`.
+   */
+  function writeGrant(target, source, flags) {
+    try {
+      if (typeof target !== 'string' || typeof source !== 'string' || !path.isAbsolute(target) || !path.isAbsolute(source)) return { ok: false };
+      const owner = settingsOwnerPath(target);
+      const sourceOwner = settingsOwnerPath(source);
+      if (isForeign(target) || isForeign(source)) return { ok: false };
+      if (keyOf(owner) === keyOf(sourceOwner)) return { ok: false };
+      const ok = updateGrants(owner, (grants) => {
+        for (const kind of KINDS) {
+          if (flags && typeof flags[kind] === 'boolean' && !setFlag(grants[kind], sourceOwner, flags[kind])) return false;
+        }
+        return true;
+      });
+      return { ok };
+    } catch (err) {
+      log.warn(`[project-access] a grant could not be written: ${err && err.code ? err.code : 'error'}`);
+      return { ok: false };
+    }
+  }
+
+  /** The picker's rows: exactly what `projectList` answers, nothing else (O13). */
+  function projects() {
+    return projectList(ctx).map(row => ({ path: row.path, label: row.name }));
+  }
+
+  /** The sources a target's blob names, with whether each is still in the project list. */
+  function getAccess(projectPath) {
+    const owner = registeredOwner(projectPath);
+    if (!owner) return { ok: false, error: 'That project is not in the list.' };
+    const grants = readGrants(blobOf(owner));
+    const names = new Map(entriesOf(ctx.displayNames && ctx.displayNames()));
+    const listed = new Set(projectList(ctx).map(row => keyOf(row.path)));
+    const byKey = new Map();
+    for (const kind of KINDS) {
+      for (const e of grants[kind]) {
+        const ke = ek(e);
+        const k = ke === null ? '\0raw:' + e : ke;
+        if (!byKey.has(k)) byKey.set(k, { path: e, label: nameFor(e, names), read: false, start: false, listed: ke !== null && listed.has(ke) });
+        byKey.get(k)[kind] = true;
+      }
+    }
+    return { ok: true, sources: [...byKey.values()] };
+  }
+
+  /**
+   * Set both flags of one source on one target (a flag false is a removal; both false removes the entry). A source
+   * outside the project list may be removed, never added; the target is never its own source.
+   */
+  function setAccess({ projectPath, sourcePath, read, start } = {}) {
+    try {
+      const owner = registeredOwner(projectPath);
+      if (!owner) return { ok: false, error: 'That project is not in the list.' };
+      if (typeof sourcePath !== 'string' || !sourcePath || !path.isAbsolute(sourcePath)) return { ok: false, error: 'That source is not a project.' };
+      const wantRead = read === true;
+      const wantStart = start === true;
+      if (!wantRead && !wantStart) {
+        // A removal matches the stored spelling too, so an entry the register no longer resolves can still go.
+        const sk = isForeign(sourcePath) ? null : keyOf(sourcePath);
+        const done = updateGrants(owner, (grants) => {
+          let removed = 0;
+          for (const kind of KINDS) {
+            const kept = grants[kind].filter(e => e !== sourcePath && !(sk && ek(e) === sk));
+            removed += grants[kind].length - kept.length;
+            grants[kind] = kept;
+          }
+          return removed ? true : NO_CHANGE;
+        });
+        return { ok: done };
+      }
+      const sourceOwner = registeredOwner(sourcePath);
+      const row = sourceOwner && projectList(ctx).find(r => keyOf(r.path) === keyOf(sourceOwner));
+      if (!row) return { ok: false, error: 'That source is not a project in the list.' };
+      if (keyOf(row.path) === keyOf(owner)) return { ok: false, error: 'A project cannot be its own source.' };
+      const stored = settingsOwnerPath(row.path);
+      const done = updateGrants(owner, (grants) => {
+        // Both lists are rebuilt without the source and given it back where it is wanted: no duplicates by pathKey.
+        for (const kind of KINDS) grants[kind] = grants[kind].filter(e => !sameEntry(e, stored));
+        if (wantRead && !setFlag(grants.read, stored, true)) return false;
+        if (wantStart && !setFlag(grants.start, stored, true)) return false;
+        return true;
+      });
+      return done ? { ok: true } : { ok: false, error: 'Too many projects have access to this one.' };
+    } catch (err) {
+      log.warn(`[project-access] the access list could not be changed: ${err && err.code ? err.code : 'error'}`);
+      return { ok: false, error: 'The access list could not be saved.' };
+    }
+  }
+
+  /** The global `mcpAccessAsk` (O3), validated. */
+  function mcpAccessAsk() {
+    try {
+      const blob = ctx.getGlobalSettings();
+      return askModeOf(blob && typeof blob === 'object' ? blob.mcpAccessAsk : undefined);
+    } catch { return 'ask'; }
+  }
+
+  return { writeGrant, projects, getAccess, setAccess, mcpAccessAsk };
+}
+
+let store = null;
+
+function init(context) {
+  store = createAccessStore(context);
+}
+
+/** What T3's ctx takes as `writeGrant`; valid after `init`. */
+function writeGrant(target, source, flags) {
+  return store ? store.writeGrant(target, source, flags) : { ok: false };
+}
+
+/** What T3's ctx takes as `mcpAccessAsk`; valid after `init`. */
+function mcpAccessAsk() {
+  return store ? store.mcpAccessAsk() : 'ask';
+}
+
+function registerIpc(ipc) {
+  const unready = { ok: false, error: 'Project access is not available yet.' };
+  ipc.handle('mcp-access-get', (_event, arg) => (store ? store.getAccess(arg && arg.projectPath) : unready));
+  ipc.handle('mcp-access-set', (_event, arg) => (store ? store.setAccess(arg || {}) : unready));
+  ipc.handle('mcp-access-projects', () => (store ? store.projects() : []));
+}
+
 module.exports = {
   projectList, readGrants, handleSecret, handleOf, resolve, folderNameOf, SECRET_FILE,
   createProjectAccess, REFUSAL, ASK_TIMEOUT_MS, MAX_PENDING, BUTTONS,
+  createAccessStore, entryKey, askModeOf, MAX_GRANTS, init, registerIpc, writeGrant, mcpAccessAsk,
 };

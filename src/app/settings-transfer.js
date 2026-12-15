@@ -43,7 +43,9 @@ const NON_PORTABLE_KEYS = ['windowBounds', 'detachedWindows', 'db_version'];
 // behind the user's back, so an imported copy is discarded and the user re-adds them knowingly.
 // `externalMcpPrune` rides with it: it decides whether the project's own MCP servers are withheld from a launch.
 // The forge CLI paths name a file that runs when Tasks & notes opens (#816), and belong to the machine anyway.
-const IMPORT_DROPPED_KEYS = ['externalMcpServers', 'externalMcpPrune', 'forgeGhPath', 'forgeGlabPath'];
+// `mcpAccess` is a project's cross-project MCP grant (#918, spec 51 P5): it holds local paths, and a file somebody hands
+// you must not open a project to an agent. The stored grant stays: the merge keeps keys the file does not carry.
+const IMPORT_DROPPED_KEYS = ['externalMcpServers', 'externalMcpPrune', 'forgeGhPath', 'forgeGlabPath', 'mcpAccess'];
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);

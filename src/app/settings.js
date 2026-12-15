@@ -95,6 +95,10 @@ const SETTING_DEFAULTS = {
   forgeIssuesEnabled: false,
   forgeProvider: 'auto',
   forgeRemote: 'origin',
+  // What happens when a session asks for another project's sessions or a review/task there and holds no grant (#918,
+  // spec 51 O3): 'ask' shows the question, 'refuse' refuses without one. Global only; any other stored value reads as
+  // 'ask' (`askModeOf` in project-access.js). The grant itself is the project key `mcpAccess`, not a default.
+  mcpAccessAsk: 'ask',
   sidebarWidth: 340,
   // Whether a session sidebar starts open in a session that has no stored state of its own (#831): 'open' | 'closed'.
   sessionSidebarDefault: 'closed',
@@ -611,6 +615,37 @@ function persistSettingsBlob(key, value) {
   }
 }
 
+/** A project's stored blob by its owner path: the key is built here, from `settingsOwnerPath` (reflex 17). */
+function getProjectBlob(ownerPath) {
+  return ctx.db.getSetting('project:' + settingsOwnerPath(ownerPath));
+}
+
+/** The write door for a project's blob by owner path: `persistSettingsBlob` (scrub, push), not `set-setting`. */
+function persistProjectBlob(ownerPath, value) {
+  persistSettingsBlob('project:' + settingsOwnerPath(ownerPath), value);
+}
+
+/**
+ * A project's cross-project MCP grant (`mcpAccess`, spec 51 P3) has one writer, the grant door in `project-access.js`.
+ * A project Save writes a whole blob built from `{}` and the form never carries the key, so every `project:` write the
+ * renderer asks for gets the STORED grant put back over whatever it sent (none stored: the key is removed), and a Save
+ * that sends its own cannot change it (P8). Not in `persistSettingsBlob`: the grant door writes through that.
+ * A value that is no object is left to the ordinary write. `current` is the stored blob (read here when not given).
+ */
+function reattachProjectGrant(key, value, current) {
+  if (typeof key !== 'string' || !key.startsWith('project:')) return value;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  let stored = current;
+  if (stored === undefined) {
+    try { stored = ctx.db.getSetting(key); } catch { stored = null; }
+  }
+  const out = { ...value };
+  const had = stored && typeof stored === 'object' && !Array.isArray(stored) && stored.mcpAccess !== undefined;
+  if (had) out.mcpAccess = stored.mcpAccess;
+  else delete out.mcpAccess;
+  return out;
+}
+
 // Claude's launch options used to live at the top of the settings blob (Sessions & CLI). They are
 // launch options like any other backend's, so they now live where every backend's do:
 // `backendDefaults.claude.<opt>` (§4a). Move them once, per settings scope, and delete the old keys —
@@ -732,7 +767,7 @@ function registerIpc(ipc) {
   });
 
   ipc.handle('set-setting', (_event, key, value) => {
-    persistSettingsBlob(key, value);
+    persistSettingsBlob(key, reattachProjectGrant(key, value));
     return { ok: true };
   });
 
@@ -754,7 +789,9 @@ function registerIpc(ipc) {
     // A partial that leaves `backendDefaults` alone skips the shared-launch-default move (#761): the stored
     // blob already went through it, and this handler fires on every drag frame.
     const touchesDefaults = !!(partial && Object.prototype.hasOwnProperty.call(partial, 'backendDefaults'));
-    const next = scrubBlobForDisk({ ...base, ...(partial || {}) }, { moveShared: touchesDefaults });
+    // A project's `mcpAccess` grant is not a partial's to change either (spec 51 P8): the base's own stays.
+    const sent = partial && key.startsWith('project:') ? reattachProjectGrant(key, { ...partial }, base) : partial;
+    const next = scrubBlobForDisk({ ...base, ...(sent || {}) }, { moveShared: touchesDefaults });
     ctx.db.setSetting(key, next);
     // Skipping persistSettingsBlob skipped the project-list push with it (#434). Gate on the CHANGE and
     // not on the key: `displayName` is the one field of a project blob the list renders
@@ -866,6 +903,9 @@ module.exports = {
   // The trust boundary and the cascade. Exported so the tests can REQUIRE them — they used to be
   // scraped out of main.js's source and run through `new Function`, because main.js needs Electron.
   persistSettingsBlob,
+  reattachProjectGrant,
+  getProjectBlob,
+  persistProjectBlob,
   stripLauncherSecrets,
   stripBackendEnvSecrets,
   rewriteRetiredChoices,

@@ -274,6 +274,10 @@ contextBridge.exposeInMainWorld('api', {
   getSetting: (key) => ipcRenderer.invoke('get-setting', key),
   setSetting: (key, value) => ipcRenderer.invoke('set-setting', key, value),
   mergeSetting: (key, partial) => ipcRenderer.invoke('merge-setting', key, partial),
+  // Cross-project MCP access (#918, spec 51): a project's grants, set one source at a time, and the picker's project list.
+  mcpAccessGet: (args) => ipcRenderer.invoke('mcp-access-get', args),
+  mcpAccessSet: (args) => ipcRenderer.invoke('mcp-access-set', args),
+  mcpAccessProjects: () => ipcRenderer.invoke('mcp-access-projects'),
   deleteSetting: (key) => ipcRenderer.invoke('delete-setting', key),
   exportSettings: () => ipcRenderer.invoke('export-settings'),
   importSettings: () => ipcRenderer.invoke('import-settings'),

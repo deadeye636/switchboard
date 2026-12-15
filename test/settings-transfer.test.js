@@ -197,3 +197,22 @@ test('export → import round-trips a real-shaped blob', () => {
   // A $VAR reference is a reference, not a secret — it must survive the trip intact.
   assert.strictEqual(merged.customLaunchers[0].env.TOKEN, '$MY_TOKEN');
 });
+
+// --- cross-project MCP grant (#918, spec 51 P5) ---
+
+test('an import drops a project grant key and keeps the rest and the stored grant', () => {
+  const check = validateImportPayload({
+    app: 'switchboard', version: EXPORT_VERSION,
+    global: { sidebarWidth: 500, mcpAccess: { read: ['/x'], start: ['/x'] } },
+  });
+  assert.strictEqual(check.ok, true);
+  assert.deepStrictEqual(check.global, { sidebarWidth: 500 });
+  assert.ok(check.dropped.includes('mcpAccess'));
+  const merged = mergeImport({ mcpAccess: { read: ['/mine'], start: [] }, sidebarWidth: 1 }, { sidebarWidth: 500, mcpAccess: { read: ['/x'], start: [] } });
+  assert.deepStrictEqual(merged, { mcpAccess: { read: ['/mine'], start: [] }, sidebarWidth: 500 });
+});
+
+test('export leaves a blob with mcpAccess as it is', () => {
+  const payload = buildExportPayload({ mcpAccess: { read: [], start: [] } }, '2026-07-12T10:00:00.000Z');
+  assert.deepStrictEqual(payload.global, { mcpAccess: { read: [], start: [] } });
+});

@@ -107,7 +107,7 @@ backend is the target's own trust and availability, answered by the existing ref
 
 1. Resolve (above). Failure: refusal.
 2. Read the target's blob **now** (`project:<owner>`), take `mcpAccess[kind]`, compare each entry's `pathKey` with the
-   source owner's. A malformed value is no grant; inside a valid list a malformed entry (not a string, empty, or a relative path) is dropped and the rest still grants.
+   source owner's. A malformed value is no grant; inside a valid list a malformed entry (not a string, empty, or a relative path) is dropped and the rest still grants. An entry the network guard refuses is never resolved on disk: it matches by its exact string only (so it can be removed) and never counts as a grant.
 3. Granted: proceed, no question, no log above `debug`.
 4. Not granted, and the in-memory answers of this registration say "allow for this session" for this target and kind:
    proceed. Say "denied": refusal.
