@@ -183,14 +183,17 @@
       return (current[fieldName] === undefined || current[fieldName] === null) ? 'disabled' : '';
     }
 
+    // The "?" button; the field builders below and the two-pane markup further down share it.
+    const help = `<button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button>`;
     // Idle maintenance (spec 45): the same fields in both windows, so they are written once. Defaults as in SETTING_DEFAULTS.
     const idleModeValue = fieldValue('idleMaintenanceMode', 'off');
     const idleModeOption = (value, label) => `<option value="${value}" ${idleModeValue === value ? 'selected' : ''}>${label}</option>`;
-    const idleNumberField = (field, id, label, description, fallback, min, max) => `
+    const idleNumberField = (field, id, label, description, fallback, min, max, more) => `
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <div class="settings-field-header"><span class="settings-label">${label}</span>${useGlobalCheckbox(field)}</div>
-                    <div class="settings-description">${description}</div>
+                    <div class="settings-field-header"><span class="settings-label">${label}</span>${more ? help : ''}${useGlobalCheckbox(field)}</div>
+                    <div class="settings-description">${description}</div>${more ? `
+                    <div class="settings-more">${more}</div>` : ''}
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input" id="${id}" min="${min}" max="${max}" value="${escapeHtml(String(fieldValue(field, fallback)))}" ${fieldDisabled(field)}>
@@ -202,8 +205,9 @@
     const idleMaintenanceFields = `
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <div class="settings-field-header"><span class="settings-label">Maintenance while idle</span>${useGlobalCheckbox('idleMaintenanceMode')}</div>
-                    <div class="settings-description">For a session driven over a pipe: keep its prompt cache warm, compact its context, or both, while it sits idle. Each refresh and compaction is a real model turn that counts against your plan or your API bill. Compaction can lose detail and cannot be undone. The CLI's own automatic compaction is separate and stays as it is: it runs when the context is full, not while the session is idle.</div>
+                    <div class="settings-field-header"><span class="settings-label">Maintenance while idle</span>${help}${useGlobalCheckbox('idleMaintenanceMode')}</div>
+                    <div class="settings-description">Keeps an idle pipe-driven session's prompt cache warm, compacts its context, or both.</div>
+                    <div class="settings-more">Each refresh and compaction is a real model turn that counts against your plan or your API bill. Compaction can lose detail and cannot be undone. The CLI's own automatic compaction is separate and stays as it is: it runs when the context is full, not while the session is idle.</div>
                     ${runtimeWarmNote}
                   </div>
                   <div class="settings-field-control">
@@ -211,11 +215,12 @@
                       ${idleModeOption('off', 'Off')}${idleModeOption('warm', 'Keep warm')}${idleModeOption('compact', 'Compact only')}${idleModeOption('warm-compact', 'Warm then compact')}
                     </select>
                   </div>
-                </div>${idleNumberField('idleMaintenanceRefreshMinutes', 'sv-idle-refresh-minutes', 'Minutes between refreshes', 'Measured from the last turn. 0 uses the longest the CLI allows; a longer one than that is refused, because the cache would already be cold.', 0, 0, 60)}${idleNumberField('idleMaintenanceRefreshLimit', 'sv-idle-refresh-limit', 'Refreshes per idle period', 'A real turn of yours starts a new period; a refresh does not.', 3, 1, 10)}${idleNumberField('idleMaintenanceIdleMinutes', 'sv-idle-minutes', 'Minutes idle before Compact only', 'How long the session sits idle before it is compacted.', 10, 1, 1440)}${idleNumberField('idleMaintenanceCeilingMinutes', 'sv-idle-ceiling-minutes', 'Stop after minutes', 'No maintenance runs later than this after your last turn.', 180, 1, 1440)}
+                </div>${idleNumberField('idleMaintenanceRefreshMinutes', 'sv-idle-refresh-minutes', 'Minutes between refreshes', 'Measured from the last turn; 0 uses the longest the CLI allows.', 0, 0, 60, 'A longer value than the CLI allows is refused, because the cache would already be cold.')}${idleNumberField('idleMaintenanceRefreshLimit', 'sv-idle-refresh-limit', 'Refreshes per idle period', 'A real turn of yours starts a new period; a refresh does not.', 3, 1, 10)}${idleNumberField('idleMaintenanceIdleMinutes', 'sv-idle-minutes', 'Minutes idle before Compact only', 'How long the session sits idle before it is compacted.', 10, 1, 1440)}${idleNumberField('idleMaintenanceCeilingMinutes', 'sv-idle-ceiling-minutes', 'Stop after minutes', 'No maintenance runs later than this after your last turn.', 180, 1, 1440)}
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <div class="settings-field-header"><span class="settings-label">Compact after a cold refresh</span>${useGlobalCheckbox('idleMaintenanceBestEffortCompact')}</div>
-                    <div class="settings-description">When a refresh finds the cache cold, keeping it warm stops. Off also skips the compaction, which would read the whole context at full price.</div>
+                    <div class="settings-field-header"><span class="settings-label">Compact after a cold refresh</span>${help}${useGlobalCheckbox('idleMaintenanceBestEffortCompact')}</div>
+                    <div class="settings-description">When a refresh finds the cache cold, keeping it warm stops; this still compacts.</div>
+                    <div class="settings-more">Off also skips the compaction, which would read the whole context at full price.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-idle-best-effort" ${fieldValue('idleMaintenanceBestEffortCompact', false) ? 'checked' : ''} ${fieldDisabled('idleMaintenanceBestEffortCompact')}><span class="settings-toggle-slider"></span></label>
@@ -274,8 +279,6 @@
         .filter(b => b.usage && b.usage.read === true)
         .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id)));
     } catch { /* no list, no rows — the thresholds below still render */ }
-    // The "?" button; the field builders below and the two-pane markup further down share it.
-    const help = `<button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button>`;
     const usageBackendRowsHtml = usageCapable.map(b => `
         <div class="settings-field">
           <div class="settings-field-info">
@@ -776,7 +779,7 @@
           <div class="settings-field">
             <div class="settings-field-info">
               <span class="settings-label">Display name</span>
-              <div class="settings-description">Shown instead of the folder name in the sidebar. Leave empty to use the directory (<code>${escapeHtml(shortName)}</code>).</div>
+              <div class="settings-description">Shown in the sidebar instead of the folder name; empty uses <code>${escapeHtml(shortName)}</code>.</div>
             </div>
             <div class="settings-field-control">
               <input type="text" class="settings-input" id="sv-display-name" placeholder="${escapeHtml(shortName)}" value="${escapeHtml(displayNameValue)}">
@@ -784,8 +787,9 @@
           </div>
           <div class="settings-field settings-field-wide">
             <div class="settings-field-info">
-              <span class="settings-label">Tags</span>
-              <div class="settings-description">Colored labels for this project. Filter the sidebar by tag using the chips above the project list. Start typing to reuse an existing tag or create a new one; click × to remove.</div>
+              <div class="settings-field-header"><span class="settings-label">Tags</span>${help}</div>
+              <div class="settings-description">Colored labels for this project, used as sidebar filters.</div>
+              <div class="settings-more">Filter the sidebar by tag using the chips above the project list. Start typing to reuse an existing tag or create a new one; click × to remove.</div>
             </div>
             <div class="settings-field-control">
               <div id="sv-project-tags" class="settings-tag-editor">
@@ -804,8 +808,9 @@
           <div class="settings-section-title">Issues</div>
           <div class="settings-field">
             <div class="settings-field-info">
-              <div class="settings-field-header"><span class="settings-label">Show GitHub or GitLab issues</span>${useGlobalCheckbox('forgeIssuesEnabled')}</div>
-              <div class="settings-description">Lists this project's open issues, read-only, in Tasks &amp; notes. Reads them through the gh or glab CLI when that view opens.</div>
+              <div class="settings-field-header"><span class="settings-label">Show GitHub or GitLab issues</span>${help}${useGlobalCheckbox('forgeIssuesEnabled')}</div>
+              <div class="settings-description">Lists this project's open issues, read-only, in Tasks &amp; notes.</div>
+              <div class="settings-more">Reads them through the gh or glab CLI when that view opens.</div>
             </div>
             <div class="settings-field-control">
               <label class="settings-toggle"><input type="checkbox" id="sv-forge-enabled" ${fieldValue('forgeIssuesEnabled', false) === true ? 'checked' : ''} ${fieldDisabled('forgeIssuesEnabled')}><span class="settings-toggle-slider"></span></label>
@@ -813,8 +818,9 @@
           </div>
           <div class="settings-field">
             <div class="settings-field-info">
-              <div class="settings-field-header"><span class="settings-label">Issue provider</span>${useGlobalCheckbox('forgeProvider')}</div>
-              <div class="settings-description">Auto decides from the remote's host. A self-hosted name that says neither needs a choice here.</div>
+              <div class="settings-field-header"><span class="settings-label">Issue provider</span>${help}${useGlobalCheckbox('forgeProvider')}</div>
+              <div class="settings-description">Auto decides from the remote's host.</div>
+              <div class="settings-more">A self-hosted name that says neither GitHub nor GitLab needs a choice here.</div>
             </div>
             <div class="settings-field-control">
               <select class="settings-select" id="sv-forge-provider" ${fieldDisabled('forgeProvider')}>
@@ -845,10 +851,11 @@
             <div class="settings-field-info">
               <div class="settings-field-header">
                 <span class="settings-label">Plan directories</span>
+                ${help}
                 ${useGlobalCheckbox('planDirNames')}
               </div>
-              <div class="settings-description">Where this project's plans are read from, comma separated and relative to the project root. Every directory that exists is listed.</div>
-              <div class="settings-more">Discovery only — nothing is created here. Switchboard does not produce plans; the list is what lets a directory this project already uses show up beside the one a CLI writes to.</div>
+              <div class="settings-description">Where this project's plans are read from: comma-separated, relative to the project root.</div>
+              <div class="settings-more">Every directory that exists is listed. Discovery only — nothing is created here. Switchboard does not produce plans; the list is what lets a directory this project already uses show up beside the one a CLI writes to.</div>
             </div>
             <div class="settings-field-control">
               <input type="text" class="settings-input" id="sv-plan-dir-names" placeholder=".plans, docs/plans" value="${escapeHtml(planDirNamesValue)}" ${fieldDisabled('planDirNames')}>
@@ -858,10 +865,11 @@
             <div class="settings-field-info">
               <div class="settings-field-header">
                 <span class="settings-label">Plans directory</span>
+                ${help}
                 ${useGlobalCheckbox('planDir')}
               </div>
-              <div class="settings-description">Where this project keeps its plan documents, relative to the project root. Switchboard lists what is there; it never writes a plan itself.</div>
-              <div class="settings-more">Pointing a CLI at it is the button below. Claude refuses a directory outside the project root, one reached through a link, and one whose real path disagrees — and it falls back to its own without saying so, which is why the list shows what actually arrived rather than what was configured.</div>
+              <div class="settings-description">Where this project keeps its plan documents, relative to the project root.</div>
+              <div class="settings-more">Switchboard lists what is there; it never writes a plan itself. Pointing a CLI at it is the button below. Claude refuses a directory outside the project root, one reached through a link, and one whose real path disagrees — and it falls back to its own without saying so, which is why the list shows what actually arrived rather than what was configured.</div>
             </div>
             <div class="settings-field-control">
               <input type="text" class="settings-input" id="sv-plan-dir" placeholder=".plans" value="${escapeHtml(planDirValue)}" ${fieldDisabled('planDir')}>
@@ -869,8 +877,9 @@
           </div>
           <div class="settings-field">
             <div class="settings-field-info">
-              <div class="settings-field-header"><span class="settings-label">Point this project's CLIs at it</span></div>
-              <div class="settings-description">Writes the setting each installed CLI needs, so plans land in the directory above instead of in the CLI's own home. You are shown every file it would change before anything is written.</div>
+              <div class="settings-field-header"><span class="settings-label">Point this project's CLIs at it</span>${help}</div>
+              <div class="settings-description">Sets each installed CLI to write plans to the directory above.</div>
+              <div class="settings-more">Plans then land there instead of in the CLI's own home. You are shown every file it would change before anything is written.</div>
             </div>
             <div class="settings-field-control">
               <button type="button" class="settings-action-btn" id="sv-plan-convention">Set up…</button>
@@ -888,9 +897,10 @@
             <div class="settings-field-info">
               <div class="settings-field-header">
                 <span class="settings-label">Skills directory</span>
+                ${help}
                 ${useGlobalCheckbox('skillsDir')}
               </div>
-              <div class="settings-description">Where this project keeps skills of its own, offered in every session here whatever CLI is running. Relative to the project root, or an absolute path.</div>
+              <div class="settings-description">Where this project's own skills live, offered in every session; a relative or absolute path.</div>
               <div class="settings-more">A skill is a folder holding <code>SKILL.md</code>, or a single markdown file. These are handed over as text, because they belong to no CLI — the CLI's own skills are offered beside them and run through its own command.</div>
             </div>
             <div class="settings-field-control">
@@ -901,9 +911,10 @@
             <div class="settings-field-info">
               <div class="settings-field-header">
                 <span class="settings-label">Skill insert template</span>
+                ${help}
                 ${useGlobalCheckbox('skillInsertTemplate')}
               </div>
-              <div class="settings-description">What the skill picker types when the CLI in the terminal cannot run a skill from its prompt, and for every skill of this project's own.</div>
+              <div class="settings-description">What the skill picker types for this project's own skills, or when a CLI cannot run one itself.</div>
               <div class="settings-more">Placeholders: <code>{path}</code> the full path to <code>SKILL.md</code>, <code>{name}</code> the skill's name. Leave empty for the default.</div>
             </div>
             <div class="settings-field-control">
@@ -914,10 +925,11 @@
             <div class="settings-field-info">
               <div class="settings-field-header">
                 <span class="settings-label">Task insert template</span>
+                ${help}
                 ${useGlobalCheckbox('taskInsertTemplate')}
               </div>
-              <div class="settings-description">What the task picker and the session sidebar's task rows type into the prompt in this project. Shift keeps to the bare title.</div>
-              <div class="settings-more">Placeholders: <code>{title}</code> the task's title, <code>{id}</code> its number, <code>{status}</code> <code>open</code> or <code>in_progress</code>, <code>{note}</code> its note (empty when it has none). Leave empty for the default.</div>
+              <div class="settings-description">What the task picker and the sidebar's task rows type into the prompt here.</div>
+              <div class="settings-more">Shift keeps to the bare title. Placeholders: <code>{title}</code> the task's title, <code>{id}</code> its number, <code>{status}</code> <code>open</code> or <code>in_progress</code>, <code>{note}</code> its note (empty when it has none). Leave empty for the default.</div>
             </div>
             <div class="settings-field-control">
               <input type="text" class="settings-input" id="sv-task-insert-template" placeholder="{title} (task #{id})" value="${escapeHtml(taskInsertTemplateValue)}" ${fieldDisabled('taskInsertTemplate')}>
@@ -935,10 +947,11 @@
             <div class="settings-field-info">
               <div class="settings-field-header">
                 <span class="settings-label">Handoff directories</span>
+                ${help}
                 ${useGlobalCheckbox('handoffDirNames')}
               </div>
-              <div class="settings-description">Where this project's handoff packets are read from, comma separated and relative to the project root. Every directory that exists is listed.</div>
-              <div class="settings-more">Discovery only — nothing is created here. The list is what lets a packet a handoff skill wrote into the project show up beside the ones this app saved.</div>
+              <div class="settings-description">Where this project's handoff packets are read from: comma-separated, relative to the project root.</div>
+              <div class="settings-more">Every directory that exists is listed. Discovery only — nothing is created here. The list is what lets a packet a handoff skill wrote into the project show up beside the ones this app saved.</div>
             </div>
             <div class="settings-field-control">
               <input type="text" class="settings-input" id="sv-handoff-dir-names" placeholder=".handoffs, docs/handoffs" value="${escapeHtml(handoffDirNamesValue)}" ${fieldDisabled('handoffDirNames')}>
@@ -948,9 +961,10 @@
             <div class="settings-field-info">
               <div class="settings-field-header">
                 <span class="settings-label">Save handoffs to</span>
+                ${help}
                 ${useGlobalCheckbox('handoffDir')}
               </div>
-              <div class="settings-description">The one directory a new packet is written to, relative to the project root. Created on the first save.</div>
+              <div class="settings-description">The one directory a new packet is written to, relative to the project root; created on the first save.</div>
               <div class="settings-more">Its own setting rather than the first entry above, so reordering the read list cannot silently move where future packets land. A packet is full of paths and machine names, which is why the default is a dot-directory.</div>
             </div>
             <div class="settings-field-control">
@@ -961,10 +975,11 @@
             <div class="settings-field-info">
               <div class="settings-field-header">
                 <span class="settings-label">Handoff insert template</span>
+                ${help}
                 ${useGlobalCheckbox('handoffInsertTemplate')}
               </div>
-              <div class="settings-description">What the handoff picker types into the prompt. The packet itself is never inserted — an agent reads it with its own file tools.</div>
-              <div class="settings-more">Placeholders: <code>{path}</code> the full path, <code>{title}</code> the packet's heading, <code>{filename}</code> the file name. Leave empty for the default.</div>
+              <div class="settings-description">What the handoff picker types into the prompt.</div>
+              <div class="settings-more">The packet itself is never inserted; an agent reads it with its own file tools. Placeholders: <code>{path}</code> the full path, <code>{title}</code> the packet's heading, <code>{filename}</code> the file name. Leave empty for the default.</div>
             </div>
             <div class="settings-field-control">
               <input type="text" class="settings-input" id="sv-handoff-insert-template" placeholder="Continue from the handoff at {path}" value="${escapeHtml(handoffInsertTemplateValue)}" ${fieldDisabled('handoffInsertTemplate')}>
@@ -991,7 +1006,7 @@
                 <span class="settings-label">CLI shell</span>
                 ${useGlobalCheckbox('shellProfile')}
               </div>
-              <div class="settings-description">Shell that hosts Claude and every backend CLI in this project. New sessions only.</div>
+              <div class="settings-description">Shell that hosts every backend CLI in this project; new sessions only.</div>
             </div>
             <div class="settings-field-control">
               <select class="settings-select" id="sv-shell-profile" ${fieldDisabled('shellProfile')}>
@@ -1009,7 +1024,7 @@
                 <span class="settings-label">Terminal shell</span>
                 ${useGlobalCheckbox('terminalShellProfile')}
               </div>
-              <div class="settings-description">Shell for the in-app Terminal and External Terminal. Inherit = use the CLI shell above.</div>
+              <div class="settings-description">Shell for the in-app and external Terminal; Inherit uses the CLI shell.</div>
             </div>
             <div class="settings-field-control">
               <select class="settings-select" id="sv-terminal-shell-profile" ${fieldDisabled('terminalShellProfile')}>

@@ -250,29 +250,6 @@ function descriptorItems() {
 // ---------------------------------------------------------------------------------------------------------
 
 const PENDING_SEED = {
-  T7: [
-    "global/idle-maintenance/Maintenance while idle",
-    "global/idle-maintenance/Minutes between refreshes",
-    "global/idle-maintenance/Compact after a cold refresh",
-    "project/project/Display name",
-    "project/project/Tags",
-    "project/project/Show GitHub or GitLab issues",
-    "project/project/Issue provider",
-    "project/plans/Plan directories",
-    "project/plans/Plans directory",
-    "project/plans/Point this project\'s CLIs at it",
-    "project/skills/Skills directory",
-    "project/skills/Skill insert template",
-    "project/skills/Task insert template",
-    "project/handoffs/Handoff directories",
-    "project/handoffs/Save handoffs to",
-    "project/handoffs/Handoff insert template",
-    "project/idle-maintenance/Maintenance while idle",
-    "project/idle-maintenance/Minutes between refreshes",
-    "project/idle-maintenance/Compact after a cold refresh",
-    "project/shells/CLI shell",
-    "project/shells/Terminal shell",
-  ],
   T8: [
     "global/launchers/note: Saved commands — any script",
     "global/launchers/note: No terminal tools yet. Add",
