@@ -124,7 +124,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Ask before closing while sessions run</span>${help}</div>
-                    <div class="settings-description">Closing Switchboard stops every running session and terminal. Confirm first.</div>
+                    <div class="settings-description">Confirm before closing, because it stops every running session and terminal.</div>
                     <div class="settings-more">The processes are children of the app: when it goes, they go. A CLI in the middle of a turn loses what it was doing, and an accidental Alt+F4 is enough. Switch this off and the window closes without asking.</div>
                   </div>
                   <div class="settings-field-control">
@@ -133,8 +133,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Show tool calls expanded</span>
-                    <div class="settings-description">In the conversation view and the session history, a tool call's input and output start open. Off: click the tool's name to open it. Applies to what is drawn next.</div>
+                    <div class="settings-field-header"><span class="settings-label">Show tool calls expanded</span>${help}</div>
+                    <div class="settings-description">A tool call's input and output start open in the conversation and history.</div>
+                    <div class="settings-more">Off: click the tool's name to open it. Applies to what is drawn next.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-expand-tool-output" ${expandToolOutputValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -143,8 +144,8 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Enter while a turn runs</span>${help}</div>
-                    <div class="settings-description">In the conversation view: what Enter does with a prompt while the agent works. ${isMacPlatform ? 'Cmd' : 'Ctrl'}+Enter does the other.</div>
-                    <div class="settings-more">Queue holds the prompt until the turn has ended; it can still be edited or withdrawn. Steer sends it into the running turn at its next tool call, as the CLI's own terminal does; it cannot be taken back.</div>
+                    <div class="settings-description">What Enter does with a prompt while the agent works; ${isMacPlatform ? 'Cmd' : 'Ctrl'}+Enter does the other.</div>
+                    <div class="settings-more">Applies in the conversation view. Queue holds the prompt until the turn has ended; it can still be edited or withdrawn. Steer sends it into the running turn at its next tool call, as the CLI's own terminal does; it cannot be taken back.</div>
                   </div>
                   <div class="settings-field-control">
                     <select id="sv-conversation-enter-while-busy" class="settings-select">
@@ -155,8 +156,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Check spelling</span>
-                    <div class="settings-description">Marks misspelled words in text fields such as the conversation input. A right click on a marked word offers corrections, where its language has them, and adds it to the dictionary.</div>
+                    <div class="settings-field-header"><span class="settings-label">Check spelling</span>${help}</div>
+                    <div class="settings-description">Marks misspelled words in text fields such as the conversation input.</div>
+                    <div class="settings-more">A right click on a marked word offers corrections, where its language has them, and adds it to the dictionary.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-spell-check" ${spellCheckValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -165,7 +167,8 @@
                 <div class="settings-field" id="sv-spell-check-languages-field">
                   <div class="settings-field-info">
                     <span class="settings-label">Spelling languages</span>
-                    <div class="settings-description">Language codes separated by commas. Empty means de-DE, en-US. <span id="sv-spell-check-languages-note"></span></div>
+                    <div class="settings-description">Language codes separated by commas; empty means de-DE, en-US.</div>
+                    <div class="settings-description" id="sv-spell-check-languages-note"></div>
                   </div>
                   <div class="settings-field-control">
                     <input type="text" id="sv-spell-check-languages" class="settings-input" value="${escapeHtml(spellCheckLanguagesValue)}" placeholder="de-DE, en-US" autocomplete="off" spellcheck="false">
@@ -173,8 +176,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Documents in the conversation</span>
-                    <div class="settings-description">How a document an agent read is drawn. Card: one card with the first page, a viewer to page and zoom, and Open buttons. Inline: the tool output as before, every page image in the conversation.</div>
+                    <div class="settings-field-header"><span class="settings-label">Documents in the conversation</span>${help}</div>
+                    <div class="settings-description">How a document an agent read is drawn: as a card or inline.</div>
+                    <div class="settings-more">Card: one card with the first page, a viewer to page and zoom, and Open buttons. Inline: the tool output as before, every page image in the conversation.</div>
                   </div>
                   <div class="settings-field-control">
                     <select id="sv-document-preview" class="settings-select">
@@ -185,8 +189,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Largest first page shown as a thumbnail (KB)</span>
-                    <div class="settings-description">A document card draws no thumbnail when its first page image is larger than this; the name and buttons stay. 64 to 65536. Applies to what is drawn next.</div>
+                    <div class="settings-field-header"><span class="settings-label">Largest first page shown as a thumbnail (KB)</span>${help}</div>
+                    <div class="settings-description">No thumbnail when the first page image is larger than this (64 to 65536 KB).</div>
+                    <div class="settings-more">The card keeps its name and buttons. Applies to what is drawn next.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-document-preview-max-kb" min="64" max="65536" value="${documentPreviewMaxKBValue}">
@@ -194,8 +199,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">First-page thumbnail for a whole PDF</span>
-                    <div class="settings-description">A card for a PDF read without page images reads the file once it scrolls into view and shows its first page. Off: nothing is read before you click the card. Applies to what is drawn next.</div>
+                    <div class="settings-field-header"><span class="settings-label">First-page thumbnail for a whole PDF</span>${help}</div>
+                    <div class="settings-description">Show a PDF's first page once its card scrolls into view.</div>
+                    <div class="settings-more">Applies to a PDF read without page images: the file is read when the card scrolls into view. Off: nothing is read before you click the card. Applies to what is drawn next.</div>
                   </div>
                   <div class="settings-field-control">
                     <label class="settings-toggle"><input type="checkbox" id="sv-document-pdf-thumbnails" ${documentPdfThumbnailsValue ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -204,7 +210,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <span class="settings-label">CLI shell</span>
-                    <div class="settings-description">Shell that hosts Claude and every backend CLI when a session launches. New sessions only.</div>
+                    <div class="settings-description">Shell that hosts Claude and every backend CLI; applies to new sessions only.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-shell-profile">
@@ -218,7 +224,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <span class="settings-label">Terminal shell</span>
-                    <div class="settings-description">Shell for the in-app Terminal and External Terminal. Inherit = use the CLI shell above.</div>
+                    <div class="settings-description">Shell for the in-app Terminal and External Terminal; inherit = use the CLI shell above.</div>
                   </div>
                   <div class="settings-field-control">
                     <select class="settings-select" id="sv-terminal-shell-profile">
@@ -232,8 +238,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Session sidebar on a new session</span>
-                    <div class="settings-description">Whether the session sidebar starts open or closed in a session that has not had one opened or closed yet. A session you have already set keeps its own state. Applies to sessions opened from now on.</div>
+                    <div class="settings-field-header"><span class="settings-label">Session sidebar on a new session</span>${help}</div>
+                    <div class="settings-description">Whether the sidebar starts open in a session that has no setting yet.</div>
+                    <div class="settings-more">A session you have already opened or closed it in keeps its own state. Applies to sessions opened from now on.</div>
                   </div>
                   <div class="settings-field-control">
                     <select id="sv-session-sidebar-default" class="settings-select">
@@ -244,8 +251,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Session sidebar state applies to</span>
-                    <div class="settings-description">Whether the sidebar is open, its width and which sections are expanded: for each session on its own, for all sessions of a project, or for every session. A shared state starts from the active session in the main window. To leave it for one session, right-click its tab or its sidebar's heading and choose Keep own sidebar state.</div>
+                    <div class="settings-field-header"><span class="settings-label">Session sidebar state applies to</span>${help}</div>
+                    <div class="settings-description">Whether sidebar state is kept per session, per project, or for all sessions.</div>
+                    <div class="settings-more">State means whether the sidebar is open, its width and which sections are expanded. A shared state starts from the active session in the main window. To leave it for one session, right-click its tab or its sidebar's heading and choose Keep own sidebar state.</div>
                   </div>
                   <div class="settings-field-control">
                     <select id="sv-session-sidebar-scope" class="settings-select">
@@ -257,8 +265,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Order of the session sidebar's sections</span>
-                    <div class="settings-description">Drag a section by the grip at the right of its heading, or press Alt+Up or Alt+Down on the grip. One order for every session sidebar. This button puts the default order back at once, without Save.</div>
+                    <div class="settings-field-header"><span class="settings-label">Order of the session sidebar's sections</span>${help}</div>
+                    <div class="settings-description">Drag a section by its grip, or press Alt+Up or Alt+Down on it.</div>
+                    <div class="settings-more">The grip is at the right of the section's heading. One order for every session sidebar. The button puts the default order back at once, without Save.</div>
                   </div>
                   <div class="settings-field-control">
                     <button type="button" class="settings-action-btn" id="sv-sidebar-order-reset">Reset order</button>
@@ -266,8 +275,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Sections shown in the session sidebar</span>
-                    <div class="settings-description">Switch a section off to hide it in every session sidebar; a hidden section reads nothing. Right-clicking a section's heading in the sidebar shows the same list. Applies at once, without Save.</div>
+                    <div class="settings-field-header"><span class="settings-label">Sections shown in the session sidebar</span>${help}</div>
+                    <div class="settings-description">Switch a section off to hide it in every session sidebar.</div>
+                    <div class="settings-more">A hidden section reads nothing. Right-clicking a section's heading in the sidebar shows the same list. Applies at once, without Save.</div>
                   </div>
                   <div class="settings-field-control settings-sidebar-groups" id="sv-sidebar-groups">
                     ${sessionSidebarGroupsHtml}
@@ -313,7 +323,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Export settings</span>${help}</div>
-                    <div class="settings-description">Write these global settings to a JSON file — a backup, or a way to move your setup to another machine.</div>
+                    <div class="settings-description">Write the global settings to a JSON file, as a backup or to move your setup.</div>
                     <div class="settings-more">Project settings are not exported (they are tied to a path on this machine). The file does contain the paths <b>you</b> configured — added and hidden projects, a pre-launch command, a launcher's working directory. It never contains a secret: those live in your environment, and Switchboard only stores <code>$VAR</code> references to them.</div>
                   </div>
                   <div class="settings-field-control">
@@ -323,7 +333,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Import settings</span>${help}</div>
-                    <div class="settings-description">Read a settings file back in. Its values replace yours; settings the file does not mention are kept.</div>
+                    <div class="settings-description">Read a settings file back in; its values replace yours, others are kept.</div>
                     <div class="settings-more">Applied immediately — no restart. Unsaved edits in this dialog are discarded.</div>
                   </div>
                   <div class="settings-field-control">
@@ -332,8 +342,9 @@
                 </div>
                 <div class="settings-field">
                   <div class="settings-field-info">
-                    <span class="settings-label">Rebuild session cache</span>
-                    <div class="settings-description">Drop and re-scan the session index. Use it if sessions look stale or wrong. Full re-scan — may take a while.</div>
+                    <div class="settings-field-header"><span class="settings-label">Rebuild session cache</span>${help}</div>
+                    <div class="settings-description">Drop and re-scan the session index if sessions look stale.</div>
+                    <div class="settings-more">Also use it if sessions look wrong. A full re-scan may take a while.</div>
                   </div>
                   <div class="settings-field-control">
                     <button type="button" class="settings-action-btn danger" id="sv-rebuild-cache">Rebuild session cache…</button>
@@ -342,7 +353,7 @@
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Log level</span>${help}</div>
-                    <div class="settings-description">Detail written to the app log. Applies immediately, no restart.</div>
+                    <div class="settings-description">Detail written to the app log; applies at once, no restart.</div>
                     <div class="settings-more"><b>Normal</b> records status transitions and session lifecycle. <b>Debug</b> adds per-decision detail. <b>Trace</b> also logs every terminal escape sequence — the CLI retitles on each spinner frame, so this writes roughly ten lines per second per busy session. Use Trace only while reproducing a problem.</div>
                   </div>
                   <div class="settings-field-control">

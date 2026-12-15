@@ -250,26 +250,6 @@ function descriptorItems() {
 // ---------------------------------------------------------------------------------------------------------
 
 const PENDING_SEED = {
-  T3: [
-    "global/sessions/Ask before closing while sessions run",
-    "global/sessions/Show tool calls expanded",
-    "global/sessions/Enter while a turn runs",
-    "global/sessions/Check spelling",
-    "global/sessions/Spelling languages",
-    "global/sessions/Documents in the conversation",
-    "global/sessions/Largest first page shown as a thumbnail (KB)",
-    "global/sessions/First-page thumbnail for a whole PDF",
-    "global/sessions/CLI shell",
-    "global/sessions/Terminal shell",
-    "global/sessions/Session sidebar on a new session",
-    "global/sessions/Session sidebar state applies to",
-    "global/sessions/Order of the session sidebar\'s sections",
-    "global/sessions/Sections shown in the session sidebar",
-    "global/maintenance/Export settings",
-    "global/maintenance/Import settings",
-    "global/maintenance/Rebuild session cache",
-    "global/maintenance/Log level",
-  ],
   T4: [
     "global/terminal/Font",
     "global/terminal/Font size",
