@@ -594,21 +594,11 @@
         }
       }
 
-      // A "?" opens the explainer under its own field. Re-run for panes that arrive later; a button that
-      // already carries the listener is skipped, or a second click would toggle twice and land where it
-      // started.
+      // A "?" opens the explainer under its own field. One delegated listener on the root, shared with the
+      // Configure dialog (lib/model-choices.js `bindHelp`), so a pane that arrives later needs nothing more and
+      // a nested root is answered once.
       function bindHelpToggles(root = settingsViewerBody) {
-        root.querySelectorAll('.settings-help').forEach(btn => {
-          if (btn.dataset.helpBound === '1') return;
-          btn.dataset.helpBound = '1';
-          btn.addEventListener('click', () => {
-            const info = btn.closest('.settings-field-info');
-            const more = info && info.querySelector('.settings-more');
-            if (!more) return;
-            const open = more.classList.toggle('open');
-            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-          });
-        });
+        window.modelChoices.bindHelp(root);
       }
 
       function showCat(cat) {

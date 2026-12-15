@@ -916,13 +916,14 @@ async function showGeneratedConfigDialog(project, backend, modes = null) {
       <div class="settings-field settings-field-wide" ${f.requires ? `data-requires="${escapeHtml(f.requires)}"` : ''}>
         <div class="settings-field-info">
           <div class="settings-field-header">
-            <span class="settings-label">${escapeHtml(f.label || f.id)}</span>
+            <span class="settings-label">${escapeHtml(f.label || f.id)}</span>${window.modelChoices.helpButtonHtml(f)}
             <label class="settings-use-global">
               <input type="checkbox" class="gcd-inherit" data-for="${id}" checked>
               Use the current setting
             </label>
           </div>
           ${f.description ? `<div class="settings-description">${escapeHtml(f.description)}</div>` : ''}
+          ${window.modelChoices.moreHtml(f)}
           <div class="settings-description gcd-source">${fromSettings ? 'From your settings.' : `${escapeHtml(backend.label)} decides.`}</div>
         </div>
         <div class="settings-field-control">${control}</div>
@@ -1478,8 +1479,11 @@ async function showGeneratedResumeDialog(session, initialBackend) {
       return `
       <div class="settings-field settings-field-wide" ${f.requires ? `data-requires="${escapeHtml(f.requires)}"` : ''}>
         <div class="settings-field-info">
-          <span class="settings-label">${escapeHtml(f.label || f.id)}${badge}</span>
+          <div class="settings-field-header">
+            <span class="settings-label">${escapeHtml(f.label || f.id)}${badge}</span>${window.modelChoices.helpButtonHtml(f)}
+          </div>
           ${f.description ? `<div class="settings-description">${escapeHtml(f.description)}</div>` : ''}
+          ${window.modelChoices.moreHtml(f)}
         </div>
         <div class="settings-field-control">${control}</div>
       </div>`;

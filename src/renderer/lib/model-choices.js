@@ -15,6 +15,9 @@
 // The empty choice ("the CLI decides") is always offered, and a stored level the model does not list stays
 // selected and says so rather than vanishing: the form shows what a launch sends.
 //
+// The same two forms also draw a field's `more` (#919) behind a "?": `helpButtonHtml` / `moreHtml` write it and
+// `bind(root)` wires the click by delegation, so the dialogs need no settings-panel.js.
+//
 // Names no backend and reads no format (reflex 5): it reads the rows main sends and the attributes the forms write.
 (function (root, factory) {
   const api = factory();
@@ -153,6 +156,7 @@
     };
     root.addEventListener('input', onModel);
     root.addEventListener('change', onModel);
+    bindHelp(root);
     refresh(root);
   }
 
@@ -170,7 +174,44 @@
       : '';
   }
 
+  /**
+   * The "?" a form draws beside a field's label when the descriptor carries `more` (#919): the longer text
+   * behind the field's one short `description`. '' for a field without it. The same `.settings-help` the rest of
+   * the settings use; the block it opens is `moreHtml`'s, inside the same `.settings-field-info`.
+   */
+  function helpButtonHtml(field) {
+    return field && field.more
+      ? '<button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button>'
+      : '';
+  }
+
+  /** The hidden `.settings-more` block of a field's `more` (plain text, escaped), or ''. */
+  function moreHtml(field) {
+    return field && field.more ? `<div class="settings-more">${escapeAttr(field.more)}</div>` : '';
+  }
+
+  // A click on a "?" opens the `.settings-more` of its own `.settings-field-info`. One delegated listener per root:
+  // the settings screen (`bindHelpToggles` in settings-panel.js) and the Configure and Resume dialogs all use it.
+  // Roots may nest (the settings body and a pane inside it), so an event is answered by the first listener only.
+  function onHelpClick(e) {
+    const btn = e.target && e.target.closest ? e.target.closest('.settings-help') : null;
+    if (!btn || e.helpHandled) return;
+    e.helpHandled = true;
+    const info = btn.closest('.settings-field-info');
+    const more = info && info.querySelector('.settings-more');
+    if (!more) return;
+    const open = more.classList.toggle('open');
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+
+  /** Wire only the "?" of a form root, once (a form that needs no model list, such as the template editor). */
+  function bindHelp(root) {
+    if (!root || root.dataset.helpDelegated === '1') return;
+    root.dataset.helpDelegated = '1';
+    root.addEventListener('click', onHelpClick);
+  }
+
   function _reset() { lists.clear(); }
 
-  return { bind, refresh, load, levelsFor, narrowSelect, normalise, selectAttrs, inputAttrs, NOT_OFFERED, _reset };
+  return { bind, bindHelp, refresh, load, levelsFor, narrowSelect, normalise, selectAttrs, inputAttrs, helpButtonHtml, moreHtml, NOT_OFFERED, _reset };
 }));

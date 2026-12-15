@@ -604,7 +604,7 @@
         <div class="settings-field"${requiresAttrs(backend, f)}>
           <div class="settings-field-info">
             <div class="settings-field-header">
-              <span class="settings-label">${esc(f.label || f.id)}</span>
+              <span class="settings-label">${esc(f.label || f.id)}</span>${window.modelChoices.helpButtonHtml(f)}
               <label class="settings-use-global">
                 <input type="checkbox" class="backend-inherit-cb" data-backend="${esc(backend.id)}" data-opt="${esc(f.id)}" ${overridden ? '' : 'checked'}>
                 Use global default
@@ -612,6 +612,7 @@
             </div>
             <div class="settings-description">${esc(f.description || `Used when you start a ${backend.label} session in this project without opening its configure dialog.`)}</div>
             ${(notes || []).map(n => `<div class="settings-hint backend-mode-note">${esc(`${n.label}: ${n.description}`)}</div>`).join('')}
+            ${window.modelChoices.moreHtml(f)}
             ${requiresNote(backend, f)}
           </div>
           <div class="settings-field-control">${configFieldControl(backend.id, f, value, !overridden)}</div>
@@ -717,7 +718,7 @@
         <div class="settings-field"${disabled ? '' : requiresAttrs(backend, f)}>
           <div class="settings-field-info">
             <div class="settings-field-header">
-              <span class="settings-label">${esc(f.label || f.id)}</span>
+              <span class="settings-label">${esc(f.label || f.id)}</span>${window.modelChoices.helpButtonHtml(f)}
               ${disabled ? '' : `
                 <label class="settings-use-global">
                   <input type="checkbox" class="backend-inherit-cb" data-backend="${esc(backend.id)}" data-opt="${esc(f.id)}" ${set ? '' : 'checked'}>
@@ -726,7 +727,7 @@
             </div>
             <div class="settings-description">${esc(f.description || `Used when you start a ${backend.label} session without opening its configure dialog.`)}</div>
             ${(notes || []).map(n => `<div class="settings-hint backend-mode-note">${esc(`${n.label}: ${n.description}`)}</div>`).join('')}
-            ${f.more ? `<div class="settings-more">${esc(f.more)}</div>` : ''}
+            ${window.modelChoices.moreHtml(f)}
             ${disabled ? '' : requiresNote(backend, f)}
           </div>
           <div class="settings-field-control">${configFieldControl(backend.id, f, value, disabled || !set)}</div>
@@ -903,8 +904,11 @@
         ${fields.map(f => `
         <div class="settings-field">
           <div class="settings-field-info">
-            <span class="settings-label">${esc(f.label || f.id)}</span>
+            <div class="settings-field-header">
+              <span class="settings-label">${esc(f.label || f.id)}</span>${window.modelChoices.helpButtonHtml(f)}
+            </div>
             <div class="settings-description">${f.description || ''}</div>
+            ${window.modelChoices.moreHtml(f)}
           </div>
           <div class="settings-field-control">
             <label class="settings-toggle"><input type="checkbox" id="${esc(f.domId)}" ${ctx.fieldValue(f.id, false) ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
@@ -967,13 +971,14 @@
             <div class="settings-field">
               <div class="settings-field-info">
                 <div class="settings-field-header">
-                  <span class="settings-label">${esc(f.label || f.id)}</span>
+                  <span class="settings-label">${esc(f.label || f.id)}</span>${window.modelChoices.helpButtonHtml(f)}
                   <label class="settings-use-global">
                     <input type="checkbox" class="be-opt-inherit" data-opt="${esc(f.id)}" ${set ? '' : 'checked'}>
                     Use the backend's default
                   </label>
                 </div>
                 ${f.description ? `<div class="settings-description">${esc(f.description)}</div>` : ''}
+                ${window.modelChoices.moreHtml(f)}
               </div>
               <div class="settings-field-control">${configFieldControl('be', f, value, !set)}</div>
             </div>`;
@@ -985,6 +990,7 @@
       const dialog = document.createElement('div');
       dialog.className = 'new-session-dialog backend-editor';
       overlay.appendChild(dialog);
+      window.modelChoices.bindHelp(dialog);
 
       const modelSeed = seed.model !== undefined ? seed.model : (env.ANTHROPIC_MODEL || '');
       const haikuSeed = seed.haikuModel !== undefined ? seed.haikuModel : (env.ANTHROPIC_DEFAULT_HAIKU_MODEL || '');
