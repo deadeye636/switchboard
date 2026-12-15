@@ -43,6 +43,8 @@
   const PRUNE_KEY = 'externalMcpPrune';
   const PRUNE_ID = 'sv-external-mcp-prune';
   const PRUNE_LIST_ID = 'sv-external-mcp-prune-list';
+  const PRUNE_SUMMARY_ID = 'sv-external-mcp-prune-summary';
+  const PRUNE_MORE_ID = 'sv-external-mcp-prune-more';
   const TEXT_ID = 'sv-external-mcp';
   const STATUS_ID = 'sv-external-mcp-status';
   const CARDS_ID = 'sv-external-mcp-cards';
@@ -642,16 +644,27 @@
           <div class="settings-hint" style="padding-left:0;">The switch turns a server off for this project without deleting it. Add or edit a server with the form; the JSON view below holds the same list, and a change in either shows in the other. Leave Backends empty to give a server to every backend, or pick the ones that should get it. A server marked as not used at launch blocks Save until you fix or remove it. Changes are stored when you press Save.</div>
         </div>
         <div class="settings-section">
+          <div class="settings-section-title">Other projects' access</div>
+          <div class="settings-field settings-field-wide" id="sv-mcp-access-info">
+            <div class="settings-field-info">
+              <div class="settings-field-header"><span class="settings-description">Choose which other projects' sessions may reach this one.</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+              <div class="settings-more" id="sv-mcp-access-more">Sessions reach this project through Switchboard's own MCP server. <b>Read</b> lets their sessions list and read this project's sessions and handoffs. <b>Start</b> lets their sessions start a review or task here, and that review or task can read this project; it does not let their sessions list or read this project's sessions, that is Read. What a session reads here goes to the vendor of that session's agent; for a review or task, files of this project go to that review's vendor. A change applies at once and is not part of Save.</div>
+            </div>
+          </div>
+          <div id="sv-mcp-access"></div>
+        </div>
+        <div class="settings-section">
           <div class="settings-field">
             <div class="settings-field-info">
-              <span class="settings-label">Start sessions with only this project's MCP servers</span>
+              <div class="settings-field-header"><span class="settings-label">Start sessions with only this project's MCP servers</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
               <div class="settings-description">Hides every MCP server the CLI would load itself, so only the servers added above remain. Takes effect on the next session you start. Nothing in the CLI's own settings or config is changed.</div>
+              <div class="settings-hint" id="${PRUNE_SUMMARY_ID}" style="padding-left:0;"></div>
+              <div class="settings-more" id="${PRUNE_MORE_ID}"><div id="${PRUNE_LIST_ID}"></div></div>
             </div>
             <div class="settings-field-control">
               <label class="settings-toggle"><input type="checkbox" id="${PRUNE_ID}" ${prune === true ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
             </div>
           </div>
-          <div id="${PRUNE_LIST_ID}" class="settings-hint" style="padding-left:0;"></div>
         </div>
         <details class="settings-adv" id="${JSON_ID}">
           <summary>${chev}Edit as JSON</summary>
@@ -677,7 +690,17 @@
     const host = body.querySelector('#' + PRUNE_LIST_ID);
     if (!host) return;
     host.textContent = '';
+    const summary = body.querySelector('#' + PRUNE_SUMMARY_ID);
+    if (summary) summary.textContent = '';
+    const more = body.querySelector('#' + PRUNE_MORE_ID);
+    const toggle = more && more.closest('.settings-field-info') && more.closest('.settings-field-info').querySelector('.settings-help');
+    if (toggle) toggle.style.display = pruneRows && pruneRows.length ? '' : 'none'; // nothing behind the ? until the list is read
     if (!pruneRows) return;
+    if (summary && pruneRows.length) {
+      const yes = pruneRows.filter(r => r.state === 'yes').length;
+      const part = pruneRows.filter(r => r.state === 'limited').length;
+      summary.textContent = `Applied for ${yes} of ${pruneRows.length} CLIs${part ? `, partly for ${part}` : ''}.`;
+    }
     for (const r of pruneRows) {
       const text = r.state === 'yes' ? 'applied' : r.state === 'limited' ? 'partly applied' : 'not applied';
       host.appendChild(node('div', '', `${r.label}: ${text}${r.note ? ' (' + r.note + ')' : ''}`));
@@ -733,6 +756,8 @@
     if (again) again.addEventListener('click', () => runCheck(body, signal), { signal });
     choices = null;
     cliByBackend = new Map();
+    // Other projects' access (#918): its own doors, not part of the project blob this panel stores.
+    if (window.settingsMcpAccess) window.settingsMcpAccess.bindProject(body, signal, checkProjectPath);
     run();
     loadChoices(body, signal).then(() => runCheck(body, signal));
   }

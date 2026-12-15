@@ -1408,6 +1408,12 @@ const projectAccessWiring = projectAccess.wire({
   isForeignNetworkFile: (p) => isForeignNetworkFile(p),
   dialog,
   isQuitting: () => appQuitting,
+  // A grant was written: every window is told (the settings window gets no `projects-changed`), none is excluded.
+  notifyAccessChanged: () => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      try { if (w && !w.isDestroyed()) w.webContents.send('mcp-access-changed'); } catch { /* a closing window */ }
+    }
+  },
   log,
 });
 projectAccess.registerIpc(ipcMain);

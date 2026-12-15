@@ -26,6 +26,7 @@ function world(blobs = {}, { names = {}, foreign = [] } = {}) {
     [p('gone'), { registered: true }],
   ]);
   const handlers = new Map();
+  const notified = [];
   const log = { info() {}, warn() {}, debug() {} };
   settings.init({
     db: {
@@ -49,13 +50,14 @@ function world(blobs = {}, { names = {}, foreign = [] } = {}) {
     exists: (x) => x !== p('gone'),
     isForeignNetworkFile: (x) => foreign.some(prefix => String(x).startsWith(prefix)),
     displayNames: () => new Map(Object.entries(names)),
+    notifyAccessChanged: () => { notified.push(1); },
     log,
   };
   const store = access.createAccessStore(ctx);
   const ipc = new Map();
   access.init(ctx);
   access.registerIpc({ handle: (name, fn) => ipc.set(name, fn) });
-  return { db, pushes, handlers, store, ctx, ipc, states };
+  return { db, pushes, handlers, store, ctx, ipc, states, notified };
 }
 const key = (name) => 'project:' + settingsOwnerPath(p(name));
 
@@ -164,6 +166,53 @@ test('mcp-access-projects returns exactly projectList rows as { path, label }', 
   assert.deepEqual(rows, access.projectList(w.ctx).map(r => ({ path: r.path, label: r.name })));
   assert.ok(rows.some(r => r.label === 'Shown'));
   assert.ok(!rows.some(r => r.path === p('hidden') || r.path === p('gone')));
+});
+
+test('a stored grant change tells the windows once (writeGrant and mcp-access-set); a write that changes nothing tells nobody', async () => {
+  const w = world({ [key('alpha')]: {} });
+  w.store.writeGrant(p('alpha'), p('beta'), { read: true });
+  assert.equal(w.notified.length, 1, 'Allow always');
+  await w.ipc.get('mcp-access-set')({}, { projectPath: p('alpha'), sourcePath: p('gamma'), read: true, start: false });
+  assert.equal(w.notified.length, 2, 'the settings door');
+  await w.ipc.get('mcp-access-set')({}, { projectPath: p('alpha'), sourcePath: p('gone-source'), read: false, start: false });
+  assert.equal(w.notified.length, 2, 'a removal of a source that is not there writes nothing');
+  w.store.writeGrant(p('alpha'), p('alpha'), { read: true });
+  assert.equal(w.notified.length, 2, 'a refused write tells nobody');
+  const broken = world({ [key('alpha')]: {} });
+  broken.ctx.notifyAccessChanged = () => { throw new Error('window gone'); };
+  assert.deepEqual(broken.store.writeGrant(p('alpha'), p('beta'), { read: true }), { ok: true }, 'a failing push never fails the write');
+});
+
+test('mcp-access-projects with a projectPath leaves out the project itself and the sources already granted', async () => {
+  const w = world({ [key('alpha')]: { mcpAccess: { read: [p('beta')], start: [] } } });
+  const rows = await w.ipc.get('mcp-access-projects')({}, { projectPath: p('alpha') });
+  assert.deepEqual(rows.map(r => r.path), [p('gamma')], 'alpha is the project itself, beta is granted');
+  const all = await w.ipc.get('mcp-access-projects')({});
+  assert.ok(all.some(r => r.path === p('alpha')) && all.some(r => r.path === p('beta')), 'without a projectPath the answer is the whole list');
+});
+
+test('mcp-access-projects: two spellings of a granted source are one source', async () => {
+  const spelled = p('beta') + path.sep;
+  const w = world({ [key('alpha')]: { mcpAccess: { read: [spelled], start: [] } } });
+  const rows = await w.ipc.get('mcp-access-projects')({}, { projectPath: p('alpha') });
+  assert.ok(!rows.some(r => r.path === p('beta')));
+  const upper = p('beta').toUpperCase();
+  if (upper !== p('beta')) {
+    const w2 = world({ [key('alpha')]: { mcpAccess: { read: [upper], start: [] } } });
+    const rows2 = await w2.ipc.get('mcp-access-projects')({}, { projectPath: p('alpha') });
+    // pathKey folds case only where the filesystem does; the answer must agree with it, not with a guess.
+    const { pathKey } = require('../src/app/path-containment');
+    assert.equal(rows2.some(r => r.path === p('beta')), pathKey(upper) !== pathKey(p('beta')));
+  }
+});
+
+test('mcp-access-projects: an unlisted granted source is not offered, and an unknown projectPath only drops itself', async () => {
+  const w = world({ [key('alpha')]: { mcpAccess: { read: [p('hidden')], start: [] } } });
+  const rows = await w.ipc.get('mcp-access-projects')({}, { projectPath: p('alpha') });
+  assert.ok(!rows.some(r => r.path === p('hidden')), 'a hidden project is never in projectList');
+  assert.deepEqual(rows.map(r => r.path).sort(), [p('beta'), p('gamma')].sort());
+  const bad = await w.ipc.get('mcp-access-projects')({}, { projectPath: 42 });
+  assert.equal(bad.length, (await w.ipc.get('mcp-access-projects')({})).length);
 });
 
 test('mcp-access-get lists sources and marks one outside the list listed: false', async () => {

@@ -84,6 +84,16 @@
               <div class="settings-field-control"><div class="sv-mcp-row" id="sv-plugins-mcps-pick"></div></div>
             </div>
             <div class="settings-hint sv-mcp-form-msg" id="sv-plugins-mcps-msg"></div>
+          </div>
+          <div class="settings-section">
+            <div class="settings-field settings-field-wide">
+              <div class="settings-field-info">
+                <div class="settings-field-header"><span class="settings-label">When a session asks for another project</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+                <div class="settings-description">Choose what happens when a session asks for a project it has no grant for.</div>
+                <div class="settings-more">A session can ask Switchboard's own MCP server for another project's sessions, or to start a review or task there. Without a grant from that project, <b>Ask me</b> shows you a question first; <b>Refuse without asking</b> says no every time. Grants are set on each project's MCPs page. Applies at once.</div>
+              </div>
+              <div class="settings-field-control"><div class="sv-mcp-row" id="sv-mcp-access-ask"></div></div>
+            </div>
           </div>`);
     }
     return html;
@@ -253,6 +263,7 @@
     };
 
     if (scope !== 'project') {
+      if (window.settingsMcpAccess) window.settingsMcpAccess.bindAsk(body, signal);
       const loadProjects = bindGlobalMcps(body, signal, () => ctl.leave());
       const sectionEl = body.querySelector(`.settings-cat[data-cat="${CATS.globalMcps}"]`);
       if (sectionEl && loadProjects && window.pluginsViews) window.pluginsViews.bindLazy(sectionEl, loadProjects);

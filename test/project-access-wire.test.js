@@ -40,6 +40,20 @@ test('the secret is made once at wiring and the check works', async () => {
   w.shutdown();
 });
 
+test('wire hands the grant-changed push to the store', () => {
+  let pushed = 0;
+  const OTHER = process.platform === 'win32' ? 'C:\\proj\\other' : '/proj/other';
+  const { ctx } = baseCtx({
+    notifyAccessChanged: () => { pushed++; },
+    projectStates: () => new Map([[OWN, { registered: true }], [OTHER, { registered: true }]]),
+  });
+  pa.wire(ctx);
+  assert.deepEqual(pa.writeGrant(OWN, OWN, { read: true }), { ok: false });
+  assert.equal(pushed, 0, 'a refused write pushes nothing');
+  assert.deepEqual(pa.writeGrant(OWN, OTHER, { read: true }), { ok: true });
+  assert.equal(pushed, 1, 'a stored grant pushes once');
+});
+
 test('a secret that throws disables cross-project access with a warning that carries no path', async () => {
   const { ctx, lines } = baseCtx({ handleSecret: () => { const e = new Error('EACCES: permission denied, open C:\\secret\\place'); e.code = 'EACCES'; throw e; } });
   const w = pa.wire(ctx);

@@ -460,6 +460,8 @@ function createProjectAccess(ctx) {
 //   persistProjectBlob(owner, value)  settings.js's one door to disk (scrub, `projects-changed` push). It has no await,
 //                                     so a grant write and a Save on the main process cannot interleave (P8).
 //   getGlobalSettings()               the stored `global` blob (for `mcpAccessAsk`)
+//   notifyAccessChanged()             optional: called after every stored grant change (`writeGrant`, `mcp-access-set`); main
+//                                     sends `mcp-access-changed` to every window, because the settings window gets no `projects-changed`
 //   projectStates / exists / isForeignNetworkFile / displayNames   the four members `projectList` takes
 //   log
 // Revocation doors (by design, not changed here): `delete-setting` on a `project:` key and a `set-setting` with a value that is no
@@ -521,6 +523,9 @@ function createAccessStore(ctx) {
     if (grants.read.length || grants.start.length) next.mcpAccess = { read: grants.read, start: grants.start };
     else delete next.mcpAccess;
     ctx.persistProjectBlob(owner, next);
+    // The settings window gets no `projects-changed`, so a grant written while its page is open (Allow always, or the
+    // page's own write from another window) is told on a channel of its own. Never worth failing a write for.
+    try { if (typeof ctx.notifyAccessChanged === 'function') ctx.notifyAccessChanged(); } catch { /* a push is a courtesy */ }
     return true;
   }
 
@@ -556,9 +561,27 @@ function createAccessStore(ctx) {
     }
   }
 
-  /** The picker's rows: exactly what `projectList` answers, nothing else (O13). */
-  function projects() {
-    return projectList(ctx).map(row => ({ path: row.path, label: row.name }));
+  /**
+   * The picker's rows: what ONE `projectList` call answers (O13), and with a `projectPath` also without that project
+   * itself and without the sources already in its grants. Same spelling of one folder = same key (`pathKey`); a
+   * network path is never touched (the guard runs first, `entryKey` answers null for it). An unlisted granted source
+   * is not in `projectList`, so it is not offered either.
+   */
+  function projects(arg) {
+    const rows = projectList(ctx);
+    const own = arg && typeof arg.projectPath === 'string' && arg.projectPath ? arg.projectPath : null;
+    const skip = new Set();
+    if (own && path.isAbsolute(own) && !isForeign(own)) {
+      skip.add(keyOf(own));
+      const owner = registeredOwner(own);
+      if (owner) {
+        const grants = readGrants(blobOf(owner));
+        for (const kind of KINDS) for (const e of grants[kind]) { const k = ek(e); if (k !== null) skip.add(k); }
+      }
+    }
+    return rows
+      .filter(row => !skip.size || !skip.has(keyOf(row.path)))
+      .map(row => ({ path: row.path, label: row.name }));
   }
 
   /** The sources a target's blob names, with whether each is still in the project list. */
@@ -655,7 +678,7 @@ function registerIpc(ipc) {
   const unready = { ok: false, error: 'Project access is not available yet.' };
   ipc.handle('mcp-access-get', (_event, arg) => (store ? store.getAccess(arg && arg.projectPath) : unready));
   ipc.handle('mcp-access-set', (_event, arg) => (store ? store.setAccess(arg || {}) : unready));
-  ipc.handle('mcp-access-projects', () => (store ? store.projects() : []));
+  ipc.handle('mcp-access-projects', (_event, arg) => (store ? store.projects(arg) : []));
 }
 
 /**
@@ -703,6 +726,7 @@ function wire(ctx) {
     getProjectBlob: ctx.getProjectBlob,
     persistProjectBlob: ctx.persistProjectBlob,
     getGlobalSettings: ctx.getGlobalSettings,
+    notifyAccessChanged: ctx.notifyAccessChanged,
     ...shared,
     log,
   });

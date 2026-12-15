@@ -180,6 +180,7 @@
     "plugins-kit.js",
     "plugins-views.js",
     "plugins-resources.js",
+    "settings-mcp-access.js",
     "settings-external-mcp.js",
     "settings-instructions.js",
     "settings-plugins.js",

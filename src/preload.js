@@ -277,7 +277,7 @@ contextBridge.exposeInMainWorld('api', {
   // Cross-project MCP access (#918, spec 51): a project's grants, set one source at a time, and the picker's project list.
   mcpAccessGet: (args) => ipcRenderer.invoke('mcp-access-get', args),
   mcpAccessSet: (args) => ipcRenderer.invoke('mcp-access-set', args),
-  mcpAccessProjects: () => ipcRenderer.invoke('mcp-access-projects'),
+  mcpAccessProjects: (args) => ipcRenderer.invoke('mcp-access-projects', args),
   deleteSetting: (key) => ipcRenderer.invoke('delete-setting', key),
   exportSettings: () => ipcRenderer.invoke('export-settings'),
   importSettings: () => ipcRenderer.invoke('import-settings'),
@@ -582,6 +582,12 @@ contextBridge.exposeInMainWorld('api', {
   onSubagentSpawned: (cb) => ipcRenderer.on('subagent-spawned', (_e, payload) => cb(payload)),
   onSubagentCompleted: (cb) => ipcRenderer.on('subagent-completed', (_e, payload) => cb(payload)),
   onSubagentWatchEvent: (cb) => ipcRenderer.on('subagent-watch-event', (_e, payload) => cb(payload)),
+  // A grant of the cross-project access was written (#918); returns the unsubscribe, so a panel that is rebuilt lets go.
+  onMcpAccessChanged: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('mcp-access-changed', handler);
+    return () => ipcRenderer.removeListener('mcp-access-changed', handler);
+  },
   onProjectsChanged: (callback) => {
     ipcRenderer.on('projects-changed', () => callback());
   },

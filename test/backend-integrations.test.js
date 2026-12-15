@@ -156,6 +156,8 @@ const ALLOWED_BINDINGS = {
   'src/renderer/panels/settings-shortcuts.js': [],
   'src/renderer/panels/settings-project-tags.js': [],
   'src/renderer/panels/settings-external-mcp.js': [],
+  // #918 T8 — other projects' access and the global ask setting; names no backend.
+  'src/renderer/panels/settings-mcp-access.js': [],
   // #803 T6 — the Plugins manager's list-to-detail kit; it is handed rows and callbacks and names no backend.
   'src/renderer/panels/plugins-kit.js': [],
   // #803 T9 — the Plugins, Apps and Skills views; every label, state and sentence is served by main.
