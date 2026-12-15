@@ -29,8 +29,10 @@ const spawn = require('../src/app/terminal/spawn');
 const { composeMcpInjection, externalServersSource } = require('../src/app/mcp-inject');
 const codexNative = require('../src/backends/codex-native');
 const codex = require('../src/backends/codex');
-// The project-trust question belongs to the spawn gate, not to this test: answer it, keep everything else real.
-const backend = { ...codexNative, projectTrust: { get: () => true } };
+// The project-trust question and the installed-binary probe belong to the spawn gate, not to this test: answer
+// both, keep everything else real. Without the probe answer the suite passed only where Codex is installed (CI has
+// none: "Codex was not found on PATH.").
+const backend = { ...codexNative, probe: () => ({ ok: true, exe: 'codex' }), projectTrust: { get: () => true } };
 
 const CWD = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-codex-native-mcp-'));
 test.after(() => fs.rmSync(CWD, { recursive: true, force: true }));
