@@ -408,6 +408,14 @@ is unique, so there could only ever be one of each, which IS the symptom. Step 2
   renamed onto the new one and `rekeyViewRef` renames their pane tabs in place; if the new id already
   shows the same thing, that entry wins and the moved one is closed. Two spellings of one path (slash
   direction, drive-letter case) are two files, both for the #619 key and for the #626 label.
+- **A review over a session with a composer ends above it** (#913, owner decision). A piped session's entry has a
+  `conversation` and no terminal; `buildPane` hosts the review in that view's message area
+  (`reviewSlot`, `.conversation-log-wrap`) instead of over the whole pane body, so Send / Queue / Steer stay usable
+  and the area follows the composer's height by layout. Accept/Reject stay in the review; the answer obligations
+  above are unchanged. A terminal session keeps the #398 overlay. The slot belongs to the session's container and
+  outlives a render, so `buildPane` keeps only the current review in it (a paged-away one is re-hosted on its way
+  back), `disable()` strips slot-hosted reviews on leaving panes mode, and keys and the wheel inside a hosted review
+  are not taken by the conversation view.
 - **One model in every display mode.** The mode decides one thing only: outside panes the side panel shows
   one entry per session, so opening closes the previous — which is what tabs and grid always promised. In
   panes nothing closes.

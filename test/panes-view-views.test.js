@@ -309,6 +309,137 @@ test('an open review keeps the pane, rather than being painted over by the launc
   } finally { h.destroy(); }
 });
 
+// --- #913: a review over a session with a composer ends above the composer ---------------------------
+//
+// jsdom has no layout, so the assertion is the structure that makes it so: a conversation entry hosts the
+// review inside its message area (`.conversation-log-wrap`, a sibling BEFORE the dock, composer and status in
+// the container's column), a terminal entry keeps the review a direct child of the pane body (#398).
+
+function conversationEntryFor(h, sessionId) {
+  const entry = h.openSessions.get(sessionId);
+  const logWrap = h.document.createElement('div');
+  logWrap.className = 'conversation-log-wrap';
+  const composer = h.document.createElement('div');
+  composer.className = 'conversation-composer';
+  entry.element.append(logWrap, composer);
+  entry.terminal = null;
+  entry.conversation = { reviewSlot: logWrap };
+  return { logWrap, composer };
+}
+
+test('a review over a session without a terminal is hosted in its message area, above the composer (#913)', async () => {
+  const h = setupPanesDom();
+  try {
+    h.enable();
+    await h.open('gui-1');
+    const { logWrap, composer } = conversationEntryFor(h, 'gui-1');
+    const reviewHost = h.document.createElement('div');
+    reviewHost.className = 'fp-content';
+    h.window.filePanelReviewHostFor = (sessionId) => (sessionId === 'gui-1' ? reviewHost : null);
+    h.panes.render();
+    await h.settle();
+
+    assert.equal(reviewHost.parentElement, logWrap, 'the review is inside the message area');
+    assert.ok(reviewHost.classList.contains('pane-review-above-composer'), 'and carries the placement hook');
+    assert.ok(reviewHost.classList.contains('pane-hosted'));
+    assert.ok(!composer.contains(reviewHost) && logWrap.compareDocumentPosition(composer) & 4,
+      'the composer is a later sibling of the area the review fills, so it stays uncovered');
+    assert.equal(h.document.querySelector('.pane-body > .pane-hosted'), null,
+      'nothing is laid over the whole pane body');
+  } finally { h.destroy(); }
+});
+
+test('a review over a terminal session stays an overlay of the pane body (#913, #398)', async () => {
+  const h = setupPanesDom();
+  try {
+    h.enable();
+    await h.open('term-1');
+    const reviewHost = h.document.createElement('div');
+    reviewHost.className = 'fp-content';
+    h.window.filePanelReviewHostFor = (sessionId) => (sessionId === 'term-1' ? reviewHost : null);
+    h.panes.render();
+    await h.settle();
+
+    const body = h.document.querySelector('.pane.pane-active .pane-body');
+    assert.equal(reviewHost.parentElement, body, 'a direct child of the pane body, as before');
+    assert.ok(!reviewHost.classList.contains('pane-review-above-composer'));
+  } finally { h.destroy(); }
+});
+
+test('the placement hook is cleared again when the session stops having a composer slot (#913)', async () => {
+  const h = setupPanesDom();
+  try {
+    h.enable();
+    await h.open('gui-2');
+    conversationEntryFor(h, 'gui-2');
+    const reviewHost = h.document.createElement('div');
+    h.window.filePanelReviewHostFor = () => reviewHost;
+    h.panes.render();
+    await h.settle();
+    assert.ok(reviewHost.classList.contains('pane-review-above-composer'));
+    h.openSessions.get('gui-2').conversation = null;
+    h.panes.render();
+    await h.settle();
+    assert.ok(!reviewHost.classList.contains('pane-review-above-composer'));
+    assert.equal(reviewHost.parentElement, h.document.querySelector('.pane.pane-active .pane-body'));
+  } finally { h.destroy(); }
+});
+
+test('only the current review stays in the slot when reviews are paged or displaced (#913)', async () => {
+  const h = setupPanesDom();
+  try {
+    h.enable();
+    await h.open('gui-3');
+    const { logWrap } = conversationEntryFor(h, 'gui-3');
+    const first = h.document.createElement('div');
+    const second = h.document.createElement('div');
+    let shown = first;
+    h.window.filePanelReviewHostFor = () => shown;
+    h.panes.render();
+    await h.settle();
+    assert.deepEqual([...logWrap.children].filter((c) => c.classList.contains('pane-review-above-composer')), [first]);
+    shown = second;
+    h.panes.render();
+    await h.settle();
+    assert.deepEqual([...logWrap.children].filter((c) => c.classList.contains('pane-review-above-composer')), [second]);
+    assert.ok(!first.isConnected, 'the paged-away review is not in the DOM');
+    shown = first;
+    h.panes.render();
+    await h.settle();
+    assert.deepEqual([...logWrap.children].filter((c) => c.classList.contains('pane-review-above-composer')), [first]);
+    assert.ok(!second.isConnected);
+  } finally { h.destroy(); }
+});
+
+test('leaving panes mode takes slot-hosted reviews out of every message area (#913)', async () => {
+  const h = setupPanesDom();
+  try {
+    h.enable();
+    await h.open('gui-4');
+    const { logWrap } = conversationEntryFor(h, 'gui-4');
+    const reviewHost = h.document.createElement('div');
+    h.window.filePanelReviewHostFor = () => reviewHost;
+    h.panes.render();
+    await h.settle();
+    assert.equal(reviewHost.parentElement, logWrap);
+    h.disable();
+    assert.equal(logWrap.querySelector('.pane-review-above-composer'), null);
+    assert.ok(!reviewHost.classList.contains('pane-hosted'));
+    assert.ok(!reviewHost.isConnected);
+  } finally { h.destroy(); }
+});
+
+test('the conversation view exposes its message area as the review slot, and the CSS places it (#913)', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const view = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'conversation-view.js'), 'utf8');
+  assert.match(view, /reviewSlot:\s*logWrap/, 'the slot is the positioned message area, not the container');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'style.css'), 'utf8');
+  assert.match(css, /body\.display-mode-panes\s+\.conversation-log-wrap\s*>\s*\.pane-hosted\.pane-review-above-composer\s*\{[^}]*inset:\s*0/,
+    'the hosted review fills the message area, in panes mode only (outside it the review belongs to the side panel)');
+  assert.match(css, /\.conversation-log-wrap\s*\{[^}]*position:\s*relative/, 'which is the containing block');
+});
+
 test('a dormant session with no review still gets the launch placeholder (#403)', async () => {
   const h = setupPanesDom();
   try {

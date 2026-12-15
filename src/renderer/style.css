@@ -8354,7 +8354,11 @@ body.display-mode-panes #file-panel.open {
   pointer-events: none;
 }
 
+/* Hover-gated so the overlay never sits on the diff while you read it. Keyboard focus anywhere in the
+   review (editor, toolbar, the buttons themselves) shows it too (#914). The buttons keep their place in
+   the tab order while hidden, and the global button:focus-visible ring marks the focused one. */
 .fp-body:hover ~ .fp-actions,
+.fp-diff:focus-within .fp-actions,
 .fp-actions:hover {
   opacity: 1;
   pointer-events: auto;
@@ -10179,6 +10183,21 @@ body.display-mode-panes #terminals.pane-zoomed .pane.pane-zoom-target > .pane-st
 }
 /* Its tab is in this pane but not the one on top. */
 .pane-body > .pane-hosted-hidden { display: none !important; }
+/* A review over a session with a composer (#913) is hosted in the conversation's message area
+   (`.conversation-log-wrap`, position: relative), so it ends above the composer whatever height that has.
+   Opaque: the log would otherwise show through. */
+body.display-mode-panes .conversation-log-wrap > .pane-hosted.pane-review-above-composer {
+  position: absolute !important;
+  inset: 0 !important;
+  display: flex !important;
+  width: auto !important;
+  height: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  z-index: 3;
+  background: #111118;
+}
+body.display-mode-panes .conversation-log-wrap > .pane-hosted-hidden.pane-review-above-composer { display: none !important; }
 
 .pane-empty {
   position: absolute;

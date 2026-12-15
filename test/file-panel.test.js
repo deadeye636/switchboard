@@ -971,3 +971,48 @@ test('#459: a drag that leaves the column count alone keeps the selection', asyn
     assert.equal(h.calls.selectionClears, 0);
   } finally { h.destroy(); }
 });
+
+// ── Accept / reject by keyboard (#914) ───────────────────────────────
+
+test('Accept and Reject are focusable, in tab order, and shown while the review has focus', async () => {
+  const h = setupFilePanelDom();
+  try {
+    h.init();
+    h.switchPanel('s1');
+    h.ipc.openDiff('s1', 'diff-1', diffData());
+    await h.settle();
+
+    const btns = h.qa('.fp-actions button');
+    assert.equal(btns.length, 2);
+    for (const b of btns) {
+      assert.equal(b.tagName, 'BUTTON');
+      assert.equal(b.disabled, false);
+      assert.ok(b.tabIndex >= 0, 'not taken out of the tab order');
+      assert.equal(b.closest('.fp-diff') !== null, true, 'inside the review, so :focus-within on it fires');
+    }
+    btns[0].focus();
+    assert.equal(h.document.activeElement, btns[0]);
+    assert.equal(h.q('.fp-diff').matches(':focus-within'), true);
+
+    // jsdom has no cascade: pin that the stylesheet shows the overlay on focus-within.
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'style.css'), 'utf8');
+    assert.match(css, /\.fp-diff:focus-within \.fp-actions/);
+    assert.match(css, /button:focus-visible/);
+  } finally { h.destroy(); }
+});
+
+test('a focused Accept / Reject answers through the same path as a click', async () => {
+  const h = setupFilePanelDom();
+  try {
+    h.init();
+    h.switchPanel('s1');
+    h.ipc.openDiff('s1', 'diff-1', diffData());
+    await h.settle();
+    // A button turns Enter / Space into a click event; that is the only entry the handler listens on.
+    h.q('.file-panel-reject-btn').focus();
+    h.q('.file-panel-reject-btn').dispatchEvent(new h.document.defaultView.MouseEvent('click', { bubbles: true }));
+    assert.deepEqual(h.calls.diffResponses, [['s1', 'diff-1', 'reject', null]]);
+  } finally { h.destroy(); }
+});

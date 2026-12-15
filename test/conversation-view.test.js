@@ -107,6 +107,35 @@ test('Enter sends a plain turn; Shift+Enter does not; the send mode is decided i
   assert.equal(h.input.value, '');
 });
 
+// #913: the entry's `conversation` is the object `createConversationView` RETURNS (not its internal view), and
+// panes-view reads `reviewSlot` off it. The slot is the message area, ahead of the composer in the column.
+test('the entry exposes the message area as the slot a diff review is hosted in (#913)', () => {
+  const h = setup();
+  const slot = h.entry.conversation.reviewSlot;
+  assert.ok(slot, 'reviewSlot is on the returned conversation object');
+  assert.ok(slot.classList.contains('conversation-log-wrap'));
+  assert.equal(slot.parentElement, h.entry.element);
+  const composer = h.entry.element.querySelector('.conversation-composer');
+  assert.ok(slot.compareDocumentPosition(composer) & 4, 'the composer comes after the slot, so it is not covered');
+});
+
+// #913: keys and the wheel inside a diff review hosted over the log are the review's, not the conversation's.
+test('Ctrl+wheel inside a hosted review does not nudge the conversation font (#913)', () => {
+  const h = setup();
+  let nudges = 0;
+  h.w._nudgeTerminalFontSize = () => { nudges++; };
+  const review = h.w.document.createElement('div');
+  review.className = 'pane-review-above-composer';
+  const inner = h.w.document.createElement('div');
+  review.appendChild(inner);
+  h.entry.conversation.reviewSlot.appendChild(review);
+  const ev = (el) => { const e = new h.w.WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY: -10 }); el.dispatchEvent(e); return e; };
+  assert.equal(ev(inner).defaultPrevented, false);
+  assert.equal(nudges, 0);
+  ev(h.input);
+  assert.equal(nudges, 1, 'outside the review the same wheel still sets the font size');
+});
+
 // #662: an image pasted into the input goes out with the next turn, is shown until then, can be taken back,
 // and one the session would refuse is refused before it is attached.
 function pasteImages(h, files, text = '') {

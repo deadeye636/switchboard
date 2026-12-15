@@ -241,6 +241,8 @@ function createConversationView(getSession, container) {
   container.addEventListener('wheel', (e) => {
     const macNow = typeof isMac !== 'undefined' && isMac;
     if (!(macNow ? e.metaKey : e.ctrlKey) || e.deltaY === 0) return;
+    // Inside a diff review hosted over the log (#913) the wheel is the review's, not the conversation's.
+    if (e.target && e.target.closest && e.target.closest('.pane-review-above-composer')) return;
     e.preventDefault();
     window._nudgeTerminalFontSize?.(e.deltaY < 0 ? 1 : -1);
   }, { passive: false });
@@ -446,6 +448,8 @@ function createConversationView(getSession, container) {
   }
   container.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.isComposing) return;
+    // A key pressed inside a diff review hosted over the log (#913) is the review's.
+    if (e.target && e.target.closest && e.target.closest('.pane-review-above-composer')) return;
     // Alt+A reaches the oldest open card from anywhere in the view (#704).
     // By its code, not its character: on macOS Option+A types "å".
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.code === 'KeyA' || e.key === 'a' || e.key === 'A')) {
@@ -3384,6 +3388,10 @@ function createConversationView(getSession, container) {
     // Called from outside `apply` too (a launch error, `writeEntryError`), so it follows the end the same way.
     notice: (...args) => { notice(...args); follow(); renderJump(); },
     element: container, log, paletteAnchor,
+    // Where a diff review is hosted over this session (#913): the message area, which ends above the dock, the
+    // composer and the status line, so a review never covers the composer. Read by `views/panes-view.js` off the
+    // entry's `conversation`, which is THIS returned object, not the internal `view`.
+    reviewSlot: logWrap,
     // Every path that shows this view calls it (showSession, focusGridCard, the panes' applyPendingFocus), and
     // a reveal can drop the log's scroll position without a resize or a scroll event — measured: re-showing
     // the active tab put it back at 0. So the place is put back here too (#689).

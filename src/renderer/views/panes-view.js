@@ -806,13 +806,28 @@ window.__sessionDragId = null;
       const review = typeof window.filePanelReviewHostFor === 'function'
         ? window.filePanelReviewHostFor(sessionId)
         : null;
+      const entry = openSessions.get(sessionId);
       if (review) {
         review.classList.add('pane-hosted');
         review.classList.toggle('pane-hosted-hidden', tab.id !== leaf.activeTabId);
-        body.appendChild(review);
+        // A session driven over a pipe has a composer the user answers in (#913): its review is hosted in the
+        // conversation's message area, which ends above the composer and follows its height by layout. A
+        // terminal session keeps the full-pane overlay (#398). Decided by the entry (no terminal, a
+        // conversation view), never by a backend id.
+        const slot = entry && entry.conversation && entry.conversation.reviewSlot;
+        review.classList.toggle('pane-review-above-composer', !!slot);
+        // The slot outlives a render (it is part of the session's container), unlike the pane body. A review
+        // paged away from or displaced by another one would stay in it, invisible but reachable and answerable
+        // by keyboard, so only the current one is kept. The others are re-hosted when they come back: answering
+        // is tied to `panelTabs`, not to the DOM.
+        if (slot) {
+          for (const other of [...slot.children]) {
+            if (other !== review && other.classList.contains('pane-review-above-composer')) other.remove();
+          }
+        }
+        (slot || body).appendChild(review);
         if (tab.id === leaf.activeTabId) activeReview = true;
       }
-      const entry = openSessions.get(sessionId);
       if (entry) body.appendChild(entry.element); // moves the live container, xterm and all
     }
     // A tab whose session is not mounted is not an error: the saved layout
@@ -3579,6 +3594,13 @@ window.__sessionDragId = null;
     // tabs and grid decide this for themselves.
     restoreScrollbackBudgets();
     stopViewWatch();
+    // A review hosted in a conversation's message area (#913) lives in the session's container, which this
+    // function hands back to #terminals and keeps. It would go on covering the log in single view and grid, so
+    // it is taken out here; the side panel re-shows the one it keeps.
+    for (const host of document.querySelectorAll('.pane-review-above-composer')) {
+      host.classList.remove('pane-review-above-composer', 'pane-hosted', 'pane-hosted-hidden');
+      host.remove();
+    }
     // An instanced view has no home to be released to: outside panes mode the side panel shows one
     // thing at a time, so everything past the one it will show is closed here — answering its diff
     // instead of leaving the entry unreachable and the CLI waiting (#311).

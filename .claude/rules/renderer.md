@@ -493,6 +493,7 @@ is how the app loses its only preview panel:**
   the session's tab close, the pane close, an answered review freeing its own surface. Every path that destroys a diff instance has to ANSWER it
   (`mcpDiffResponse(..., 'reject')`) unless the CLI already decided — otherwise its `tools/call` hangs for
   ten minutes. `docs/specs/16-panes-mode.md` §4.3 has the full rule set.
+  **Over a session with a composer (an entry with `conversation`, no terminal) the review is hosted in the conversation's message area** (#913): `buildPane` appends it to `entry.conversation.reviewSlot` (`.conversation-log-wrap`) with `pane-review-above-composer`, so it ends above the composer and follows its height by layout, with no measuring. A terminal session keeps the full-pane overlay. **The slot outlives a render** (it is part of the session's container, unlike the pane body), so `buildPane` keeps only the current review in it and removes any other one; a paged-away review is re-hosted when it comes back. `disable()` strips slot-hosted reviews when panes mode ends, and the CSS is scoped to `body.display-mode-panes`.
 
 `test/helpers/file-panel-dom.js` is the harness for that file (it had none until #311); the diff/accept
 logic is testable without Electron.
