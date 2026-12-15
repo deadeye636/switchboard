@@ -203,7 +203,7 @@ chart rather than a row of zeroes.
   → [`docs/specs/41-task-sessions.md`](docs/specs/41-task-sessions.md)
 - **Reach another project from a session** — the app's own MCP tools can list projects, read the sessions and handoffs of
   another project, and start a review or a task there, but only where that project's settings grant the calling project
-  (read and start separately). A call without a grant asks you once, and "Allow always" writes the grant; you manage the
+  (read and start separately). A call without a grant asks you (unless you set the app to refuse such calls without asking), and "Allow always" writes the grant; you manage the
   list on the target project's MCPs page. Any refusal is one sentence that says nothing about the target.
   → [`docs/specs/51-cross-project-mcp.md`](docs/specs/51-cross-project-mcp.md)
 - **External MCP servers per project** — list MCP servers (a stdio launch or an HTTP endpoint) in a project's

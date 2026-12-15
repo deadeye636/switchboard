@@ -306,7 +306,12 @@ function createDiscoveryReader(deps = {}) {
   /** The caller's own project first, then every project granting it read or start: `{ id, name, self, access }`. No path. */
   async function listProjects() {
     try {
-      if (!deps.access || typeof deps.access.listProjects !== 'function') return { ok: false, error: UNAVAILABLE };
+      if (!deps.access || typeof deps.access.listProjects !== 'function') {
+        // Cross-project access is off (spec 51 O7): the caller's own project, no id, and nothing else.
+        const base = typeof projectPath === 'string' ? path.basename(projectPath.replace(/[\\/]+$/, '')) : '';
+        if (!base) return { ok: false, error: UNAVAILABLE };
+        return { ok: true, projects: [{ name: base, self: true, access: ['read', 'start'] }] };
+      }
       const rows = await deps.access.listProjects();
       if (!Array.isArray(rows)) return { ok: false, error: UNAVAILABLE };
       return {

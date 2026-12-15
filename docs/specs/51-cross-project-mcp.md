@@ -1,6 +1,6 @@
 # 51 — Cross-project MCP: read and start sessions in another project, with a grant
 
-Issue #918. Status: **built** (T2 to T8; "As built" at the end records what the code does and the one known gap). The working plan is
+Issue #918. Status: **built** (T2 to T8, T7b and T10; "As built" at the end records what the code does and the one known gap). The working plan is
 `docs/plans/918-cross-project-mcp/PLAN.md` (local).
 
 Specs 34, 35, 39 and 41 are the base: the per-session registration on the app's HTTP listener, the `discovery`, `review`
@@ -300,7 +300,9 @@ the owner after the T1 spike**, **O15 after the T2 verifier**, **O16 and the cha
 Code: `src/app/project-access.js` (the check, the ask, the grant store and its three doors, `wire`), the per-call
 `project` in `src/app/discovery-reader.js` and `src/app/child-runner.js` (reviews and tasks), the tool schemas in
 `src/servers/discovery-tools.js`, `src/servers/review-tools.js` and `src/servers/task-tools.js`, the settings section in
-`src/renderer/panels/settings-mcp-access.js`. Every point of D1 to D8, P1 to P8 and O1 to O16 is built as written above;
+`src/renderer/panels/settings-mcp-access.js`, and the in-app question in `src/renderer/dialogs/project-access-ask.js`
+(drawn with the dialog kit's options `enterConfirms`, `escapeDismisses` and `signal`; only the topmost box takes keys, and
+focus is returned one task after a key close). Every point of D1 to D8, P1 to P8 and O1 to O16 is built as written above;
 what follows is what the build added or pinned down.
 
 - **An empty or whitespace-only `project` is an omitted one**: the call answers for the caller's own project. Naming the
@@ -318,6 +320,8 @@ what follows is what the build added or pinned down.
   and stays removable (`entryKey`).
 - **No secret, no cross-project access.** If the handle secret cannot be made at start (O15), `wire` logs one warning and
   every call that names a project is refused; the settings doors keep working.
+- **`listProjects` with cross-project access off** (no `access` object, e.g. no handle secret, O7) answers the caller's own
+  project only: `{ name, self: true, access: ['read', 'start'] }`, no `id`, no path. It does not answer `UNAVAILABLE`.
 - **Known gap (O9).** A cross-project review shows no pill on the caller; only `reviewResult` reaches it.
 - **Known difference.** `projectList` keeps auto-hidden projects, unlike the sidebar (O13). A project the sidebar tidied
   away can still be named and granted.

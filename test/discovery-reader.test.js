@@ -411,5 +411,8 @@ test('#918: listProjects maps rows to { id, name, self, access }, tolerates a mi
     ],
   });
   assert.ok(!JSON.stringify(res).includes(mine));
-  assert.equal((await readerFor(mine, { rows: [] }).listProjects()).ok, false);
+  // no access object (access off): the own project only, without an id
+  const off = await readerFor(mine, { rows: [] }).listProjects();
+  assert.deepEqual(off, { ok: true, projects: [{ name: path.basename(mine), self: true, access: ['read', 'start'] }] });
+  assert.ok(!JSON.stringify(off).includes(mine));
 });

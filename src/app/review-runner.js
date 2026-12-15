@@ -75,7 +75,7 @@ const POLICY = {
 /**
  * deps: { projectPath, callerTag, callerIsReview, maxMs, ctx }. `maxMs` is a test seam for the cap (spec 39, M7): it
  * only shortens it, to one second at the least; anything that is not a number below 10 minutes keeps 10 minutes.
- * -> { targets(), start({ backend, prompt }), result(id), release() }
+ * -> { targets(), start({ backend, prompt, project }), result(id), release() }
  */
 function createReviewRunner({ projectPath, callerTag, callerIsReview = false, maxMs, ctx, access } = {}) {
   return createChildRunner(POLICY, { projectPath, callerTag, callerIsChild: callerIsReview, maxMs, ctx, access });
