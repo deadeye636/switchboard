@@ -15,7 +15,7 @@ const SHELL_STATUS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'rend
 
 // How a file is named in the text (#699) — the completion's own helper, taken on its own so the list the
 // completion opens stays out of these tests.
-const { composerPathToken } = require('../src/renderer/session/composer-completion.js');
+const { composerFilePath, composerPathToken } = require('../src/renderer/session/composer-completion.js');
 const richPaste = require('../src/renderer/lib/rich-paste.js');
 
 // `diskPaths` maps a file NAME to the path `getPathForFile` answers for it; a file not in it has none, the
@@ -77,6 +77,7 @@ function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths
     function sessionBackendId() { return 'b1'; }
     function getBackend() { return { id: 'b1', transport: 'rpc', imageInput: __imageInput }; }
   `, ctx);
+  ctx.composerFilePath = composerFilePath;
   ctx.composerPathToken = composerPathToken;
   // A pasted mail (#779) — the page loads lib/rich-paste.js as a classic script; here its exports are handed
   // in, with the jsdom window's DOMParser as the global it reads.
@@ -638,7 +639,8 @@ test('removing the only image brings the hidden suggestion back', async () => {
   assert.match(h.input.placeholder, /write the script/);
 });
 
-// #699: a file that is not attached is NAMED, the way a terminal session inserts its path. Paths invented.
+// #699, #922: a file that is not attached is NAMED by its bare path, the way a terminal session inserts it — never as
+// `@<path>`, which Claude's pipe would expand into the turn. Paths invented.
 const NOTES = '/srv/invented/notes.txt';
 const SPACED = '/srv/invented/my docs/plan.md';
 const GIF = '/srv/invented/a.gif';
@@ -654,38 +656,45 @@ test('a dropped image is attached, and every other dropped file is named in the 
   assert.equal(dropFiles(h, [new h.w.File(['x'], 'd.png', { type: 'image/png' })]).defaultPrevented, true);
   await until(() => h.entry.element.querySelectorAll('.conversation-attachment').length === 1);
   dropFiles(h, [new h.w.File(['x'], 'notes.txt', { type: 'text/plain' }), new h.w.File(['x'], 'plan.md', { type: '' })]);
-  await until(() => h.input.value.includes('@'));
-  assert.equal(h.input.value, `[Image #1] @${NOTES} @"${SPACED}" `, 'several files, several references; a space is quoted');
+  await until(() => h.input.value.includes('/srv/'));
+  assert.equal(h.input.value, `[Image #1] ${NOTES} "${SPACED}" `, 'several files, several references; a space is quoted');
   assert.doesNotMatch(h.entry.element.textContent, /Only images can be dropped/);
   assert.equal(h.entry.element.querySelectorAll('.conversation-attachment').length, 1);
   assert.equal(h.calls.send.length, 0, 'a reference is inserted, not sent');
 });
 
+test('the setting conversationFileInsert: at names a dropped file as @<path> again', async () => {
+  const h = setup({ globalSettings: { conversationFileInsert: 'at' }, diskPaths: { 'notes.txt': NOTES, 'plan.md': SPACED } });
+  dropFiles(h, [new h.w.File(['x'], 'notes.txt', { type: 'text/plain' }), new h.w.File(['x'], 'plan.md', { type: '' })]);
+  await until(() => h.input.value.includes('/srv/'));
+  assert.equal(h.input.value, `@${NOTES} @"${SPACED}" `);
+});
+
 test('references keep the order the files were dropped in, refused images included', async () => {
   const h = setup({ imageInput: { types: ['image/png'], maxBytes: 1024 }, diskPaths: { 'a.gif': GIF, 'notes.txt': NOTES } });
   dropFiles(h, [new h.w.File(['x'], 'a.gif', { type: 'image/gif' }), new h.w.File(['x'], 'notes.txt', { type: 'text/plain' })]);
-  await until(() => h.input.value.includes('@'));
-  assert.equal(h.input.value, `@${GIF} @${NOTES} `);
+  await until(() => h.input.value.includes('/srv/'));
+  assert.equal(h.input.value, `${GIF} ${NOTES} `);
 });
 
 test('a mixed drop attaches the images and names the rest', async () => {
   const h = setup({ imageInput: { types: ['image/png'], maxBytes: 1024 }, diskPaths: { 'notes.txt': NOTES } });
   dropFiles(h, [new h.w.File(['x'], 'd.png', { type: 'image/png' }), new h.w.File(['x'], 'notes.txt', { type: 'text/plain' })]);
-  await until(() => h.input.value.includes('@'));
-  assert.equal(h.input.value, `[Image #1] @${NOTES} `);
+  await until(() => h.input.value.includes('/srv/'));
+  assert.equal(h.input.value, `[Image #1] ${NOTES} `);
   assert.equal(h.entry.element.querySelectorAll('.conversation-attachment').length, 1);
 });
 
 test('an image the session refuses is named instead when it has a path, and only refused when it has none', async () => {
   const h = setup({ imageInput: { types: ['image/png'], maxBytes: 1024 }, diskPaths: { 'a.gif': GIF } });
   dropFiles(h, [new h.w.File(['x'], 'a.gif', { type: 'image/gif' })]);
-  await until(() => h.input.value.includes('@'));
-  assert.equal(h.input.value, `@${GIF} `);
+  await until(() => h.input.value.includes('/srv/'));
+  assert.equal(h.input.value, `${GIF} `);
   assert.match(h.entry.element.textContent, /a\.gif was not attached: only PNG images can be sent here\. Its path was inserted instead\./);
   const none = setup({ diskPaths: { 'a.gif': GIF } });
   dropFiles(none, [new none.w.File(['x'], 'a.gif', { type: 'image/gif' })]);
-  await until(() => none.input.value.includes('@'));
-  assert.equal(none.input.value, `@${GIF} `, 'a session that takes no images still gets the name');
+  await until(() => none.input.value.includes('/srv/'));
+  assert.equal(none.input.value, `${GIF} `, 'a session that takes no images still gets the name');
   assert.match(none.entry.element.textContent, /this session does not take images\. Its path was inserted instead\./);
 });
 
@@ -693,8 +702,8 @@ test('a copied file is named even when the copy carries text; a picture beside t
   const h = setup({ diskPaths: { 'notes.txt': NOTES } });
   const ev = pasteImages(h, [new h.w.File(['x'], 'notes.txt', { type: 'text/plain' })], 'notes.txt');
   assert.equal(ev.defaultPrevented, true, 'a file with a place on disk is a copy of files');
-  await until(() => h.input.value.includes('@'));
-  assert.equal(h.input.value, `@${NOTES} `);
+  await until(() => h.input.value.includes('/srv/'));
+  assert.equal(h.input.value, `${NOTES} `);
   const cells = setup({ imageInput: { types: ['image/png'], maxBytes: 1024 } });
   const withText = pasteImages(cells, [new cells.w.File(['x'], 'cells.png', { type: 'image/png' })], 'a cell');
   assert.equal(withText.defaultPrevented, false, 'a rendered picture has no path, so the text pastes as usual');

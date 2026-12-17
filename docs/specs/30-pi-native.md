@@ -222,8 +222,9 @@ provider the session uses — and puts the images into its command. Whether the 
 is not checked up front: a model that cannot answers with Pi's own error. Pi's normaliser already drew an
 image block in a user message, so the history shows the image where it was sent. Measured in the demo: an
 image pasted into a pi-native session was described correctly by the model and drawn in the message.
-A file that is not an image, or an image the session refuses, is named in the text as `@<path>` instead
-(#699, spec 32, "Images"); Pi passes that text on unexpanded ("The input completes as you type").
+A file that is not an image, or an image the session refuses, is named in the text by its bare path instead
+(#699, #922, spec 32, "Images"). For Pi this changes nothing the model sees: Pi passes an `@<path>` on unexpanded
+too ("The input completes as you type").
 
 ## Approvals and tool rendering (step C)
 

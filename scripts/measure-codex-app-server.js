@@ -38,6 +38,10 @@
 //              trusted in the home's `config.toml` (the probe's own home, never the user's).
 //   image      two one-image turns, `localImage` with a file path and `image` with a data URL.
 //   init       no turn: initialize and `thread/start` without a model, to see the launch options take effect.
+//   atpath     three turns naming a file in the prompt text (#922): a small file as `@<path>`, a 64 KB file as `@<path>` and
+//              the same file as a bare path. Prints per turn the input tokens, the item types and which marker lines the
+//              answer quoted, so an `@` the server expands before the turn shows as a jump in input tokens with no item
+//              that read the file. The last measurement is in `docs/specs/49-codex-native.md`.
 // Options:
 //   --home       A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work. The account's
 //                `auth.json` is copied there from $CODEX_HOME or ~/.codex when missing, so delete <dir> afterwards.
@@ -67,7 +71,7 @@ const opt = (name, dflt = null) => {
 };
 const opts = (name) => args.filter((a) => a.startsWith(`--${name}=`)).map((a) => a.slice(name.length + 3));
 const flag = (name) => args.includes(`--${name}`);
-const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'items', 'mcp', 'list', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init'];
+const ACTIONS = ['start', 'resume', 'fork', 'compact', 'hold', 'edges', 'items', 'mcp', 'list', 'gaps', 'approval', 'question', 'paging', 'trust', 'image', 'init', 'atpath'];
 const NEEDS_THREAD = ['resume', 'fork', 'compact', 'hold'];
 // Absolute, so `cwd` and the trust key name the same folder the server sees.
 const base = opt('home') ? path.resolve(opt('home')) : null;
@@ -581,6 +585,34 @@ const ACTION_RUNNERS = {
     out.startedModel = r.result.model ?? r.result.thread.model ?? null;
     out.configs = configs;
     return r.result.thread.id;
+  },
+  async atpath() {
+    const small = path.join(work, 'plain.txt');
+    const big = path.join(work, 'big.txt');
+    fs.writeFileSync(small, 'MARKER_PLAIN=allow-2b9c\n');
+    const filler = 'filler line with nothing in it worth reading at all, padded to a steady length\n';
+    fs.writeFileSync(big, `MARKER_HEAD=head-41d0\n${filler.repeat(Math.ceil((64 * 1024) / filler.length))}MARKER_TAIL=tail-c5a7\n`);
+    const ask = 'Do not run any command and do not read any file. List every line starting with MARKER_ that appears in content attached to this message, exactly as written, one per line. If no file content was attached, reply with exactly NONE.';
+    const { thread } = await newThread();
+    out.answer = marker(thread);
+    const measure = async (name, ref) => {
+      let tokens = null; const items = []; let answer = '';
+      const l = (m) => {
+        const p = m.params || {};
+        if (m.method === 'thread/tokenUsage/updated' && p.tokenUsage?.last) tokens = p.tokenUsage.last.inputTokens;
+        if (m.method === 'item/completed' && p.item) { items.push(p.item.type); if (p.item.type === 'agentMessage') answer += p.item.text || ''; }
+      };
+      listeners.add(l);
+      const t = await runTurn(thread.id, text(`${ask}\n\n${ref}`));
+      listeners.delete(l);
+      return { name, status: t.status, inputTokens: tokens, items, quoted: ['MARKER_PLAIN', 'MARKER_HEAD', 'MARKER_TAIL'].filter((k) => answer.includes(k)), none: /^\s*NONE\s*$/.test(answer) };
+    };
+    out.turns = [
+      await measure('small @', `@${small}`),
+      await measure('64 KB @', `@${big}`),
+      await measure('64 KB bare', big),
+    ];
+    return thread.id;
   },
   async image() {
     const file = path.join(work, 'probe.png');

@@ -57,7 +57,7 @@
       handoffReadPromptValue, help, isMacPlatform, isWinPlatform, logLevelValue, maxAgeValue,
       mouseModeValue, nextAttentionShortcutLabel, notifyEnabledValue, notifyOnReadyValue,
       pixelSessionIconValue, sidebarProjectSecondLineValue, contextFillHandoffPercentValue, showContextFillValue, showBackgroundTasksValue,
-      projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
+      projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, conversationFileInsertValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
       runningInboxMinutesValue, runningInboxModeValue, scIsMac, scShortcuts, secretRefCleanupValue,
       secretRefSweepValue, shellProfileValue, shellProfiles,
       awaySummaryValue,
@@ -151,6 +151,19 @@
                     <select id="sv-conversation-enter-while-busy" class="settings-select">
                       <option value="hold" ${conversationEnterWhileBusyValue !== 'steer' ? 'selected' : ''}>Queue</option>
                       <option value="steer" ${conversationEnterWhileBusyValue === 'steer' ? 'selected' : ''}>Steer</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="settings-field">
+                  <div class="settings-field-info">
+                    <div class="settings-field-header"><span class="settings-label">Pasted or dropped file</span>${help}</div>
+                    <div class="settings-description">How a file that is not attached is named in the conversation input.</div>
+                    <div class="settings-more">Path writes its path; the agent reads the file only if it needs it. @path writes the form the @ completion writes, and Claude then puts the whole file into the turn before the model sees it, a large file or a secret one included, unless a permissions deny rule forbids reading it. Pi and Codex treat both the same.</div>
+                  </div>
+                  <div class="settings-field-control">
+                    <select id="sv-conversation-file-insert" class="settings-select">
+                      <option value="path" ${conversationFileInsertValue !== 'at' ? 'selected' : ''}>Path</option>
+                      <option value="at" ${conversationFileInsertValue === 'at' ? 'selected' : ''}>@path</option>
                     </select>
                   </div>
                 </div>

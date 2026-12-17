@@ -391,8 +391,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   function lives instead of going to the model as a prompt. The text field completes as you type: `/` lists
   Pi's commands, prompt templates and skills, `/model`, `/thinking`, `/login` and `/logout` list their
   arguments, and `@` lists the project's files. An image pasted or dropped into the conversation goes out
-  with the next turn (#656); any other file is named in the text as `@path`, which Pi passes on for the
-  model to read itself (#699). Spec:
+  with the next turn (#656); any other file is named in the text by its path (or as `@path` by a setting), for the
+  model to read itself (#699, #922). Spec:
   [`specs/30-pi-native.md`](specs/30-pi-native.md).
 - **Claude driven through its stream protocol (#653)** — `Claude (GUI)` starts the installed `claude` in
   print mode with stream-json on both sides, the protocol the Claude Agent SDK wraps, and draws the
@@ -415,7 +415,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   Pi's conversation too, and a click on it goes back to that prompt (#709). The
   terminal backend's launch options come along: worktree, Chrome, extra directories, restricted mode and the
   auto-compact window (#685). An image pasted or dropped into the conversation goes out with the next turn (#662), and any
-  other file is named as `@path`, which Claude reads into the turn (#699); `/`
+  other file is named by its path, which the model reads when it needs it, or as `@path` by a setting (#699, #922); `/`
   completes Claude's commands and skills, and `/clear` moves the tab to the new session. A local command is
   drawn as the user's line above its output (#718), and `/mcp` opens the session's MCP servers in a dialog shaped
   like the CLI's own — grouped, with state, tool count and error, where the CLI alone would point to a terminal

@@ -25,8 +25,8 @@
 // renderToolUse, escapeHtml (jsonl/jsonl-viewer.js, shell), openSessions (app.js), matchShortcut
 // (shell/shortcuts.js), appShortcuts (shell/session-nav.js), isMac (terminal/terminal-manager.js), the
 // four palette openers (terminal/*-palette.js), createComposerCompletion (session/composer-completion.js,
-// read when a view is built), composerPathToken (session/composer-completion.js, #699 — how a pasted or
-// dropped file is named), richPasteSegments / richPasteImageBytes / MAX_RICH_IMAGES (lib/rich-paste.js,
+// read when a view is built), composerFilePath and composerPathToken (session/composer-completion.js, #699, #922 —
+// how a pasted or dropped file is named, by the setting `conversationFileInsert`), richPasteSegments / richPasteImageBytes / MAX_RICH_IMAGES (lib/rich-paste.js,
 // #779 — a pasted mail with its pictures), showBranchTreeDialog (session/branch-tree-dialog.js, #646), openSessionServers
 // (session/servers-dialog.js, #728),
 // clearTerminalAttentionNotice (terminal/terminal-attention-notice.js, #666), terminalRightClickMode
@@ -152,6 +152,10 @@ function createConversationView(getSession, container) {
   // `${mod}+Enter` steers; `steer` swaps the two. Read at the moment of use, so a changed setting applies at once.
   const enterSteers = () => typeof appGlobalSettings !== 'undefined' && !!appGlobalSettings
     && appGlobalSettings.conversationEnterWhileBusy === 'steer';
+  // How a pasted or dropped file is named (#922): its bare path unless the setting asks for `@<path>`, read at the moment
+  // of use like the key above.
+  const fileInsertAt = () => typeof appGlobalSettings !== 'undefined' && !!appGlobalSettings
+    && appGlobalSettings.conversationFileInsert === 'at';
   const keyFor = (steer) => (steer === enterSteers() ? 'Enter' : `${mod}+Enter`);
   const composerPlaceholder = () => `Message the agent — / for commands, @ for files. Enter sends, Shift+Enter adds a line; while a turn runs ${keyFor(true)} steers it and ${keyFor(false)} queues. Esc stops it`;
   input.placeholder = composerPlaceholder();
@@ -1305,9 +1309,11 @@ function createConversationView(getSession, container) {
   // --- Files pasted or dropped (#662, #699) ---
   //
   // What a terminal session does with the same file: an image the session takes is attached and stands in
-  // the text as `[Image #n]`; every other file — and an image the session refuses — is NAMED in the text as
-  // `@<path>`, the form the `@` completion writes, for the CLI (or the model) to read. Whether the content
-  // reaches the turn is the backend's: measured, Claude expands the reference and Pi does not (spec 32).
+  // the text as `[Image #n]`; every other file — and an image the session refuses — is NAMED in the text by
+  // its bare path, for the model to read with its own tool when it needs it. Not as `@<path>` by default (#922):
+  // Claude's pipe attaches what an `@` names before the turn, so every dropped file would land in the context
+  // unasked. The setting `conversationFileInsert: 'at'` brings the `@` back for whoever wants that. An `@` the user
+  // types through the completion always asks for the content (spec 32, "Images").
   const isImageFile = (f) => !!(f && typeof f.type === 'string' && f.type.startsWith('image/'));
   // The file's place on disk, or '' for one that has none — a bitmap from the clipboard, an image dragged out
   // of a browser. Only such a file can be named.
@@ -1359,7 +1365,7 @@ function createConversationView(getSession, container) {
     // In the order they were handed over, so the references read the way the files were picked.
     for (const file of list.filter(f => !isImageFile(f) || refused.has(f))) {
       const p = diskPathOf(file);
-      if (p) refs.push(composerPathToken(p));
+      if (p) refs.push(fileInsertAt() ? composerPathToken(p) : composerFilePath(p));
       else notice('error', `${file.name || 'The file'} could not be named: it has no path on disk.`);
     }
     if (refs.length) insertAtCaret(refs.join(' '));

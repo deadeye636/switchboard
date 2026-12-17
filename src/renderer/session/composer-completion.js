@@ -67,6 +67,15 @@ function composerPathToken(value) {
   return /\s/.test(v) ? `@"${v}` + (v.endsWith('/') ? '' : '"') : `@${v}`;
 }
 
+// A pasted or dropped file as it is named in the text (#922): its bare path, quoted when it has a space — the way a
+// terminal session gets it, never with the `@`. Claude's pipe attaches the content an `@` names before the model sees
+// the turn, so an `@` here would put every dropped file, a large log or a `.env` included, into the turn unasked. A
+// bare path is a name the model reads with its own tool when it needs the file (spec 32, "Images").
+function composerFilePath(value) {
+  const v = String(value || '');
+  return /\s/.test(v) ? `"${v}"` : v;
+}
+
 function createComposerCompletion(input, anchor, source) {
   const doc = input.ownerDocument;
   const box = doc.createElement('div');
@@ -249,5 +258,5 @@ function createComposerCompletion(input, anchor, source) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { composerCompletionContext, composerCompletionRank, composerPathToken, createComposerCompletion };
+  module.exports = { composerCompletionContext, composerCompletionRank, composerPathToken, composerFilePath, createComposerCompletion };
 }

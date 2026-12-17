@@ -219,8 +219,9 @@ through the hooks claude-native's permission modes use (`modeCycle`, `modeInfo`,
 - A plan Codex proposes is drawn as text. There is no "carry it out" button: switch back and say so.
 
 As built (T12): a prompt, a held prompt and a steer carry images (PNG, JPEG, GIF, WebP, up to 5 MB each), as `data:` URLs behind
-the text. No file is written, and a conversation read back has its images. Any other file is named in the text as `@path`, which
-Codex reads itself. The GUI handles its supported slash commands before a turn (O10); the `!` line is not offered (O11).
+the text. No file is written, and a conversation read back has its images. Any other file is named in the text by its bare path (#922),
+which Codex reads itself. Measured on 0.174.0 (`scripts/measure-codex-app-server.js atpath`, gpt-6-luna): app-server does not
+expand an `@<path>` in a text input either; a 64 KB file named that way added no input tokens and the model saw no content. The GUI handles its supported slash commands before a turn (O10); the `!` line is not offered (O11).
 
 As built (#909): the model on the session line opens the picker Claude (GUI) has (spec 32, E22 and E23), with the models
 `model/list` gives for the account and the efforts of the model in use. A pick is `thread/settings/update { model?, effort? }`, which

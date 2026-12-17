@@ -35,7 +35,7 @@ in step.
 | E6 | The permission mode follows the usual cascade, global → project → session (`backendDefaults.claude-native`). Unset sends no `--permission-mode`, so Claude's own `defaultMode` applies. | An unset option describes what the CLI does anyway (`.claude/rules/backends.md`). |
 | E7 | One implementation per concept. What is not one CLI's is shared with pi-native. The backend keeps only its protocol translator, its launch and its marker. | See "Shared with pi-native, and what is not". |
 | E9 | The marker means "driven over the pipe at least once", as for Pi. | See "Who owns a row". |
-| E10 | Image input is in scope, through the same view code as pi-native's (#656). | Built in #662; see "Images". Paste and drop only, no file picker (a file that is not attached is named as `@<path>`, #699); the view refuses a format or size the backend does not declare, and a model that cannot read images gets the CLI's own error (owner, #662). |
+| E10 | Image input is in scope, through the same view code as pi-native's (#656). | Built in #662; see "Images". Paste and drop only, no file picker (a file that is not attached is named by its bare path, or as `@<path>` by `conversationFileInsert`, #699, #922); the view refuses a format or size the backend does not declare, and a model that cannot read images gets the CLI's own error (owner, #662). |
 | E11 | No AFK timeout for a piped child, for now. | `CLAUDE_AFK_TIMEOUT_MS` is about a terminal left alone. |
 | E12 | A driver's store is read while the driver is on, even with its owner switched off. | Without it a new session never reached the sidebar with the owner off (#658). |
 | E14 | A stop waits only where the CLI needs time to finish its transcript. | Measured: a child killed the moment its `result` arrived had already written the turn's last line, so claude-native declares no `gracefulStopMs`. |
@@ -697,15 +697,18 @@ the input as a thumbnail with a × to take it back, and an image alone is a turn
   reading cannot let through an image the API then refuses; a file of about 3.75 MB is therefore the
   largest that attaches. There is no limit on how many images one turn carries: several large ones can
   still be refused by the API's limit on a whole request, and that answer comes back as the CLI's error.
-- **Other files are named, not attached (#699).** A pasted or dropped file that is not an image, and an
-  image the session refuses, is written into the text as `@<path>` (`@"…"` when the path holds a space), the
-  form the `@` completion writes and the one a terminal session gets as a bare path. Several files give
+- **Other files are named, not attached (#699, #922).** A pasted or dropped file that is not an image, and an
+  image the session refuses, is written into the text as its bare path (`"…"` when the path holds a space), the
+  way a terminal session gets it. Several files give
   several references, in one insert after the image placeholders. The path comes from
   `window.api.getPathForFile`; a file with none (a clipboard bitmap, an image dragged out of a browser) cannot
   be named and the view says so. Measured on Windows: a file copied the way Explorer copies it (a file-drop
   list on the clipboard) reaches the paste handler as a `Files` item with its path and no `text/plain`.
-  Claude reads the file the reference names into the turn; Pi does not, so
-  there the model reads it itself ("Shared with pi-native, and what is not" has the measurement). Until #699 a drop without an image
+  The model reads a named file with its own tool when it needs it. Until #922 the insert was `@<path>`, the form the
+  `@` completion writes, and Claude attaches what an `@` names before the model sees the turn, so every dropped file
+  landed in the context in full, unasked ("Shared with pi-native, and what is not" has the measurement). An `@` the
+  user types through the completion keeps that meaning on purpose: it asks for the content. The global setting
+  `conversationFileInsert` (`path`, the default, or `at`) brings the `@` back for a pasted or dropped file. Until #699 a drop without an image
   answered "Only images can be dropped into the conversation", a paste of a file did nothing, and the other
   files of a mixed drop were left out without a word.
 
@@ -1136,6 +1139,17 @@ were quoted absolute with backslashes (`@"…"`), bare absolute with backslashes
 slashes, and relative to the session's directory. Pi passes the same text through unexpanded (spec 30, "The
 input completes as you type"). One composer therefore produces two outcomes: here the content is in the
 turn, and in pi-native the model has to read the file itself.
+
+**What an `@` attaches, and what it does not** (measured on Claude Code 2.1.340 with `--tools ""`, haiku, #922,
+`scripts/measure-claude-at-path.js`):
+
+- A project `permissions.deny` rule is honoured: with `Read(./.env)` denied, `@.env` and the absolute `@<path>`
+  of it attached nothing, while `@.env.local` beside it, not denied, attached its content. A secret file with no deny
+  rule is therefore attached like any other.
+- Size: a 64 KB text file was attached whole (about 21 600 input tokens for that one turn); 256 KB and 2 MB files were
+  not attached, the turn grew by about 130 tokens and the model got no content. The limit lies between the two and was
+  not narrowed further.
+- A bare path (no `@`) attaches nothing, which is what a pasted or dropped file is inserted as since #922.
 
 **Shared**, one implementation each (E7):
 

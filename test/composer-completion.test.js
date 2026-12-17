@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 
 const SRC_PATH = path.join(__dirname, '..', 'src', 'renderer', 'session', 'composer-completion.js');
-const { composerCompletionContext, composerCompletionRank, composerPathToken } = require(SRC_PATH);
+const { composerCompletionContext, composerCompletionRank, composerPathToken, composerFilePath } = require(SRC_PATH);
 
 test('the text before the caret decides what completes', () => {
   assert.deepEqual(composerCompletionContext('/'), { mode: 'command', query: '', start: 0 });
@@ -40,6 +40,13 @@ test('a path with a space is quoted, a directory keeps its quote open', () => {
   assert.equal(composerPathToken('src/app.js'), '@src/app.js');
   assert.equal(composerPathToken('docs/my notes.md'), '@"docs/my notes.md"');
   assert.equal(composerPathToken('my docs/'), '@"my docs/');
+});
+
+// #922: a pasted or dropped file is named without the `@`, which Claude's pipe would expand into the turn.
+test('a pasted or dropped file is its bare path, quoted when it has a space', () => {
+  assert.equal(composerFilePath('/srv/invented/notes.txt'), '/srv/invented/notes.txt');
+  assert.equal(composerFilePath('/srv/invented/my docs/plan.md'), '"/srv/invented/my docs/plan.md"');
+  assert.equal(composerFilePath(''), '');
 });
 
 function setup(source) {
