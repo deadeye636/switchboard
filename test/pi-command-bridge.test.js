@@ -126,7 +126,7 @@ function fakeParseFrontmatter(text) {
   return { frontmatter, body: m[2] };
 }
 
-function load(source) {
+function load(source, piOverrides = {}) {
   const code = compile(source);
   const mod = { exports: {} };
   const req = (name) => {
@@ -136,6 +136,7 @@ function load(source) {
         getAgentDir: () => os.tmpdir(),
         // A "shell" that proves it ran by echoing the command it was given.
         getShellConfig: () => ({ shell: process.execPath, args: ['-e', 'process.stdout.write("RAN:" + process.argv[1])'] }),
+        ...piOverrides,
       };
     }
     return require(name);
@@ -238,6 +239,41 @@ test('a command file edited after registration is read fresh when it runs', asyn
   fs.writeFileSync(path.join(root, 'x.md'), 'second');
   await pi.commands.get('x').handler('', { cwd: root, isIdle: () => true, ui: { notify() {} } });
   assert.equal(pi.sent[0].text, 'second');
+});
+
+// Pi 1.8 answers commandTransport "env" for Git Bash on Windows: the command goes in the variable Pi names,
+// and the args already hold the runner, so a command appended to them would break it.
+test('an "env" transport passes the command in the variable Pi names, not after the args', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-pi-env-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'x.md'), '---\nallowed-tools: Bash\n---\nOut: !`echo via env`');
+  const factory = load(resourcesExtension.extensionSource({ commands: [{ path: root, scope: 'global', dialect: CLAUDE }] }), {
+    SHELL_COMMAND_ENV_VAR: 'SB_TEST_SHELL_COMMAND',
+    getShellConfig: () => ({
+      shell: process.execPath,
+      args: ['-e', 'process.stdout.write("ENV:" + process.env.SB_TEST_SHELL_COMMAND + " ARGC:" + (process.argv.length - 1))'],
+      commandTransport: 'env',
+    }),
+  });
+  const pi = fakePi([]);
+  factory(pi);
+  await pi.handlers.session_start({}, { ui: { notify() {} } });
+  await pi.commands.get('x').handler('', { cwd: root, isIdle: () => true, ui: { notify() {} } });
+  assert.equal(pi.sent[0].text, 'Out: ENV:echo via env ARGC:0');
+});
+
+test('an "env" transport from a Pi without the variable export answers unavailable instead of running', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-pi-env-missing-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'x.md'), '---\nallowed-tools: Bash\n---\nOut: !`echo nope`');
+  const factory = load(resourcesExtension.extensionSource({ commands: [{ path: root, scope: 'global', dialect: CLAUDE }] }), {
+    getShellConfig: () => ({ shell: process.execPath, args: ['-e', 'process.stdout.write("RAN")'], commandTransport: 'env' }),
+  });
+  const pi = fakePi([]);
+  factory(pi);
+  await pi.handlers.session_start({}, { ui: { notify() {} } });
+  await pi.commands.get('x').handler('', { cwd: root, isIdle: () => true, ui: { notify() {} } });
+  assert.match(pi.sent[0].text, /^Out: \[shell unavailable: /);
 });
 
 test('the merged extension compiles with the subagent tool beside the commands', () => {

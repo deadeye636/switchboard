@@ -35,6 +35,9 @@ const IMPORTS = [
   'import * as fs from "node:fs";',
   'import * as path from "node:path";',
   'import { getShellConfig, parseFrontmatter } from "@earendil-works/pi-coding-agent";',
+  // Read through the namespace: a Pi before 1.8 has no such export, and a named import of it would fail the
+  // whole resources extension under native ESM linking.
+  'import * as piAgent from "@earendil-works/pi-coding-agent";',
 ];
 
 // ── The expander ────────────────────────────────────────────────────────────────────────────────────
@@ -293,14 +296,21 @@ const RUNTIME = [
   '  return new Promise((resolve) => {',
   '    let cfg: any;',
   '    try { cfg = getShellConfig(); } catch (err) { resolve("[shell unavailable: " + String((err && (err as any).message) || err) + "]"); return; }',
+  // Three transports, as Pi's own bash tool reads them (Pi 1.8+): "stdin", "env" (Git Bash on Windows: the
+  // args already hold a runner that evals the variable, so appending the command breaks it) and argv (absent).
+  // An older Pi never answers "env" and has no SHELL_COMMAND_ENV_VAR export.
   '    const viaStdin = cfg.commandTransport === "stdin";',
-  '    const args = viaStdin ? cfg.args : [...cfg.args, command];',
+  '    const viaEnv = cfg.commandTransport === "env";',
+  '    const envVar = (piAgent as any).SHELL_COMMAND_ENV_VAR;',
+  '    if (viaEnv && !envVar) { resolve("[shell unavailable: this Pi names no variable for the command]"); return; }',
+  '    const args = viaStdin || viaEnv ? cfg.args : [...cfg.args, command];',
+  '    const env = viaEnv ? { ...process.env, [envVar]: command } : process.env;',
   '    let out = "";',
   '    let done = false;',
   '    let timer: any = null;',
   '    const finish = (text: string) => { if (!done) { done = true; if (timer) clearTimeout(timer); resolve(text); } };',
   '    let proc: any;',
-  '    try { proc = spawn(cfg.shell, args, { cwd, shell: false, windowsHide: true, stdio: [viaStdin ? "pipe" : "ignore", "pipe", "pipe"] }); }',
+  '    try { proc = spawn(cfg.shell, args, { cwd, env, shell: false, windowsHide: true, stdio: [viaStdin ? "pipe" : "ignore", "pipe", "pipe"] }); }',
   '    catch (err) { finish("[could not run: " + String((err && (err as any).message) || err) + "]"); return; }',
   '    const add = (d: any) => { if (out.length < COMMAND_OUTPUT_CAP) out += d.toString(); };',
   '    proc.stdout.on("data", add);',

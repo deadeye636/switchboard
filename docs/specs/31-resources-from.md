@@ -135,6 +135,10 @@ source command itself (`pi.registerCommand`) and expands it before sending it as
   `git status && <anything>` through. A refused line stays in the text, with the arguments substituted,
   and the user is told. In `pi-native` a permitted line is asked about as well (F3), and the question reads
   "Your command /x wants to run a shell line".
+  The line runs in the shell Pi's `getShellConfig()` names, handed over the way its `commandTransport` says:
+  `stdin`, `env` (Pi 1.8+, Git Bash on Windows: the command goes in the variable `SHELL_COMMAND_ENV_VAR` names,
+  because the args already hold Pi's runner) or after the args when the field is absent. An `env` answer
+  from a Pi without that export answers `[shell unavailable: …]`.
 - **Sent** with `pi.sendUserMessage`, as a follow-up when the agent is busy.
 
 The matching rules are Claude's `commandDialect` in `src/backends/claude/index.js`. Pi's extension carries
