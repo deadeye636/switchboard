@@ -11,6 +11,7 @@ const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'conversation-view.js'), 'utf8');
+const COMPOSER_ACTIONS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'composer-actions.js'), 'utf8');
 const SHELL_STATUS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'shell-line-status.js'), 'utf8');
 
 // How a file is named in the text (#699) — the completion's own helper, taken on its own so the list the
@@ -20,7 +21,8 @@ const richPaste = require('../src/renderer/lib/rich-paste.js');
 
 // `diskPaths` maps a file NAME to the path `getPathForFile` answers for it; a file not in it has none, the
 // way a clipboard bitmap has none.
-function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths = {}, globalSettings, url, mainAnswersRightClick } = {}) {
+// `menu` loads the "+" menu (#920) with the backend's command list `commands` and its `shellLines` declaration.
+function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths = {}, globalSettings, url, mainAnswersRightClick, menu = false, commands = [], shellLines = false } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="terminals"></div></body>', url ? { url } : undefined);
   const w = dom.window;
   // A window in view: jsdom reports `document.hidden` unless told otherwise, and a hidden window draws
@@ -38,6 +40,7 @@ function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths
       abort: () => { calls.abort++; return Promise.resolve({ ok: true }); },
       attach: () => { calls.attach++; return attachAnswer ? attachAnswer() : Promise.resolve({ ok: true, entries: [], seq: 0 }); },
       answer: () => Promise.resolve({ ok: true }),
+      commands: () => Promise.resolve({ ok: true, commands }),
     },
   };
   if (mainAnswersRightClick) {
@@ -73,10 +76,12 @@ function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths
   if (globalSettings) { ctx.__gs = globalSettings; vm.runInContext('var appGlobalSettings = __gs;', ctx); }
   // The descriptor the renderer caches, reduced to the one field the image attachment reads (#662).
   ctx.__imageInput = imageInput || null;
+  ctx.__shellLines = shellLines;
   vm.runInContext(`
     function sessionBackendId() { return 'b1'; }
-    function getBackend() { return { id: 'b1', transport: 'rpc', imageInput: __imageInput }; }
+    function getBackend() { return { id: 'b1', transport: 'rpc', imageInput: __imageInput, shellLines: __shellLines }; }
   `, ctx);
+  if (menu) vm.runInContext(COMPOSER_ACTIONS_SRC, ctx);
   ctx.composerFilePath = composerFilePath;
   ctx.composerPathToken = composerPathToken;
   // A pasted mail (#779) — the page loads lib/rich-paste.js as a classic script; here its exports are handed
@@ -2158,4 +2163,85 @@ test('the idle popover does not offer Keep warm where the runtime warms itself, 
   assert.ok(!by.includes('warm') && !by.includes('warm-compact'));
   const ours = await choices({ mode: 'off', overrides: {} });
   assert.ok(ours.includes('warm') && ours.includes('warm-compact'));
+});
+
+// #920: the "+" in front of the input. Each row does what typing or a chord already does; a row the session cannot
+// serve is left out. The pickers themselves are other files' and are stubbed here.
+async function openMenu(h) {
+  const plus = h.entry.element.querySelector('.conversation-composer-plus');
+  plus.click();
+  await until(() => h.entry.element.querySelector('.composer-actions').style.display !== 'none');
+  return [...h.entry.element.querySelectorAll('.composer-actions .vpal-row .vpal-name')].map((n) => n.firstChild.textContent);
+}
+function menuRow(h, label) {
+  const row = [...h.entry.element.querySelectorAll('.composer-actions .vpal-row')].find((r) => r.querySelector('.vpal-name').firstChild.textContent === label);
+  row.dispatchEvent(new h.w.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+}
+
+test('the + menu is not there without its module, and offers only what the session serves', async () => {
+  const none = setup();
+  assert.equal(none.entry.element.querySelector('.conversation-input-footer').hidden, true, 'no menu module, no footer and no button');
+  const bare = setup({ menu: true });
+  assert.equal(bare.entry.element.querySelector('.conversation-input-footer').hidden, false);
+  assert.equal(bare.entry.element.querySelector('.conversation-composer-plus').parentElement.parentElement, bare.input.parentElement, 'the + sits in a footer inside the input\'s frame');
+  assert.deepEqual(await openMenu(bare), ['Add a file…', 'Reference a project file'], 'no commands, no shell line, no pickers loaded');
+  const full = setup({ menu: true, commands: [{ name: 'review' }], shellLines: true });
+  vm.runInContext('function openPlanPalette() {} function openHandoffPalette() {} function openTaskPalette() {} function openVariablePalette() {} function openSkillPalette() {}', full.ctx);
+  assert.deepEqual(await openMenu(full), ['Add a file…', 'Reference a project file', 'Skill or command', 'Plan', 'Handoff', 'Task', 'Variable', 'Shell command']);
+});
+
+test('the menu rows start the same token the keys do: @ opens paths, / a command, ! the shell line', async () => {
+  const h = setup({ menu: true, commands: [{ name: 'review' }], shellLines: true });
+  h.input.value = 'see';
+  h.input.setSelectionRange(3, 3);
+  await openMenu(h);
+  menuRow(h, 'Reference a project file');
+  assert.equal(h.input.value, 'see @', 'a space keeps the @ from joining the word before it');
+  h.input.value = '';
+  await openMenu(h);
+  menuRow(h, 'Skill or command');
+  assert.equal(h.input.value, '/');
+  h.input.value = 'ls -la';
+  await openMenu(h);
+  menuRow(h, 'Shell command');
+  assert.equal(h.input.value, '!ls -la');
+  assert.ok(h.entry.element.querySelector('.conversation-composer').classList.contains('shell-mode'));
+});
+
+test('with text in the input the command row opens the skill picker, which inserts at the caret', async () => {
+  const h = setup({ menu: true, commands: [{ name: 'review' }] });
+  vm.runInContext('var skillOpened = []; function openSkillPalette(anchor, id) { skillOpened.push(id); }', h.ctx);
+  h.input.value = 'please';
+  assert.ok((await openMenu(h)).includes('Skill'));
+  menuRow(h, 'Skill');
+  assert.equal(vm.runInContext('JSON.stringify(skillOpened)', h.ctx), '["s1"]', 'the vm realm\'s array, compared as JSON');
+  assert.equal(h.input.value, 'please', 'nothing typed is touched');
+});
+
+test('a file chosen in the file dialog goes the way a dropped one does', async () => {
+  const h = setup({ menu: true, imageInput: { types: ['image/png'], maxBytes: 1024 }, diskPaths: { 'notes.txt': NOTES } });
+  const field = h.entry.element.querySelector('.conversation-composer input[type="file"]');
+  let clicked = 0;
+  field.click = () => { clicked++; };
+  const rows = await openMenu(h);
+  assert.equal(rows[0], 'Add a file…');
+  menuRow(h, 'Add a file…');
+  assert.equal(clicked, 1, 'the row opens the system dialog');
+  Object.defineProperty(field, 'files', { configurable: true, value: [new h.w.File(['x'], 'd.png', { type: 'image/png' }), new h.w.File(['x'], 'notes.txt', { type: 'text/plain' })] });
+  field.dispatchEvent(new h.w.Event('change'));
+  await until(() => h.input.value.includes('/srv/'));
+  assert.equal(h.input.value, `[Image #1] ${NOTES} `);
+  assert.equal(h.entry.element.querySelectorAll('.conversation-attachment').length, 1);
+});
+
+test('Escape in the menu closes the menu only, not the running turn', async () => {
+  const h = setup({ menu: true });
+  h.input.value = 'x';
+  h.key({ key: 'Enter' });
+  await openMenu(h);
+  const box = h.entry.element.querySelector('.composer-actions');
+  box.dispatchEvent(new h.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(box.style.display, 'none');
+  assert.equal(h.calls.abort, 0);
+  assert.equal(h.w.document.activeElement, h.entry.element.querySelector('.conversation-composer-plus'), 'the focus goes back to the button');
 });

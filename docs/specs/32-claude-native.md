@@ -711,6 +711,19 @@ the input as a thumbnail with a × to take it back, and an image alone is a turn
   `conversationFileInsert` (`path`, the default, or `at`) brings the `@` back for a pasted or dropped file. Until #699 a drop without an image
   answered "Only images can be dropped into the conversation", a paste of a file did nothing, and the other
   files of a mixed drop were left out without a word.
+- **The "+" under the input's text (#920).** It sits in a footer inside the input's frame, which carries the border
+  and the focus ring the field had, so the text runs the full width above it. A menu of what can go into the prompt, for whoever does not know the
+  keys (`session/composer-actions.js`, wired in `conversation-view.js`). Each row does what typing or a chord already
+  does and shows that key: *Add a file…* opens the system's file dialog through a hidden file field, and what is
+  chosen goes through the drop's own path (an image attached, any other file named); *Reference a project file*
+  types `@` and the path completion opens; *Skill or command* types `/` into an empty input, and with text in it
+  opens the skill picker instead, because a command is read only at the start of the field; *Plan*, *Handoff*,
+  *Task* and *Variable* open their pickers; *Shell command* puts `!` in front (on an empty input the shell mode
+  shows once a command follows, as when `!` is typed). A row the session cannot serve is left
+  out: commands only when the backend lists some, the shell line only where it declares `shellLines`. While open the
+  menu owns the arrows, Enter and Escape; Escape closes it and nothing else, so it never stops a running turn. The
+  file dialog is the renderer's own `<input type="file">`, not one opened by main, so it cannot start in the
+  project folder; Chromium opens it where the last one was left.
 
 ## Background tasks and session figures (#691)
 

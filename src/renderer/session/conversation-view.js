@@ -25,7 +25,8 @@
 // renderToolUse, escapeHtml (jsonl/jsonl-viewer.js, shell), openSessions (app.js), matchShortcut
 // (shell/shortcuts.js), appShortcuts (shell/session-nav.js), isMac (terminal/terminal-manager.js), the
 // four palette openers (terminal/*-palette.js), createComposerCompletion (session/composer-completion.js,
-// read when a view is built), composerFilePath and composerPathToken (session/composer-completion.js, #699, #922 —
+// read when a view is built), createComposerActions (session/composer-actions.js, #920 — the "+" menu),
+// formatBinding (shell/shortcuts.js — the chords the menu shows), setIcon (lib/icons.js — its icon), composerFilePath and composerPathToken (session/composer-completion.js, #699, #922 —
 // how a pasted or dropped file is named, by the setting `conversationFileInsert`), richPasteSegments / richPasteImageBytes / MAX_RICH_IMAGES (lib/rich-paste.js,
 // #779 — a pasted mail with its pictures), showBranchTreeDialog (session/branch-tree-dialog.js, #646), openSessionServers
 // (session/servers-dialog.js, #728),
@@ -146,7 +147,8 @@ function createConversationView(getSession, container) {
   composer.className = 'conversation-composer';
   const input = document.createElement('textarea');
   input.className = 'conversation-input';
-  input.rows = 3;
+  // Two rows plus the footer with the "+" (#920) take the height three rows took before.
+  input.rows = 2;
   const mod = (typeof isMac !== 'undefined' && isMac) ? 'Cmd' : 'Ctrl';
   // What Enter does while a turn runs (#756): `hold` (the default) keeps the prompt until the turn ends and
   // `${mod}+Enter` steers; `steer` swaps the two. Read at the moment of use, so a changed setting applies at once.
@@ -186,8 +188,34 @@ function createConversationView(getSession, container) {
   const SHELL_INPUT = /^\s*!\s*(?!\s*!)\S/;
   // What the input held at the last draw, so a keystroke inside a line costs one regex and no redraw.
   let shellShown = false;
+  // The "+" (#920): a menu of what can go into the prompt, built in `composerMenu` below once the pickers it opens are
+  // known. It sits in a footer inside the input's frame, so the text runs the full width above it; the frame carries
+  // the border and the focus ring the field had. A hidden file field gives it the system's file dialog without a
+  // round trip to main.
+  const inputFrame = document.createElement('div');
+  inputFrame.className = 'conversation-input-frame';
+  const inputFooter = document.createElement('div');
+  inputFooter.className = 'conversation-input-footer';
+  const plusBtn = document.createElement('button');
+  plusBtn.type = 'button';
+  plusBtn.className = 'new-session-secondary-btn conversation-composer-plus';
+  plusBtn.setAttribute('aria-label', 'Add to the prompt');
+  const PLUS_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>';
+  if (typeof setIcon === 'function') setIcon(plusBtn, PLUS_ICON); else plusBtn.textContent = '+';
+  plusBtn.title = 'Add to the prompt: a file, a skill or command, a plan, a handoff, a task, a variable';
+  const fileField = document.createElement('input');
+  fileField.type = 'file';
+  fileField.multiple = true;
+  fileField.hidden = true;
+  let composerMenu = null;
+  inputFooter.appendChild(plusBtn);
+  inputFrame.appendChild(input);
+  inputFrame.appendChild(inputFooter);
+  // A press on the footer's empty part belongs to the field, as it would in a single text box.
+  inputFooter.addEventListener('mousedown', (e) => { if (e.target === inputFooter) { e.preventDefault(); input.focus(); } });
   composer.appendChild(shellTag);
-  composer.appendChild(input);
+  composer.appendChild(fileField);
+  composer.appendChild(inputFrame);
   composer.appendChild(actions);
   // `/` commands, their arguments and `@` paths (#643, session/composer-completion.js). What it offers is the
   // backend's answer through main; the session id is read at call time, because a re-key moves it.
@@ -1059,6 +1087,10 @@ function createConversationView(getSession, container) {
     const docked = !off && openCards().length > 0;
     composer.classList.toggle('docked', docked);
     input.hidden = docked;
+    inputFrame.hidden = docked;
+    inputFooter.hidden = !composerMenu;
+    plusBtn.disabled = off;
+    if ((off || docked) && composerMenu) composerMenu.close();
     if (docked) { sendBtn.style.display = 'none'; steerBtn.style.display = 'none'; } else sendBtn.style.display = '';
     renderSuggestion();
     fitInput();
@@ -1079,6 +1111,70 @@ function createConversationView(getSession, container) {
     insertSkill: () => (typeof openSkillPalette === 'function' ? openSkillPalette : null),
     insertTask: () => (typeof openTaskPalette === 'function' ? openTaskPalette : null),
   };
+
+  // --- The "+" menu (#920) ---
+  // Each row does what typing or a chord already does, so the menu adds no second way of its own: the file dialog
+  // ends in `takeFiles` like a drop, `@` and `/` open the input's own completion, the pickers are the ones in
+  // PALETTES, `!` is the shell line. A row the session cannot serve is left out: commands only when the backend lists
+  // some, the shell line only when it declares `shellLines`.
+  const chord = (id) => (typeof formatBinding === 'function'
+    ? formatBinding(id, typeof isMac !== 'undefined' && isMac, typeof appShortcuts !== 'undefined' ? appShortcuts : null) : '');
+  // Put `text` at the caret, after a space when it would otherwise join the word before it, and let the input's
+  // listeners see it (the completion opens, the shell mode follows).
+  function startToken(text, { atStart = false } = {}) {
+    if (atStart) {
+      input.value = text + input.value.replace(/^\s+/, '');
+      input.setSelectionRange(text.length, text.length);
+    } else {
+      const before = input.value.slice(0, input.selectionStart ?? input.value.length);
+      insertText((before && !/\s$/.test(before) ? ' ' : '') + text);
+    }
+    input.focus();
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function openPalette(id) {
+    const open = PALETTES[id]();
+    if (open) open(paletteAnchor, view.session.sessionId);
+  }
+  async function menuRows() {
+    if (view.exited) return [];
+    const rows = [{
+      label: 'Add a file…',
+      desc: imagePolicy() ? 'an image is attached, any other file is named by its path' : 'named by its path',
+      hint: 'drop or paste',
+      run: () => fileField.click(),
+    }, {
+      label: 'Reference a project file',
+      desc: 'pick it from the project',
+      hint: '@',
+      run: () => startToken('@'),
+    }];
+    let commands = [];
+    try { const r = await window.api.agent.commands(getSession().sessionId); commands = r && r.ok ? r.commands || [] : []; } catch { commands = []; }
+    // A command is read only at the start of the field, so with text in it the row opens the skill picker instead,
+    // which inserts where the caret is.
+    if (commands.length && (!input.value.trim() || PALETTES.insertSkill())) {
+      rows.push(input.value.trim()
+        ? { label: 'Skill', desc: 'insert one where the caret is', hint: chord('insertSkill'), run: () => openPalette('insertSkill') }
+        : { label: 'Skill or command', desc: 'the backend\'s commands, prompt templates and skills', hint: '/', run: () => startToken('/', { atStart: true }) });
+    }
+    for (const [id, label] of [['insertPlan', 'Plan'], ['insertHandoff', 'Handoff'], ['insertTask', 'Task'], ['insertVariable', 'Variable']]) {
+      if (PALETTES[id]()) rows.push({ label, desc: '', hint: chord(id), run: () => openPalette(id) });
+    }
+    if (shellLinesOffered()) {
+      rows.push({ label: 'Shell command', desc: 'runs in the project folder, the agent gets its output', hint: '!', run: () => {
+        if (SHELL_INPUT.test(input.value) || /^\s*!/.test(input.value)) { input.focus(); return; }
+        startToken('!', { atStart: true });
+      } });
+    }
+    return rows;
+  }
+  composerMenu = typeof createComposerActions === 'function' ? createComposerActions(plusBtn, composer, menuRows) : null;
+  fileField.addEventListener('change', () => {
+    const files = [...(fileField.files || [])];
+    fileField.value = '';
+    if (files.length) takeFiles(files).then(() => input.focus()).catch(() => notice('error', 'The chosen files could not be added.'));
+  });
 
   input.addEventListener('keydown', (e) => {
     // An input method composing a character owns Enter and Escape until it is done (229 is Chromium's
@@ -1475,6 +1571,8 @@ function createConversationView(getSession, container) {
       }
       return;
     }
+    // The "+", its footer and its menu are part of the field, never the log (#920): no paste from there.
+    if (inputFrame.contains(e.target) || (composerMenu && composerMenu.element.contains(e.target))) return;
     // The log follows the terminal's right-click setting (#690).
     const mode = rightClickMode();
     // In copy-on-select the selection was copied when it was made, so the right button only pastes.

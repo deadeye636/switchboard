@@ -416,7 +416,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   terminal backend's launch options come along: worktree, Chrome, extra directories, restricted mode and the
   auto-compact window (#685). An image pasted or dropped into the conversation goes out with the next turn (#662), and any
   other file is named by its path, which the model reads when it needs it, or as `@path` by a setting (#699, #922); `/`
-  completes Claude's commands and skills, and `/clear` moves the tab to the new session. A local command is
+  completes Claude's commands and skills, a "+" under the input's text lists what can go into the prompt (a file, a
+  skill or command, a plan, a handoff, a task, a variable, a shell line) with its key (#920), and `/clear` moves the tab to the new session. A local command is
   drawn as the user's line above its output (#718), and `/mcp` opens the session's MCP servers in a dialog shaped
   like the CLI's own — grouped, with state, tool count and error, where the CLI alone would point to a terminal
   (#719) — and manages them from there by mouse or keyboard: view tools, reconnect, enable or disable (asked

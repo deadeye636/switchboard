@@ -108,6 +108,7 @@
     "document-card.js",
     "document-viewer.js",
     "composer-completion.js",
+    "composer-actions.js",
     "shell-line-status.js",
     "branch-tree-dialog.js",
     "servers-dialog.js",

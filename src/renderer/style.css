@@ -3427,22 +3427,36 @@ html body .terminal-container.conversation-container:not(.visible) {
   max-height: 40vh;
 }
 .composer-completion-desc { margin-left: 10px; color: #7a7a90; font-size: 12px; }
-.composer-completion .vpal-secret.composer-completion-kind {
+.composer-completion .vpal-secret.composer-completion-kind,
+.composer-actions .vpal-secret.composer-completion-kind {
   text-transform: none;
   letter-spacing: 0;
   color: #7a7a90;
   border-color: rgba(255,255,255,0.10);
   font-size: 10px;
 }
-.conversation-input {
+/* The input's frame (#920): border, background and focus ring live here, so the text and the footer with the "+"
+   read as one field. */
+.conversation-input-frame {
   flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 8px;
+  background: rgba(0,0,0,0.3);
+}
+.conversation-input-frame[hidden] { display: none; }
+.conversation-input-frame:focus-within { border-color: rgba(128, 136, 255, 0.6); }
+.conversation-input {
+  width: 100%;
   min-height: 38px;
   max-height: 40vh;
   box-sizing: border-box;
-  padding: 8px 10px;
-  border: 1px solid rgba(255,255,255,0.12);
-  border-radius: 6px;
-  background: rgba(0,0,0,0.3);
+  padding: 8px 10px 2px;
+  border: none;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
   color: #d0d0e0;
   font-family: inherit;
   font-size: calc(13px * var(--conversation-scale, 1));
@@ -3450,12 +3464,14 @@ html body .terminal-container.conversation-container:not(.visible) {
   /* It grows with its text up to max-height (#813, `fitInput`), so there is no handle to drag. */
   resize: none;
 }
-.conversation-input:focus { outline: none; border-color: rgba(128, 136, 255, 0.6); }
+.conversation-input:focus { outline: none; }
+.conversation-input-footer { display: flex; align-items: center; padding: 0 4px 4px; cursor: text; }
+.conversation-input-footer[hidden] { display: none; }
 /* A `!` line in the input (#788): the shell colour of a drawn shell line (`renderLocalCommand`), a fixed-width
    font, and a tag on the input's top edge saying where the line runs. */
-.conversation-composer.shell-mode .conversation-input,
-.conversation-composer.shell-mode .conversation-input:focus {
-  border-color: rgba(128, 192, 224, 0.75);
+.conversation-composer.shell-mode .conversation-input-frame,
+.conversation-composer.shell-mode .conversation-input-frame:focus-within { border-color: rgba(128, 192, 224, 0.75); }
+.conversation-composer.shell-mode .conversation-input {
   font-family: 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace;
 }
 .conversation-composer-mode {
@@ -3476,6 +3492,35 @@ html body .terminal-container.conversation-container:not(.visible) {
 /* The `@` completion stands on the composer's top edge too; in shell mode it stands above the tag. */
 .conversation-composer.shell-mode .composer-completion { bottom: calc(100% + 9px); }
 .conversation-composer-actions { display: flex; flex-direction: column; gap: 6px; }
+/* The "+" in front of the input (#920) and its menu, which stands on the composer's top edge like the completion. */
+.new-session-secondary-btn.conversation-composer-plus {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #9a9ab0;
+  cursor: pointer;
+}
+.new-session-secondary-btn.conversation-composer-plus:hover,
+.new-session-secondary-btn.conversation-composer-plus[aria-expanded="true"] { background: rgba(255,255,255,0.07); color: #d0d0e0; }
+.new-session-secondary-btn.conversation-composer-plus:focus-visible { outline: 1px solid rgba(128, 136, 255, 0.6); outline-offset: 0; }
+.new-session-secondary-btn.conversation-composer-plus:disabled { opacity: 0.5; cursor: default; background: transparent; }
+.composer-actions {
+  position: absolute;
+  left: 16px;
+  bottom: 100%;
+  min-width: 300px;
+  max-width: calc(100% - 32px);
+  max-height: 40vh;
+}
+.composer-actions:focus { outline: none; }
+.conversation-composer.shell-mode .composer-actions { bottom: calc(100% + 9px); }
 .conversation-composer-actions .new-session-secondary-btn:disabled { opacity: 0.5; cursor: default; }
 .conversation-status {
   flex: none;
