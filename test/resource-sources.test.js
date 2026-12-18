@@ -321,7 +321,14 @@ test('a source\'s commands and the subagent tool share ONE extension file (O5)',
     assert.deepEqual(fs.readdirSync(dir), ['pi-resources-both.ts']);
     const text = fs.readFileSync(built.cleanup, 'utf8');
     assert.match(text, /registerSubagent\(pi\);\n  registerSourceCommands\(pi\);/);
-    assert.equal((text.match(/from "@earendil-works\/pi-coding-agent";/g) || []).length, 1, 'one merged import line');
+    // The named imports of both sections are merged into one line (a name imported twice would fail the file). The
+    // command bridge also reads Pi through a namespace import (a2ae95ae: a Pi before 1.8 has no
+    // SHELL_COMMAND_ENV_VAR, and a named import of it would fail the whole extension), which ESM cannot put on
+    // the named line; it is kept once.
+    assert.equal((text.match(/^import \{[^}]*\} from "@earendil-works\/pi-coding-agent";$/gm) || []).length, 1, 'one merged named-import line');
+    assert.equal((text.match(/^import \* as piAgent from "@earendil-works\/pi-coding-agent";$/gm) || []).length, 1, 'the namespace import once');
+    const importLines = text.split('\n').filter((l) => l.startsWith('import '));
+    assert.equal(new Set(importLines).size, importLines.length, 'no import line twice');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
