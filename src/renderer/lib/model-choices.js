@@ -18,6 +18,12 @@
 // The same two forms also draw a field's `more` (#919) behind a "?": `helpButtonHtml` / `moreHtml` write it and
 // `bind(root)` wires the click by delegation, so the dialogs need no settings-panel.js.
 //
+// And the backend's notes about a typed value (#925): a field that declares `notesOnValue` gets `notesAttrs` on its
+// input (`data-notes-backend` / `data-notes-field`), and `bind(root)` asks main (`window.api.backends.optionNotes`)
+// for each enabled input's value after every change in the form and once at bind, drawing the answer as
+// `.settings-field-notes` in the field's info column; `refreshNotes(root)` does the same for a form that repaints its
+// fields. A disabled input (its value inherited) gets none. A note never blocks a save; the value is stored as typed.
+//
 // Names no backend and reads no format (reflex 5): it reads the rows main sends and the attributes the forms write.
 (function (root, factory) {
   const api = factory();
@@ -156,8 +162,59 @@
     };
     root.addEventListener('input', onModel);
     root.addEventListener('change', onModel);
+    // After the form's own handlers (a "use the default" tick disables the input in one of them), so the notes
+    // follow what is in effect: only an enabled input's own value is judged.
+    root.addEventListener('change', () => { setTimeout(() => refreshNotes(root), 0); });
     bindHelp(root);
     refresh(root);
+    refreshNotes(root);
+  }
+
+  /** Bring every notes input under `root` up to date: asked for a value not yet judged, cleared when disabled or empty. */
+  function refreshNotes(root) {
+    if (!root || !root.querySelectorAll) return;
+    root.querySelectorAll('input[data-notes-backend]').forEach((input) => {
+      if (input.disabled || !input.value.trim()) {
+        input.dataset.notesSeq = String((Number(input.dataset.notesSeq) || 0) + 1);
+        input.dataset.notesFor = '';
+        drawNotes(input, []);
+        return;
+      }
+      if (input.dataset.notesFor !== input.value) askNotes(input);
+    });
+  }
+
+  /** Ask main what the backend says about this input's value and draw it; a later answer replaces an earlier one. */
+  function askNotes(input) {
+    const api = typeof window !== 'undefined' && window.api && window.api.backends;
+    if (!api || typeof api.optionNotes !== 'function') return;
+    const seq = String((Number(input.dataset.notesSeq) || 0) + 1);
+    const value = input.value;
+    input.dataset.notesSeq = seq;
+    input.dataset.notesFor = value;
+    Promise.resolve()
+      .then(() => api.optionNotes(input.dataset.notesBackend, input.dataset.notesField, value))
+      .catch(() => [])
+      .then((notes) => { if (input.dataset.notesSeq === seq) drawNotes(input, Array.isArray(notes) ? notes : []); });
+  }
+
+  function drawNotes(input, notes) {
+    const field = input.closest('.settings-field');
+    const holder = (field && field.querySelector('.settings-field-info')) || input.parentElement;
+    if (!holder) return;
+    let box = holder.querySelector('.settings-field-notes');
+    if (!notes.length) { if (box) box.remove(); return; }
+    if (!box) {
+      box = holder.ownerDocument.createElement('div');
+      box.className = 'settings-field-notes';
+      box.setAttribute('role', 'status');
+      holder.appendChild(box);
+    }
+    box.replaceChildren(...notes.map((text) => {
+      const line = holder.ownerDocument.createElement('div');
+      line.textContent = String(text);
+      return line;
+    }));
   }
 
   /** The attributes a form puts on a select that declares `choicesPerModel`, or '' for any other field. */
@@ -171,6 +228,13 @@
   function inputAttrs(field, backendId, listId) {
     return field && field.modelDiscovery
       ? ` list="${escapeAttr(listId)}" data-model-discovery="${escapeAttr(backendId)}" data-model-field="${escapeAttr(field.id)}"`
+      : '';
+  }
+
+  /** The attributes a form puts on an input whose field declares `notesOnValue` (#925), or ''. */
+  function notesAttrs(field, backendId) {
+    return field && field.notesOnValue
+      ? ` data-notes-backend="${escapeAttr(backendId)}" data-notes-field="${escapeAttr(field.id)}"`
       : '';
   }
 
@@ -215,5 +279,5 @@
 
   function _reset() { lists.clear(); }
 
-  return { bind, bindHelp, refresh, load, levelsFor, narrowSelect, normalise, selectAttrs, inputAttrs, helpButtonHtml, moreHtml, NOT_OFFERED, _reset };
+  return { bind, bindHelp, refresh, refreshNotes, load, levelsFor, narrowSelect, normalise, selectAttrs, inputAttrs, notesAttrs, helpButtonHtml, moreHtml, NOT_OFFERED, _reset };
 }));

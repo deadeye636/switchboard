@@ -342,6 +342,9 @@ function profileToDescriptor(p) {
     // merely fail — it reported to the Configure dialog that this backend has no model list, and a
     // template on agy or pi got a bare text field where its base gets suggestions.
     ...(base && typeof base.listModels === 'function' ? { listModels: base.listModels } : {}),
+    // What the binary says about a typed option value (#925): a template's options go to the same CLI, and its
+    // fields carry `notesOnValue` from the base, so the hook that answers them travels with them.
+    ...(base && typeof base.optionNotes === 'function' ? { optionNotes: base.optionNotes } : {}),
     // Whether the CLI trusts a project is recorded in the BASE's own config file, keyed by path — so a
     // template asks and writes the same entry, exactly as it does for the sessions in that store (#605).
     // `projects.js` filters `launchable()`, which contains templates, so a remap carried the trust for

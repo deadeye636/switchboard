@@ -2232,7 +2232,7 @@ try { require('./backends/claude').setRoots([PROJECTS_DIR]); } catch {}
 // built-ins ∪ profiles with their merged enabled flags.
 backends.init({ getGlobalSettings: () => getSetting('global') || {}, profiles });
 const backendModels = require('./app/backend-models');
-backendModels.init({ backends });
+backendModels.init({ backends, log });
 backendModels.registerIpc(ipcMain);
 const backendResources = require('./app/backend-resources');
 backendResources.init({

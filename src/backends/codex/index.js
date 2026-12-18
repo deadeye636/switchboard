@@ -118,9 +118,13 @@ const configFields = [
     description: 'Which local runtime to use; only applies with the local provider above.' },
   { id: 'addDirs', label: 'Additional directories', type: 'text', default: '',
     description: 'Comma-separated extra directories Codex may write to, alongside the project.' },
-  { id: 'configOverrides', label: 'Config overrides', type: 'text', default: '',
+  // `notesOnValue`: the forms ask `optionNotes` about what is typed here (#925), because Codex 0.175+ refuses to
+  // start on a key outside its legacy table.
+  { id: 'configOverrides', label: 'Config overrides', type: 'text', default: '', notesOnValue: true,
     description: 'Extra Codex -c key=value overrides, comma-separated.',
-    more: 'Example: plan_mode_reasoning_effort=high. Dotted paths address nested values.' },
+    more: 'Example: plan_mode_reasoning_effort=high. Dotted paths address nested values. '
+      + 'Codex 0.175 and later take only its older configuration keys through -c and will not start on any other; '
+      + 'set such a key in config.toml instead. Codex (GUI) does not use this field.' },
   { id: 'diffTool', label: 'Offer the diff tool', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.diffTool({ via: 'a per-session MCP server passed to Codex with `-c`', approval: 'Codex\' own approval prompt still runs' }) },
   { id: 'discoveryTools', label: 'Offer the session discovery tools', type: 'toggle', default: false, appliesAt: 'spawn',
@@ -237,6 +241,13 @@ module.exports = {
   // #878: the account's model catalog with the reasoning levels per model (`./models.js`).
   // The home variable comes along, so an isolated instance neither asks nor writes the real one.
   listModels: () => require('./models').listModels({ env: { ...process.env, ...(cliHomeEnv() || {}) } }),
+  // #925: notes about a value typed into a field that declares `notesOnValue` — sentences for the form, `[]` when
+  // there is nothing to say. Codex 0.175+ refuses to start on a `-c` key outside its legacy table (`./config-keys.js`).
+  optionNotes(fieldId, value) {
+    if (fieldId !== 'configOverrides') return [];
+    return require('./config-keys').refusedOverrides(value, splitList).map(({ key }) =>
+      `Codex 0.175 and later refuse "${key}" through -c and will not start; set it in config.toml instead.`);
+  },
   // Where this CLI publishes what changed (#528). The core knows none of these pages; it asks each
   // backend, and a backend without a public changelog simply declares nothing.
   changelogSource,

@@ -6967,6 +6967,14 @@ mark.jsonl-search-hit-active {
   padding-left: 18px;
 }
 
+/* What the backend says about a typed option value (#925, lib/model-choices.js): amber like other cautions,
+   under the description in the field's info column. */
+.settings-field-notes {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--status-attention, #f0a050);
+}
+
 /* The same hint, worn inside the settings title rather than under a control: the block metrics above
    are what make it a caption, and in a heading they would push it onto its own line and indent it. */
 .settings-scope-note {

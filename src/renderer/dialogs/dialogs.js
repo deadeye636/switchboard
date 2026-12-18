@@ -131,7 +131,7 @@ async function resolveLaunchOptionsFor(project, backendId) {
 // The model list and the levels it narrows (#878) are lib/model-choices.js's, shared with the backend settings.
 function textControlHtml(id, field, value, backendId, disabled) {
   const dis = disabled ? 'disabled' : '';
-  const modelList = window.modelChoices.inputAttrs(field, backendId, `${id}-models`);
+  const modelList = window.modelChoices.inputAttrs(field, backendId, `${id}-models`) + window.modelChoices.notesAttrs(field, backendId);
   const datalist = field.modelDiscovery ? `<datalist id="${escapeHtml(id)}-models"></datalist>` : '';
   return `<input type="text" class="settings-input" id="${escapeHtml(id)}" value="${escapeHtml(value == null ? '' : String(value))}"${modelList} ${dis}>${datalist}`;
 }

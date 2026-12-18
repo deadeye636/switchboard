@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 'use strict';
 
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { findOnPath } = require('../src/backends/file-store');
 const codex = require('../src/backends/codex');
-const { optionBlocks, auditFlags, auditChoices, plainHelp } = require('./managed-flags');
+const { optionBlocks, auditFlags, auditChoices, plainHelp, launchVariants } = require('./managed-flags');
 
 // What this app SENDS is derived from the descriptor, never listed here (#548) — see managed-flags.js.
 // Codex is the backend that shows why the derivation reads the help's own spellings: buildLaunch sends the
@@ -88,6 +90,92 @@ function extractCommands(help) {
   return found;
 }
 
+// #925. Codex 0.175.0 limited `-c` to a table of legacy keys and refuses to start on any other. The keys this app
+// sends are DERIVED, like the flags: every `-c` argument `buildLaunch` emits for a declared field (each choice of a
+// select), and every one the MCP injection emits for a stdio row and an http row with all their parts. The user's
+// own `configOverrides` are not this app's keys and are left out; the settings form judges those
+// (`src/backends/codex/config-keys.js`).
+function sentConfigEntries() {
+  const entries = new Map(); // key -> one full `key=value` entry
+  const take = (args) => {
+    for (let i = 0; i < (args || []).length - 1; i++) {
+      if (args[i] !== '-c') continue;
+      const entry = String(args[i + 1]);
+      const key = entry.slice(0, entry.indexOf('='));
+      if (key && !entries.has(key)) entries.set(key, entry);
+    }
+  };
+  for (const v of launchVariants(codex, { undeclaredOptions: false })) {
+    if (v.options && Object.prototype.hasOwnProperty.call(v.options, 'configOverrides')) continue;
+    take(codex.buildLaunch(v).args);
+  }
+  const injected = codex.buildMcpInjection({
+    cwd: '/project',
+    servers: [
+      { name: 'probe_stdio', transport: 'stdio', command: 'node', args: ['server.js'], cwd: '/project', env: { PROBE_KEY: 'x' } },
+      { name: 'probe_http', transport: 'http', url: 'http://127.0.0.1:1/mcp', headers: { Authorization: 'Bearer x', 'X-Probe': 'y' } },
+    ],
+  });
+  take(injected && injected.args);
+  return entries;
+}
+
+// The first Codex that checks `-c` keys. Below it there is nothing to probe, and the probe is not run at all:
+// measured on 0.174.0, `codex exec` with an empty home creates a session and tries to reach the model before it
+// fails for want of a login, so the probe would be one step from a real turn.
+const CONFIG_CHECK_SINCE = [0, 175, 0];
+
+function versionOf(launch) {
+  const r = spawnSync(launch.command, [...launch.args, '--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 });
+  const m = /(\d+)\.(\d+)\.(\d+)/.exec(`${r.stdout || ''}`);
+  return m ? m.slice(1, 4).map(Number) : null;
+}
+
+const atLeast = (v, min) => v[0] !== min[0] ? v[0] > min[0] : v[1] !== min[1] ? v[1] > min[1] : v[2] >= min[2];
+
+// Each key on its own, so a refusal names the key. From 0.175.0 the key is checked before the login, so with an
+// empty home and both API key variables removed an accepted key ends at "Not logged in" (measured on 0.179.0, no
+// session written, no request) and a refused one at "unknown configuration field". Only those two answers count;
+// anything else (a timeout, a spawn error, other output) is reported as unanswered, never as accepted.
+function auditConfigKeys(launch) {
+  const entries = sentConfigEntries();
+  const version = versionOf(launch);
+  if (!version) return { skipped: 'the installed Codex did not say its version', checked: [], refused: [], unanswered: [] };
+  if (!atLeast(version, CONFIG_CHECK_SINCE)) {
+    return { skipped: `Codex ${version.join('.')} does not check -c keys (that began with ${CONFIG_CHECK_SINCE.join('.')})`, checked: [], refused: [], unanswered: [] };
+  }
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-codex-config-'));
+  const env = { ...process.env, CODEX_HOME: home };
+  delete env.CODEX_API_KEY;
+  delete env.OPENAI_API_KEY;
+  // A server's keys go together, as the launch sends them: one of them alone is an incomplete server ("invalid
+  // transport", measured), which says nothing about whether the key is taken. Every other key goes alone.
+  const groups = new Map();
+  for (const [key, entry] of entries) {
+    const server = /^mcp_servers\.[^.]+/.exec(key);
+    const id = server ? server[0] : key;
+    if (!groups.has(id)) groups.set(id, { keys: [], args: [] });
+    groups.get(id).keys.push(key);
+    groups.get(id).args.push('-c', entry);
+  }
+  const refused = [];
+  const unanswered = [];
+  try {
+    for (const [id, group] of groups) {
+      const r = spawnSync(launch.command, [...launch.args, 'exec', '--skip-git-repo-check', ...group.args, 'probe'],
+        { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000, maxBuffer: 1024 * 1024 });
+      const out = `${r.stderr || ''}\n${r.stdout || ''}`;
+      const m = /unknown configuration field[^\n]*/i.exec(out);
+      if (m) refused.push({ key: id, line: m[0].trim() });
+      else if (r.error || !/not logged in/i.test(out)) unanswered.push({ key: id, why: r.error ? (r.error.code || 'spawn failed') : `exit ${r.status}, no login refusal` });
+    }
+  } finally {
+    // An orphaned child can still hold a file in the home on Windows; a leftover temp folder must not hide the result.
+    try { fs.rmSync(home, { recursive: true, force: true }); } catch { /* left for the OS to clear */ }
+  }
+  return { skipped: null, checked: [...entries.keys()], refused, unanswered };
+}
+
 function codexCommand(exe) {
   if (process.platform === 'win32' && /\.cmd$/i.test(exe)) {
     return { command: 'node', args: [path.join(path.dirname(exe), 'node_modules', '@openai', 'codex', 'bin', 'codex.js')] };
@@ -141,6 +229,22 @@ function main() {
     process.exit(1);
   }
 
+  // Before the unaudited-flag report for the same reason as the values: a refused key kills every session at spawn.
+  const config = auditConfigKeys(launch);
+  if (config.refused.length) {
+    console.error('Codex refuses -c keys this app sends:');
+    for (const r of config.refused) console.error(`  ${r.key}: ${r.line}`);
+    console.error('Send the setting through a dedicated flag or a per-spawn config instead (src/backends/codex/index.js, mcp-inject.js), and regenerate the key table with scripts/codex-legacy-fields.js.');
+    process.exit(1);
+  }
+  if (config.unanswered.length) {
+    console.error('Codex gave no clear answer about -c keys this app sends (neither accepted nor refused):');
+    for (const u of config.unanswered) console.error(`  ${u.key}: ${u.why}`);
+    console.error('Run the probe by hand with an empty CODEX_HOME; the expected answer for an accepted key is "Not logged in".');
+    process.exit(1);
+  }
+  if (config.skipped) console.log(`-c key probe skipped: ${config.skipped}.`);
+
   if (unknown.length) {
     console.error('Codex exposes unaudited top-level options:');
     for (const opt of unknown) console.error('  ' + opt);
@@ -155,7 +259,9 @@ function main() {
     process.exit(1);
   }
 
-  console.log(`Codex help audit passed (${path.basename(exe)}; ${commands.size} commands, ${advertised.length} top-level options, ${choices.checked.length} enum field(s) checked).`);
+  console.log(`Codex help audit passed (${path.basename(exe)}; ${commands.size} commands, ${advertised.length} top-level options, ${choices.checked.length} enum field(s), ${config.checked.length} -c key(s) checked).`);
 }
 
-main();
+if (require.main === module) main();
+
+module.exports = { sentConfigEntries, auditConfigKeys };

@@ -42,6 +42,22 @@ test('model-discovery fields are backed by a backend-owned listModels hook', () 
   }
 });
 
+// #925: a field that asks for notes on its value is answered by the backend's own `optionNotes` hook, and a
+// backend with no such field declares no hook nobody asks.
+test('notesOnValue fields are backed by a backend-owned optionNotes hook', () => {
+  for (const b of READY) {
+    const fields = Array.isArray(b.configFields) ? b.configFields : [];
+    if (!fields.some(f => f.notesOnValue === true)) {
+      assert.equal(b.optionNotes, undefined, `${b.id}: no notesOnValue field, no optionNotes hook`);
+      continue;
+    }
+    assert.equal(typeof b.optionNotes, 'function', `${b.id}: notesOnValue fields need optionNotes()`);
+    for (const f of fields.filter(x => x.notesOnValue === true)) {
+      assert.ok(Array.isArray(b.optionNotes(f.id, '')), `${b.id}.${f.id}: an empty value answers an array`);
+    }
+  }
+});
+
 test('backend resource discovery is descriptor-owned and optional', () => {
   for (const b of READY) {
     if (b.listResources === undefined) continue;

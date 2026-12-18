@@ -131,7 +131,9 @@ working),
 `store-record-notice.js` (which live sessions their backend has no record of, so no busy/idle can be
 shown — decided in `src/watch/adopt.js`),
 `settings-transfer.js`, `backend-models.js` + `backend-resources.js` (backend-owned model and
-resource discovery — the core asks the descriptor, each backend owns how it shells out and fails),
+resource discovery — the core asks the descriptor, each backend owns how it shells out and fails; since #925
+`backend-models.js` also answers `backend-option-notes`, the descriptor's `optionNotes` about a value typed into a
+field that declares `notesOnValue`, drawn by `src/renderer/lib/model-choices.js` and never a reason to refuse a save),
 `plans-memory.js` (the Plans tab — #227, and #450 put the plan convention here too; the Agent Files tab and its
 `get-memories` / `read-memory` / `save-memory` / `read-work-file` / `delete-work-file` handlers are gone, #823 T12. What is left
 besides plans is the work-file walk the project Instructions page reuses. At start `init` deletes the rows an older version
@@ -639,7 +641,7 @@ line there, in the same commit.
 | Which live sessions their backend has no record of, so no busy/idle can be shown | `src/app/store-record-notice.js` (decided in `src/watch/adopt.js`) |
 | What main knows about a running session the index has never seen | `src/app/live-sessions.js` |
 | Whether something OUTSIDE Switchboard is holding a session | `src/app/live-owners.js` |
-| A backend's model discovery / a backend's own files | `src/app/backend-models.js` / `src/app/backend-resources.js` |
+| A backend's model discovery and notes on a typed option value / a backend's own files | `src/app/backend-models.js` / `src/app/backend-resources.js` |
 | May this file be written; keeping an open document live | `src/app/file-access.js` / `src/app/file-watch.js` |
 | Where a project keeps its handoffs and its plans | `src/app/convention-dirs.js` |
 | What a running session can be asked to run, and the neutral skill inventory of the Plugins manager (#803) | `src/app/skills.js` |

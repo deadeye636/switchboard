@@ -68,6 +68,8 @@ contextBridge.exposeInMainWorld('api', {
     list: () => ipcRenderer.invoke('backends-list'),
     canFork: (sessionId) => ipcRenderer.invoke('backend-can-fork', sessionId),
     listModels: (backendId, search) => ipcRenderer.invoke('backend-list-models', backendId, search),
+    // #925: the backend's notes about a value typed into a field that declares `notesOnValue` — an array of sentences.
+    optionNotes: (backendId, fieldId, value) => ipcRenderer.invoke('backend-option-notes', backendId, fieldId, value),
     listResources: (backendId, projectPath) => ipcRenderer.invoke('backend-list-resources', backendId, projectPath),
     // One level into a listed directory (#440). Main re-derives the listing and checks containment.
     expandResource: (backendId, resourcePath, projectPath) => ipcRenderer.invoke('backend-expand-resource', backendId, resourcePath, projectPath),

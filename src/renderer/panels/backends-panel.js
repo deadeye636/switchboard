@@ -164,7 +164,9 @@
   // Launch defaults (T-2.6) — generated from a backend's own `configFields`.
   // ---------------------------------------------------------------------------
 
-  function configFieldControl(backendId, field, value, disabled) {
+  // `askAs` is the backend main is asked about for model discovery and value notes; the template editor names its
+  // controls under 'be' and asks as the template's base (#925).
+  function configFieldControl(backendId, field, value, disabled, askAs = backendId) {
     const name = `bd-${backendId}-${field.id}`;
     const dis = disabled ? 'disabled' : '';
     if (field.type === 'toggle') {
@@ -191,7 +193,8 @@
     const type = field.type === 'number' ? 'number' : 'text';
     const cls = field.type === 'number' ? 'settings-input settings-input-compact' : 'settings-input';
     // The model list (and the levels it narrows, #878) is loaded on focus by lib/model-choices.js.
-    const modelList = window.modelChoices.inputAttrs(field, backendId, `${name}-models`);
+    // A field with `notesOnValue` gets the backend's notes about its value under the label (#925).
+    const modelList = window.modelChoices.inputAttrs(field, askAs, `${name}-models`) + window.modelChoices.notesAttrs(field, askAs);
     const datalist = field.modelDiscovery ? `<datalist id="${esc(name)}-models"></datalist>` : '';
     return `<input type="${type}" class="${cls} backend-default-input" data-backend="${esc(backendId)}" data-opt="${esc(field.id)}" data-type="${esc(field.type || 'text')}" id="${esc(name)}" value="${esc(value == null ? '' : value)}"${modelList} ${dis}>${datalist}`;
   }
@@ -1004,7 +1007,7 @@
                 ${f.description ? `<div class="settings-description">${esc(f.description)}</div>` : ''}
                 ${window.modelChoices.moreHtml(f)}
               </div>
-              <div class="settings-field-control">${configFieldControl('be', f, value, !set)}</div>
+              <div class="settings-field-control">${configFieldControl('be', f, value, !set, baseId)}</div>
             </div>`;
         }).join('');
       };
@@ -1014,7 +1017,8 @@
       const dialog = document.createElement('div');
       dialog.className = 'new-session-dialog backend-editor';
       overlay.appendChild(dialog);
-      window.modelChoices.bindHelp(dialog);
+      // The "?", the model list and the value notes of the base's fields (#925), asked as the base.
+      window.modelChoices.bind(dialog);
 
       const modelSeed = seed.model !== undefined ? seed.model : (env.ANTHROPIC_MODEL || '');
       const haikuSeed = seed.haikuModel !== undefined ? seed.haikuModel : (env.ANTHROPIC_DEFAULT_HAIKU_MODEL || '');
@@ -1152,6 +1156,7 @@
         const base = baseOf(baseId);
         optionsTitle.textContent = base ? `Launch options — ${base.label}` : 'Launch options';
         optionsBox.innerHTML = optionsHtml();
+        window.modelChoices.refreshNotes(optionsBox);
       };
       paintOptions();
 

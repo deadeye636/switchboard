@@ -550,5 +550,5 @@ function auditFlags({ backend, groups, excluded, alsoSent }) {
 
 module.exports = {
   managedFlags, declaredFlags, definitionFlags, auditFlags, flagsIn, probeValue, plainHelp,
-  optionBlocks, possibleValues, selectChoiceArgs, auditChoices,
+  optionBlocks, possibleValues, selectChoiceArgs, auditChoices, launchVariants,
 };
