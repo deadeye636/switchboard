@@ -1481,6 +1481,19 @@ what a level the model does not list does (the last bullet but one); everything 
   directory's `CLAUDE.md` holding `@~/.claude/CLAUDE.md` and `@~/.claude/rules/<file>.md`, all of them load on both
   versions, the imported file's own import included; with its `rules` folder a directory junction to the home's
   `rules`, the rule loads too and is listed under its real path. `scripts/measure-claude-config-dir.js` repeats it.
+- **Claude: a session of another account (#927, measured on 2.1.340 and 2.1.352 with `claude-haiku-4-5`, a copy of
+  a test session whose `session-owner` names another account and organization).** A transcript records its owner as
+  `{type:'session-owner', accountUuid, organizationUuid}`, written again at every turn (so the last one counts; a
+  session copied to another account gets a new one); the login is `oauthAccount.accountUuid` / `organizationUuid` in
+  the main config. Interactive `claude --resume <id>`, and `--resume <id> --fork-session` too, stops at a dialog
+  "This session belongs to another account" (started as / logged in as; Exit, Change login, Copy to <the login> and
+  continue) on both versions. It fires no hook (only `SessionStart` ran) and no OSC 9; the title shows the idle mark.
+  `CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1` skips it on both versions; `--allow-account-switch` does not (2.1.352 shows
+  the dialog anyway, 2.1.340 exits with "unknown option"). `claude -p` (plain and with claude-native's argv, resume
+  and fork) continued on both versions for this account: the `-p` stop 2.1.341 announced is rolling out and was not
+  active. A start that `-p` refuses arrives as a `result` with `is_error`, the CLI's sentences in `errors` and a
+  `startup_failure_reason` (measured with an unknown session id: `resume_target_not_found`), which claude-native
+  already shows as an error notice. Switchboard asks before such a launch (`resumeAccount`, `.claude/rules/backends.md`).
 - **A level the model does not take is not refused, by either CLI.** Claude: `--model claude-haiku-4-5-20251001
   --effort high` started, `get_settings` answered `effortLevel: high`, and the turn ran on that model and succeeded.
   Codex: `-m gpt-5.6-luna -c model_reasoning_effort=ultra` (the catalog lists `max` as luna's highest) ran the turn

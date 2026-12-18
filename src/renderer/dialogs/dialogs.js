@@ -175,7 +175,8 @@ function isSessionOverride(field, value, inherit) {
 // Fork = a NEW session seeded from an existing one, so it runs on THAT session's backend with THAT
 // backend's launch options. Resolving Claude's defaults here (as this did) would hand a Claude model to
 // `pi --fork` — the same class of bug as the reattach path.
-async function forkSession(session, project) {
+// `extra` carries an answer the user already gave for this fork (#927: `accountChoice`).
+async function forkSession(session, project, extra = null) {
   // `sessionBackendId` carries its own documented fallback for a session that predates provenance, so the
   // one here only fires when backend-registry.js has not loaded at all — a load-order accident, not a
   // session without a backend. Answer with something launchable rather than a name that may be disabled.
@@ -195,6 +196,7 @@ async function forkSession(session, project) {
 
   const options = await resolveLaunchOptionsFor(project, backendId);
   options.forkFrom = session.sessionId;
+  if (extra && extra.accountChoice) options.accountChoice = extra.accountChoice;
   launchNewSession(project, options);
 }
 
@@ -335,6 +337,50 @@ async function showMissingCwdChoice({ session, projectPath, info, message, opene
   }
 }
 window.showMissingCwdChoice = showMissingCwdChoice;
+
+/**
+ * A resume of a session that another account started (#927).
+ *
+ * The CLI asks this itself (exit, change login, or continue in a copy), and in a terminal that dialog waits where no
+ * signal reaches the app, so main refuses first and this asks. Continue resumes the same session on the account that
+ * is logged in now; Fork starts the backend's ordinary fork, a copy on this account, and leaves the original as it
+ * is. Cancel loses nothing. Changing the login happens outside the app.
+ */
+async function showAccountMismatchChoice({ session, projectPath, info, message, openerChoice = null } = {}) {
+  if (!session || !info) return;
+  const canFork = info.canFork === true;
+  const choice = await showControlDialog({
+    title: 'This session belongs to another account',
+    message: (message || '') + ' To use the other account instead, sign in to it and open the session again.',
+    tone: 'warning',
+    confirmLabel: 'Continue on this account',
+    secondaryLabel: canFork ? 'Fork a copy' : undefined,
+    cancelLabel: 'Cancel',
+  });
+  if (choice === true) {
+    openSession(session, null, { accountChoice: 'continue', openerChoice });
+  } else if (choice === 'secondary' && canFork) {
+    const project = findProjectForSession(session) || (projectPath ? { projectPath } : null);
+    // The answer rides along, so the fork is not asked about a second time.
+    if (project) forkSession(session, project, { accountChoice: 'fork' });
+  }
+}
+window.showAccountMismatchChoice = showAccountMismatchChoice;
+
+/**
+ * A fork of a session another account started (#927), asked from the launch itself: the copy belongs to the login
+ * that is signed in now and the original stays as it is. Resolves true to fork, false to leave it.
+ */
+async function confirmForeignFork(info, message) {
+  const choice = await showControlDialog({
+    title: 'This session belongs to another account',
+    message: (message || '') + ' The copy will belong to the account that is logged in now; the original stays as it is.',
+    tone: 'warning',
+    confirmLabel: 'Fork a copy',
+    cancelLabel: 'Cancel',
+  });
+  return choice === true;
+}
 
 
 // Granting a backend trust in a project — the ONE confirm for it (#655). The Projects manager asks it from a

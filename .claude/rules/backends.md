@@ -849,6 +849,23 @@ A CLI that asks its own question about it (Pi 1.5.2: Continue, Fork or Cancel) c
 declares `resumeCwd: { read(file), continueIn({ file, storedCwd, cwd }) }`; `app/terminal/missing-cwd.js` decides "gone" (network paths of unknown shares are never touched) and runs the
 continue, the spawn path refuses with `cwdGone` and the renderer asks. A fork is the backend's ordinary `supportsFork` path. A backend that declares nothing is not asked; a template forwards it. Spec 30 has the measurements.
 
+## A session of another account: `resumeAccount` (#927)
+
+The same shape for a CLI that stops at "this session belongs to another account" (Claude: a terminal dialog that fires
+no hook and no OSC 9, so the tab only says Running; over a pipe the same stop is rolling out). The descriptor declares
+`resumeAccount: { async check({ file }) → { foreign } | null, launchEnv }`. `app/terminal/spawn.js` asks it on a resume
+and on a fork, bounded by `ACCOUNT_CHECK_MS`, with the environment the app and the backend give the CLI (so a
+`CLAUDE_CONFIG_DIR` there names the login compared), and treats a throw, a timeout or `null` as "launch as before". A
+foreign launch is refused with `accountMismatch` (`fork` says which kind) and the renderer asks: a resume through
+`showAccountMismatchChoice` (Continue retries with `accountChoice: 'continue'`, Fork forks with `accountChoice:
+'fork'`), a fork through `confirmForeignFork` in `launchNewSession`. Only a launch with the matching answer carries
+`launchEnv`: the owner's decision is that the switch is sent on an explicit choice per launch, never as a default and
+never silently (#927 E4), and that holds for a fork too, although the copy is what the CLI itself would offer. The
+check reads on the launch path, so it is async-only and bounded. Left unasked: a login the check cannot read (an API
+key, a timeout, a template's own `CLAUDE_CONFIG_DIR`), where the CLI's own dialog still waits and the tab says Running.
+Claude's reading and the measurements are in `src/backends/claude/session-owner.js` and `docs/backend-formats.md`;
+claude-native and a template forward the hook.
+
 ## "Is something else already running this session?" is THREE hooks (#172, #607)
 
 `liveOwnersCached()` reads a cache and **never spawns**; `refreshLiveOwners()` is the one that costs a

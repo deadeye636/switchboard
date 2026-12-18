@@ -61,6 +61,9 @@ const { ownsId, deleteIfOwner, beginOpen, startFailed } = require('./session-ide
 const { measured } = require('../../perf');
 const { resolveResumeOptions, previewResumeOptions, withoutResumeMark } = require('./resume-options');
 const missingCwd = require('./missing-cwd');
+// How long a launch waits for "is this another account's session" (#927): a tail and a config read. Past it the
+// launch goes ahead as before, and the CLI's own dialog is the fallback.
+const ACCOUNT_CHECK_MS = 1500;
 
 let ctx = null;
 
@@ -979,6 +982,54 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         }
       }
 
+      // A session of another account (#927). The CLI asks itself whether to exit, change login or continue in a copy,
+      // and in a terminal that dialog fires no hook, so the tab just says Running; over a pipe the same stop is
+      // rolling out. So the app asks first (`resumeAccount.check`, the backend's format) and launches with the
+      // backend's `launchEnv` only once the user chose, for this launch (#927 E4): `accountChoice: 'continue'` on a
+      // resume, `'fork'` on a fork. A check that cannot answer in time, or at all, lets the launch go ahead as before.
+      // The check is handed the environment the CLI will see from the app and the backend (`cleanPtyEnv` and
+      // `cliHomeEnv`), so a Claude home set there is the one whose login is compared.
+      let accountEnv = null;
+      if (!resumeUnknown && (!isNew || sessionOptions?.forkFrom) && backend.resumeAccount && typeof backend.resumeAccount.check === 'function') {
+        let accountRow = null;
+        try { accountRow = ownerOfLookup().row; } catch { accountRow = null; }
+        let file = null;
+        try { file = typeof backend.transcriptPathFor === 'function' ? backend.transcriptPathFor(accountRow) : null; } catch { file = null; }
+        let verdict = null;
+        if (file) {
+          let timer = null;
+          try {
+            verdict = await Promise.race([
+              Promise.resolve(backend.resumeAccount.check({
+                file,
+                env: { ...(ctx.cleanPtyEnv || {}), ...(typeof backend.cliHomeEnv === 'function' ? (backend.cliHomeEnv() || {}) : {}) },
+              })),
+              new Promise((resolve) => { timer = setTimeout(() => resolve(null), ACCOUNT_CHECK_MS); }),
+            ]);
+          } catch { verdict = null; } finally { clearTimeout(timer); }
+          // The same re-check as after the probe above: the await may have outlived a quit or a second open.
+          if (ctx.getAppQuitting()) return { ok: false, error: 'The app is quitting.' };
+          const racedOpen = ctx.activeSessions.get(sessionId);
+          if (racedOpen && !racedOpen.exited) return openTerminal(sessionId, projectPath, isNew, sessionOptions);
+        }
+        if (verdict && verdict.foreign) {
+          const fork = !!sessionOptions?.forkFrom;
+          const chosen = sessionOptions?.accountChoice === (fork ? 'fork' : 'continue');
+          if (chosen) {
+            accountEnv = backend.resumeAccount.launchEnv || null;
+            ctx.log.info(`[spawn] backend=${backend.id} session ${sessionOptions?.forkFrom || sessionId} belongs to another account; ${fork ? 'forked' : 'continued'} on this login by the user's choice`);
+          } else {
+            ctx.log.info(`[spawn] held back: ${fork ? 'a fork of ' : ''}session ${sessionOptions?.forkFrom || sessionId} belongs to another account than the one logged in`);
+            return {
+              ok: false,
+              error: `${backend.label || backend.id} started this session under another account than the one logged in now. `
+                + (fork ? 'A fork makes a copy on this account.' : 'Continue it on this account, or fork a copy.'),
+              accountMismatch: { backendId: backend.id, label: backend.label || backend.id, canFork: backend.supportsFork === true, fork },
+            };
+          }
+        }
+      }
+
       // What a RESUME launches on (#754): the backend may say which option the session last ran on, and that
       // replaces the settings the renderer resolved — unless the user chose explicitly for this launch. Asked
       // once, here, on the resume of one session and nowhere else; a fork is not a resume. Always passes
@@ -1458,6 +1509,8 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // variable at all (agy). Placed here, before the user's and the template's env, so an explicit
         // variable of theirs still wins.
         ...(typeof backend.cliHomeEnv === 'function' ? (backend.cliHomeEnv() || {}) : {}),
+        // The user's answer to "this session belongs to another account" (#927), for this launch only.
+        ...(accountEnv || {}),
       };
 
       // Per-session AskUserQuestion timeout (#51): cascade session > project >

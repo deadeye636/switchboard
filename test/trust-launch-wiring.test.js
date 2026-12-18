@@ -38,7 +38,10 @@ function body(src, signature) {
 test('a new session asks for trust and starts again once on a yes', () => {
   const fn = body(APP, 'async function launchNewSession(');
   assert.match(fn, /result\.untrusted[\s\S]{0,120}grantTrustForLaunch\(result\.untrusted\)/);
-  assert.equal((fn.match(/window\.api\.openTerminal\(/g) || []).length, 2, 'one launch, one retry — never a loop');
+  // One launch and two retries, each asked once and in sequence — never a loop: the trust answer (#655), and the
+  // answer to "this fork's source belongs to another account" (#927), which only a fork is asked.
+  assert.match(fn, /result\.accountMismatch && launchOptions && launchOptions\.forkFrom[\s\S]{0,160}confirmForeignFork\(/);
+  assert.equal((fn.match(/window\.api\.openTerminal\(/g) || []).length, 3, 'one launch, one retry per question — never a loop');
 });
 
 test('a resume asks only when it was opened to be shown and nobody said not to', () => {

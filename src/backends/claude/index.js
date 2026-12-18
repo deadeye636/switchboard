@@ -722,6 +722,8 @@ module.exports = {
   // backend, and a backend without a public changelog simply declares nothing.
   changelogSource,
   cliHomeEnv,
+  // #927: a session of another account stops the CLI at a dialog nobody sees; the app asks first (`./session-owner.js`).
+  resumeAccount: require('./session-owner').resumeAccount,
   supportsFork,
   supportsSubagents,
   // Lineage (#193): a forked Claude session names its origin (`forkedFrom`) in the head — the only

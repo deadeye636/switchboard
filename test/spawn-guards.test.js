@@ -684,3 +684,69 @@ test('a backend that declares the gate but has no trust answer to ask is refused
     assert.match(r.error, /Change path/);
   });
 }
+
+// #927: a session of another account. The CLI stops at a dialog the app cannot see; the app asks first.
+{
+  const path = require('path');
+
+  function accountSession(verdict) {
+    const seen = [];
+    const checked = [];
+    const backend = fakeBackend({
+      supportsFork: true,
+      transcriptPathFor: (row) => (row && row.filePath) || null,
+      resumeAccount: { check: async (a) => { checked.push(a); return verdict; }, launchEnv: { CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' } },
+      buildLaunch: (a) => { seen.push(a); throw new Error('stop here'); },
+    });
+    setup({ backend, cached: { sessionId: 's', backendId: 'codex', filePath: path.join(CWD, 's.jsonl') } });
+    return { seen, checked };
+  }
+
+  test('#927: a resume of another account\'s session is held back with the question, before any launch', async () => {
+    const { seen, checked } = accountSession({ foreign: true });
+    const r = await spawn.openTerminal('s', CWD, false, {});
+    assert.equal(r.ok, false);
+    assert.deepEqual(r.accountMismatch, { backendId: 'codex', label: 'Codex', canFork: true, fork: false });
+    assert.match(r.error, /another account/);
+    assert.equal(checked.length, 1);
+    assert.equal(checked[0].file, path.join(CWD, 's.jsonl'), 'asked about the session\'s own transcript');
+    assert.deepEqual(seen, [], 'nothing was launched');
+  });
+
+  test('#927: "Continue on this account" and a fork go through; this account\'s session and an unanswered check are not asked', async () => {
+    for (const [verdict, opts, isNew] of [
+      [{ foreign: true }, { accountChoice: 'continue' }, false],
+      [{ foreign: true }, { forkFrom: 's', accountChoice: 'fork' }, true],
+      [{ foreign: false }, {}, false],
+      [null, {}, false],
+    ]) {
+      const { seen } = accountSession(verdict);
+      const r = await spawn.openTerminal('s', CWD, isNew, opts);
+      assert.ok(!r.accountMismatch, `${JSON.stringify(verdict)} ${JSON.stringify(opts)} is not held back`);
+      assert.equal(seen.length, 1, 'it went on to build the launch');
+    }
+  });
+
+  test('#927: a fork of another account\'s session asks too (E4: the switch only on a choice), and a resume\'s answer does not fork', async () => {
+    for (const opts of [{ forkFrom: 's' }, { forkFrom: 's', accountChoice: 'continue' }]) {
+      const { seen } = accountSession({ foreign: true });
+      const r = await spawn.openTerminal('n', CWD, true, opts);
+      assert.equal(r.accountMismatch && r.accountMismatch.fork, true, JSON.stringify(opts));
+      assert.deepEqual(seen, []);
+    }
+    const { seen } = accountSession({ foreign: true });
+    const r = await spawn.openTerminal('s', CWD, false, { accountChoice: 'fork' });
+    assert.equal(r.accountMismatch && r.accountMismatch.fork, false, 'a fork answer does not continue the original');
+    assert.deepEqual(seen, []);
+  });
+
+  test('#927: a new session is never asked, and a backend without the hook is not either', async () => {
+    const { checked } = accountSession({ foreign: true });
+    await spawn.openTerminal('s', CWD, true, {});
+    assert.deepEqual(checked, []);
+    const built = [];
+    setup({ backend: fakeBackend({ buildLaunch: () => { built.push(true); throw new Error('stop here'); } }), cached: { sessionId: 's', backendId: 'codex' } });
+    const r = await spawn.openTerminal('s', CWD, false, {});
+    assert.ok(!r.accountMismatch);
+  });
+}

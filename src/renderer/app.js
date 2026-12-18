@@ -1560,6 +1560,11 @@ async function launchNewSession(project, sessionOptions, seedText) {
       && await grantTrustForLaunch(result.untrusted)) {
     result = await window.api.openTerminal(sessionId, projectPath, true, launchOptions);
   }
+  // A fork of a session another account started (#927): the copy goes on this login, and the user says so first.
+  if (!result.ok && result.accountMismatch && launchOptions && launchOptions.forkFrom
+      && typeof confirmForeignFork === 'function' && await confirmForeignFork(result.accountMismatch, result.error)) {
+    result = await window.api.openTerminal(sessionId, projectPath, true, { ...launchOptions, accountChoice: 'fork' });
+  }
   if (!result.ok) {
     writeEntryError(entry, result.error);
     entry.closed = true;
@@ -2028,7 +2033,8 @@ async function showTerminalHeader(session) {
 // customOptions object would replace the resolved launch options). Main validates it and stores it once the
 // spawn succeeded.
 // `missingCwd` is the answer to "the folder this session ran in is gone" (#862): 'continue' runs it in the project's folder.
-async function openSession(session, customOptions, { show = true, ignoreLiveOwner = false, askTrust = true, openerChoice = null, missingCwd = null } = {}) {
+// `accountChoice` is the answer to "this session belongs to another account" (#927): 'continue' resumes it on this login.
+async function openSession(session, customOptions, { show = true, ignoreLiveOwner = false, askTrust = true, openerChoice = null, missingCwd = null, accountChoice = null } = {}) {
   // Opening a terminal session is a fresh navigation — drop any pending
   // "return to tasks" target so a later viewer-close doesn't jump back to tasks.
   window.__tasksReturnTarget = null;
@@ -2117,8 +2123,13 @@ async function openSession(session, customOptions, { show = true, ignoreLiveOwne
   // (the Resume-with-config dialog already omits worktree, which is why it works).
   if (resumeOptions) { delete resumeOptions.worktree; delete resumeOptions.worktreeName; }
   // Carried through the spawn guard as the user's own answer (#172), never set by the app itself.
-  const spawnOptions = (ignoreLiveOwner || missingCwd)
-    ? { ...(resumeOptions || {}), ...(ignoreLiveOwner ? { ignoreLiveOwner: true } : {}), ...(missingCwd ? { missingCwd } : {}) }
+  const spawnOptions = (ignoreLiveOwner || missingCwd || accountChoice)
+    ? {
+      ...(resumeOptions || {}),
+      ...(ignoreLiveOwner ? { ignoreLiveOwner: true } : {}),
+      ...(missingCwd ? { missingCwd } : {}),
+      ...(accountChoice ? { accountChoice } : {}),
+    }
     : resumeOptions;
   let result = await window.api.openTerminal(sessionId, projectPath, false, spawnOptions);
   // Refused for want of trust (#655): asked of the user when they opened it, and started again on a yes.
@@ -2138,6 +2149,10 @@ async function openSession(session, customOptions, { show = true, ignoreLiveOwne
     // The folder the session ran in is gone (#862): the backend would ask, so the app does, before any launch.
     if (result.cwdGone && show && typeof window.showMissingCwdChoice === 'function') {
       window.showMissingCwdChoice({ session, projectPath, info: result.cwdGone, message: result.error, openerChoice: requestedView });
+    }
+    // The session belongs to another account (#927): the CLI would stop at a dialog nobody sees, so the app asks.
+    if (result.accountMismatch && show && typeof window.showAccountMismatchChoice === 'function') {
+      window.showAccountMismatchChoice({ session, projectPath, info: result.accountMismatch, message: result.error, openerChoice: requestedView });
     }
     return;
   }

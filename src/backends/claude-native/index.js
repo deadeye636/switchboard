@@ -332,6 +332,8 @@ module.exports = {
     // written that turn's last line, so a wait would save nothing.
   },
   cliHomeEnv: claude.cliHomeEnv,
+  // #927: the same transcript and login as terminal Claude; `-p` is rolling out the same stop the terminal shows.
+  resumeAccount: claude.resumeAccount,
   changelogSource: null,   // the same CLI as `claude`, which already names its changelog — asking twice lists it twice
   supportsFork: true,      // `--resume=<id> --fork-session --session-id=<new>` works in print mode (measured)
   supportsSubagents: false,
