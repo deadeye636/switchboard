@@ -31,6 +31,11 @@
 //   - the parent's `--approve` / `--no-approve` / `--offline` / `--no-context-files` are copied onto the
 //     child, so a run the user told not to trust the project does not trust it one process down.
 //   - usage is summed from the child's `message_end` events (`usage.cost.total` per assistant message).
+//   - each of those messages is also booked into the PARENT session with `pi.appendUsage()` (Pi 1.8.0+, #933),
+//     kind `subagent`, the agent's name as the note, the child's own provider, model and usage. Pi's footer and
+//     session stats count such an entry, and so does this backend's parser. Booked per message, not once at the
+//     end, so a run that is aborted or fails half-way still counts what it spent. An older Pi has no
+//     `appendUsage`, and the child's cost then stays only in the result line, as before.
 //
 // What this costs against the example: Pi's TUI draws the call with its generic tool rendering rather
 // than the example's own. The cost of the child still shows, because it is written INTO the result text
@@ -557,6 +562,9 @@ function registerSubagent(pi: any) {
                   usage.cacheRead += u.cacheRead || 0;
                   usage.cacheWrite += u.cacheWrite || 0;
                   usage.cost += (u.cost && u.cost.total) || 0;
+                  if (typeof pi.appendUsage === "function") {
+                    try { pi.appendUsage({ kind: "subagent", provider: msg.provider, model: msg.model, usage: u, note: agent.name }); } catch {}
+                  }
                 }
                 if (msg.model) usedModel = (msg.provider ? msg.provider + "/" : "") + msg.model;
                 if (msg.stopReason) stopReason = msg.stopReason;

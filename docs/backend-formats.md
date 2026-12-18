@@ -960,6 +960,16 @@ measured, so the hook answers `null`. Measure both before reading it.
   and resuming by FILE (`buildLaunch({ resumeRef })`); measured: after the rewrite `--session <file>` opens the same
   session id and file. Switchboard asks Continue / Fork / Cancel itself before the launch
   (`app/terminal/missing-cwd.js`, docs/specs/30-pi-native.md).
+- **Where `/new`, `/fork` and `/clone` land after a resume (#930, measured on Pi 1.8.0, `pi --mode rpc --session
+  <file>` + `new_session` / `clone` + `get_state`, no model turn).** 1.8.0 changed `SessionManager.open(path)`
+  without a session directory to put new sessions in the default folder of the session's cwd instead of the opened
+  file's folder. The session directory Pi passes is `--session-dir`, else `PI_CODING_AGENT_SESSION_DIR`, else the
+  `sessionDir` setting. Measured: with none set, a resumed file in the cwd's own folder and one in a foreign folder
+  both get their new session and their clone in `<agent dir>/sessions/<encoded-cwd>/`; with
+  `PI_CODING_AGENT_SESSION_DIR` set (an isolated or demo launch, `cliHomeEnv`), both land flat in that directory.
+  Either way they stay under the root `sessionsRoot()` scans and watches recursively, so nothing changed for
+  Switchboard. Neither a `sessionDir` in Pi's own settings nor a user's own `PI_CODING_AGENT_DIR` (which moves the
+  default folder to `<that dir>/sessions`) is followed by the scan; that was so before 1.8 as well.
 - **Conversation digest (#507, measured 2026-10-21 over local sessions):** `message` entries with
   `message.role` `user` | `assistant` (blocks `text`, `thinking`, `toolCall`); `toolResult` and
   `bashExecution` roles and every other entry type are not conversation text. The entries form a tree
@@ -995,6 +1005,17 @@ measured, so the hook answers `null`. Measure both before reading it.
 - **Cost — corrects the plan:** `usage.cost` is an **object** (`{input, output, cacheRead, cacheWrite,
   total}`), not a number. Sum `usage.cost.total` across assistant turns. It is Pi's own estimate from its
   own price table, so it is recorded as an estimate and never as a settled amount.
+- **Usage no message carries (#933, Pi 1.8.0 format docs):** a `{type:'usage', kind, provider, model, usage, note?}`
+  entry sits in the tree like any other (its `parentId` is the leaf, and it becomes the leaf), hidden from the
+  conversation and not part of the model's context. Pi writes `kind:'cache_warm'` for its own cache warming, and an
+  extension writes any kind with `pi.appendUsage()`; Switchboard's subagent tool writes `kind:'subagent'` per child
+  assistant message, with the agent's name as `note`. Pi's footer and `get_session_stats` count these entries (over
+  all entries, like compaction and branch-summary usage), and so does the parser since version 11: on the visible
+  branch, bucketed under the entry's own model, with no message, no model switch and no context of its own. Unknown
+  kinds count too, as Pi's format asks. Pi counts every entry while the parser counts the visible branch, so after
+  `/tree` moves back past a subagent run Switchboard's figure is below Pi's footer (the same rule as for assistant
+  turns and compaction usage). The history view and Pi (GUI)'s `/tree` draw no usage entry; standing on one, the tree
+  marks the nearest shown entry above it as current, as Pi's own tree does.
 - A failed turn is written with `stopReason:'error'`, an **empty** content array and an all-zero usage —
   it is still a transcript message, but its zero must not be reported as a cost.
 - State: Pi states **nothing in OSC**. Switchboard therefore keeps the transcript-tail inference (a

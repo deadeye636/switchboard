@@ -593,6 +593,20 @@ test('a context edit is no row of its own, except where the session stands on it
   assert.deepEqual(atEdit.map(r => [r.id, r.kind, r.current]), [['u1', 'user', false], ['e1', 'setting', true], ['u2', 'user', false]]);
 });
 
+// #933: a `usage` entry (cache warming, a subagent's `pi.appendUsage()`) is never a row, as in Pi's own tree. When
+// the session stands on one, the nearest shown entry above it is current, so the tree still says where it is.
+test('a usage entry is never a row; standing on one makes the shown entry above it current', () => {
+  const u1 = { entry: { type: 'message', id: 'u1', message: { role: 'user', content: 'go' } }, children: [] };
+  const a1 = { entry: { type: 'message', id: 'a1', message: { role: 'assistant', content: [{ type: 'text', text: 'done' }] } }, children: [] };
+  const g1 = { entry: { type: 'usage', id: 'g1', kind: 'cache_warm', usage: {} }, children: [] };
+  const other = { entry: { type: 'message', id: 'u9', message: { role: 'user', content: 'elsewhere' } }, children: [] };
+  u1.children = [a1, other]; a1.children = [g1];
+  const rows = protocol.treeRows({ success: true, data: { tree: [u1], leafId: 'g1' } }).rows;
+  assert.deepEqual(rows.map(r => [r.id, r.current, r.onPath]), [['u1', false, true], ['a1', true, true], ['u9', false, false]]);
+  const notLeaf = protocol.treeRows({ success: true, data: { tree: [u1], leafId: 'u9' } }).rows;
+  assert.deepEqual(notLeaf.filter(r => r.current).map(r => r.id), ['u9'], 'a shown leaf stays the only current row');
+});
+
 // The same shape as `/session`: the command says it was typed, nothing else. What the user typed after it
 // travels, because only the app can decide what to do with a path.
 test('/export says only that it was typed, with whatever was typed after it', async () => {

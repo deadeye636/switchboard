@@ -240,6 +240,10 @@ function normalizeEntry(entry, ctx) {
       return metaEntry(entry, 'Model changed', [entry.provider, entry.modelId].filter(Boolean).join('/'));
     case 'thinking_level_change':
       return metaEntry(entry, 'Thinking level changed', entry.thinkingLevel || '');
+    case 'usage':
+      // Usage no message carries (cache warming, `pi.appendUsage()`, #933): it counts in the cost, and Pi
+      // hides it from the conversation, so nothing is drawn for it here either.
+      return null;
     default:
       return entry;
   }

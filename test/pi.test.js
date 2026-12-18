@@ -121,6 +121,36 @@ test('Pi transcript view normalizes active-branch tools, bash and metadata witho
   assert.equal(JSON.stringify(out).includes('abandoned answer'), false, 'the viewer follows Pi\'s current leaf, like the parser');
 });
 
+test('Pi usage entries (cache warming, appendUsage) count in tokens and cost, under their own model, as no turn (#933)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-usage-'));
+  const id = 'dddd4444-0000-4000-8000-000000000933';
+  const p = path.join(dir, `2026-12-18T10-10-00-000Z_${id}.jsonl`);
+  try {
+    fs.writeFileSync(p, [
+      JSON.stringify({ type: 'session', version: 3, id, timestamp: '2026-12-18T10:10:00.000Z', cwd: 'Z:\\temp' }),
+      JSON.stringify({ type: 'message', id: 'u1', parentId: null, timestamp: '2026-12-18T10:10:01.000Z', message: { role: 'user', content: 'go' } }),
+      JSON.stringify({ type: 'message', id: 'a1', parentId: 'u1', timestamp: '2026-12-18T10:10:02.000Z', message: { role: 'assistant', provider: 'prov', model: 'parent-model', stopReason: 'toolUse', content: [{ type: 'text', text: 'delegating' }], usage: { input: 100, output: 10, totalTokens: 110, cost: { total: 0.1 } } } }),
+      JSON.stringify({ type: 'usage', id: 'g1', parentId: 'a1', timestamp: '2026-12-18T10:10:03.000Z', kind: 'subagent', note: 'helper', provider: 'prov', model: 'child-model', usage: { input: 7, output: 3, totalTokens: 10, cost: { total: 0.02 } } }),
+      JSON.stringify({ type: 'usage', id: 'g2', parentId: 'g1', timestamp: '2026-12-18T10:10:04.000Z', kind: 'cache_warm', provider: 'prov', model: 'parent-model', usage: { input: 0, output: 0, cacheRead: 50, totalTokens: 50, cost: { total: 0.005 } } }),
+    ].join('\n') + '\n');
+
+    const row = parser.parseSession(handleFor(p));
+    assert.ok(Math.abs(row.estimatedCostUsd - 0.125) < 1e-9, `got ${row.estimatedCostUsd}`);
+    assert.equal(row.inputTokens, 107);
+    assert.equal(row.cacheReadTokens, 50);
+    assert.equal(row.messageCount, 2, 'a usage entry is not a message');
+    assert.equal(row.lastInputTokens, 100, 'the context stays the last assistant turn\'s');
+    assert.equal(row.lastModel, 'parent-model');
+    assert.equal(row.model, 'parent-model', 'a child\'s model does not become the session\'s');
+    const child = Object.values(row.dailyMetrics || {}).find((b) => b.model === 'child-model');
+    assert.ok(child, 'the child\'s usage is bucketed under its own model');
+    assert.ok(Math.abs(child.estimatedCostUsd - 0.02) < 1e-9);
+
+    const viewed = pi.normalizeTranscriptEntries(fs.readFileSync(p, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)));
+    assert.equal(viewed.some(e => e && e.type === 'usage'), false, 'the history view draws no usage entry, as Pi does not');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('Pi compaction and custom messages contribute searchable active-branch text', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-compact-'));
   const id = 'dddd4444-0000-4000-8000-000000000004';

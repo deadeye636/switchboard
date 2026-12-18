@@ -39,7 +39,8 @@ const { createLineCursor } = require('../change-events');
 // 8 (#703): the row says whether a compaction came after the last usage record, as Claude's does (#698).
 // 9 (#870): emits the session changes aggregate.
 // 10 (#870): push events carry the pushed SHA.
-const PARSER_SCHEMA_VERSION = 10;
+// 11 (#933): `usage` entries (cache warming, `pi.appendUsage()`) count in the session's tokens and cost.
+const PARSER_SCHEMA_VERSION = 11;
 
 const FINGERPRINT_BYTES = 64;
 
@@ -368,6 +369,16 @@ function visibleState(st) {
       // clear the mark.
       // A branch summary is not a compaction and leaves the window as it was.
       if (entry.type === 'compaction' && out.lastInputTokens > 0) out.compactedSinceLastTurn = true;
+      continue;
+    }
+    // Usage no message carries (#933): Pi's own cache warming (`kind: 'cache_warm'`) and what an extension books
+    // with `pi.appendUsage()`, such as the subagent tool's child runs. Pi counts it in the session's cost and
+    // tokens and hides it from the conversation; so does this. It is booked under the entry's own model, and it
+    // is no turn: no message, and not the context the session last sent. Any `kind` counts, as Pi's format asks.
+    if (entry.type === 'usage') {
+      const at = bucketFromIso(entry.timestamp, null);
+      const model = (typeof entry.model === 'string' && entry.model) || out.model;
+      applyUsageTotals(out, entry.usage, at.date ? metricBucket(out, at, model) : null);
       continue;
     }
     if (entry.type === 'custom_message') {

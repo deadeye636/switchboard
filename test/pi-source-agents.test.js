@@ -88,7 +88,7 @@ function parseFrontmatter(text) {
 
 // The agent dir defaults to one that does not exist, so a settings.json lying around in the temp directory
 // cannot change what a test sees.
-function runSection({ piAgents, sources, agentDir = path.join(os.tmpdir(), `sb-639-no-agent-dir-${process.pid}`) }) {
+function runSection({ piAgents, sources, agentDir = path.join(os.tmpdir(), `sb-639-no-agent-dir-${process.pid}`), proc = process, piApi = {} }) {
   const { code } = require('esbuild').transformSync(
     subagentTool.extensionSource({ agentsDir: piAgents, sourceAgents: sources }),
     { loader: 'ts', format: 'cjs', target: 'node20' },
@@ -100,10 +100,54 @@ function runSection({ piAgents, sources, agentDir = path.join(os.tmpdir(), `sb-6
     return require(id);
   };
   const mod = { exports: {} };
-  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: fakeRequire, process, Buffer, JSON, setTimeout, clearTimeout, globalThis: g, Symbol });
-  mod.exports.default({ registerTool: (t) => registered.push(t) });
+  vm.runInNewContext(code, { module: mod, exports: mod.exports, require: fakeRequire, process: proc, Buffer, JSON, setTimeout, clearTimeout, globalThis: g, Symbol });
+  mod.exports.default({ ...piApi, registerTool: (t) => registered.push(t) });
   return { tool: registered[0], describe: g[Symbol.for(subagentTool.DESCRIBE_KEY)] };
 }
+
+// #933: the child's usage is booked into the parent session through Pi's `appendUsage`, one entry per assistant
+// message, so Pi's footer and this backend's parser count it. The child is a stand-in script that prints the
+// `message_end` lines `pi --mode json` would; the tool starts it as Pi (`process.argv[1]`).
+function fakeChildRun(root, lines, exitCode = 0) {
+  const script = path.join(root, 'fake-pi.js');
+  fs.writeFileSync(script, `for (const l of ${JSON.stringify(lines.map((l) => JSON.stringify(l)))}) process.stdout.write(l + '\\n');\nprocess.exit(${exitCode});\n`);
+  return Object.assign(Object.create(process), { argv: [process.execPath, script] });
+}
+
+const childMessage = (model, cost) => ({
+  type: 'message_end',
+  message: { role: 'assistant', provider: 'prov', model, stopReason: 'stop', content: [{ type: 'text', text: 'done ' + model }],
+    usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15, cost: { total: cost } } },
+});
+
+test('a subagent run books each child message into the parent session with appendUsage', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-933-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const own = path.join(root, 'pi-agents');
+  writeAgent(own, 'helper.md', { name: 'helper', description: 'helps', tools: 'read' });
+  const booked = [];
+  const proc = fakeChildRun(root, [childMessage('m-1', 0.01), { type: 'message_end', message: { role: 'user', content: 'x' } }, childMessage('m-2', 0.02)]);
+  const { tool } = runSection({ piAgents: own, sources: [], proc, piApi: { appendUsage: (r) => booked.push(JSON.parse(JSON.stringify(r))) } });
+
+  const res = await tool.execute('x', { agent: 'helper', task: 'go' }, undefined, undefined, { cwd: root, model: { provider: 'prov', id: 'm-1' } });
+  assert.notEqual(res.isError, true, res.content[0].text);
+  assert.deepEqual(booked.map((r) => [r.kind, r.provider, r.model, r.note, r.usage.cost.total]), [
+    ['subagent', 'prov', 'm-1', 'helper', 0.01],
+    ['subagent', 'prov', 'm-2', 'helper', 0.02],
+  ], 'one entry per assistant message, under the model that spent it; a user line books nothing');
+  assert.equal(res.details.usage.turns, 2, 'the result line still sums the run');
+});
+
+test('without appendUsage (Pi before 1.8.0) a subagent run works as before', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-933-old-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const own = path.join(root, 'pi-agents');
+  writeAgent(own, 'helper.md', { name: 'helper', description: 'helps', tools: 'read' });
+  const { tool } = runSection({ piAgents: own, sources: [], proc: fakeChildRun(root, [childMessage('m-1', 0.01)]) });
+  const res = await tool.execute('x', { agent: 'helper', task: 'go' }, undefined, undefined, { cwd: root, model: { provider: 'prov', id: 'm-1' } });
+  assert.notEqual(res.isError, true, res.content[0].text);
+  assert.match(res.content[0].text, /done m-1/);
+});
 
 test('the section: Pi\'s own agent wins a name, a source agent is mapped, a refused one is not offered', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-639-'));

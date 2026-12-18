@@ -647,6 +647,9 @@ function treeEntry(entry, isLeaf) {
     // Pi 0.87: an edit of what the MODEL sees next, not of the conversation — Pi's own history keeps the
     // message it omits. Not a row of its own, unless the session stands on it and the tree needs a current row.
     case 'context_edit': return isLeaf ? { kind: 'setting', text: 'Context edit' } : null;
+    // Usage no message carries (cache warming, `pi.appendUsage()`, #933): bookkeeping for the cost, never a row —
+    // Pi's own tree drops it even when the session stands on it, and so does this one (see `treeRows`).
+    case 'usage': return null;
     default: return { kind: 'other', text: clip(entry.type || '') };
   }
 }
@@ -701,6 +704,11 @@ function treeRows(response) {
     const children = first(kids(n));
     const next = children.length > 1 ? depth + 1 : depth;
     for (let i = children.length - 1; i >= 0; i--) stack.push([children[i], next]);
+  }
+  // The point the session stands on can be an entry no row shows (a `usage` entry, #933). Then the nearest shown
+  // entry above it is current, as in Pi's own tree: the last on-path row, because the path comes first at every fork.
+  if (leafId && !rows.some(r => r.current)) {
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].onPath) { rows[i].current = true; break; }
   }
   return { rows, truncated };
 }

@@ -149,6 +149,9 @@ them out and knows no syntax of its own.
 With the subagent tool on (`subagentTool`, #634), a source's agents can be delegated to like Pi's own. The
 source only adds a directory; it never switches the tool on, because the tool starts model sessions with a
 cost of their own. With the tool off, the preview shows the agent directories as not passed and says why.
+That cost is booked into the parent session on Pi 1.8.0+ (#933): each child assistant message goes in as a
+`pi.appendUsage()` entry of kind `subagent`, so Pi's footer, its session stats and Switchboard's session cost
+count it (`docs/backend-formats.md`, Pi). An older Pi keeps it in the result line only.
 
 - **One loader, one order.** Pi's own agents directory (or `subagentAgentsDir`) comes first, then the
   source's project agents, then its global ones, and the first agent of a name wins. The tool description,
