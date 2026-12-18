@@ -1506,6 +1506,23 @@ what a level the model does not list does (the last bullet but one); everything 
   from the trust rule only: an extra folder that is its own git repository inside a trusted parent (the rule asks its
   repository root, not the parent), a folder named in the settings' `permissions.additionalDirectories`, and every
   platform but Windows, where the app therefore reports nothing.
+- **Claude: a message sent mid-turn over `-p` (#934, measured on 2.1.352 with `DISABLE_TELEMETRY=1` and
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, on `claude-haiku-5-5` and `claude-opus-4-8`).** 2.1.332's note says a
+  mid-turn message counts as the user's where feature flags are not fetched and relayed text is marked `isSynthetic`.
+  Here it was not reproduced: a line written during a Bash call came back as the user's played-back line
+  (`isReplay: true`, no `isSynthetic`) before the turn's reply; one written right after a `Skill` call started was held
+  for the next turn. The skill's text (`isSynthetic`) and a compaction summary never carry `isReplay`. claude-native
+  therefore never reads a replayed line as skill text or as a summary, whatever its other flags; the shape the note
+  describes (relayed, `isSynthetic`, no `isReplay`) is not measured, and would still be read as before.
+- **Claude: resuming after a killed tool call (#929, measured on 2.1.352 with `claude-haiku-4-5`: a `-p` turn killed
+  during `sleep 30` through Bash, then `-p --resume` with a prompt).** Before the new prompt the transcript gains a user
+  line holding only a `tool_result` for the open call ("[Tool call interrupted: the session ended before this call's
+  result was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it
+  again.]", `is_error: true`), with `toolUseResult` (the same sentence), `toolDenialKind: "interrupted"`,
+  `toolCallEnded: "end_unknown"` and `sourceToolAssistantUUID`; then an assistant line with `model: "<synthetic>"` and
+  the text "No response requested.". The `-p` stream of the resume carries neither. The reader takes the first for
+  what it is, a tool result: not the title, not the first prompt, not a user turn (`isToolResultOnly`); the GUI's
+  reopen draws it as the interrupted call's result. `test/claude-interrupted-resume.test.js` pins that shape.
 - **A level the model does not take is not refused, by either CLI.** Claude: `--model claude-haiku-4-5-20251001
   --effort high` started, `get_settings` answered `effortLevel: high`, and the turn ran on that model and succeeded.
   Codex: `-m gpt-5.6-luna -c model_reasoning_effort=ultra` (the catalog lists `max` as luna's highest) ran the turn

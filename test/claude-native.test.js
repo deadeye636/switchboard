@@ -688,6 +688,26 @@ test('a skill\'s text pairs across stream and system lines, and each of two call
     [['k1', 's1', 'Launching skill: s1\n\none'], ['k2', 's2', 'Launching skill: s2\n\ntwo']]);
 });
 
+test('a message the user sent mid-turn, played back with isSynthetic, stays theirs while a skill text or a summary is due (#934)', () => {
+  const skill = { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'tool_use', id: 's1', name: 'Skill', input: {} }] } };
+  const result = { type: 'user', uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', content: 'Launching skill: s1' }] } };
+  const relayed = { type: 'user', uuid: 'm1', isReplay: true, isSynthetic: true, message: { role: 'user', content: 'MIDTURN: also say BANANA' } };
+  const text = { type: 'user', uuid: 'k1', isSynthetic: true, message: { role: 'user', content: [{ type: 'text', text: 'skill body' }] } };
+  const appended = decodeAll([skill, result, relayed, text]).filter(o => o.op === 'append').map(o => o.entry);
+  const mine = appended.find(e => e.uuid === 'm1');
+  assert.equal(JSON.stringify(mine.message.content).includes('MIDTURN'), true);
+  assert.equal(mine.prompt, true, 'drawn as the user\'s line: the view reads `prompt`');
+  assert.equal(JSON.stringify(mine.message.content).includes('tool_result'), false, 'not as the skill\'s output');
+  const skillText = appended.find(e => e.uuid === 'k1');
+  assert.equal(skillText.message.content[0].tool_use_id, 's1', 'the skill text keeps its place');
+
+  const afterCompact = decodeAll([{ type: 'system', subtype: 'compact_boundary' }, relayed,
+    { type: 'user', uuid: 'cs1', isSynthetic: true, message: { role: 'user', content: [{ type: 'text', text: 'summary' }] } }])
+    .filter(o => o.op === 'append').map(o => o.entry);
+  assert.notEqual(afterCompact.find(e => e.uuid === 'm1').type, 'transcript-meta', 'not taken for the summary');
+  assert.equal(afterCompact.find(e => e.uuid === 'cs1').type, 'transcript-meta', 'the summary keeps its place');
+});
+
 test('a failed Skill call, or the turn ending, leaves the next synthetic line alone (#710)', () => {
   const skill = { type: 'assistant', uuid: 'a1', message: { role: 'assistant', content: [{ type: 'tool_use', id: 's1', name: 'Skill', input: {} }] } };
   const synth = { type: 'user', uuid: 'k1', isSynthetic: true, message: { role: 'user', content: [{ type: 'text', text: 'x' }] } };

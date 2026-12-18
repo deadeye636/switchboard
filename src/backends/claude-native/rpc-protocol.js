@@ -641,15 +641,20 @@ function createDecoder() {
       if (entry._task.id) noticed.add(entry._task.id);
       return [{ op: 'append', entry: withOutputFile(entry, taskOutputFileOf(msg) || taskOutputFile(entry._task.id)) }];
     }
+    // A line the CLI plays BACK is the user's (#934): 2.1.332 relays a message sent mid-turn as the user's and marks
+    // relayed text `isSynthetic`, so the flag alone no longer says "skill text" or "summary". Measured on 2.1.352 with
+    // telemetry off, on Haiku 5.5 and Opus 4.8: a mid-turn message came back with `isReplay: true`, and the skill text
+    // and the compaction summary never carry it. So a replayed line is never taken for either.
+    const replayed = msg.isReplay === true;
     // A compaction's summary (point 11): a note, not a message of the user's.
-    if (msg.isSynthetic && summaryNext) {
+    if (msg.isSynthetic && !replayed && summaryNext) {
       summaryNext = false;
       const entry = compactSummaryEntry(msg);
       return entry ? [{ op: 'append', entry }] : [];
     }
     // A skill's text (point 10): more output of the `Skill` call whose result is the oldest still waiting. One
     // that is not plain text is left out, as the transcript leaves out its `isMeta` twin.
-    if (msg.isSynthetic && skillResults.length) {
+    if (msg.isSynthetic && !replayed && skillResults.length) {
       const skill = skillResults.shift();
       const entry = skillTextEntry(msg, skill.id, skill.output);
       return entry ? [{ op: 'append', entry }] : [];
