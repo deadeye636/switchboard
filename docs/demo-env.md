@@ -52,6 +52,19 @@ still wins.
 | Pi | `PI_CODING_AGENT_SESSION_DIR` = `<demo>/stores/pi`, `PI_CODING_AGENT_DIR` = `<demo>/stores/pi-agent` | sessions plus Pi config/trust land in the demo |
 | agy | *(none)* | agy has **no** env var for its store, so its writes cannot be isolated — an honest gap, not a silent one |
 
+**Which instructions a demo Claude session reads (#926).** Only the demo store's own: `<demo>/stores/claude/CLAUDE.md`
+and what it imports, plus the project's files. Your global `~/.claude/CLAUDE.md` and `~/.claude/rules` are **not**
+loaded once `CLAUDE_CONFIG_DIR` is set, on every Claude version measured (2.1.340 and 2.1.352), because the demo
+projects lie outside your home. For an isolated instance whose project lies **inside** your home the versions differ:
+2.1.340 walks up from the project, reaches your home and loads `~/.claude/CLAUDE.md` and `~/.claude/rules` as the
+memory of a parent folder (without the files those import); 2.1.352 skips your home's `.claude` there too. The
+changelog puts that change in 2.1.347 and calls it breaking. A session that needs your global instructions can
+get them on every version without Switchboard writing anything into `~/.claude`: put `@~/.claude/CLAUDE.md` (and one
+`@~/.claude/rules/<file>.md` line per rule) into the store's `CLAUDE.md`; an imported file's own imports come along.
+Linking the store's `rules` folder to `~/.claude/rules` with a directory junction is read like a real folder too, but
+then a session in the isolated instance can change your real rules. `docs/backend-formats.md` (Claude) has the
+measurement.
+
 **The login.** Credentials live in the CLI's home, so an isolated home starts out logged out. Two ways:
 
 - `npm run demo:auth` — copies the credentials you already have (`~/.claude/.credentials.json`,
