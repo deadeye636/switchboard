@@ -2457,6 +2457,9 @@ spawn.init({
   getMainWindow: () => mainWindow,
   // The projects the user has (#862): a network path on one of their shares may be checked for existence.
   knownProjectPaths,
+  // A question the CLI asks at start where no hook fires (#935): told through the same path a binding's
+  // `waiting` edge takes, so the tab and the inbox say the session waits for the user.
+  deliverBindSignal: (sessionId, hook) => hooks.deliverBindSignal(sessionId, hook),
   // Which window renders a given session (#2). Only `terminal-data` uses it; status and lifecycle
   // events keep going to the main window, where the sidebar and the attention inbox live.
   windowForSession: (sessionId) => detach.windowForSession(sessionId),

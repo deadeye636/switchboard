@@ -547,6 +547,9 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
   // Whether this spawn actually got the live-binding argument appended (#305). Declared here beside the
   // cleanup because both are decided inside the backend block below and read when the session is built.
   let liveBound = false;
+  // #935: will the CLI stop at a question before it starts (an untrusted extra directory)? Asked in the backend block
+  // with the launch's own options and environment, told once the session exists. A promise of the answer, or null.
+  let startupPromptCheck = null;
   // #569: what a backend wrote so this session can offer the app's document conventions as commands of
   // its own. Same lifetime as the binding above — built in the backend block, removed on exit.
   let promptTemplateCleanup = null;
@@ -1576,6 +1579,15 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         }, backend.label || backend.id, sessionId));
       }
       if (sessionResourcesEnv) Object.assign(ptyEnv, sessionResourcesEnv);
+      // #935: will the CLI stop at a question first? A terminal only — a pipe has no screen to wait at. Asked here,
+      // where the environment is final (the user's and a template's layers included, so a Claude home they name is
+      // the one read), with a frozen copy of it; never awaited on the spawn path, and a failure is no answer.
+      if (!backend.transport && typeof backend.startupPrompt === 'function') {
+        const promptEnv = Object.freeze({ ...ptyEnv });
+        startupPromptCheck = Promise.resolve()
+          .then(() => backend.startupPrompt({ options: launchOptions, env: promptEnv, cwd: projectPath }))
+          .catch(() => null);
+      }
       const effectiveProfileId = sessionOptions?.profileId != null ? sessionOptions.profileId : (recorded?.profileId || null);
       ctx.sessionBackends.record(sessionId, backend.id, effectiveProfileId);
 
@@ -1737,6 +1749,17 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
     _liveBound: liveBound,
   };
   ctx.activeSessions.set(sessionId, session);
+
+  // The CLI will stop at a question before anything else (#935): no hook reports it, so the session is reported as
+  // waiting for the user, through the same path a binding's `waiting` edge takes. Only while this is still the session
+  // that was started; the user's view of it clears the mark, as for any other question.
+  if (startupPromptCheck && typeof ctx.deliverBindSignal === 'function') {
+    startupPromptCheck.then((answer) => {
+      if (!answer || ctx.activeSessions.get(sessionId) !== session || session.exited) return;
+      ctx.log.info(`[spawn] session ${sessionId} starts at a question of its CLI (${(answer.folders || []).length} untrusted extra folder(s)); reported as waiting`);
+      try { ctx.deliverBindSignal(sessionId, { kind: 'waiting', prompt_kind: answer.promptKind || 'custom' }); } catch { /* no window yet */ }
+    });
+  }
 
   // A backend may warn that it takes a while to become usable (Hermes needs ~12s to load its Python
   // stack). Without a word the tab just sits black and reads as broken. Write the hint straight into

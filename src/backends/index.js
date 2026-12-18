@@ -182,6 +182,8 @@ function profileToDescriptor(p) {
     ...(base && base.resumeCwd ? { resumeCwd: base.resumeCwd } : {}),
     // #927: a template on Claude resumes Claude's transcripts under the same login, so it is asked the same question.
     ...(base && base.resumeAccount ? { resumeAccount: base.resumeAccount } : {}),
+    // #935: the same binary asks the same start question about a template's extra directories.
+    ...(base && typeof base.startupPrompt === 'function' ? { startupPrompt: base.startupPrompt } : {}),
     ...(base && typeof base.deleteSessions === 'function' ? { deleteSessions: base.deleteSessions } : {}),
     // Announcing its turns is the base's too (#603). The binding writes a per-spawn settings file and
     // appends `--settings <file>` to a launch the base composed anyway, so it works for a template for

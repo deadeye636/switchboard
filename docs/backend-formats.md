@@ -1494,6 +1494,18 @@ what a level the model does not list does (the last bullet but one); everything 
   active. A start that `-p` refuses arrives as a `result` with `is_error`, the CLI's sentences in `errors` and a
   `startup_failure_reason` (measured with an unknown session id: `resume_target_not_found`), which claude-native
   already shows as an error notice. Switchboard asks before such a launch (`resumeAccount`, `.claude/rules/backends.md`).
+- **Claude: an untrusted `--add-dir` (#935, measured on 2.1.352 with `claude-haiku-4-5`, a trusted project and a
+  fresh extra folder).** Interactive Claude, new session and `--resume` alike, stops before anything else at "Adding a
+  new directory: <dir> … This session hasn't worked here before. Is this a directory you created or one you trust? …
+  Your answer holds for this session." with "No, start without it" / "Yes, add it". It fires no hook (not even
+  `SessionStart`) and no OSC 9. A folder under a trusted one is not asked about (the trust rule of the project gate,
+  #627). No variable or flag answers it (the binary has none that does; `CLAUDE_CODE_IGNORE_PERSISTED_TRUST` works the
+  other way). `claude -p` with claude-native's argv does not ask: the `init` line lists the folder under
+  `additional_directories` and the turn read a file in it. Switchboard therefore reports such a terminal session as
+  waiting for the user (`startupPrompt`, `.claude/rules/backends.md`) and trusts nothing. Not measured, and inferred
+  from the trust rule only: an extra folder that is its own git repository inside a trusted parent (the rule asks its
+  repository root, not the parent), a folder named in the settings' `permissions.additionalDirectories`, and every
+  platform but Windows, where the app therefore reports nothing.
 - **A level the model does not take is not refused, by either CLI.** Claude: `--model claude-haiku-4-5-20251001
   --effort high` started, `get_settings` answered `effortLevel: high`, and the turn ran on that model and succeeded.
   Codex: `-m gpt-5.6-luna -c model_reasoning_effort=ultra` (the catalog lists `max` as luna's highest) ran the turn

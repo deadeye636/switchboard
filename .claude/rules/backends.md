@@ -866,6 +866,22 @@ key, a timeout, a template's own `CLAUDE_CONFIG_DIR`), where the CLI's own dialo
 Claude's reading and the measurements are in `src/backends/claude/session-owner.js` and `docs/backend-formats.md`;
 claude-native and a template forward the hook.
 
+## A question the CLI asks at start that nothing reports: `startupPrompt` (#935)
+
+When the app cannot answer a start question for the user (Claude's "Adding a new directory" for an untrusted
+`--add-dir`: no variable or flag answers it, and trusting the folder on the user's behalf was ruled out), it says the
+session waits. The descriptor declares `async startupPrompt({ options, env, cwd }) → { promptKind, folders } | null`;
+`app/terminal/spawn.js` asks it for a TERMINAL launch only, with the launch's own options, folder and FINAL
+environment (a frozen copy taken after the user's and a template's layers, so a Claude home they name is the one read),
+never awaits it on the spawn path, and once the session exists delivers `{ kind: 'waiting', prompt_kind }` through
+`ctx.deliverBindSignal`, the path a binding's `waiting` edge takes. So the attention rules hold as they are: a focused
+tab gets the caption across its terminal (#615), a tab the user is not looking at gets "Needs you" in the inbox, and
+looking at it settles the flag. Claude answers it from the trust rule of `describeProjectTrust` (`claude/startup-prompt.js`);
+claude-native declares nothing, because `-p` starts with the folder. A template forwards the hook. A wrong "waiting"
+on a running session is worse than a missed one, so the hook fails toward silence: it answers nothing off Windows (only
+measured there, and the rule has no parents elsewhere) and nothing for a network path, which the rule's synchronous
+real-path walk would otherwise touch on the main thread (#780).
+
 ## "Is something else already running this session?" is THREE hooks (#172, #607)
 
 `liveOwnersCached()` reads a cache and **never spawns**; `refreshLiveOwners()` is the one that costs a

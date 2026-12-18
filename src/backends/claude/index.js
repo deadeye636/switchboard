@@ -724,6 +724,8 @@ module.exports = {
   cliHomeEnv,
   // #927: a session of another account stops the CLI at a dialog nobody sees; the app asks first (`./session-owner.js`).
   resumeAccount: require('./session-owner').resumeAccount,
+  // #935: an untrusted --add-dir stops terminal Claude at a question no hook reports; the app says it waits.
+  startupPrompt: require('./startup-prompt').startupPrompt,
   supportsFork,
   supportsSubagents,
   // Lineage (#193): a forked Claude session names its origin (`forkedFrom`) in the head — the only
