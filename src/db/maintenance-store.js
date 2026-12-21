@@ -1,5 +1,6 @@
 // The turns the app itself sent to an idle session (#827, spec 45): written when an action is taken, read when a conversation
-// is drawn again after a restart, so that a maintenance turn is not mistaken for something the user wrote.
+// is drawn again after a restart, so that a maintenance turn is not mistaken for something the user wrote. A message the app
+// sent a session (#941, kind `app`: a review or task it started has ended) is kept here for the same reason.
 // Beside them, the session's own override of the idle settings (`session_meta.idleOverride`), so a resumed session runs on
 // what the user last picked for it.
 'use strict';

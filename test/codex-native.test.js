@@ -36,8 +36,9 @@ test('it drives Codex\' rows: the store and the trust file are Codex\', the disc
 
 test('its options are Codex\' own declarations, so both modes store them once', () => {
   const { sharedIdsOfGroup, cliGroups } = require('../src/shared/backend-modes');
-  assert.deepEqual(native().configFields.map(f => f.id), ['model', 'effort', 'approvalMode', 'sandbox', 'discoveryTools', 'reviewTools', 'taskTools']);
-  for (const f of native().configFields) assert.strictEqual(f, codex.configFields.find(c => c.id === f.id));
+  assert.deepEqual(native().configFields.map(f => f.id), ['model', 'effort', 'approvalMode', 'sandbox', 'discoveryTools', 'reviewTools', 'taskTools', 'runEndMessages']);
+  // #941: `runEndMessages` is the pipe's own field (only a pipe has a queue for the app's message), so it is not shared.
+  for (const f of native().configFields.filter((x) => x.id !== 'runEndMessages')) assert.strictEqual(f, codex.configFields.find(c => c.id === f.id));
   const group = cliGroups([codex, native()]).find(g => g.owner.id === 'codex');
   assert.deepEqual([...sharedIdsOfGroup(group)].sort(), ['approvalMode', 'discoveryTools', 'effort', 'model', 'reviewTools', 'sandbox', 'taskTools']);
 });

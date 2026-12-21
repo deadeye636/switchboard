@@ -40,7 +40,7 @@ Already recorded in spec 37 ("Later phases", slice 2b) and on #507. Binding for 
 
 | | Decision | Why |
 |---|---|---|
-| R1 | **Contract: handle and poll.** `startReview` answers an id; `reviewResult(id)` answers "running" or the text. Not one blocking call. | Spec 37 O2: a tool call has a per-CLI timeout (Claude about 5 min idle on HTTP, Codex 300 s in source, agy unknown), so a call that blocks for minutes is not safe on every caller. Polling holds whatever the timeout is. |
+| R1 | **Contract: handle and poll.** `startReview` answers an id; `reviewResult(id)` answers "running" or the text. Not one blocking call. | Spec 37 O2: a tool call has a per-CLI timeout (Claude about 5 min idle on HTTP, Codex 300 s in source, agy unknown), so a call that blocks for minutes is not safe on every caller. Polling holds whatever the timeout is. Since #941 the poll has two helpers: a bounded wait on the result call (O9) and, where the caller turns on `runEndMessages`, a message from the app when the run ends (see "Telling the caller"). |
 | R2 | **Runner: a real pipe-driven Switchboard session** through `src/app/agent-rpc.js`. claude-native and pi-native are the first targets. Not a headless one-shot CLI, not a request the user starts by hand. | Owner. The session, its approvals, its stop and its quit handling are the ones every pipe session already has. |
 | R3 | **Visible as a sidebar row**, recognisable as the caller's child. No tab of its own. | Owner. The user can always see and stop what the app started on their behalf. |
 | R4 | **Model: the target backend's default.** Changed (owner, 2026-10-29): the model stored for the target in Switchboard; none stored = the CLI decides (see O15 and "As built"). | Owner. The caller does not pick a model. |
@@ -109,6 +109,20 @@ cancelled the review.", so it is told apart from a stop by the user ("the review
 already ended is left as it is. Either way the answer is the object `reviewResult` would answer now. After a cancel the
 caller can start the next review at once. A cancel while the app is quitting reports "The app is quitting." instead and
 calls nothing into the closing app. As built: `cancel(id)` in `src/app/child-runner.js`, shared with the task runner.
+
+**Telling the caller** (#941)
+
+A caller driven over a pipe (claude-native, pi-native, Codex (GUI)) can declare `runEndMessages` (off). With it on, a
+review or task that ends, in any state, sends the caller one message from the app: its id, kind and state, and the
+result tool that fetches the text ("Switchboard: the review <id> you started has ended (done). Call reviewResult with
+this id for its answer."). It is not sent when the agent already fetched the final result (a poll that saw it, or
+`cancelReview`), when the caller has ended or when the app is quitting; that is asked again right before the message is
+written. The message goes through `agentRpc.queueAppTurn`: a turn of its own once the caller is free, after anything of
+the user's (a held prompt, a shell line, an open question, a draft in the input), never into a running turn, and held
+after a Stop until the user sends something again (#702; a flag of its own, `appTurnsPaused`, because the held queue's
+pause ends at the Stop's idle edge when nothing of the user's is held). Its prompt line is marked `appTurn` live and on read-back (a record of kind `app` in the
+`maintenance_turn` table, matched by its words, spec 45 E7) and drawn folded as sent by Switchboard; the reply is the
+caller's own and is drawn as usual. A terminal caller declares no such field and keeps polling.
 
 How long a result is kept (O6): **in memory, per registration, the last 8 results, dropped when the registration is
 released (the caller's session ends) or after one hour**, whichever is first. The review session's own transcript is the
@@ -497,6 +511,10 @@ exported `cutText`.
    callers start three agents each on their own cap-of-one.
 9. **O9 Long-poll (`waitSeconds` on `reviewResult`).** Recommendation: not in v1. A wait is a blocking call again, and agy's
    tool timeout is unknown (spec 37 O2). `pollAfterSeconds` is the hint instead.
+   **Reopened and built (#941):** spec 41 measured the timeouts since (Pi 60 s, agy 180 s, Codex 300 s), so a bounded wait
+   is safe. `reviewResult` and `taskResult` take an optional `waitSeconds`; the call answers as soon as the run ends (a
+   task also when it needs the user) and otherwise after the wait, capped at 45 s (`MAX_WAIT_SECONDS` in
+   `src/app/child-runner.js`), with the state it has then. Without it, or with 0, it answers at once as before.
 10. **O10 A `paths` argument on `startReview`.** Recommendation: none. The prompt can name files; an argument the app must
     validate (containment, network paths) is more surface for no gain over prose.
 11. **O11 `ExitPlanMode` as the final answer on claude-native.** If measurement M3 shows the model ends its review as a plan,

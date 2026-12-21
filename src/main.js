@@ -2395,6 +2395,8 @@ agentRpc.init({
     try { mcpReload.track(report); } catch (err) { log.warn(`[mcp-reload] an edge was not taken: ${err.message}`); }
   },
   maintenanceTurnsOf: (sessionId) => getMaintenanceTurns(sessionId),
+  // A message the app sent a session (#941), kept beside the maintenance turns so its line is marked on read-back.
+  recordAppTurn: (turn) => { if (turn.sessionId) recordMaintenanceTurn(turn); },
   // The server dialog's "Reload servers" goes through the reload module (spec 50); agent-rpc cannot require it.
   requestMcpReload: (sessionId, opts) => mcpReload.requestReload(sessionId, opts),
   canReloadMcp: (sessionId) => mcpReload.canReload(sessionId),

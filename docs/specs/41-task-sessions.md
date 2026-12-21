@@ -288,6 +288,10 @@ so a task cannot start a task (E11). `ownServerSource` (`src/app/mcp-inject.js`)
 releases it once with the launch, which stops a running task (E8: its row and its worktree stay). The bridge
 (`src/servers/mcp-bridge.js`) lists the group only for a registration that carries `entry.tasks`.
 
+Since #941 `taskResult` takes an optional `waitSeconds` (at most 45 s; it answers as soon as the task ends or needs the
+user), and a pipe-driven caller with `runEndMessages` on is sent a message when its task ends; spec 39, "Telling the
+caller" and O9, has both.
+
 Since #942 the group has a third tool, `cancelTask` (`id`): the caller stops its own task, as `cancelReview` does for a
 review (spec 39). Only the caller's own ids are found, so a foreign, unknown or expired id answers the sentence
 `taskResult` answers. A running task takes the timeout's path (turn aborted, session stopped, its open questions' timers

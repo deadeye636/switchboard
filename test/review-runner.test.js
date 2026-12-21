@@ -19,9 +19,9 @@ const TARGETS = [
 ];
 
 // A fake world. `open` decides what openTerminal answers; everything the runner did is recorded.
-function world({ open, quitting = false, callerIsReview = false, targets = TARGETS } = {}) {
+function world({ open, quitting = false, callerIsReview = false, targets = TARGETS, notifyCaller = false } = {}) {
   const activeSessions = new Map([['caller-id', { _terminalTag: 'caller-tag', exited: false }]]);
-  const calls = { open: [], sent: [], aborted: [], timeline: [], links: [] };
+  const calls = { open: [], sent: [], aborted: [], timeline: [], links: [], told: [] };
   const observers = new Map();
   const timers = [];
   const state = { now: 1000, quitting };
@@ -49,9 +49,10 @@ function world({ open, quitting = false, callerIsReview = false, targets = TARGE
       observe: (id, obs) => { if (!activeSessions.has(id)) return false; observers.set(id, obs); return true; },
       sendTurn: async (id, payload) => { calls.sent.push({ id, payload }); return { ok: true }; },
       abortTurn: async (id) => { calls.aborted.push(id); return { ok: true }; },
+      queueAppTurn: (id, msg) => { calls.told.push({ id, ...msg }); return { ok: true }; },
     },
   };
-  const runner = createReviewRunner({ projectPath: PROJECT, callerTag: 'caller-tag', callerIsReview, ctx });
+  const runner = createReviewRunner({ projectPath: PROJECT, callerTag: 'caller-tag', callerIsReview, ctx, notifyCaller });
   const reviewId = () => calls.open[calls.open.length - 1].id;
   return {
     runner, ctx, calls, state, timers, activeSessions,
@@ -556,4 +557,67 @@ test('cancelling an ended review changes nothing; a foreign or unknown id answer
   assert.deepEqual(b.runner.cancel(42), b.runner.cancel(theirs));
   assert.equal(a.runner.result(theirs).result.state, 'running', 'another session cannot cancel it');
   assert.equal(a.session().kills, 0);
+});
+
+test('with notifyCaller the caller is told once when its review ends, and the message is moot once the result is fetched (#941)', async () => {
+  const w = world({ notifyCaller: true });
+  const id = await startOk(w);
+  assert.deepEqual(w.calls.told, [], 'nothing while it runs');
+  w.obs().onBusy(true);
+  w.obs().onEntry({}, 'Looks fine.');
+  w.obs().onBusy(false);
+  assert.equal(w.calls.told.length, 1);
+  const [told] = w.calls.told;
+  assert.equal(told.id, 'caller-id');
+  assert.match(told.text, new RegExp(`review ${id} .*\\(done\\).*reviewResult`));
+  assert.equal(told.wanted(), true, 'still wanted before the agent looked');
+  w.runner.result(id);
+  assert.equal(told.wanted(), false, 'the agent has the final state now');
+});
+
+test('no message without notifyCaller, after a cancel, when the caller ends, or while the app quits (#941)', async () => {
+  const off = world();
+  await startOk(off);
+  off.obs().onBusy(true); off.obs().onEntry({}, 'x'); off.obs().onBusy(false);
+  assert.deepEqual(off.calls.told, []);
+
+  const cancelled = world({ notifyCaller: true });
+  const id = await startOk(cancelled);
+  cancelled.runner.cancel(id);
+  assert.deepEqual(cancelled.calls.told, [], 'the cancel answered the final state itself');
+
+  const gone = world({ notifyCaller: true });
+  await startOk(gone);
+  gone.runner.release();
+  assert.deepEqual(gone.calls.told, []);
+
+  const quitting = world({ notifyCaller: true });
+  await startOk(quitting);
+  quitting.state.quitting = true;
+  quitting.obs().onExit({ exitCode: 0 });
+  assert.deepEqual(quitting.calls.told, []);
+});
+
+test('waitResult answers when the review ends, or with running when the wait is over; the wait is capped (#941)', async () => {
+  const w = world();
+  const id = await startOk(w);
+  const waiting = w.runner.waitResult(id, 600);
+  const timer = w.timers.at(-1);
+  assert.equal(timer.ms, 45 * 1000, 'capped at 45 seconds');
+  w.obs().onBusy(true);
+  w.obs().onEntry({}, 'Done reading.');
+  w.obs().onBusy(false);
+  const res = await waiting;
+  assert.equal(res.result.state, 'done');
+  assert.equal(timer.cleared, true);
+
+  const v = world();
+  const id2 = await startOk(v);
+  const waited = v.runner.waitResult(id2, 5);
+  const t2 = v.timers.at(-1);
+  assert.equal(t2.ms, 5000);
+  t2.fired = true; t2.fn();
+  assert.equal((await waited).result.state, 'running');
+  assert.equal((await v.runner.waitResult(id2, 0)).result.state, 'running', 'no wait answers at once');
+  assert.deepEqual(await v.runner.waitResult('nope', 5), { ok: false, error: SENTENCES.unknownId });
 });

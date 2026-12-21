@@ -16,6 +16,7 @@ const TASK_TOOL_NAMES = ['startTask', 'taskResult', 'cancelTask'];
 const NO_RUNNER = 'Tasks are not available for this session.';
 const FAILED = 'The request could not be completed.';
 const MAX_PROMPT = 16000;
+const MAX_WAIT_SECONDS = 45; // the runner's cap (child-runner.js), named in the description
 
 /**
  * The tool definitions for one registration. `targets` are the runner's `{ id, label }` rows at this moment; with none,
@@ -56,7 +57,10 @@ function taskTools(targets) {
         + `sooner than the pollAfterSeconds it gives. ${DATA_NOTE}`,
       inputSchema: {
         type: 'object',
-        properties: { id: { type: 'string', description: 'The id startTask answered.' } },
+        properties: {
+          id: { type: 'string', description: 'The id startTask answered.' },
+          waitSeconds: { type: 'number', description: `Optional. Wait up to this many seconds (at most ${MAX_WAIT_SECONDS}) and answer as soon as the task ends, or it needs the user. Omit it to answer at once.` },
+        },
         required: ['id'],
       },
     },
@@ -103,7 +107,10 @@ async function run(toolName, args, { runner, log } = {}) {
       if (!res || res.ok !== true) return fail(res && nonEmpty(res.error) ? res.error : FAILED);
       return ok(res.result);
     }
-    const res = runner.result(a.id);
+    if (a.waitSeconds !== undefined && a.waitSeconds !== null && (typeof a.waitSeconds !== 'number' || !Number.isFinite(a.waitSeconds) || a.waitSeconds < 0)) {
+      return fail('waitSeconds must be a number of seconds, 0 or more');
+    }
+    const res = a.waitSeconds > 0 && typeof runner.waitResult === 'function' ? await runner.waitResult(a.id, a.waitSeconds) : runner.result(a.id);
     if (!res || res.ok !== true) return fail(res && nonEmpty(res.error) ? res.error : FAILED);
     return ok(res.result);
   } catch (err) {

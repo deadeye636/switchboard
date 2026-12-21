@@ -55,6 +55,8 @@ const POLICY = {
     callerIsChild: SENTENCES.callerIsReview,
     alreadyRunning: (id) => `A review is already running for this session: ${id}. Poll it with reviewResult, or cancel it with cancelReview.`,
     timeoutAfter: (s) => `The review took longer than ${s} second${s === 1 ? '' : 's'} and was stopped.`,
+    // The message the caller is sent when its review ends (#941): kind, id and state, and where the text is.
+    ended: (id, state) => `Switchboard: the review ${id} you started has ended (${state}). Call reviewResult with this id for its answer.`,
   },
   preamble: () => PREAMBLE,
   // `reviewTools: false` keeps the review session from getting a review tool of its own (depth 1).
@@ -74,12 +76,12 @@ const POLICY = {
 };
 
 /**
- * deps: { projectPath, callerTag, callerIsReview, maxMs, ctx }. `maxMs` is a test seam for the cap (spec 39, M7): it
+ * deps: { projectPath, callerTag, callerIsReview, maxMs, ctx, access, notifyCaller }. `maxMs` is a test seam for the cap (spec 39, M7): it
  * only shortens it, to one second at the least; anything that is not a number below 10 minutes keeps 10 minutes.
- * -> { targets(), start({ backend, prompt, project }), result(id), cancel(id), release() }
+ * -> { targets(), start({ backend, prompt, project }), result(id), waitResult(id, seconds), cancel(id), release() }
  */
-function createReviewRunner({ projectPath, callerTag, callerIsReview = false, maxMs, ctx, access } = {}) {
-  return createChildRunner(POLICY, { projectPath, callerTag, callerIsChild: callerIsReview, maxMs, ctx, access });
+function createReviewRunner({ projectPath, callerTag, callerIsReview = false, maxMs, ctx, access, notifyCaller = false } = {}) {
+  return createChildRunner(POLICY, { projectPath, callerTag, callerIsChild: callerIsReview, maxMs, ctx, access, notifyCaller });
 }
 
 // For the tests: the app-wide count starts empty in each file.

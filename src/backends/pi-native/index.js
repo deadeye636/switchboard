@@ -22,6 +22,7 @@
 'use strict';
 
 const pi = require('../pi');
+const appToolTexts = require('../app-tool-texts');
 const cacheWarming = require('../pi/cache-warming');
 const piTrust = require('../pi/trust');
 const { piExecCommand } = require('../pi/exec-command');
@@ -60,6 +61,8 @@ const configFields = [
     more: 'An approval card\'s "Always allow in this project" adds one. A rule is a tool (edit, write, an MCP tool) or a shell command, written bash(npm test); '
       + 'a command ending in * allows every command that starts the same way unless the rest chains, pipes, redirects or '
       + 'substitutes (a semicolon, ampersand, pipe, angle bracket, backtick or $( ), and bash(*) allows every bash command, those included.' },
+  // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
+  appToolTexts.runEndMessagesField(),
 ];
 
 function stripNotOffered(options) {

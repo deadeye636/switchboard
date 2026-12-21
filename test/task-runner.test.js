@@ -324,3 +324,14 @@ test('the caller cancels its running task: stopped with a cancel reason, its tex
   assert.equal(w.runner.cancel('nope').error, SENTENCES.unknownId);
   await startOk(w, 'The right task this time.');
 });
+
+test('waitResult answers as soon as the task needs the user (#941)', async () => {
+  const w = world();
+  const { id } = await startOk(w);
+  const waiting = w.runner.waitResult(id, 30);
+  w.obs().onBusy(true);
+  w.obs().onAsk({ id: 'q1', kind: 'approval' });
+  const res = await waiting;
+  assert.equal(res.result.state, 'needs-input');
+  assert.equal(res.result.openQuestions, 1);
+});

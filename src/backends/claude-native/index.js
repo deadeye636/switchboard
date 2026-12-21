@@ -22,6 +22,7 @@
 const fs = require('fs');
 const path = require('path');
 const claude = require('../claude');
+const appToolTexts = require('../app-tool-texts');
 const { findOnPath } = require('../file-store');
 const { encodeProjectPath } = require('../../session/encode-project-path');
 const { TRANSPORT, TRANSPORT_ENTRYPOINT_ENV, TRANSPORT_ENTRYPOINT } = require('../claude/transport-marker');
@@ -62,6 +63,8 @@ const configFields = [
   ...['autocompact'].map(id => claude.configFields.find(f => f.id === id)).filter(Boolean),
   // Spec 37: the piped CLI takes the same `--mcp-config` row, so the discovery offer is Claude's own field.
   ...['discoveryTools', 'reviewTools', 'taskTools'].map(id => claude.configFields.find(f => f.id === id)).filter(Boolean),
+  // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
+  appToolTexts.runEndMessagesField(),
   // Claude's suggested next prompt, greyed out in the input and taken with Tab (#693). `--prompt-suggestions` is
   // part of this backend's launch, like `--verbose` (the CLI keeps them off in print mode without it — measured,
   // spec 32), and this option is the way OUT: an opt-out whose default, off, sends nothing — the configFields

@@ -114,6 +114,8 @@ const START_NOTICES_CAP = 4;
 // bound on a miscount, not a wait anyone sees. It is above the turn-hold's first recheck (4 s), so a hold
 // asks at least once while the count still stands.
 const OWED_GRACE_MS = 10000;
+// How many messages from the app wait to be played back at once (#941): their prompt lines are marked by their words.
+const APP_TURN_TEXTS_CAP = 8;
 
 // The id a session goes by now, from the one it was launched under. Only that one: a later move is a new conversation
 // (`/clear`), and its old id is a session of its own that may be reopened.
@@ -384,6 +386,15 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     held: [],
     heldPaused: false,
     heldInFlight: false,     // a held prompt was written and its turn has not started yet — see flushHeld
+    // Turns the APP sends this session (#941: a review or task it started has ended), `{ text }`, oldest first. They go out
+    // through `deliverAppTurn`, after everything of the user's; `appTurnTexts` are the ones written whose prompt has not
+    // been played back yet, so that line is marked as the app's when it is (`appTurn: true`).
+    appTurns: [],
+    appTurnTexts: [],
+    appTurnInFlight: false,  // an app turn was written and its turn has not started yet, as `heldInFlight`
+    // A Stop holds the app's messages until the user sends something again (#702, owner decision E1). Their own flag, not
+    // `heldPaused`: that one is dropped at the Stop's idle edge when no prompt of the user's is held.
+    appTurnsPaused: false,
     // What a backend offers per launch (`modesOffered`) is read from the options the spawn-applied hooks got.
     appliedOptions: appliedOptions || options || {},
     backendId: backendId || null, // whose approvals are remembered (#731)
@@ -758,7 +769,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // written between this turn and its start. A runtime that acknowledges its turns and declares `shellLineResult`
   // would need one.
   function deliverShellCarry() {
-    if (!state.shellCarry.length) return;
+    // Every place that delivers a carry is a moment the session may have become free, so an app turn is tried there too.
+    if (!state.shellCarry.length) { deliverAppTurn(); return; }
     if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length) return;
     if (state.turnInFlight || state.maintenance || state.reloading || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
@@ -769,6 +781,54 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     });
   }
   state.deliverShellCarry = deliverShellCarry;
+
+  // A turn the APP sends (#941), one at a time, when the session is free: idle, nothing of the user's waiting (a held
+  // prompt, a shell carry, a question), no turn owed or starting, no maintenance, and not paused by a Stop — the user
+  // stopped to look, so nothing starts by itself (#702, owner decision). Its prompt is marked as the app's when it plays
+  // back (`appTurnTexts`); the reply is the session's own and is drawn as usual. A refusal puts it back and waits for the
+  // next idle edge.
+  function deliverAppTurn() {
+    if (!state.appTurns.length || state.appTurnInFlight || state.appTurnsPaused || state.shellCarry.length) return;
+    // Not over something the user is typing: the next Send would only be held behind it (as idle maintenance waits too).
+    if (state.draft) return;
+    if (state.exited || state.stopping || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length) return;
+    if (state.turnInFlight || state.maintenance || state.reloading || state.bootError) return;
+    if (rpc.sendAcknowledged === false && state.owed > 0) return;
+    // One its sender no longer wants (the agent fetched the result meanwhile) is dropped unsent.
+    while (state.appTurns.length && !stillWanted(state.appTurns[0])) state.appTurns.shift();
+    if (!state.appTurns.length) return;
+    const item = state.appTurns.shift();
+    state.appTurnInFlight = true;
+    // Bounded: a backend that echoes the words differently never clears its entry, and only the newest few can still play back.
+    state.appTurnTexts.push(item.text);
+    if (state.appTurnTexts.length > APP_TURN_TEXTS_CAP) state.appTurnTexts.shift();
+    // Kept beside the maintenance turns once the session took it, so the line is marked as the app's when the conversation
+    // is read back. A refused one leaves no record (spec 45 E7), and its retry writes its own.
+    const remember = () => {
+      const found = findSession(tag);
+      if (!found || typeof ctx.recordAppTurn !== 'function') return;
+      try { ctx.recordAppTurn({ sessionId: found.id, kind: 'app', key: null, text: item.text, at: Date.now() }); } catch (err) {
+        ctx.log.warn(`[agent-rpc] a message from the app was not recorded: ${err.message}`);
+      }
+    };
+    send({ text: item.text, mode: 'prompt' }).then((res) => {
+      // Taken, or in the pipe and read once the runtime gets to it: recorded even if the session ended meanwhile, so the
+      // line reads back as the app's.
+      if ((res && res.success !== false) || (res && (res.error === 'not started' || res.error === 'no answer'))) { remember(); return; }
+      if (state.exited) return;
+      state.appTurnInFlight = false;
+      state.appTurnTexts = state.appTurnTexts.filter((t) => t !== item.text);
+      state.appTurns.unshift(item);
+      ctx.log.info(`[agent-rpc] the session did not take a message from the app (${(res && res.error) || 'refused'}); it waits for the next idle edge`);
+    });
+  }
+  function stillWanted(item) {
+    try { return typeof item.wanted !== 'function' || item.wanted() !== false; } catch { return true; }
+  }
+  state.queueAppTurn = (text, wanted) => {
+    state.appTurns.push({ text, wanted });
+    deliverAppTurn();
+  };
 
   function report(kind, extra) {
     const found = findSession(tag);
@@ -921,8 +981,9 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
           if (open) report('waiting', { prompt_kind: open.method });
         }
         sendOp(state, quietEdge ? { ...op, maintenance: true } : op);
-        // Either edge ends a held prompt's flight: it started, or the turn it would have started is over.
+        // Either edge ends a held prompt's flight: it started, or the turn it would have started is over. An app turn's too.
         state.heldInFlight = false;
+        state.appTurnInFlight = false;
         clearTurnGap();
         if (!op.busy && state.maintenance && state.maintenance.endsBy === 'idle') state.maintenance = null;
         // A paused queue that has run empty has nothing left to pause.
@@ -1180,6 +1241,11 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         // A maintenance turn's prompt played back (spec 45, O5) and its reply text, while it runs. Nothing else: a compaction's
         // summary stays visible, and a line of the user's that enters the turn ends the maintenance first (`takeOverWarmTurn`).
         if (state.maintenance && !state.maintenance.manual && maintenanceEntry(rpc, op.entry)) op = { ...op, entry: { ...op.entry, maintenance: true } };
+        // A message the app sent (#941), played back: its prompt line is the app's, by its exact words.
+        else if (state.appTurnTexts.length && op.entry && op.entry.prompt === true && typeof rpc.promptTextOf === 'function') {
+          const at = state.appTurnTexts.indexOf(rpc.promptTextOf(op.entry));
+          if (at >= 0) { state.appTurnTexts.splice(at, 1); op = { ...op, entry: { ...op.entry, appTurn: true } }; }
+        }
         state.documents.note(op.entry);
         const key = typeof rpc.entryKey === 'function' && op.entry ? rpc.entryKey(op.entry) : null;
         if (key) {
@@ -1410,6 +1476,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   function noTurnCame() {
     clearTurnGap();
     state.heldInFlight = false;
+    state.appTurnInFlight = false;
     if (state.maintenance && state.maintenance.endsBy === 'idle' && !state.busy) { endMaintenance(); return; }
     flushHeld();
     deliverShellCarry();
@@ -1444,6 +1511,10 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // A review follows its one turn through the edges (spec 39), and a warm turn's edge would end the review.
     if (state.observer) return false;
     if (state.heldPaused || state.heldInFlight || state.held.length || state.asks.size) return false;
+    // A message from the app waits for the session to be free (#941): a warm turn now would only delay it. One its sender no
+    // longer wants does not count, so a message nobody needs cannot keep the session from its maintenance.
+    state.appTurns = state.appTurns.filter(stillWanted);
+    if (state.appTurns.length || state.appTurnInFlight) return false;
     if (rpc.sendAcknowledged === false && state.owed > 0) return false;
     return (manual || !state.draft) && !state.shellRuns.size && !state.localCommands.size && !state.shellCarry.length;
   }
@@ -1760,6 +1831,9 @@ async function attach(askedId) {
   if (sessionId !== askedId) ctx.log.info(`[agent-rpc] attach: asked for ${askedId}, which is ${sessionId} now`);
   const state = stateFor(sessionId);
   if (!state) return { ok: false, error: 'This session is not running.' };
+  // A view that attaches reports its composer afresh (#941): a draft a reloaded or crashed window left behind would
+  // otherwise hold idle maintenance and the app's messages for good.
+  state.draft = false;
   // A handshake that failed has ended the session; a view mounting before the child is gone gets the reason.
   if (state.bootError) return { ok: false, error: state.bootError };
   if (typeof state.rpc.loadEntries === 'function') {
@@ -1977,8 +2051,11 @@ function stampMaintenanceTurns(state, sessionId, entries) {
 // The part of the above that needs no store: the records in, the stamped entries out.
 function stampWithRecords(rpc, entries, records) {
   if (!records.length) return entries;
-  const byKey = new Set(records.filter((r) => r.key).map((r) => r.key));
-  const byText = records.filter((r) => !r.key && r.text).map((r) => r.text);
+  // A message from the app (#941, kind `app`) marks its prompt line only: what the session answered is its own work.
+  const appTexts = records.filter((r) => r.kind === 'app' && r.text).map((r) => r.text);
+  const own = records.filter((r) => r.kind !== 'app');
+  const byKey = new Set(own.filter((r) => r.key).map((r) => r.key));
+  const byText = own.filter((r) => !r.key && r.text).map((r) => r.text);
   // The assistant text right after a maintenance prompt is its reply, folded with it; the first entry that is not ends the
   // turn, so a shell, task or interrupt turn that follows stays as it is (spec 45, "Known gaps").
   // A turn that asks the user something is taken over (#855): its prompt stays folded, its reply text is drawn.
@@ -2002,6 +2079,8 @@ function stampWithRecords(rpc, entries, records) {
     const key = typeof rpc.entryKey === 'function' ? rpc.entryKey(e) : null;
     if (key && byKey.has(key)) { inTurn = !askedFrom(i); return { ...e, maintenance: true }; }
     const text = typeof rpc.promptTextOf === 'function' ? rpc.promptTextOf(e) : null;
+    const app = text ? appTexts.indexOf(text) : -1;
+    if (app >= 0) { appTexts.splice(app, 1); return { ...e, appTurn: true }; }
     const at = text ? byText.indexOf(text) : -1;
     if (at < 0) return e;
     byText.splice(at, 1);
@@ -2013,7 +2092,10 @@ function stampWithRecords(rpc, entries, records) {
 // What the composer holds, on the edge (spec 45). With no view mounted nothing has said so, and nothing can be typed either.
 function noteDraft(sessionId, hasDraft) {
   const state = stateFor(sessionId);
-  if (state) state.draft = hasDraft === true;
+  if (!state) return;
+  state.draft = hasDraft === true;
+  // A message from the app held back by the draft goes now (#941).
+  if (!state.draft && typeof state.deliverShellCarry === 'function') state.deliverShellCarry();
 }
 
 async function sendTurn(sessionId, payload) {
@@ -2090,6 +2172,8 @@ async function sendTurn(sessionId, payload) {
   // a turn and runs beside one, so it is never held; where no `!` line runs it is a prompt like any other.
   // The same for a prompt in the gap before a turn begins, and during maintenance: Pi refuses both (spec 45).
   const shellLine = /^\s*!/.test(text) && (typeof state.rpc.shellCommand === 'function' || typeof state.rpc.shellLineResult === 'function');
+  // The user sent something: a Stop's hold on the app's messages is over, and they go after this turn (#941).
+  if (mode === 'prompt' && !shellLine) state.appTurnsPaused = false;
   if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || (state.held.length && !state.heldPaused))) {
     const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, skill, at: Date.now() };
     state.held.push(item);
@@ -2127,13 +2211,18 @@ async function abortTurn(sessionId) {
   // would otherwise send the first held prompt on the very Stop meant to hold it. Also while the queue is
   // still empty but a turn runs, so a prompt queued between the Stop and the turn's end waits too.
   const pausedBefore = state.heldPaused;
+  const appPausedBefore = state.appTurnsPaused;
   if (state.held.length || state.busy) { state.heldPaused = true; state.tellHeld(); }
+  // The app's messages wait as well, until the user sends something again (#941, E1).
+  if (state.appTurns.length || state.busy) state.appTurnsPaused = true;
   const answers = [];
   if (stopsLine && ownLines.length) { for (const run of ownLines) run.stop(); answers.push({ success: true }); }
   else if (stopsLine) answers.push(await state.request(state.rpc.shellAbortCommand));
   if (state.busy || !stopsLine) answers.push(await state.request(state.rpc.abortCommand));
   const failed = answers.find(res => !res || res.success === false);
   if (failed && !pausedBefore) { state.heldPaused = false; state.tellHeld(); state.flushHeld(); }
+  // A Stop that did not take holds no message of the app's either (#941).
+  if (failed && !appPausedBefore) { state.appTurnsPaused = false; state.deliverShellCarry(); }
   return failed ? { ok: false, error: 'The session did not stop.' } : { ok: true };
 }
 
@@ -2173,6 +2262,7 @@ function heldAction(sessionId, action, id) {
     const [item] = state.held.splice(i, 1);
     state.held.unshift(item);
     state.heldPaused = false;
+    state.appTurnsPaused = false;
     state.tellHeld();
     state.flushHeld();
     return { ok: true };
@@ -2753,6 +2843,17 @@ module.exports = {
   maintenanceOpen: (sessionId) => {
     const state = stateFor(sessionId);
     return Boolean(state) && state.maintenanceOpen();
+  },
+  // A message from the app to a running session (#941): sent as a turn of its own once the session is free, its prompt
+  // marked as the app's live and, through the record `ctx.recordAppTurn` keeps (the maintenance turns' table, kind `app`),
+  // on read-back. `wanted()`, asked again right before the send, drops one its sender no longer needs.
+  queueAppTurn: (sessionId, { text, wanted } = {}) => {
+    const state = stateFor(sessionId);
+    if (!state || state.exited) return { ok: false, error: 'This session is not running.' };
+    const line = typeof text === 'string' ? text : '';
+    if (!line.trim()) return { ok: false, error: 'Nothing to send.' };
+    state.queueAppTurn(line, typeof wanted === 'function' ? wanted : null);
+    return { ok: true };
   },
   // For the tests, which drive a fake child through the same functions the IPC calls.
   attach, sendTurn, noteDraft, abortTurn, stopShellLine, answerAsk, listCommands, listSkills, completeArguments, completeSessionPaths, navigateBranch,

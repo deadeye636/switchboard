@@ -27,6 +27,7 @@ function fakeRunner({ targets = [{ id: 'alpha', label: 'Alpha' }], start, answer
     targets: () => targets,
     start: async (a) => { calls.push(['start', a]); return start ? start(a) : { ok: true, accepted: { id: 't1', backend: a.backend, state: 'running', branch: 'switchboard/task-t1', maxMinutes: 30, pollAfterSeconds: 30 } }; },
     result: (id) => { calls.push(['result', id]); return answers[id] || { ok: false, error: 'There is no task with that id for this session.' }; },
+    waitResult: async (id, s) => { calls.push(['wait', id, s]); return answers[id] || { ok: false, error: 'There is no task with that id for this session.' }; },
     cancel: (id) => { calls.push(['cancel', id]); return answers[id] || { ok: false, error: 'There is no task with that id for this session.' }; },
     release() { this.releases += 1; },
   };
@@ -156,4 +157,21 @@ test('cancelTask hands the id to the runner\'s cancel and answers its state; an 
   assert.equal(refused.isError, true);
   assert.equal(refused.content[0].text, 'Tasks are not available for this session.');
   h2.close();
+});
+
+test('taskResult with waitSeconds waits through the runner; without it or with 0 it answers at once; a bad value is refused (#941)', async () => {
+  const answers = { a: { ok: true, result: { id: 'a', state: 'running', elapsedMs: 1, pollAfterSeconds: 30, note: 'x' } } };
+  const runner = fakeRunner({ answers });
+  const h = open({ groups: ['tasks'], tasks: runner });
+  const listed = (await h.send('tools/list')).result.tools.find((t) => t.name === 'taskResult');
+  assert.equal(listed.inputSchema.properties.waitSeconds.type, 'number');
+  assert.deepEqual(json(await h.call('taskResult', { id: 'a', waitSeconds: 20 })), answers.a.result);
+  await h.call('taskResult', { id: 'a' });
+  await h.call('taskResult', { id: 'a', waitSeconds: 0 });
+  for (const bad of ['20', -1, true]) {
+    const res = await h.call('taskResult', { id: 'a', waitSeconds: bad });
+    assert.equal(res.isError, true, String(bad));
+  }
+  assert.deepEqual(runner.calls, [['wait', 'a', 20], ['result', 'a'], ['result', 'a']]);
+  h.close();
 });

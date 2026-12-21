@@ -199,7 +199,9 @@ chart rather than a row of zeroes.
   worktree of its own on a separate branch, and nothing is merged into the project. It starts in a mode that asks
   before edits and commands, and each question waits for you on its row; one left unanswered for ten minutes ends the
   task. The worktree is not a sandbox, and the target's own allow rules still apply. Off by default, for the same
-  vendor reason as the review.
+  vendor reason as the review. The agent can cancel its own review or task, and a pipe-driven agent can be told by
+  Switchboard when one has ended, so it does not have to keep asking (off by default, because that message starts a
+  turn).
   → [`docs/specs/41-task-sessions.md`](docs/specs/41-task-sessions.md)
 - **Reach another project from a session** — the app's own MCP tools can list projects, read the sessions and handoffs of
   another project, and start a review or a task there, but only where that project's settings grant the calling project

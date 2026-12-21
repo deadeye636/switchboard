@@ -25,6 +25,9 @@ const MAX_TEXT = 32768;           // code points (spec 39 O21)
 const POLL_AFTER_SECONDS = 30;
 const KEEP_RESULTS = 8;
 const KEEP_MS = 60 * 60 * 1000;
+// The longest a result call may wait for its run (#941). Below the shortest tool-call timeout measured on a caller (Pi's
+// 60 s, spec 41 "Measured: MCP tool-call timeouts"), with room for the answer to travel.
+const MAX_WAIT_SECONDS = 45;
 
 const TERMINAL = new Set(['done', 'failed', 'timeout', 'stopped']);
 
@@ -34,7 +37,7 @@ const TERMINAL = new Set(['done', 'failed', 'timeout', 'stopped']);
  *   maxMs        the time cap from the moment a start is accepted
  *   appCap       how many of this kind run over all callers
  *   running      a Set: the ids of this kind running anywhere in the app (one per kind, shared by its runners)
- *   sentences    the fixed sentences; `alreadyRunning(id)` and `timeoutAfter(seconds)` are functions
+ *   sentences    the fixed sentences; `alreadyRunning(id)`, `timeoutAfter(seconds)` and `ended(id, state)` are functions
  *   preamble(rec)            text sent before the caller's prompt
  *   launchOptions(rec)       options merged after the target's profile and the model (the depth marker is added here)
  *   linkKind                 what the stored link calls the child ('review', 'task')
@@ -45,13 +48,16 @@ const TERMINAL = new Set(['done', 'failed', 'timeout', 'stopped']);
  *   project(rec, base)       optional: the result a poll answers, from the shared one
  *   keepText(state)          optional: which end states carry the text in `result` besides done and timeout
  * }
- * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx, access }. `maxMs` is a test seam for the cap (spec 39, M7): it only
+ * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx, access, notifyCaller }. `maxMs` is a test seam for the cap (spec 39, M7): it only
  * shortens it, to one second at the least; anything that is not a number below the policy's cap keeps the cap.
  * `access` is optional (`project-access.js` `forCaller`, spec 51): a start naming a `project` asks `access.check('start', ref)`
  * first and then runs against the target's path (prepare, cwd, stored model); without it a named project is refused.
- * -> { targets(), start({ backend, prompt, project }), result(id), cancel(id), release() }
+ * `notifyCaller` (#941, the caller's `runEndMessages`): when a child ends, the caller is sent a message from the app
+ * (`agentRpc.queueAppTurn`) naming its id, kind and state, unless the caller already fetched the final result, has ended,
+ * or the app is quitting. Only a caller driven over a pipe has a queue to take it; a terminal caller is not sent anything.
+ * -> { targets(), start({ backend, prompt, project }), result(id), waitResult(id, seconds), cancel(id), release() }
  */
-function createChildRunner(policy, { projectPath, callerTag, callerIsChild = false, maxMs, ctx, access } = {}) {
+function createChildRunner(policy, { projectPath, callerTag, callerIsChild = false, maxMs, ctx, access, notifyCaller = false } = {}) {
   const S = policy.sentences;
   const capMs = Number.isFinite(maxMs) && maxMs > 0 && maxMs < policy.maxMs ? Math.max(1000, Math.floor(maxMs)) : policy.maxMs;
   // The timeout sentence names the cap that applied, so a shortened one for a measurement does not name the full cap.
@@ -115,6 +121,9 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
       try { policy.onFinish(rec); } catch (err) { log.warn(`${tag} ending ${rec.id} failed: ${err.message}`); }
     }
     log.info(`${tag} ${rec.id} ${state}${rec.refusedActions ? ` (${rec.refusedActions} action(s) refused)` : ''}`);
+    wake(rec);
+    // Told later, not now: a cancel answers its final state in this same call, and that answer is the result fetched.
+    if (rec.accepted) defer(() => tellCaller(rec));
     // The app's own shutdown ends every session; nothing is called into a closing app.
     if (rec.session && !quitting() && !rec.session.exited) {
       try {
@@ -124,9 +133,34 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     prune();
   }
 
+  // A result call waiting for its run (#941) answers when the run ends or, for a task, needs the user.
+  function wake(rec) {
+    if (!rec.waiters) return;
+    const waiting = [...rec.waiters];
+    rec.waiters.clear();
+    for (const done of waiting) done();
+  }
+
+  // The caller is told a child ended (#941), once, and only while it can still use it.
+  function tellCaller(rec) {
+    if (!notifyCaller || rec.told || rec.fetchedFinal || released || quitting() || records.get(rec.id) !== rec) return;
+    rec.told = true;
+    const caller = callerId();
+    if (!caller || !ctx.agentRpc || typeof ctx.agentRpc.queueAppTurn !== 'function') return;
+    let queued = null;
+    try {
+      queued = ctx.agentRpc.queueAppTurn(caller, {
+        text: S.ended(rec.id, rec.state),
+        // Asked again right before it is written: a result fetched meanwhile, or a caller gone, makes it moot.
+        wanted: () => !rec.fetchedFinal && !released && !quitting(),
+      });
+    } catch (err) { log.warn(`${tag} the caller could not be told: ${err.message}`); }
+    if (!queued || queued.ok !== true) log.info(`${tag} ${rec.id} ended; the caller takes no message (${(queued && queued.error) || 'no answer'})`);
+  }
+
   // What a policy's own observer members may reach. Nothing here is a second way to end a child.
   const api = {
-    finish, quitting, setTimer, clearTimer, defer, log,
+    finish, quitting, setTimer, clearTimer, defer, log, wake,
     sessionIdOf,
     answerAsk: (rec, requestId, answer) => {
       const id = sessionIdOf(rec);
@@ -334,6 +368,9 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     if (rec.state === 'running' && quitting()) { finish(rec, 'stopped', S.appQuitting); return refuse(S.quitting); }
     if (rec.state === 'running' && (!sent || sent.ok !== true)) finish(rec, 'failed', S.notSent);
     if (rec.state === 'failed') return refuse(S.notSent);
+    rec.accepted = true;
+    // Ended between the send and this answer: the caller is told like any other end.
+    if (TERMINAL.has(rec.state)) defer(() => tellCaller(rec));
     const accepted = {
       id: rec.id,
       backend: rec.backend,
@@ -350,6 +387,8 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     prune();
     const rec = typeof id === 'string' ? records.get(id) : null;
     if (!rec) return { ok: false, error: S.unknownId };
+    // The agent has the final state now, so no message about it is sent (#941).
+    if (TERMINAL.has(rec.state)) rec.fetchedFinal = true;
     const elapsedMs = (rec.endedAt || now()) - rec.startedAt;
     const sessionId = sessionIdOf(rec);
     let base;
@@ -374,6 +413,31 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
   }
 
   /**
+   * `result`, but a running child is waited for (#941): the answer comes when it ends, when it needs the user (what the
+   * policy's projection calls `needs-input`) or after `seconds`, capped at MAX_WAIT_SECONDS, with the state it has then.
+   * A missing, zero or unusable `seconds` answers at once, as `result` does.
+   * -> Promise<{ ok: true, result } | { ok: false, error }>
+   */
+  function waitResult(id, seconds) {
+    const now0 = result(id);
+    const secs = Number(seconds);
+    if (!now0.ok || now0.result.state !== 'running' || !Number.isFinite(secs) || secs <= 0) return Promise.resolve(now0);
+    const rec = records.get(id);
+    const ms = Math.min(MAX_WAIT_SECONDS, secs) * 1000;
+    return new Promise((resolve) => {
+      let timer = null;
+      const done = () => {
+        clearTimer(timer);
+        if (rec.waiters) rec.waiters.delete(done);
+        resolve(result(id));
+      };
+      if (!rec.waiters) rec.waiters = new Set();
+      rec.waiters.add(done);
+      timer = setTimer(done, ms);
+    });
+  }
+
+  /**
    * The caller cancels a child it started (#942). A running one is stopped like a timed-out one (its turn aborted, its
    * session stopped) and ends `stopped` with the cancel sentence, so it is told apart from a stop by the user; an ended
    * one is left as it is. Either way the answer is what `result` answers now. Only this runner's records are looked at,
@@ -384,6 +448,8 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     prune();
     const rec = typeof id === 'string' ? records.get(id) : null;
     if (!rec) return { ok: false, error: S.unknownId };
+    // The answer below is the final state, so the caller is not also sent a message about it (#941).
+    rec.fetchedFinal = true;
     if (rec.state === 'running') {
       if (quitting()) {
         finish(rec, 'stopped', S.appQuitting);
@@ -407,7 +473,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     records.clear();
   }
 
-  return { targets, start, result, cancel, release };
+  return { targets, start, result, waitResult, cancel, release };
 }
 
-module.exports = { createChildRunner, MAX_TEXT, MAX_PROMPT, POLL_AFTER_SECONDS, TERMINAL };
+module.exports = { createChildRunner, MAX_TEXT, MAX_PROMPT, POLL_AFTER_SECONDS, MAX_WAIT_SECONDS, TERMINAL };

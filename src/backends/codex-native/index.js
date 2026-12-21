@@ -19,6 +19,7 @@
 'use strict';
 
 const codex = require('../codex');
+const appToolTexts = require('../app-tool-texts');
 const { TRANSPORT } = require('../codex/transport-marker');
 const { resolveExecutable } = require('./executable');
 const { installedVersion, refusalFor } = require('./version');
@@ -36,8 +37,12 @@ const SKILL_MARKER = new RegExp(`(?:^|\\s)\\$([A-Za-z0-9](?:[\\w.:-]*[\\w-])?)${
 // options are flags of its command line, and none of them has been measured here (spec 49 O4). The three tool-group toggles
 // open a group of the per-spawn MCP server (spec 49, "The app's MCP servers", #911); a group opens only for a toggle declared here.
 // No `diffTool`: Codex does not reliably wait for a diff decision (spec 49, "The diff group").
-const configFields = ['model', 'effort', 'approvalMode', 'sandbox', 'discoveryTools', 'reviewTools', 'taskTools']
-  .map(id => codex.configFields.find(f => f.id === id)).filter(Boolean);
+const configFields = [
+  ...['model', 'effort', 'approvalMode', 'sandbox', 'discoveryTools', 'reviewTools', 'taskTools']
+    .map(id => codex.configFields.find(f => f.id === id)).filter(Boolean),
+  // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
+  appToolTexts.runEndMessagesField(),
+];
 
 function findExecutable() {
   return resolveExecutable().file;

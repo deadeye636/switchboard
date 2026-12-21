@@ -148,7 +148,7 @@ after every refresh.
 A table `maintenance_turn (session_id, entry_key, entry_text, kind, sent_at)`, one append-only migration, written when the
 turn is sent. `entry_key` is the stable key where a backend has one and null otherwise; `entry_text` is the warm prompt for
 the fallback. A record whose action was refused is dropped, so a later entry cannot be claimed by it. The attach stamps matching entries `maintenance: true` and the view draws them
-as a dim, collapsed "Maintenance" entry. **Measured key at send time: Claude yes, Pi no.** claude-native sets a `uuid` on
+as a dim, collapsed "Maintenance" entry. Since #941 the table also keeps the app's messages to a session (kind `app`, text only): the attach stamps such a prompt `appTurn: true`, not its reply (spec 39, "Telling the caller"). **Measured key at send time: Claude yes, Pi no.** claude-native sets a `uuid` on
 the input line, which comes back on the replay and stays on the transcript line. Pi's user message carries no id, so
 pi-native takes the fallback: key on `(session_id, sent_at, exact text)` and claim the first user entry at or after
 `sent_at` whose text equals the recorded text, once per record; the text is the backend-worded warm prompt, never a

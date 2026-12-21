@@ -28,6 +28,7 @@ function fakeRunner({ targets = [{ id: 'alpha', label: 'Alpha' }, { id: 'beta', 
     targets: () => targets,
     start: async (a) => { calls.push(['start', a]); return start ? start(a) : { ok: true, accepted: { id: 'r1', backend: a.backend, state: 'running', startedAt: 'T', maxMinutes: 10, pollAfterSeconds: 30 } }; },
     result: (id) => { calls.push(['result', id]); return answers[id] || { ok: false, error: 'There is no review with that id for this session.' }; },
+    waitResult: async (id, s) => { calls.push(['wait', id, s]); return answers[id] || { ok: false, error: 'There is no review with that id for this session.' }; },
     cancel: (id) => { calls.push(['cancel', id]); return answers[id] || { ok: false, error: 'There is no review with that id for this session.' }; },
     release() {},
   };
@@ -225,4 +226,21 @@ test('cancelReview hands the id to the runner\'s cancel and answers its state; a
   assert.equal(refused.isError, true);
   assert.equal(refused.content[0].text, 'Reviews are not available for this session.');
   h2.close();
+});
+
+test('reviewResult with waitSeconds waits through the runner; without it or with 0 it answers at once; a bad value is refused (#941)', async () => {
+  const answers = { a: { ok: true, result: { id: 'a', state: 'running', elapsedMs: 1, pollAfterSeconds: 30, note: 'x' } } };
+  const runner = fakeRunner({ answers });
+  const h = open({ groups: ['review'], review: runner });
+  const listed = (await h.send('tools/list')).result.tools.find((t) => t.name === 'reviewResult');
+  assert.equal(listed.inputSchema.properties.waitSeconds.type, 'number');
+  assert.deepEqual(json(await h.call('reviewResult', { id: 'a', waitSeconds: 20 })), answers.a.result);
+  await h.call('reviewResult', { id: 'a' });
+  await h.call('reviewResult', { id: 'a', waitSeconds: 0 });
+  for (const bad of ['20', -1, true]) {
+    const res = await h.call('reviewResult', { id: 'a', waitSeconds: bad });
+    assert.equal(res.isError, true, String(bad));
+  }
+  assert.deepEqual(runner.calls, [['wait', 'a', 20], ['result', 'a'], ['result', 'a']]);
+  h.close();
 });

@@ -535,6 +535,12 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   task, which then still reports what it said and its branch. Thirty minutes, one per caller, three in the app. The
   task's row sits in its worktree's block with a Task pill naming its caller, and offers the task's changes and the
   removal of its worktree (the branch stays); the caller's row counts its tasks and a click shows the newest. Spec: [`specs/41-task-sessions.md`](specs/41-task-sessions.md).
+- **Knowing when a review or task ended (#941)** — `reviewResult` and `taskResult` take an optional `waitSeconds`
+  (at most 45 s) and answer as soon as the run ends, or a task needs the user. A caller driven over a pipe
+  (claude-native, pi-native, Codex (GUI)) can also turn on `runEndMessages`: when its review or task ends, Switchboard
+  sends it one short message, as a turn of its own once it is idle, and the agent fetches the result. Off by default,
+  because that turn costs tokens; the message is drawn folded as sent by Switchboard. Spec:
+  [`specs/39-review-tool.md`](specs/39-review-tool.md), "Telling the caller".
 - **Cross-project MCP access (#918)** — a session's `discovery`, `review` and `tasks` tools take an optional `project`
   (an id from `listProjects` or an exact name, never a path). The target project holds the grant, `mcpAccess` in its own
   settings, separately for read (sessions and handoffs) and start (review and task), and it is checked on every call, so a

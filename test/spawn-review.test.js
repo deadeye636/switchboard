@@ -142,7 +142,7 @@ for (const [shape, make] of Object.entries(SHAPES)) {
     assert.deepEqual(ctx.registered[0].groups, ['review']);
     assert.equal(ctx.runners.length, 1);
     assert.equal(ctx.registered[0].review, ctx.runners[0], 'the runner is handed to the registration');
-    assert.deepEqual(ctx.runners[0].scope, { projectPath: CWD, callerTag: session._terminalTag });
+    assert.deepEqual(ctx.runners[0].scope, { projectPath: CWD, callerTag: session._terminalTag, notifyCaller: false });
     assert.ok(mcp, argv.join(' '));
     assert.equal(session._review, false);
     assert.equal(session._spawnedBy, null);
@@ -201,7 +201,7 @@ for (const [shape, make] of Object.entries(SHAPES)) {
     assert.equal(ctx.taskRunners.length, 1);
     assert.equal(ctx.runners.length, 0, 'no review runner for the task toggle');
     assert.equal(ctx.registered[0].tasks, ctx.taskRunners[0]);
-    assert.deepEqual(ctx.taskRunners[0].scope, { projectPath: CWD, callerTag: session._terminalTag });
+    assert.deepEqual(ctx.taskRunners[0].scope, { projectPath: CWD, callerTag: session._terminalTag, notifyCaller: false });
     assert.ok(mcp);
     session._mcpInjectionRelease();
     session._mcpInjectionRelease();

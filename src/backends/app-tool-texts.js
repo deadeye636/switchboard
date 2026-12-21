@@ -45,4 +45,16 @@ function taskTools({ approval }) {
   };
 }
 
-module.exports = { diffTool, discoveryTools, reviewTools, taskTools };
+/**
+ * The whole `runEndMessages` field (#941), for the backends driven over a pipe: only such a session has a queue the app's
+ * message can wait in, so a terminal backend does not declare it. Its value is read by `src/app/terminal/spawn.js`.
+ */
+function runEndMessagesField() {
+  return {
+    id: 'runEndMessages', label: 'Tell the agent when its review or task ends', type: 'toggle', default: false, appliesAt: 'spawn',
+    description: 'Sends the agent a message from Switchboard when a review or task it started ends.',
+    more: 'Without it, the agent learns that its review or task ended only by asking reviewResult or taskResult. With it, Switchboard sends the agent one short message naming the run, its kind and how it ended, and the agent fetches the result itself. An idle agent starts a turn on it, which costs tokens you did not ask for; a busy one gets it after its running turn. The message waits while you have stopped the session (until you send something) and while you are typing in its input, and none is sent when the agent already fetched the final result, when it has ended or when the app is quitting. The conversation shows the message as sent by Switchboard. It needs the review or task tools.',
+  };
+}
+
+module.exports = { diffTool, discoveryTools, reviewTools, taskTools, runEndMessagesField };

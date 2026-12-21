@@ -1264,9 +1264,11 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // The review runner (spec 39): one per registration, keyed on this terminal's tag, which survives a re-key.
         // Built only where the injection can run (the composer releases it on every path after that), and
         // best-effort: a factory that throws starts the session without the group.
+        // #941: the caller is told when a child ends, where it asked for that (a pipe-driven backend's own field).
+        const notifyCaller = mcpOptions.runEndMessages === true && declares('runEndMessages');
         let review = null;
         if (mcpGroups.includes('review') && typeof ctx.createReviewRunner === 'function' && typeof backend.buildMcpInjection === 'function') {
-          try { review = ctx.createReviewRunner({ projectPath, callerTag: terminalTag, ...(access ? { access } : {}) }); } catch (err) {
+          try { review = ctx.createReviewRunner({ projectPath, callerTag: terminalTag, notifyCaller, ...(access ? { access } : {}) }); } catch (err) {
             ctx.log.warn(`[spawn] the review runner could not be built: ${err && err.name}`);
           }
         }
@@ -1274,7 +1276,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // The task runner (spec 41) the same way: one per registration, built only where the injection can run.
         let tasks = null;
         if (mcpGroups.includes('tasks') && typeof ctx.createTaskRunner === 'function' && typeof backend.buildMcpInjection === 'function') {
-          try { tasks = ctx.createTaskRunner({ projectPath, callerTag: terminalTag, ...(access ? { access } : {}) }); } catch (err) {
+          try { tasks = ctx.createTaskRunner({ projectPath, callerTag: terminalTag, notifyCaller, ...(access ? { access } : {}) }); } catch (err) {
             ctx.log.warn(`[spawn] the task runner could not be built: ${err && err.name}`);
           }
         }

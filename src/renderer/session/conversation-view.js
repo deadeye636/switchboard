@@ -357,7 +357,7 @@ function createConversationView(getSession, container) {
     }
     for (let i = promptCache.scanned; i < view.entries.length; i++) {
       const e = view.entries[i];
-      if (e && e.prompt === true && !e.maintenance && view.elements[i]) promptCache.indices.push(i);
+      if (e && e.prompt === true && !e.maintenance && !e.appTurn && view.elements[i]) promptCache.indices.push(i);
     }
     promptCache.scanned = view.entries.length;
     return promptCache.indices;
@@ -535,12 +535,15 @@ function createConversationView(getSession, container) {
     const drawn = renderJsonlEntry(entry, conversationEntryResults(view.results, entry), drawContext);
     // A turn the app sent while the session sat idle (spec 45, O5), its prompt and what came back: folded and dim, because
     // nobody wrote or asked for it.
+    // A message from the app (#941: a review or task this session started has ended) is folded the same way, its prompt only:
+    // the reply is the session's own work and is drawn as usual.
     let el = drawn;
-    if (drawn && entry.maintenance) {
+    if (drawn && (entry.maintenance || (entry.appTurn && entry.prompt === true))) {
       el = document.createElement('details');
       el.className = 'conversation-maintenance-entry';
       const summary = document.createElement('summary');
-      summary.textContent = entry.prompt === true ? 'Maintenance: sent by Switchboard while idle' : 'Maintenance: the reply';
+      summary.textContent = entry.appTurn ? 'Sent by Switchboard: a review or task you started has ended'
+        : entry.prompt === true ? 'Maintenance: sent by Switchboard while idle' : 'Maintenance: the reply';
       el.append(summary, drawn);
     }
     if (el) el.dataset.entryIndex = String(index);
@@ -1058,8 +1061,9 @@ function createConversationView(getSession, container) {
     try { clearTerminalAttentionNotice(view.session.sessionId); } catch { /* never worth an answer */ }
   }
 
-  // Whether the composer holds something, told to main on the edge (spec 45): idle maintenance does not start over a draft.
-  // A window that dies still holding one leaves main believing it, which only stops maintenance for that session.
+  // Whether the composer holds something, told to main on the edge (spec 45): idle maintenance and a message from the app
+  // (#941) do not start over a draft. Main forgets the draft when a view attaches, and the view reports its own after the
+  // attach, so a window that died holding one does not hold either for good.
   let draftReported = false;
   function reportDraft(hasDraft = !!input.value.trim() || view.attachments.length > 0) {
     if (hasDraft === draftReported || !view.session) return;
@@ -3412,6 +3416,9 @@ function createConversationView(getSession, container) {
     renderStatus();
     let res;
     try { res = await window.api.agent.attach(view.session.sessionId); } catch { res = null; }
+    // Main has just forgotten any draft (#941): say what this composer holds now.
+    draftReported = false;
+    reportDraft();
     const held = pending;
     pending = null;
     view.attaching = false;

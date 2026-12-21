@@ -113,6 +113,8 @@ function createPolicy(ctx) {
       ...SENTENCES,
       alreadyRunning: (id) => `A task is already running for this session: ${id}. Poll it with taskResult, or cancel it with cancelTask.`,
       timeoutAfter: (s) => `The task took longer than ${s} second${s === 1 ? '' : 's'} and was stopped.`,
+      // The message the caller is sent when its task ends (#941): kind, id and state, and where the result is.
+      ended: (id, state) => `Switchboard: the task ${id} you started has ended (${state}). Call taskResult with this id for its summary and branch.`,
     },
     preamble: preambleFor,
     // `spawnKind: 'task'` keeps the session audible (its asks raise attention) and marks the row for what it is.
@@ -177,6 +179,8 @@ function createPolicy(ctx) {
         if (request && request.id != null && rec.state === 'running' && !rec.openAsks.has(String(request.id))) {
           const id = String(request.id);
           rec.openAsks.set(id, api.setTimer(() => onBound(rec, id, api), ASK_BOUND_MS));
+          // A result call waiting for the task answers now: the task needs the user (#941).
+          api.wake(rec);
         }
         return null;
       },
@@ -212,12 +216,12 @@ function createPolicy(ctx) {
 }
 
 /**
- * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx, access }. `maxMs` shortens the 30-minute cap for a measurement.
+ * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx, access, notifyCaller }. `maxMs` shortens the 30-minute cap for a measurement.
  * With a `project` on a start the worktree and the trust read are the target's (spec 51, P7).
- * -> { targets(), start({ backend, prompt, project }), result(id), cancel(id), release() }
+ * -> { targets(), start({ backend, prompt, project }), result(id), waitResult(id, seconds), cancel(id), release() }
  */
-function createTaskRunner({ projectPath, callerTag, callerIsChild = false, maxMs, ctx, access } = {}) {
-  return createChildRunner(createPolicy(ctx || {}), { projectPath, callerTag, callerIsChild, maxMs, ctx, access });
+function createTaskRunner({ projectPath, callerTag, callerIsChild = false, maxMs, ctx, access, notifyCaller = false } = {}) {
+  return createChildRunner(createPolicy(ctx || {}), { projectPath, callerTag, callerIsChild, maxMs, ctx, access, notifyCaller });
 }
 
 // For the tests: the app-wide count starts empty in each file.
