@@ -124,7 +124,7 @@ test('a caller lists the two tools, starts a review, polls running, then reads t
   const w = await world('a');
   const list = await rpc(w.client, { jsonrpc: '2.0', id: nextRpc++, method: 'tools/list' });
   const tools = list.json.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['startReview', 'reviewResult']);
+  assert.deepEqual(tools.map((t) => t.name), ['startReview', 'reviewResult', 'cancelReview']);
   assert.deepEqual(tools[0].inputSchema.properties.backend.enum, ['pi-native']);
 
   const started = await call(w.client, 'startReview', { backend: 'pi-native', prompt: 'Review src/a.js.' });

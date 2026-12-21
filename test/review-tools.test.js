@@ -28,6 +28,7 @@ function fakeRunner({ targets = [{ id: 'alpha', label: 'Alpha' }, { id: 'beta', 
     targets: () => targets,
     start: async (a) => { calls.push(['start', a]); return start ? start(a) : { ok: true, accepted: { id: 'r1', backend: a.backend, state: 'running', startedAt: 'T', maxMinutes: 10, pollAfterSeconds: 30 } }; },
     result: (id) => { calls.push(['result', id]); return answers[id] || { ok: false, error: 'There is no review with that id for this session.' }; },
+    cancel: (id) => { calls.push(['cancel', id]); return answers[id] || { ok: false, error: 'There is no review with that id for this session.' }; },
     release() {},
   };
 }
@@ -200,4 +201,28 @@ test('the group names no backend id and shares no tool name with another group',
     assert.ok(!DISCOVERY_TOOLS.some((t) => t.name === name));
     assert.notEqual(name, 'openDiff');
   }
+});
+
+test('cancelReview hands the id to the runner\'s cancel and answers its state; an unknown id is an isError sentence (#942)', async () => {
+  const answers = { a: { ok: true, result: { id: 'a', state: 'stopped', reason: 'The calling session cancelled the review.', sessionId: 's' } } };
+  const runner = fakeRunner({ answers });
+  const h = open({ groups: ['review'], review: runner });
+  const res = await h.call('cancelReview', { id: 'a' });
+  assert.equal(res.isError, undefined);
+  assert.deepEqual(json(res), answers.a.result);
+  const gone = await h.call('cancelReview', { id: 'zz' });
+  assert.equal(gone.isError, true);
+  assert.equal(gone.content[0].text, 'There is no review with that id for this session.');
+  const bad = await h.call('cancelReview', { id: '  ' });
+  assert.equal(bad.isError, true);
+  assert.deepEqual(runner.calls, [['cancel', 'a'], ['cancel', 'zz']], 'a bad id never reaches the runner, and cancel never calls result');
+  h.close();
+
+  const old = fakeRunner();
+  delete old.cancel;
+  const h2 = open({ groups: ['review'], review: old });
+  const refused = await h2.call('cancelReview', { id: 'a' });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.content[0].text, 'Reviews are not available for this session.');
+  h2.close();
 });

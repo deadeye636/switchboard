@@ -299,3 +299,28 @@ test('a short worktree name that is taken falls back to the whole task id', asyn
   const accepted = await startOk(w);
   assert.deepEqual(w.calls.created.map((c) => c.taskId), [accepted.id.slice(0, 8), accepted.id]);
 });
+
+test('the caller cancels its running task: stopped with a cancel reason, its text, branch and worktree kept, no bound left (#942)', async () => {
+  const w = world();
+  const { id } = await startOk(w);
+  const o = w.obs();
+  o.onBusy(true);
+  o.onEntry({}, 'Renamed two of three.');
+  o.onAsk({ id: 'q1', kind: 'approval' });
+  assert.equal(w.runner.result(id).result.state, 'needs-input');
+  const res = w.runner.cancel(id);
+  assert.equal(res.ok, true);
+  const r = res.result;
+  assert.equal(r.state, 'stopped');
+  assert.equal(r.reason, SENTENCES.cancelled);
+  assert.equal(r.text, 'Renamed two of three.');
+  assert.equal(r.branch, 'switchboard/task-x');
+  assert.equal(r.worktreePath, WT);
+  assert.equal(w.session().kills, 1);
+  assert.deepEqual(w.calls.aborted, [w.calls.open[0].id]);
+  assert.deepEqual(w.calls.removed, [], 'the worktree and branch stay (E8)');
+  assert.deepEqual(w.armed(), [], 'neither the cap nor the question bound is left');
+  assert.deepEqual(w.runner.cancel(id), w.runner.result(id), 'cancelling it again answers its final state');
+  assert.equal(w.runner.cancel('nope').error, SENTENCES.unknownId);
+  await startOk(w, 'The right task this time.');
+});

@@ -513,3 +513,47 @@ test('narration before the plan does not beat it; a failed model call is no answ
   assert.deepEqual(await g.runner.start({ backend: 'pi-native', prompt: 'x' }), { ok: false, error: SENTENCES.callerEnded });
   assert.equal(g.calls.open.length, 0);
 });
+
+test('the caller cancels its running review: turn aborted, session stopped once, a cancel reason, and the next review can start (#942)', async () => {
+  const w = world();
+  const id = await startOk(w);
+  w.obs().onBusy(true);
+  w.obs().onEntry({}, 'half of it');
+  const res = w.runner.cancel(id);
+  assert.equal(res.ok, true);
+  assert.equal(res.result.state, 'stopped');
+  assert.equal(res.result.reason, SENTENCES.cancelled);
+  assert.notEqual(SENTENCES.cancelled, SENTENCES.sessionStopped, 'told apart from a stop by the user');
+  assert.deepEqual(res.result, w.runner.result(id).result, 'the answer is what reviewResult answers');
+  assert.deepEqual(w.calls.aborted, [w.calls.open[0].id]);
+  const first = w.session();
+  assert.equal(first.kills, 1);
+  assert.deepEqual(w.armed(), [], 'the cap timer is cleared');
+  w.obs().onBusy(false, 'stopped');
+  w.obs().onExit({ exitCode: 0 });
+  assert.equal(w.runner.result(id).result.reason, SENTENCES.cancelled, 'the late idle and exit change nothing');
+  assert.deepEqual(w.runner.cancel(id), w.runner.result(id), 'a second cancel answers the final state');
+  assert.equal(first.kills, 1, 'and stops nothing twice');
+  await startOk(w, 'pi-native', 'The right prompt this time.');
+});
+
+test('cancelling an ended review changes nothing; a foreign or unknown id answers the result sentence (#942)', async () => {
+  const w = world();
+  const id = await startOk(w);
+  w.obs().onBusy(true);
+  w.obs().onEntry({}, 'Looks fine.');
+  w.obs().onBusy(false);
+  const done = w.runner.result(id);
+  assert.equal(done.result.state, 'done');
+  assert.deepEqual(w.runner.cancel(id), done);
+  assert.deepEqual(w.calls.aborted, []);
+
+  const a = world();
+  const theirs = await startOk(a);
+  const b = world();
+  assert.deepEqual(b.runner.cancel(theirs), { ok: false, error: SENTENCES.unknownId });
+  assert.deepEqual(b.runner.cancel('nope'), b.runner.cancel(theirs));
+  assert.deepEqual(b.runner.cancel(42), b.runner.cancel(theirs));
+  assert.equal(a.runner.result(theirs).result.state, 'running', 'another session cannot cancel it');
+  assert.equal(a.session().kills, 0);
+});

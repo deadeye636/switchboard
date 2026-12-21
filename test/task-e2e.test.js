@@ -116,7 +116,7 @@ test('a caller lists the task tools, starts a task in its worktree, sees needs-i
   const client = clientOf(injection);
 
   const tools = (await rpc(client, { jsonrpc: '2.0', id: nextRpc++, method: 'tools/list' })).json.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['startTask', 'taskResult']);
+  assert.deepEqual(tools.map((t) => t.name), ['startTask', 'taskResult', 'cancelTask']);
   assert.deepEqual(tools[0].inputSchema.properties.backend.enum, ['claude-native']);
 
   const started = await call(client, 'startTask', { backend: 'claude-native', prompt: 'Rename helper() to assist().' });

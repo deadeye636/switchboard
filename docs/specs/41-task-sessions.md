@@ -288,6 +288,14 @@ so a task cannot start a task (E11). `ownServerSource` (`src/app/mcp-inject.js`)
 releases it once with the launch, which stops a running task (E8: its row and its worktree stay). The bridge
 (`src/servers/mcp-bridge.js`) lists the group only for a registration that carries `entry.tasks`.
 
+Since #942 the group has a third tool, `cancelTask` (`id`): the caller stops its own task, as `cancelReview` does for a
+review (spec 39). Only the caller's own ids are found, so a foreign, unknown or expired id answers the sentence
+`taskResult` answers. A running task takes the timeout's path (turn aborted, session stopped, its open questions' timers
+cleared) and ends `stopped` with the reason "The calling session cancelled the task. Its worktree and branch are kept.";
+the result carries the text written so far, the branch and the worktree, as for any stopped task, and nothing is removed
+(E8). A task that has already ended is left as it is and answered with its final state. The caller can start the next
+task at once.
+
 The safety text in the field, the tool description and the README says what the start mode and the worktree are: requests
 to the target CLI, not a sandbox. Its own allow rules can let an edit or a command through without a question, and a
 path outside the worktree is not blocked (plan R2; the review's field says the same about its read-only modes).

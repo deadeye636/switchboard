@@ -514,7 +514,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   [`specs/37-claude-on-the-seam.md`](specs/37-claude-on-the-seam.md).
 - **The review tool (#507, slice 2b)** — an opt-in `reviewTools` launch option on Claude and claude-native (and since #808 on Codex, agy, Pi and pi-native) adds a
   `review` group to the session's own MCP endpoint: `startReview` answers an id at once and `reviewResult` answers
-  running or the reply (a call does not block, because each CLI times tool calls out differently). The review is a
+  running or the reply (a call does not block, because each CLI times tool calls out differently), and since #942
+  `cancelReview` lets the caller stop its own review. The review is a
   real pipe-driven session of the target (claude-native in plan mode, pi-native behind its approval gate) in the
   caller's folder, on the model set for that backend in Switchboard. Claude's plan mode answers on Sonnet at the
   least (a Haiku setting is raised) and on Opus when no model is set, so setting one keeps a review off Opus. Every approval it asks for is refused and counted. It gets no
@@ -525,7 +526,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   [`specs/39-review-tool.md`](specs/39-review-tool.md).
 - **Tasks on another backend (#804)** — an opt-in `taskTools` launch option on the callers that have `reviewTools`
   adds a `tasks` group to the session's own MCP endpoint: `startTask` answers an id and a branch at once, `taskResult`
-  answers running, `needs-input` while a question waits, or the result. The task is a pipe-driven session of the target
+  answers running, `needs-input` while a question waits, or the result, and since #942 `cancelTask` stops it (worktree
+  and branch kept). The task is a pipe-driven session of the target
   (claude-native in its default permission mode, pi-native behind its approval gate) in a git worktree the app makes
   under its data folder, on a branch of its own; nothing is merged, and the caller gets the branch. It starts only when
   the target already trusts the project, and the worktree takes that trust over and gives it back on removal. Its

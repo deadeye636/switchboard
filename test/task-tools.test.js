@@ -27,6 +27,7 @@ function fakeRunner({ targets = [{ id: 'alpha', label: 'Alpha' }], start, answer
     targets: () => targets,
     start: async (a) => { calls.push(['start', a]); return start ? start(a) : { ok: true, accepted: { id: 't1', backend: a.backend, state: 'running', branch: 'switchboard/task-t1', maxMinutes: 30, pollAfterSeconds: 30 } }; },
     result: (id) => { calls.push(['result', id]); return answers[id] || { ok: false, error: 'There is no task with that id for this session.' }; },
+    cancel: (id) => { calls.push(['cancel', id]); return answers[id] || { ok: false, error: 'There is no task with that id for this session.' }; },
     release() { this.releases += 1; },
   };
 }
@@ -131,4 +132,28 @@ test('the own-server source hands the task runner to the registration and releas
   source.release();
   source.release();
   assert.equal(runner.releases, 1, 'the caller\'s launch is over: its task is stopped, once');
+});
+
+test('cancelTask hands the id to the runner\'s cancel and answers its state; an unknown id is an isError sentence (#942)', async () => {
+  const answers = { a: { ok: true, result: { id: 'a', state: 'stopped', reason: 'The calling session cancelled the task.', sessionId: 's' } } };
+  const runner = fakeRunner({ answers });
+  const h = open({ groups: ['tasks'], tasks: runner });
+  const res = await h.call('cancelTask', { id: 'a' });
+  assert.equal(res.isError, undefined);
+  assert.deepEqual(json(res), answers.a.result);
+  const gone = await h.call('cancelTask', { id: 'zz' });
+  assert.equal(gone.isError, true);
+  assert.equal(gone.content[0].text, 'There is no task with that id for this session.');
+  const bad = await h.call('cancelTask', { id: '  ' });
+  assert.equal(bad.isError, true);
+  assert.deepEqual(runner.calls, [['cancel', 'a'], ['cancel', 'zz']], 'a bad id never reaches the runner, and cancel never calls result');
+  h.close();
+
+  const old = fakeRunner();
+  delete old.cancel;
+  const h2 = open({ groups: ['tasks'], tasks: old });
+  const refused = await h2.call('cancelTask', { id: 'a' });
+  assert.equal(refused.isError, true);
+  assert.equal(refused.content[0].text, 'Tasks are not available for this session.');
+  h2.close();
 });

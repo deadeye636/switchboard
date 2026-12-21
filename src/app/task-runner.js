@@ -41,6 +41,7 @@ const SENTENCES = {
   timeout: 'The task took longer than 30 minutes and was stopped.',
   askUnanswered: 'The task asked the user for an answer and none came within 10 minutes, so the question was refused and the task stopped.',
   sessionStopped: 'The task session was stopped.',
+  cancelled: 'The calling session cancelled the task. Its worktree and branch are kept.',
   callerEnded: 'The calling session ended.',
   appQuitting: 'The app is quitting.',
   running: `Still working; do not call again for ${POLL_AFTER_SECONDS} seconds.`,
@@ -110,7 +111,7 @@ function createPolicy(ctx) {
     linkKind: 'task',
     sentences: {
       ...SENTENCES,
-      alreadyRunning: (id) => `A task is already running for this session: ${id}. Poll it with taskResult.`,
+      alreadyRunning: (id) => `A task is already running for this session: ${id}. Poll it with taskResult, or cancel it with cancelTask.`,
       timeoutAfter: (s) => `The task took longer than ${s} second${s === 1 ? '' : 's'} and was stopped.`,
     },
     preamble: preambleFor,
@@ -213,7 +214,7 @@ function createPolicy(ctx) {
 /**
  * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx, access }. `maxMs` shortens the 30-minute cap for a measurement.
  * With a `project` on a start the worktree and the trust read are the target's (spec 51, P7).
- * -> { targets(), start({ backend, prompt, project }), result(id), release() }
+ * -> { targets(), start({ backend, prompt, project }), result(id), cancel(id), release() }
  */
 function createTaskRunner({ projectPath, callerTag, callerIsChild = false, maxMs, ctx, access } = {}) {
   return createChildRunner(createPolicy(ctx || {}), { projectPath, callerTag, callerIsChild, maxMs, ctx, access });

@@ -49,7 +49,7 @@ const TERMINAL = new Set(['done', 'failed', 'timeout', 'stopped']);
  * shortens it, to one second at the least; anything that is not a number below the policy's cap keeps the cap.
  * `access` is optional (`project-access.js` `forCaller`, spec 51): a start naming a `project` asks `access.check('start', ref)`
  * first and then runs against the target's path (prepare, cwd, stored model); without it a named project is refused.
- * -> { targets(), start({ backend, prompt, project }), result(id), release() }
+ * -> { targets(), start({ backend, prompt, project }), result(id), cancel(id), release() }
  */
 function createChildRunner(policy, { projectPath, callerTag, callerIsChild = false, maxMs, ctx, access } = {}) {
   const S = policy.sentences;
@@ -373,6 +373,31 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     return { ok: true, result: typeof policy.project === 'function' ? policy.project(rec, base) : base };
   }
 
+  /**
+   * The caller cancels a child it started (#942). A running one is stopped like a timed-out one (its turn aborted, its
+   * session stopped) and ends `stopped` with the cancel sentence, so it is told apart from a stop by the user; an ended
+   * one is left as it is. Either way the answer is what `result` answers now. Only this runner's records are looked at,
+   * so a foreign, unknown or expired id answers the same sentence as `result`.
+   * -> { ok: true, result } | { ok: false, error }
+   */
+  function cancel(id) {
+    prune();
+    const rec = typeof id === 'string' ? records.get(id) : null;
+    if (!rec) return { ok: false, error: S.unknownId };
+    if (rec.state === 'running') {
+      if (quitting()) {
+        finish(rec, 'stopped', S.appQuitting);
+      } else {
+        const sid = sessionIdOf(rec);
+        if (sid && ctx.agentRpc && typeof ctx.agentRpc.abortTurn === 'function') {
+          Promise.resolve(ctx.agentRpc.abortTurn(sid)).catch(() => {});
+        }
+        finish(rec, 'stopped', S.cancelled);
+      }
+    }
+    return result(id);
+  }
+
   /** The caller's registration ended: a running child is stopped and every result is dropped (spec 39 O6, O7). */
   function release() {
     released = true;
@@ -382,7 +407,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     records.clear();
   }
 
-  return { targets, start, result, release };
+  return { targets, start, result, cancel, release };
 }
 
 module.exports = { createChildRunner, MAX_TEXT, MAX_PROMPT, POLL_AFTER_SECONDS, TERMINAL };

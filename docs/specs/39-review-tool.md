@@ -13,11 +13,12 @@ group**, `review`, and the first tool that **starts a session**. It adds no tran
 
 ## What changes for the user
 
-A Claude or claude-native session can be offered two tools, `startReview` and `reviewResult`. The agent calls
+A Claude or claude-native session can be offered the tools `startReview` and `reviewResult`, and since #942 `cancelReview`. The agent calls
 `startReview` with a target backend (for example `pi-native`) and a prompt ("review the change in the file I just
 edited for races"). Switchboard starts a real session of that backend in the same project folder, on a pipe, with no tab, sends the
 prompt as one turn, and answers the caller at once with an id. The caller polls `reviewResult(id)`; while the review runs
-it answers "running", when the turn ends it answers the text.
+it answers "running", when the turn ends it answers the text. A review started with the wrong prompt can be stopped with
+`cancelReview(id)`.
 
 The user sees:
 
@@ -92,7 +93,22 @@ Answers (one JSON object, `isError` only for a bad argument or an unknown id):
 | `done` | `id`, `text`, `truncated`, `refusedActions` (how many approvals the app refused, so the caller knows the reviewer wanted to do more than it was allowed), `sessionId` (the review session's current id, so `readSession` can read it when discovery is on), `elapsedMs` |
 | `failed` | `id`, `reason` (a fixed sentence: the session could not start, the process ended before it answered, the turn ended without a reply), `sessionId` when one exists |
 | `timeout` | `id`, `reason`, and whatever text had already been written, `truncated`; `sessionId` |
-| `stopped` | `id`, `reason` ("the review session was stopped", "the calling session ended", "the app is quitting"), `sessionId` |
+| `stopped` | `id`, `reason` ("the review session was stopped", "the calling session ended", "the app is quitting", "the calling session cancelled the review"), `sessionId` |
+
+**`cancelReview`** (#942)
+
+| Argument | Meaning |
+|---|---|
+| `id` | The id `startReview` answered. |
+
+The caller stops its own review, for example one started with the wrong prompt, instead of waiting out the 10 minutes
+while it uses the target's quota and blocks the caller's next review. The id is looked up in this runner's map only, like
+`reviewResult`: a foreign, unknown or expired id answers the same sentence. A running review takes the timeout's path
+(its turn aborted, its session stopped, the app-wide count freed) and ends `stopped` with the reason "The calling session
+cancelled the review.", so it is told apart from a stop by the user ("the review session was stopped"). A review that has
+already ended is left as it is. Either way the answer is the object `reviewResult` would answer now. After a cancel the
+caller can start the next review at once. A cancel while the app is quitting reports "The app is quitting." instead and
+calls nothing into the closing app. As built: `cancel(id)` in `src/app/child-runner.js`, shared with the task runner.
 
 How long a result is kept (O6): **in memory, per registration, the last 8 results, dropped when the registration is
 released (the caller's session ends) or after one hour**, whichever is first. The review session's own transcript is the

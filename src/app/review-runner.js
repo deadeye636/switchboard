@@ -34,6 +34,7 @@ const SENTENCES = {
   noReply: 'The review turn ended without a reply.',
   timeout: 'The review took longer than 10 minutes and was stopped.',  // the sentence for the cap as shipped
   sessionStopped: 'The review session was stopped.',
+  cancelled: 'The calling session cancelled the review.',
   callerEnded: 'The calling session ended.',
   appQuitting: 'The app is quitting.',
   running: `Still reviewing; do not call again for ${POLL_AFTER_SECONDS} seconds.`,
@@ -52,7 +53,7 @@ const POLICY = {
   sentences: {
     ...SENTENCES,
     callerIsChild: SENTENCES.callerIsReview,
-    alreadyRunning: (id) => `A review is already running for this session: ${id}. Poll it with reviewResult.`,
+    alreadyRunning: (id) => `A review is already running for this session: ${id}. Poll it with reviewResult, or cancel it with cancelReview.`,
     timeoutAfter: (s) => `The review took longer than ${s} second${s === 1 ? '' : 's'} and was stopped.`,
   },
   preamble: () => PREAMBLE,
@@ -75,7 +76,7 @@ const POLICY = {
 /**
  * deps: { projectPath, callerTag, callerIsReview, maxMs, ctx }. `maxMs` is a test seam for the cap (spec 39, M7): it
  * only shortens it, to one second at the least; anything that is not a number below 10 minutes keeps 10 minutes.
- * -> { targets(), start({ backend, prompt, project }), result(id), release() }
+ * -> { targets(), start({ backend, prompt, project }), result(id), cancel(id), release() }
  */
 function createReviewRunner({ projectPath, callerTag, callerIsReview = false, maxMs, ctx, access } = {}) {
   return createChildRunner(POLICY, { projectPath, callerTag, callerIsChild: callerIsReview, maxMs, ctx, access });
