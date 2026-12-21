@@ -43,6 +43,8 @@ function reviewTools(targets) {
           backend,
           prompt: { type: 'string', description: `What to review and what to look for. At most ${MAX_PROMPT} characters; name the files.` },
           project: { type: 'string', description: 'Optional. Another project, by an id from listProjects or by its exact name, to start there instead of in this project. Needs the user\'s start grant on that project; a refusal is final. Omit it for this project.' },
+          model: { type: 'string', description: `Optional. A model for this review, only one the user released for that backend: ${releasedText(targets, 'models')}. Omit it for the model set in Switchboard.` },
+          effort: { type: 'string', description: `Optional. An effort level for this review, only one the user released for that backend: ${releasedText(targets, 'efforts')}. Omit it for the level set in Switchboard.` },
         },
         required: ['backend', 'prompt'],
       },
@@ -74,6 +76,17 @@ function reviewTools(targets) {
   ];
 }
 
+// The values released per target (#940), as the argument's description says them: "claude-native: haiku, sonnet; …".
+function releasedText(targets, key) {
+  const rows = (Array.isArray(targets) ? targets : [])
+    .filter((t) => t && typeof t.id === 'string')
+    .map((t) => {
+      const values = t.released && Array.isArray(t.released[key]) ? t.released[key] : [];
+      return `${t.id}: ${values.length ? values.join(', ') : 'none'}`;
+    });
+  return rows.length ? rows.join('; ') : 'none';
+}
+
 function fail(text) { return { isError: true, content: [{ type: 'text', text }] }; }
 function ok(value) { return { content: [{ type: 'text', text: JSON.stringify(value) }] }; }
 
@@ -92,7 +105,15 @@ async function run(toolName, args, { runner, log } = {}) {
       if (!nonEmpty(a.backend)) return fail('backend must be a non-empty string');
       if (typeof a.prompt !== 'string') return fail('prompt must be a string');
       if (a.project !== undefined && a.project !== null && typeof a.project !== 'string') return fail('project must be a string');
-      const res = await runner.start({ backend: a.backend, prompt: a.prompt, ...(nonEmpty(a.project) ? { project: a.project } : {}) });
+      for (const key of ['model', 'effort']) {
+        if (a[key] !== undefined && a[key] !== null && typeof a[key] !== 'string') return fail(`${key} must be a string`);
+      }
+      const res = await runner.start({
+        backend: a.backend, prompt: a.prompt,
+        ...(nonEmpty(a.project) ? { project: a.project } : {}),
+        ...(nonEmpty(a.model) ? { model: a.model.trim() } : {}),
+        ...(nonEmpty(a.effort) ? { effort: a.effort.trim() } : {}),
+      });
       if (!res || res.ok !== true) return fail(res && nonEmpty(res.error) ? res.error : FAILED);
       return ok(res.accepted);
     }

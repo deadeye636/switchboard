@@ -288,6 +288,9 @@ so a task cannot start a task (E11). `ownServerSource` (`src/app/mcp-inject.js`)
 releases it once with the launch, which stops a running task (E8: its row and its worktree stay). The bridge
 (`src/servers/mcp-bridge.js`) lists the group only for a registration that carries `entry.tasks`.
 
+Since #940 `startTask` takes an optional `model` and `effort`, released per target in its settings (spec 39, "Caller's
+model and effort"); the task's permission mode and approval gate stay its profile's.
+
 Since #941 `taskResult` takes an optional `waitSeconds` (at most 45 s; it answers as soon as the task ends or needs the
 user), and a pipe-driven caller with `runEndMessages` on is sent a message when its task ends; spec 39, "Telling the
 caller" and O9, has both.

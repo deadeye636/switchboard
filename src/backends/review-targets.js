@@ -17,6 +17,31 @@ function profileOf(descriptor, hook = 'reviewProfile') {
   return profile;
 }
 
+/**
+ * What a calling session may pick for a run on this backend (#940): the descriptor's `childChoices` —
+ * `{ model: { option, releasedBy }, effort: { option, releasedBy } }`, each half optional — checked against its own
+ * `configFields`: `option` is the launch option the value goes into, `releasedBy` the field of lines that releases
+ * values. The effort half also carries the levels the option's select offers. A half that names a field the backend
+ * does not declare is left out, so nothing can be released through it.
+ */
+function callerChoicesOf(d) {
+  const declared = d && d.childChoices;
+  if (!declared || typeof declared !== 'object') return null;
+  const fields = Array.isArray(d.configFields) ? d.configFields : [];
+  const field = (id) => fields.find((x) => x && x.id === id) || null;
+  const out = {};
+  for (const kind of ['model', 'effort']) {
+    const c = declared[kind];
+    if (!c || typeof c.option !== 'string' || typeof c.releasedBy !== 'string') continue;
+    const option = field(c.option);
+    if (!option || !field(c.releasedBy)) continue;
+    const half = { option: c.option, releasedBy: c.releasedBy };
+    if (kind === 'effort') half.levels = (Array.isArray(option.choices) ? option.choices : []).filter((v) => typeof v === 'string' && v);
+    out[kind] = half;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function targetsBy(hook, descriptors, launchable) {
   if (!launchable || typeof launchable.has !== 'function') return [];
   const out = [];
@@ -26,13 +51,14 @@ function targetsBy(hook, descriptors, launchable) {
     if (!launchable.has(d.id)) continue;
     const profile = profileOf(d, hook);
     if (!profile) continue;
-    out.push({ id: d.id, label: String(d.label || d.id), options: { ...profile.options } });
+    const choices = callerChoicesOf(d);
+    out.push({ id: d.id, label: String(d.label || d.id), options: { ...profile.options }, ...(choices ? { choices } : {}) });
   }
   return out;
 }
 
 /**
- * -> [{ id, label, options }] — the backends a review can start on, in the order given. `launchable` is a Set of ids;
+ * -> [{ id, label, options, choices? }] — the backends a review can start on, in the order given. `launchable` is a Set of ids;
  * without one nothing is offered.
  */
 function reviewTargets(descriptors, launchable) {
@@ -44,4 +70,4 @@ function taskTargets(descriptors, launchable) {
   return targetsBy('taskProfile', descriptors, launchable);
 }
 
-module.exports = { reviewTargets, taskTargets, profileOf };
+module.exports = { reviewTargets, taskTargets, profileOf, callerChoicesOf };

@@ -175,3 +175,17 @@ test('taskResult with waitSeconds waits through the runner; without it or with 0
   assert.deepEqual(runner.calls, [['wait', 'a', 20], ['result', 'a'], ['result', 'a']]);
   h.close();
 });
+
+test('startTask passes a model and an effort through, lists what is released per target, and refuses a non-string (#940)', async () => {
+  const runner = fakeRunner({ targets: [{ id: 'alpha', released: { models: ['haiku'], efforts: ['low'] } }, { id: 'beta' }] });
+  const h = open({ groups: ['tasks'], tasks: runner });
+  const tool = (await h.send('tools/list')).result.tools.find((t) => t.name === 'startTask');
+  assert.match(tool.inputSchema.properties.model.description, /alpha: haiku; beta: none/);
+  assert.match(tool.inputSchema.properties.effort.description, /alpha: low; beta: none/);
+  await h.call('startTask', { backend: 'alpha', prompt: 'x', model: ' haiku ', effort: 'low' });
+  assert.deepEqual(runner.calls[0], ['start', { backend: 'alpha', prompt: 'x', model: 'haiku', effort: 'low' }]);
+  const bad = await h.call('startTask', { backend: 'alpha', prompt: 'x', model: 3 });
+  assert.equal(bad.isError, true);
+  assert.equal(runner.calls.length, 1);
+  h.close();
+});

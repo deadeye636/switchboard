@@ -19,7 +19,7 @@ const TARGETS = [
 ];
 
 // A fake world. `open` decides what openTerminal answers; everything the runner did is recorded.
-function world({ open, quitting = false, callerIsReview = false, targets = TARGETS, notifyCaller = false } = {}) {
+function world({ open, quitting = false, callerIsReview = false, targets = TARGETS, notifyCaller = false, stored = {}, models = null, access } = {}) {
   const activeSessions = new Map([['caller-id', { _terminalTag: 'caller-tag', exited: false }]]);
   const calls = { open: [], sent: [], aborted: [], timeline: [], links: [], told: [] };
   const observers = new Map();
@@ -28,6 +28,9 @@ function world({ open, quitting = false, callerIsReview = false, targets = TARGE
   const ctx = {
     activeSessions,
     listTargets: () => targets,
+    storedOptions: (id) => stored[id] || {},
+    storedModel: (id) => (stored[id] && stored[id].model) || '',
+    listModels: async () => (models === 'fallback' ? { ok: true, models: [{ id: 'haiku' }], fallback: true } : models ? { ok: true, models } : { ok: false }),
     now: () => state.now,
     getAppQuitting: () => state.quitting,
     setTimer: (fn, ms) => { const t = { fn, ms, cleared: false, fired: false, unref() {} }; timers.push(t); return t; },
@@ -52,7 +55,7 @@ function world({ open, quitting = false, callerIsReview = false, targets = TARGE
       queueAppTurn: (id, msg) => { calls.told.push({ id, ...msg }); return { ok: true }; },
     },
   };
-  const runner = createReviewRunner({ projectPath: PROJECT, callerTag: 'caller-tag', callerIsReview, ctx, notifyCaller });
+  const runner = createReviewRunner({ projectPath: PROJECT, callerTag: 'caller-tag', callerIsReview, ctx, notifyCaller, access });
   const reviewId = () => calls.open[calls.open.length - 1].id;
   return {
     runner, ctx, calls, state, timers, activeSessions,
@@ -620,4 +623,94 @@ test('waitResult answers when the review ends, or with running when the wait is 
   assert.equal((await waited).result.state, 'running');
   assert.equal((await v.runner.waitResult(id2, 0)).result.state, 'running', 'no wait answers at once');
   assert.deepEqual(await v.runner.waitResult('nope', 5), { ok: false, error: SENTENCES.unknownId });
+});
+
+// #940: a caller may name a model and an effort the user released for the target.
+const CHOOSING = [
+  { id: 'claude-native', label: 'Claude (GUI)', options: { permissionMode: 'plan', promptSuggestionsOff: true },
+    choices: { model: { option: 'model', releasedBy: 'callerModels' }, effort: { option: 'effort', releasedBy: 'callerEfforts', levels: ['low', 'medium', 'high'] } } },
+  { id: 'pi-native', label: 'Pi (GUI)', options: { approvalGate: true } },
+];
+const RELEASED = { 'claude-native': { model: 'sonnet', callerModels: 'haiku\nsonnet', callerEfforts: 'low\nhigh' } };
+const MODELS = [{ id: 'haiku', effortLevels: [] }, { id: 'sonnet', effortLevels: ['low', 'medium', 'high'] }];
+
+test('a released model and effort reach the launch, for this run only; the profile stays (#940)', async () => {
+  const w = world({ targets: CHOOSING, stored: RELEASED, models: MODELS });
+  const res = await w.runner.start({ backend: 'claude-native', prompt: 'x', model: 'sonnet', effort: 'high' });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const { opts } = w.calls.open[0];
+  assert.equal(opts.model, 'sonnet');
+  assert.equal(opts.effort, 'high');
+  assert.equal(opts.permissionMode, 'plan', 'the profile\'s mode is not the caller\'s');
+  assert.equal(opts.promptSuggestionsOff, true);
+  const listed = w.runner.targets().find((t) => t.id === 'claude-native');
+  assert.deepEqual(listed.released, { models: ['haiku', 'sonnet'], efforts: ['low', 'high'] }, 'the caller can see what is released');
+});
+
+test('without model or effort the launch is as before, released or not (#940)', async () => {
+  const w = world({ targets: CHOOSING, stored: RELEASED, models: MODELS });
+  await startOk(w, 'claude-native');
+  const { opts } = w.calls.open[0];
+  assert.equal(opts.model, 'sonnet', 'the stored model');
+  assert.equal('effort' in opts, false);
+});
+
+test('a value that is not released, not offered or not taken by the model is refused, and nothing starts (#940)', async () => {
+  const cases = [
+    [{ model: 'opus' }, /not released/],
+    [{ effort: 'medium' }, /not released/],
+    [{ model: 'haiku', effort: 'high' }, /does not take the effort level "high"/],
+    [{ backend: 'pi-native', model: 'haiku' }, /does not let a calling agent choose a model/],
+  ];
+  for (const [args, re] of cases) {
+    const w = world({ targets: CHOOSING, stored: RELEASED, models: MODELS });
+    const res = await w.runner.start({ backend: 'claude-native', prompt: 'x', ...args });
+    assert.equal(res.ok, false, JSON.stringify(args));
+    assert.match(res.error, re);
+    assert.equal(w.calls.open.length, 0);
+    assert.deepEqual(w.armed(), []);
+  }
+  const notOffered = world({ targets: CHOOSING, stored: { 'claude-native': { callerModels: 'gone' } }, models: MODELS });
+  const res = await notOffered.runner.start({ backend: 'claude-native', prompt: 'x', model: 'gone' });
+  assert.match(res.error, /does not offer the model "gone"/);
+  const unknown = world({ targets: CHOOSING, stored: RELEASED, models: null });
+  assert.equal((await unknown.runner.start({ backend: 'claude-native', prompt: 'x', model: 'haiku' })).ok, true, 'no list to ask: the release decides');
+});
+
+test('an effort option the profile sets is never the caller\'s (#940)', async () => {
+  const targets = [{ ...CHOOSING[0], options: { ...CHOOSING[0].options, effort: 'low' } }];
+  const w = world({ targets, stored: RELEASED, models: MODELS });
+  const res = await w.runner.start({ backend: 'claude-native', prompt: 'x', effort: 'high' });
+  assert.equal(res.ok, false);
+  assert.equal(w.calls.open.length, 0);
+});
+
+test('an alias list the backend only fell back to is no list; a stored effort the chosen model does not take is refused; a busy caller is refused at once (#940)', async () => {
+  const fallback = world({ targets: CHOOSING, stored: { 'claude-native': { callerModels: 'claude-haiku-4-5' } }, models: 'fallback' });
+  assert.equal((await fallback.runner.start({ backend: 'claude-native', prompt: 'x', model: 'claude-haiku-4-5' })).ok, true);
+
+  const stored = { 'claude-native': { ...RELEASED['claude-native'], effort: 'high' } };
+  const mismatch = world({ targets: CHOOSING, stored, models: MODELS });
+  const res = await mismatch.runner.start({ backend: 'claude-native', prompt: 'x', model: 'haiku' });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /set in Switchboard; name a released effort level too/);
+  assert.equal(mismatch.calls.open.length, 0);
+
+  let asked = 0;
+  const busy = world({ targets: CHOOSING, stored: RELEASED, models: MODELS });
+  const first = await startOk(busy, 'claude-native');
+  busy.ctx.listModels = async () => { asked += 1; return { ok: true, models: MODELS }; };
+  const again = await busy.runner.start({ backend: 'claude-native', prompt: 'x', model: 'haiku' });
+  assert.match(again.error, new RegExp(first));
+  assert.equal(asked, 0, 'no model list is asked for a start the caps refuse');
+});
+
+test('a start in another project says that project\'s settings decide, not tools/list (#940)', async () => {
+  const access = { check: async () => ({ ok: true, path: '/projects/example/beta' }) };
+  const w = world({ targets: CHOOSING, stored: {}, models: MODELS, access });
+  const res = await w.runner.start({ backend: 'claude-native', prompt: 'x', project: 'beta', model: 'haiku' });
+  assert.equal(res.ok, false);
+  assert.match(res.error, /target project's settings decide/);
+  const here = world({ targets: CHOOSING, stored: {}, models: MODELS });
+  assert.match((await here.runner.start({ backend: 'claude-native', prompt: 'x', model: 'haiku' })).error, /Ask tools\/list/);
 });

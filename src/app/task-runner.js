@@ -218,7 +218,7 @@ function createPolicy(ctx) {
 /**
  * deps: { projectPath, callerTag, callerIsChild, maxMs, ctx, access, notifyCaller }. `maxMs` shortens the 30-minute cap for a measurement.
  * With a `project` on a start the worktree and the trust read are the target's (spec 51, P7).
- * -> { targets(), start({ backend, prompt, project }), result(id), waitResult(id, seconds), cancel(id), release() }
+ * -> { targets(), start({ backend, prompt, project, model, effort }), result(id), waitResult(id, seconds), cancel(id), release() }
  */
 function createTaskRunner({ projectPath, callerTag, callerIsChild = false, maxMs, ctx, access, notifyCaller = false } = {}) {
   return createChildRunner(createPolicy(ctx || {}), { projectPath, callerTag, callerIsChild, maxMs, ctx, access, notifyCaller });

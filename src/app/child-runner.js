@@ -12,13 +12,14 @@
 // table, the per-caller and app-wide caps, the timers, the end of a turn, the stop path, the caller ending — is here once.
 //
 // Electron-free and db-free, and it names no backend: the targets, their options and every effect arrive through `ctx`
-// (`listTargets`, `openTerminal`, `agentRpc`, `activeSessions`, `stopSession`, `timeline`, `linkSession`, `storedModel`,
+// (`listTargets`, `openTerminal`, `agentRpc`, `activeSessions`, `stopSession`, `timeline`, `linkSession`, `storedModel`, `storedOptions`, `listModels`,
 // `notifyProjectsChanged`, `getAppQuitting`, `now`, `setTimer`, `clearTimer`, `defer`, `log`), so `node --test` drives it
 // with fakes.
 
 const crypto = require('crypto');
 const { cutText } = require('../session/turn-view');
 const { REFUSAL: NO_ACCESS } = require('./project-access');
+const { samePath } = require('./path-containment');
 
 const MAX_PROMPT = 16000;
 const MAX_TEXT = 32768;           // code points (spec 39 O21)
@@ -55,7 +56,7 @@ const TERMINAL = new Set(['done', 'failed', 'timeout', 'stopped']);
  * `notifyCaller` (#941, the caller's `runEndMessages`): when a child ends, the caller is sent a message from the app
  * (`agentRpc.queueAppTurn`) naming its id, kind and state, unless the caller already fetched the final result, has ended,
  * or the app is quitting. Only a caller driven over a pipe has a queue to take it; a terminal caller is not sent anything.
- * -> { targets(), start({ backend, prompt, project }), result(id), waitResult(id, seconds), cancel(id), release() }
+ * -> { targets(), start({ backend, prompt, project, model, effort }), result(id), waitResult(id, seconds), cancel(id), release() }
  */
 function createChildRunner(policy, { projectPath, callerTag, callerIsChild = false, maxMs, ctx, access, notifyCaller = false } = {}) {
   const S = policy.sentences;
@@ -87,10 +88,22 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
   const sessionIdOf = (rec) => (rec.session ? idOfTag(rec.session._terminalTag) || rec.sessionId : rec.sessionId);
 
   function targets() {
-    try { return (ctx && typeof ctx.listTargets === 'function' ? ctx.listTargets() : []) || []; } catch (err) {
+    let list = [];
+    try { list = (ctx && typeof ctx.listTargets === 'function' ? ctx.listTargets() : []) || []; } catch (err) {
       log.warn(`${tag} the targets could not be listed: ${err.message}`);
       return [];
     }
+    // What the user released per target for this project (#940), so the caller does not have to guess.
+    return list.map((t) => {
+      if (!t || !t.choices || typeof ctx.storedOptions !== 'function') return t;
+      let stored = {};
+      try { stored = ctx.storedOptions(t.id, projectPath) || {}; } catch { stored = {}; }
+      const released = {
+        models: t.choices.model ? lines(stored[t.choices.model.releasedBy]) : [],
+        efforts: t.choices.effort ? lines(stored[t.choices.effort.releasedBy]) : [],
+      };
+      return { ...t, released };
+    });
   }
 
   function prune() {
@@ -229,7 +242,68 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
   }
 
   /** -> { ok: true, accepted } | { ok: false, error } */
-  async function start({ backend, prompt, project } = {}) {
+  // What the caller may pick for this run (#940): a model and an effort the user released for the target in its settings
+  // (`target.choices`, from the descriptor's `childChoices`), and that the target offers as far as its model list says.
+  // -> { ok: true, model, options } | { ok: false, error }. Nothing named: the stored model and options, as before.
+  const lines = (v) => String(v == null ? '' : v).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  function storedModelOf(target, startPath) {
+    try { return typeof ctx.storedModel === 'function' ? String(ctx.storedModel(target.id, startPath) || '') : ''; } catch { return ''; }
+  }
+  async function chosenFor(target, startPath, { model, effort, elsewhere = false }) {
+    const storedModel = storedModelOf(target, startPath);
+    if (!model && !effort) return { ok: true, model: storedModel, options: {} };
+    let stored = {};
+    try { stored = (typeof ctx.storedOptions === 'function' ? ctx.storedOptions(target.id, startPath) : null) || {}; } catch { stored = {}; }
+    const choices = target.choices || {};
+    const kind = policy.name;
+    // tools/list shows what this caller's own project releases; a start in another project reads that project's settings.
+    const ask = elsewhere ? 'The target project\'s settings decide what is released there.' : 'Ask tools/list for the ones that are.';
+    if (model && !choices.model) return { ok: false, error: `${target.label} does not let a calling agent choose a model for a ${kind}.` };
+    if (effort && !choices.effort) return { ok: false, error: `${target.label} does not let a calling agent choose an effort level for a ${kind}.` };
+    if (model && !lines(stored[choices.model.releasedBy]).includes(model)) {
+      return { ok: false, error: `The model "${model}" is not released for a ${kind} on ${target.label}. ${ask}` };
+    }
+    if (effort && !lines(stored[choices.effort.releasedBy]).includes(effort)) {
+      return { ok: false, error: `The effort level "${effort}" is not released for a ${kind} on ${target.label}. ${ask}` };
+    }
+    if (effort && Array.isArray(choices.effort.levels) && !choices.effort.levels.includes(effort)) {
+      return { ok: false, error: `${target.label} has no effort level "${effort}".` };
+    }
+    // The profile's own options are never the caller's to set (the permission mode, the approval gate).
+    if (effort && target.options && Object.prototype.hasOwnProperty.call(target.options, choices.effort.option)) {
+      return { ok: false, error: `${target.label} does not let a calling agent choose an effort level for a ${kind}.` };
+    }
+    // What the target offers, where its model list can say: a model it does not list, an effort its model does not take.
+    let rows = null;
+    if (typeof ctx.listModels === 'function') {
+      try {
+        const res = await ctx.listModels(target.id);
+        // A list the backend only fell back to (its aliases, no answer from the CLI) is no list: the release decides.
+        rows = res && res.ok !== false && res.fallback !== true && Array.isArray(res.models) && res.models.length ? res.models : null;
+      } catch { rows = null; }
+    }
+    const idOf = (r) => (typeof r === 'string' ? r : String((r && (r.id || r.value)) || ''));
+    if (model && rows && !rows.some((r) => idOf(r) === model)) {
+      return { ok: false, error: `${target.label} does not offer the model "${model}".` };
+    }
+    const runModel = model || storedModel;
+    // The effort this run would have: the caller's, else the stored one. A model the caller picked that does not take the
+    // stored level is refused too, rather than started on a combination nobody chose.
+    const effortOption = choices.effort ? choices.effort.option : null;
+    const runEffort = effort || (effortOption && typeof stored[effortOption] === 'string' ? stored[effortOption] : '');
+    if (runEffort && rows && runModel && (effort || model)) {
+      const row = rows.find((r) => idOf(r) === runModel);
+      const levels = row && Array.isArray(row.effortLevels) ? row.effortLevels : null;
+      if (levels && !levels.includes(runEffort)) {
+        return { ok: false, error: effort
+          ? `The model "${runModel}" on ${target.label} does not take the effort level "${runEffort}".`
+          : `The model "${runModel}" on ${target.label} does not take the effort level "${runEffort}" set in Switchboard; name a released effort level too.` };
+      }
+    }
+    return { ok: true, model: runModel, options: effort ? { [choices.effort.option]: effort } : {} };
+  }
+
+  async function start({ backend, prompt, project, model, effort } = {}) {
     if (released) return { ok: false, error: S.callerEnded };
     if (callerIsChild) return { ok: false, error: S.callerIsChild };
     if (quitting()) return { ok: false, error: S.quitting };
@@ -250,6 +324,21 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
       if (released) return { ok: false, error: S.callerEnded };
       if (quitting()) return { ok: false, error: S.quitting };
       startPath = checked.path;
+    }
+    // A model or an effort the caller named is checked before anything is counted (#940): a refused one starts nothing.
+    const chosenModel = typeof model === 'string' ? model.trim() : '';
+    const chosenEffort = typeof effort === 'string' ? effort.trim() : '';
+    // Only a start that names one waits on the check: a plain start reaches its caps in the same tick, as before.
+    let chosen = { ok: true, model: storedModelOf(target, startPath), options: {} };
+    if (chosenModel || chosenEffort) {
+      // A start the caps would refuse anyway does not wait for the model list first; the checks run again below.
+      const busy = [...records.values()].find((r) => r.state === 'running');
+      if (busy) return { ok: false, error: S.alreadyRunning(busy.id) };
+      if (policy.running.size >= policy.appCap) return { ok: false, error: S.appCap };
+      chosen = await chosenFor(target, startPath, { model: chosenModel, effort: chosenEffort, elsewhere: !samePath(startPath, projectPath) });
+      if (!chosen.ok) return { ok: false, error: chosen.error };
+      if (released) return { ok: false, error: S.callerEnded };
+      if (quitting()) return { ok: false, error: S.quitting };
     }
     const mine = [...records.values()].find((r) => r.state === 'running');
     if (mine) return { ok: false, error: S.alreadyRunning(mine.id) };
@@ -312,12 +401,13 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     // (owner, 2026-10-29), because Claude in plan mode ignores its own settings' model and falls back to Opus
     // (measured; it raises Haiku to Sonnet either way). None set sends an empty `model`, and the CLI decides (O15).
     // `spawnedBy` keeps the child from getting a group of the app's own server (depth 1).
-    let model = '';
-    try { model = typeof ctx.storedModel === 'function' ? String(ctx.storedModel(target.id, startPath) || '') : ''; } catch { model = ''; }
+    // A model or effort the caller chose (#940) replaces the stored one for this run only; the profile's options and the
+    // policy's launch options are merged around it, so neither can loosen them.
     const sessionOptions = {
       backendId: target.id,
       ...(target.options || {}),
-      model,
+      model: chosen.model,
+      ...chosen.options,
       ...policy.launchOptions(rec),
       spawnedBy: caller,
     };

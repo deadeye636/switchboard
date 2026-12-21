@@ -23,6 +23,8 @@ const fs = require('fs');
 const path = require('path');
 const claude = require('../claude');
 const appToolTexts = require('../app-tool-texts');
+// #940: what a calling session may pick for a review or task on this backend, released in its settings.
+const CALLER_CHOICES = appToolTexts.callerChoiceFields({ effortOption: 'effort', effortWord: 'Effort' });
 const { findOnPath } = require('../file-store');
 const { encodeProjectPath } = require('../../session/encode-project-path');
 const { TRANSPORT, TRANSPORT_ENTRYPOINT_ENV, TRANSPORT_ENTRYPOINT } = require('../claude/transport-marker');
@@ -65,6 +67,7 @@ const configFields = [
   ...['discoveryTools', 'reviewTools', 'taskTools'].map(id => claude.configFields.find(f => f.id === id)).filter(Boolean),
   // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
   appToolTexts.runEndMessagesField(),
+  ...CALLER_CHOICES.fields,
   // Claude's suggested next prompt, greyed out in the input and taken with Tab (#693). `--prompt-suggestions` is
   // part of this backend's launch, like `--verbose` (the CLI keeps them off in print mode without it — measured,
   // spec 32), and this option is the way OUT: an opt-out whose default, off, sends nothing — the configFields
@@ -356,6 +359,8 @@ module.exports = {
   // for first, and the review runner refuses every ask. No prompt suggestions: a review is one turn, and a suggested
   // next prompt nobody reads is a model call for nothing.
   reviewProfile: () => ({ options: { permissionMode: 'plan', promptSuggestionsOff: true } }),
+  // #940: the model and the effort a caller may pick, by option, each released through a field above.
+  childChoices: CALLER_CHOICES.childChoices,
   // The profile a writing task starts with (spec 41 E3, E4): `default`, the mode in which Claude asks before an edit
   // or a command, SENT as a flag (`permissionModeSent`) so neither the user's settings nor Claude's own auto mode
   // decide it; each ask reaches the task's row. No prompt suggestions, for the reason the review gives. The task already

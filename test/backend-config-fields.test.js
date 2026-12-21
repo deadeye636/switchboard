@@ -93,7 +93,7 @@ for (const backend of BACKENDS) {
     const bare = backend.buildLaunch({ ...CTX, options: {} });
 
     for (const f of backend.configFields) {
-      if (f.appliesAt === 'spawn' || f.appliesAt === 'runtime') continue;
+      if (f.appliesAt === 'spawn' || f.appliesAt === 'runtime' || f.appliesAt === 'child') continue;
 
       const value = probeValue(f);
       const options = { [f.id]: value };
@@ -217,6 +217,26 @@ for (const backend of BACKENDS) {
     }
   });
 
+  // A fourth honest exception (#940): `appliesAt: 'child'` — read when ANOTHER session starts a review or task on this
+  // backend, never at this backend's own launch. Not a free pass: the descriptor's `childChoices` must name the field as
+  // what releases a value, `src/backends/review-targets.js` must read that declaration and `src/app/child-runner.js` the
+  // released lines, or the control is dead. It has no per-session value, so it says `perSession: false`.
+  test(`${backend.id}: a child-read option is named by childChoices, read by the runner, and not per session`, () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const childFields = backend.configFields.filter(f => f.appliesAt === 'child');
+    if (!childFields.length) return;
+    const targetsSrc = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'backends', 'review-targets.js'), 'utf8'));
+    const runnerSrc = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'child-runner.js'), 'utf8'));
+    assert.ok(targetsSrc.includes('childChoices'), 'review-targets.js never reads childChoices');
+    assert.ok(runnerSrc.includes('releasedBy'), 'child-runner.js never reads what a childChoices half releases');
+    const named = Object.values(backend.childChoices || {}).map(c => c && c.releasedBy);
+    for (const f of childFields) {
+      assert.ok(named.includes(f.id), `${backend.id}.${f.id} is read for a child run, but no childChoices half names it`);
+      assert.equal(f.perSession, false, `${backend.id}.${f.id} is read from the settings alone, so it must say perSession: false`);
+    }
+  });
+
   test(`${backend.id}: an unset option adds nothing (the bare command line stays bare)`, () => {
     const bare = backend.buildLaunch({ ...CTX, options: {} });
     // Every field explicitly absent / empty must produce the same argv as no options at all — otherwise
@@ -271,4 +291,28 @@ test('no backend is left with a token gesture of a config surface', () => {
     assert.ok(backend.configFields.length >= 3,
       `${backend.id} declares ${backend.configFields.length} option(s) — that is not a configuration surface`);
   }
+});
+
+// The child-read exception above runs only over BACKENDS, which holds no pipe-driven backend, and the release fields
+// live on exactly those (#940). So the same check, over every built-in that declares one.
+test('the release fields of a review or task target are named by childChoices and not per session (#940)', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const runnerSrc = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'child-runner.js'), 'utf8'));
+  const { callerChoicesOf } = require('../src/backends/review-targets');
+  const natives = ['claude-native', 'pi-native', 'codex-native'].map((id) => require(`../src/backends/${id}`));
+  let seen = 0;
+  for (const backend of natives) {
+    const childFields = backend.configFields.filter(f => f.appliesAt === 'child');
+    const named = Object.values(backend.childChoices || {}).map(c => c && c.releasedBy);
+    for (const f of childFields) {
+      seen += 1;
+      assert.ok(named.includes(f.id), `${backend.id}.${f.id} is read for a child run, but no childChoices half names it`);
+      assert.equal(f.perSession, false, `${backend.id}.${f.id} must say perSession: false`);
+      assert.equal(f.type, 'lines', `${backend.id}.${f.id} releases values one per line`);
+    }
+    if (backend.childChoices) assert.ok(callerChoicesOf(backend), `${backend.id}.childChoices names fields it does not declare`);
+  }
+  assert.ok(seen >= 4, 'claude-native and pi-native each declare two release fields');
+  assert.ok(runnerSrc.includes('releasedBy'));
 });

@@ -43,7 +43,7 @@ Already recorded in spec 37 ("Later phases", slice 2b) and on #507. Binding for 
 | R1 | **Contract: handle and poll.** `startReview` answers an id; `reviewResult(id)` answers "running" or the text. Not one blocking call. | Spec 37 O2: a tool call has a per-CLI timeout (Claude about 5 min idle on HTTP, Codex 300 s in source, agy unknown), so a call that blocks for minutes is not safe on every caller. Polling holds whatever the timeout is. Since #941 the poll has two helpers: a bounded wait on the result call (O9) and, where the caller turns on `runEndMessages`, a message from the app when the run ends (see "Telling the caller"). |
 | R2 | **Runner: a real pipe-driven Switchboard session** through `src/app/agent-rpc.js`. claude-native and pi-native are the first targets. Not a headless one-shot CLI, not a request the user starts by hand. | Owner. The session, its approvals, its stop and its quit handling are the ones every pipe session already has. |
 | R3 | **Visible as a sidebar row**, recognisable as the caller's child. No tab of its own. | Owner. The user can always see and stop what the app started on their behalf. |
-| R4 | **Model: the target backend's default.** Changed (owner, 2026-10-29): the model stored for the target in Switchboard; none stored = the CLI decides (see O15 and "As built"). | Owner. The caller does not pick a model. |
+| R4 | **Model: the target backend's default.** Changed (owner, 2026-10-29): the model stored for the target in Switchboard; none stored = the CLI decides (see O15 and "As built"). **Changed (owner, 2026-12-21, #940):** the caller may name a `model` and an `effort` the user released for that target ("Caller's model and effort"); without them, or with nothing released, the stored model as before. | Owner. The caller picks only from what the user released. |
 | R5 | **Guardrails:** opt-in toggle `reviewTools` (off by default, declared per backend in `configFields`, `appliesAt: 'spawn'`); the review session gets no review tool (depth 1); one running review per caller; at most 10 minutes, then stopped; the answer capped at about 32 KB; read-only. | Owner. The exact read-only mechanism per backend is a descriptor declaration, never a `switch (backendId)` (CLAUDE.md reflex 5); this spec proposes it. |
 
 ## Design
@@ -69,7 +69,7 @@ answered; with no target the property has no `enum` (an empty one is not a valid
 and `startReview` is refused by the runner's "not available" sentence.
 
 No `paths` or `files` argument in v1 (O10): the session runs in the caller's folder and the prompt names what to look at.
-No `model` argument (R4).
+No `model` argument (R4) until #940; since then an optional `model` and `effort`, see "Caller's model and effort".
 
 Answers, as one compact JSON object in one `text` item (spec 35, D12):
 
@@ -109,6 +109,23 @@ cancelled the review.", so it is told apart from a stop by the user ("the review
 already ended is left as it is. Either way the answer is the object `reviewResult` would answer now. After a cancel the
 caller can start the next review at once. A cancel while the app is quitting reports "The app is quitting." instead and
 calls nothing into the closing app. As built: `cancel(id)` in `src/app/child-runner.js`, shared with the task runner.
+
+**Caller's model and effort** (#940)
+
+`startReview` and `startTask` take an optional `model` and `effort`. A target declares what may be picked in its descriptor,
+`childChoices: { model: { option, releasedBy }, effort: { option, releasedBy } }`: `option` is its own launch option (claude-native
+`model` and `effort`, pi-native `model` and `thinking`), `releasedBy` a field of lines in its settings, `callerModels` and
+`callerEfforts` (empty = nothing may be picked; global and per project; `appliesAt: 'child'`, read by the runner, never at the
+target's own launch). `src/backends/review-targets.js` (`callerChoicesOf`) reads the declaration, and `tools/list` names the
+released values per target in the description of both arguments. A value is refused with a sentence and no session starts when it
+is not released, when the effort option's select does not offer it, when the target's model list (#878) is answered and does not
+name the model, or when it names the model with levels that leave the effort out; with no list to ask (or only the aliases a
+backend falls back to), the release decides. A chosen model that does not take the stored effort level is refused too, unless
+the caller also names a released level. `tools/list` shows what the caller's own project releases; a start with `project`
+reads the target project's settings, and its refusal says so. The
+choice replaces the stored model or effort for that run only. It never sets an option of the profile: an effort option the profile
+sets is refused, and the profile and the policy's launch options are merged after the choice, so the permission mode and the
+approval gate stay. A plain start (neither argument) takes no extra step and launches as before.
 
 **Telling the caller** (#941)
 
@@ -529,7 +546,7 @@ exported `cutText`.
     reply, not by planning or calling tools that write. Be concise: the answer is cut at about 32 KB."). It is visible in the row as
     the first turn. Alternative: send the prompt as written (a model that does not know it is read-only will try to write and be
     refused, wasting turns).
-15. **O15 Model.** Decided as the target's default (R4). Open sub-point: "default" is the CLI's own default (recommended: the
+15. **O15 Model.** Decided as the target's default (R4); since #940 a caller may name a released model and effort for one run ("Caller's model and effort"). Open sub-point: "default" is the CLI's own default (recommended: the
     review sends no `model` option) or the user's configured default for that backend. T1 read the main-side backstop
     (`spawnOptionsFor`, `spawn.js:279-291`) as applying the stored `model` to the launch; T5's verifier (F3) found that
     `buildLaunch` never gets its merge, so the CLI's own default runs without help. **Changed (owner, 2026-10-29):** the

@@ -23,6 +23,8 @@
 
 const pi = require('../pi');
 const appToolTexts = require('../app-tool-texts');
+// #940: what a calling session may pick for a review or task on this backend; Pi's effort is its thinking level.
+const CALLER_CHOICES = appToolTexts.callerChoiceFields({ effortOption: 'thinking', effortWord: 'Thinking', modelNote: 'where Pi lists its models, as provider/id, the form that list uses, and a stored Provider still applies beside it' });
 const cacheWarming = require('../pi/cache-warming');
 const piTrust = require('../pi/trust');
 const { piExecCommand } = require('../pi/exec-command');
@@ -63,6 +65,7 @@ const configFields = [
       + 'substitutes (a semicolon, ampersand, pipe, angle bracket, backtick or $( ), and bash(*) allows every bash command, those included.' },
   // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
   appToolTexts.runEndMessagesField(),
+  ...CALLER_CHOICES.fields,
 ];
 
 function stripNotOffered(options) {
@@ -250,6 +253,8 @@ module.exports = {
   // The read-only profile a review session starts with (spec 39): the approval gate, so every command, file change
   // and MCP tool is asked for first, and the review runner refuses every ask.
   reviewProfile: () => ({ options: { approvalGate: true } }),
+  // #940: the model and the thinking level a caller may pick, each released through a field above.
+  childChoices: CALLER_CHOICES.childChoices,
   // The profile a writing task starts with (spec 41 E3, E4): the approval gate on, so every command, file change and
   // MCP tool is asked for first, and each ask reaches the task's row.
   taskProfile: () => ({ options: { approvalGate: true } }),

@@ -16,7 +16,7 @@ const WT = '/data/wt/the-task';
 const TARGETS = [{ id: 'claude-native', label: 'Claude (GUI)', options: { permissionMode: 'default', permissionModeSent: true } }];
 
 let w_maxMs;
-function world({ open, trusted = true, trustRequired = true, grant = { ok: true }, made, targets = TARGETS, worktreeTrusted = null } = {}) {
+function world({ open, trusted = true, trustRequired = true, grant = { ok: true }, made, targets = TARGETS, worktreeTrusted = null, stored = {} } = {}) {
   const activeSessions = new Map([['caller-id', { _terminalTag: 'caller-tag', exited: false }]]);
   const calls = { open: [], sent: [], aborted: [], links: [], created: [], removed: [], trustSet: [], answered: [] };
   const observers = new Map();
@@ -29,6 +29,7 @@ function world({ open, trusted = true, trustRequired = true, grant = { ok: true 
   const ctx = {
     activeSessions,
     listTargets: () => targets,
+    storedOptions: (id) => stored[id] || {},
     now: () => state.now,
     getAppQuitting: () => state.quitting,
     setTimer: (fn, ms) => { const t = { fn, ms, cleared: false, fired: false, unref() {} }; timers.push(t); return t; },
@@ -334,4 +335,18 @@ test('waitResult answers as soon as the task needs the user (#941)', async () =>
   const res = await waiting;
   assert.equal(res.result.state, 'needs-input');
   assert.equal(res.result.openQuestions, 1);
+});
+
+test('a task runs on a released model and effort; its profile stays (#940)', async () => {
+  const targets = TARGETS.map((t) => (t.id === 'claude-native'
+    ? { ...t, choices: { model: { option: 'model', releasedBy: 'callerModels' }, effort: { option: 'effort', releasedBy: 'callerEfforts', levels: ['low', 'high'] } } }
+    : t));
+  const w = world({ targets, stored: { 'claude-native': { callerModels: 'haiku', callerEfforts: 'low' } } });
+  const res = await w.runner.start({ backend: 'claude-native', prompt: 'Do it.', model: 'haiku', effort: 'low' });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  const { opts } = w.calls.open[0];
+  assert.equal(opts.model, 'haiku');
+  assert.equal(opts.effort, 'low');
+  assert.equal(opts.permissionMode, 'default');
+  assert.equal(opts.spawnKind, 'task');
 });
