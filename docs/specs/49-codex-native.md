@@ -483,6 +483,11 @@ command an `allow` rule names, and call a tool that says it only reads and write
 launch names a reviewer, `permissionsHold` (`src/backends/codex-native/launch-init.js`) compares all three and ends the start when one differs. An
 ordinary session names none and is not checked.
 
+**The caller's model and effort (#946).** `childChoices` names `model` and `effort`, released through `callerModels` and
+`callerEfforts` (spec 39, "Caller's model and effort"). The model goes on `thread/start`, the effort on `turn/start`; the three values above stay
+the profile's. The model list is `codex debug models`, so a model Codex hides or does not list is refused even when released (without an answer from the account it is the list bundled with the installed Codex). Codex itself does
+not refuse a level its model does not list (measured), so the app's check is the only one.
+
 **A finished task that is resumed.** Codex keeps a thread's policy, sandbox and reviewer, and a resume replaces each alone
 (measured). With nothing set in Switchboard the task goes on asking about everything. With only an approval policy set it
 became `on-request` without a sandbox, which asks about nothing, so the launch then adds the sandbox field's default

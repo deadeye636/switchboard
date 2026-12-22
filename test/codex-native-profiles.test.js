@@ -5,9 +5,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { start, opened, notices, log, until } = require('./helpers/codex-native-harness');
+const { start, opened, notices, log, send, until } = require('./helpers/codex-native-harness');
 const { launchInit, permissionsHold } = require('../src/backends/codex-native/launch-init');
 const codexNative = require('../src/backends/codex-native');
+const { callerChoicesOf } = require('../src/backends/review-targets');
 const PROFILES = [['a review', codexNative.reviewProfile().options], ['a task', codexNative.taskProfile().options]];
 
 for (const [what, options] of PROFILES) {
@@ -17,6 +18,26 @@ for (const [what, options] of PROFILES) {
     assert.deepEqual([params.approvalPolicy, params.sandbox, params.approvalsReviewer], [options.approvalMode, options.sandbox, 'user']);
   });
 }
+
+// #946: the options a run gets are the profile with the caller's released choice beside it (src/app/child-runner.js).
+for (const [what, options] of PROFILES) {
+  test(`${what} runs on the caller's model and effort, under the same permissions`, async (t) => {
+    const h = await opened(t, { options: { ...options, model: 'gpt-6-luna', effort: 'high' } });
+    await send(h, 'go');
+    const sent = await log(h);
+    const { params } = sent.find((m) => m.method === 'thread/start');
+    assert.deepEqual([params.model, params.approvalPolicy, params.sandbox, params.approvalsReviewer], ['gpt-6-luna', options.approvalMode, options.sandbox, 'user']);
+    assert.equal(sent.find((m) => m.method === 'turn/start').params.effort, 'high');
+  });
+}
+
+test('only the model and the effort are a caller\'s to pick, from what the user released', () => {
+  const choices = callerChoicesOf(codexNative);
+  assert.deepEqual([choices.model.option, choices.effort.option], ['model', 'effort']);
+  assert.deepEqual(choices.effort.levels, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+  for (const [what, options] of PROFILES) for (const c of [choices.model, choices.effort]) assert.equal(c.option in options, false, `${what} fixes ${c.option}`);
+  for (const id of ['callerModels', 'callerEfforts']) assert.equal(codexNative.configFields.find((f) => f.id === id).default, '', 'nothing is released by default');
+});
 
 const IN_FORCE = { never: { approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: { type: 'readOnly' } },
   untrusted: { approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandbox: { type: 'dangerFullAccess' } } };

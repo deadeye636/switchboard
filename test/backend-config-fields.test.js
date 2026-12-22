@@ -313,6 +313,6 @@ test('the release fields of a review or task target are named by childChoices an
     }
     if (backend.childChoices) assert.ok(callerChoicesOf(backend), `${backend.id}.childChoices names fields it does not declare`);
   }
-  assert.ok(seen >= 4, 'claude-native and pi-native each declare two release fields');
+  assert.equal(seen, natives.length * 2, 'every target of a review or task declares two release fields');
   assert.ok(runnerSrc.includes('releasedBy'));
 });

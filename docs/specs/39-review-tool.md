@@ -114,7 +114,7 @@ calls nothing into the closing app. As built: `cancel(id)` in `src/app/child-run
 
 `startReview` and `startTask` take an optional `model` and `effort`. A target declares what may be picked in its descriptor,
 `childChoices: { model: { option, releasedBy }, effort: { option, releasedBy } }`: `option` is its own launch option (claude-native
-`model` and `effort`, pi-native `model` and `thinking`), `releasedBy` a field of lines in its settings, `callerModels` and
+and codex-native `model` and `effort`, pi-native `model` and `thinking`), `releasedBy` a field of lines in its settings, `callerModels` and
 `callerEfforts` (empty = nothing may be picked; global and per project; `appliesAt: 'child'`, read by the runner, never at the
 target's own launch). `src/backends/review-targets.js` (`callerChoicesOf`) reads the declaration, and `tools/list` names the
 released values per target in the description of both arguments. A value is refused with a sentence and no session starts when it
@@ -124,8 +124,9 @@ backend falls back to), the release decides. A chosen model that does not take t
 the caller also names a released level. `tools/list` shows what the caller's own project releases; a start with `project`
 reads the target project's settings, and its refusal says so. The
 choice replaces the stored model or effort for that run only. It never sets an option of the profile: an effort option the profile
-sets is refused, and the profile and the policy's launch options are merged after the choice, so the permission mode and the
-approval gate stay. A plain start (neither argument) takes no extra step and launches as before.
+sets is refused, and the profile and the policy's launch options are merged after the choice, so the permission mode, the
+approval gate and Codex' policy, sandbox and reviewer stay. An effort named without a model, where none is stored either, is
+checked against the select only: which model the CLI then takes is its own configuration's answer. A plain start (neither argument) takes no extra step and launches as before.
 
 **Telling the caller** (#941)
 

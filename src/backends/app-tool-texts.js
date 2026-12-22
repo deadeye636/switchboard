@@ -60,17 +60,17 @@ function runEndMessagesField() {
 /**
  * The two fields that release what a calling session may pick when it starts a review or task on THIS backend (#940),
  * `callerModels` and `callerEfforts`, and the `childChoices` declaration that names them. `effortOption` is the backend's
- * own effort field (`effort`, `thinking`), `effortWord` how its settings call it. Read by the child runner, never at
+ * own effort field (`effort`, `thinking`), `effortWord` how its settings call it, `fixed` what its profiles hold. Read by the child runner, never at
  * this backend's own launch, hence `appliesAt: 'child'` and `perSession: false`.
  */
-function callerChoiceFields({ effortOption, effortWord, modelNote = '' }) {
+function callerChoiceFields({ effortOption, effortWord, modelNote = '', fixed = 'permission mode and the approval gate' }) {
   const fields = [
     { id: 'callerModels', label: 'Models a calling agent may choose', type: 'lines', default: '', appliesAt: 'child', perSession: false,
       description: 'Models another session may ask for when it starts a review or task here, one per line.',
       more: `Empty means a calling agent cannot choose a model, and the review or task runs on the Model set here, as before. Write each model the way the Model field takes it${modelNote ? `; ${modelNote}` : ''}. A value that is not listed, or that this backend does not offer, is refused and no session starts. A chosen model that does not take the effort level set here is refused unless the agent also names a released level.` },
     { id: 'callerEfforts', label: `${effortWord} levels a calling agent may choose`, type: 'lines', default: '', appliesAt: 'child', perSession: false,
       description: `${effortWord} levels another session may ask for when it starts a review or task here, one per line.`,
-      more: `Empty means a calling agent cannot choose one. Write the levels the ${effortWord} field offers. A level that is not listed, or that the chosen model does not take, is refused and no session starts. The permission mode and the approval gate of a review or task stay fixed either way.` },
+      more: `Empty means a calling agent cannot choose one. Write the levels the ${effortWord} field offers. A level that is not listed, or that the chosen model does not take, is refused and no session starts. The ${fixed} of a review or task stay fixed either way.` },
   ];
   return { fields, childChoices: { model: { option: 'model', releasedBy: 'callerModels' }, effort: { option: effortOption, releasedBy: 'callerEfforts' } } };
 }

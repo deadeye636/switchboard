@@ -652,6 +652,35 @@ test('a released model and effort reach the launch, for this run only; the profi
   assert.deepEqual(listed.released, { models: ['haiku', 'sonnet'], efforts: ['low', 'high'] }, 'the caller can see what is released');
 });
 
+test('Codex (GUI) as it declares itself: released values start, others are refused, the profile stays (#946)', async () => {
+  const targets = require('../src/backends/review-targets').reviewTargets([require('../src/backends/codex-native')], new Set(['codex-native']));
+  const models = [{ id: 'gpt-6-luna', effortLevels: ['low', 'high', 'max'] }, { id: 'gpt-6-sol', effortLevels: ['low', 'high', 'max', 'ultra'] }];
+  const released = { callerModels: 'gpt-6-luna\ngpt-6-sol\ngone', callerEfforts: 'high\nultra\npersistent' };
+  const run = async (args, stored = released) => {
+    forgetRunning();
+    const w = world({ targets, stored: { 'codex-native': stored }, models });
+    const res = await w.runner.start({ backend: 'codex-native', prompt: 'x', ...args });
+    return { res, opts: w.calls.open[0] && w.calls.open[0].opts };
+  };
+  const { res, opts } = await run({ model: 'gpt-6-sol', effort: 'ultra' });
+  assert.equal(res.ok, true, JSON.stringify(res));
+  assert.deepEqual([opts.model, opts.effort, opts.approvalMode, opts.sandbox, opts.approvalsReviewer], ['gpt-6-sol', 'ultra', 'never', 'read-only', 'user']);
+  // No model to look the level up for: the release decides, as for the other targets.
+  assert.equal((await run({ effort: 'ultra' })).opts.effort, 'ultra');
+  for (const [args, re, stored] of [
+    [{ model: 'gpt-5.5' }, /not released/], [{ effort: 'low' }, /not released/], [{ model: 'gone' }, /does not offer the model "gone"/],
+    [{ model: 'gpt-6-luna', effort: 'ultra' }, /does not take the effort level "ultra"/], [{ effort: 'persistent' }, /has no effort level "persistent"/],
+    [{ model: 'gpt-6-luna' }, /not released/, {}], [{ model: 'gpt-6-luna' }, /name a released effort level too/, { ...released, effort: 'ultra' }],
+  ]) {
+    const r = await run(args, stored);
+    assert.match(String(r.res.error), re, JSON.stringify(args));
+    assert.equal(r.opts, undefined, 'nothing starts');
+  }
+  const plain = await run({}, { model: 'gpt-6-luna', effort: 'high' });
+  assert.equal(plain.opts.model, 'gpt-6-luna');
+  assert.equal('effort' in plain.opts, false, 'a plain start is as before: the stored effort is not sent');
+});
+
 test('without model or effort the launch is as before, released or not (#940)', async () => {
   const w = world({ targets: CHOOSING, stored: RELEASED, models: MODELS });
   await startOk(w, 'claude-native');

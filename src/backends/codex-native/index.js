@@ -29,6 +29,9 @@ const protocol = require('./rpc-protocol');
 const items = require('./items');
 const { IMAGE_INPUT } = require('../rpc-shared');
 
+// #940, #946: what a calling session may pick for a review or task on this backend, released in its settings.
+const CALLER_CHOICES = appToolTexts.callerChoiceFields({ effortOption: 'effort', effortWord: 'Reasoning effort', fixed: 'approval policy and the sandbox' });
+
 // Codex' skill marker: `$name`, standing as a word of its own. What may follow it is a space, the end, or punctuation.
 const MARKER_END = '(?=$|[\\s,;!?)]|[.:](?:\\s|$))';
 const SKILL_MARKER = new RegExp(`(?:^|\\s)\\$([A-Za-z0-9](?:[\\w.:-]*[\\w-])?)${MARKER_END}`, 'g');
@@ -43,6 +46,7 @@ const configFields = [
     .map(id => codex.configFields.find(f => f.id === id)).filter(Boolean),
   // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
   appToolTexts.runEndMessagesField(),
+  ...CALLER_CHOICES.fields,
 ];
 
 function findExecutable() {
@@ -167,6 +171,8 @@ module.exports = {
   // `untrusted` is the one policy that asks before every command and patch: Codex dropped it from its command line, not from this
   // protocol. No sandbox under it, because a command the user allowed would fail there and be asked about a second time.
   taskProfile: () => ({ options: { approvalMode: 'untrusted', sandbox: 'danger-full-access', approvalsReviewer: 'user' } }),
+  // The model and the effort only: the three values of the profiles above are never a caller's to set.
+  childChoices: CALLER_CHOICES.childChoices,
   // Idle maintenance (spec 45). The cache held for 30 minutes and not for 60 (docs/backend-formats.md), so 25 is inside it; a
   // miss read nothing at all, so it can be called.
   idleMaintenance: () => ({ cacheClass: '30m', maxRefreshMs: 1500000, warm: true, compact: true, callsCold: true }),
