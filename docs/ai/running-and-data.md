@@ -85,7 +85,7 @@ projects re-appear on the next scan.
 
 **That override moves where Switchboard LOOKS. Where the CLI WRITES is a second thing (#241)** —
 `cliHomeEnv()`, see `.claude/rules/main-process.md`. Credentials live in the CLI's home, so an
-isolated CLI starts logged out: `npm run demo:auth` copies them over (separate command on purpose).
+isolated CLI starts logged out: `npm run demo:auth -- <backend>` logs it in there, with a login of its own.
 
 `npm run demo:start` (`scripts/demo-start.js` + `scripts/seed-demo.js`) does all of this against a
 seeded demo layout under `C:\temp\switchboard` — see `docs/demo-env.md`.

@@ -16,7 +16,7 @@ const path = require('path');
 const { execFileSync, spawn } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
-const { seedDemo, resolveDemoDir } = require('./seed-demo');
+const { seedDemo, resolveDemoDir, demoEnv } = require('./seed-demo');
 
 const DEBUG = process.argv.slice(2).includes('--debug');
 // The same variable the other three CDP scripts read, for the same reason they read it: the port is
@@ -29,15 +29,7 @@ function main() {
   const demoDir = resolveDemoDir();
 
   // ── Resolve and set the seven isolation env vars (before anything requires db.js / boots Electron) ──
-  const env = {
-    SWITCHBOARD_DATA_DIR: path.join(demoDir, 'data'),
-    SWITCHBOARD_USER_DATA: path.join(demoDir, 'userData'),
-    SWITCHBOARD_STORE_CLAUDE: path.join(demoDir, 'stores', 'claude', 'projects'),
-    SWITCHBOARD_STORE_CODEX: path.join(demoDir, 'stores', 'codex', 'sessions'),
-    SWITCHBOARD_STORE_PI: path.join(demoDir, 'stores', 'pi'),
-    SWITCHBOARD_STORE_HERMES: path.join(demoDir, 'stores', 'hermes'),
-    SWITCHBOARD_STORE_AGY: path.join(demoDir, 'stores', 'agy'),
-  };
+  const env = demoEnv(demoDir);
   Object.assign(process.env, env);
 
   console.log(`\nSwitchboard DEMO — isolated environment under ${demoDir}`);

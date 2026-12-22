@@ -15,9 +15,10 @@
 'use strict';
 
 const path = require('path');
+const { resolveDemoDir } = require('./seed-demo');
 
 const dataDir = process.env.SWITCHBOARD_DATA_DIR || '';
-const demoDir = (process.env.SWITCHBOARD_DEMO_DIR || 'C:/temp/switchboard').replace(/\\/g, '/');
+const demoDir = resolveDemoDir();
 
 // GUARD: this writes settings, so it must never run against a real install. The data dir has to be
 // inside the demo tree — not merely set, because `SWITCHBOARD_DATA_DIR` alone is also how a sandbox

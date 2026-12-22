@@ -7,7 +7,7 @@ shown against without ever touching real data.
 npm run demo:start          # seed (idempotent) + launch, isolated
 npm run demo:start -- --debug   # same, with DevTools on port 9222 (mirrors start:debug)
 npm run demo:seed           # just (re)seed the stores, no launch
-npm run demo:auth           # copy your CLI logins into the demo home (once), so a LIVE session can run
+npm run demo:auth           # which CLIs are logged in in the demo home, and how to log one in for a LIVE session
 ```
 
 `demo:start` also **enables every ready backend** in the demo's own settings (`scripts/demo-settings.js`,
@@ -65,25 +65,26 @@ Linking the store's `rules` folder to `~/.claude/rules` with a directory junctio
 then a session in the isolated instance can change your real rules. `docs/backend-formats.md` (Claude) has the
 measurement.
 
-**The login.** Credentials live in the CLI's home, so an isolated home starts out logged out. Two ways:
+**The login.** Credentials live in the CLI's home, so an isolated home starts out logged out. The demo gets a login of
+its own, made once per CLI and kept until that home is deleted:
 
-- `npm run demo:auth` — copies the credentials you already have (`~/.claude/.credentials.json`,
-  `~/.codex/auth.json`, `~/.pi/agent/auth.json`) into the demo home. Deliberately a **separate command**:
-  `demo:start` never reaches
-  into your real credential files. The copy is a snapshot — re-run it when a demo session claims it is
-  logged out, and `--force` to overwrite. Your real project history (`~/.claude.json`) is **not** copied;
-  the demo stays clean.
-- Or log in once inside the demo home yourself: run the CLI with `CLAUDE_CONFIG_DIR=<demo>/stores/claude`
-  and follow the prompt.
+- `npm run demo:auth` lists which CLIs are logged in in the demo home.
+- `npm run demo:auth -- claude` (or `codex`, `hermes`, `pi <provider>`) runs that CLI's own login there, in your
+  terminal. Claude, Codex and Pi open the browser; Hermes asks for its provider and model (`hermes model`),
+  after the script has set `auth.adopt_external_logins` to `false` in the demo's Hermes config: by default Hermes borrows
+  and refreshes the logins of Claude Code and Codex when it has none of its own. For Claude
+  the script also marks the first-run wizard as done, or the first session would wait at the theme question.
 
-**Hermes needs two things this script now does** (#427), and both were measured against a real install
-rather than guessed. Its credential is `auth.json` — and it writes an `auth.json` of its own on first
-start, with the right shape and no `active_provider` in it. A copy that stops at "a file is already
-there" therefore reports success about a home that has nobody to talk to, which is why `demo-auth.js`
-asks that one field before it keeps what it finds. Its `.env` (tool tuning) and its `config.yaml` (your
-own configuration) are deliberately left behind, for the same reason `~/.claude.json` is.
+**Never copy a credential file into the demo.** The script did that until December 2026. A login holds a refresh token
+that the CLI exchanges for a new one, so the copy and the original log each other out: a turn in the demo can end the
+login you work with. If a copy is still in a demo home, delete the file. Do not run the CLI's logout on it, because that
+may end the original's login too.
 
-**And it starts SLOWLY in a cold home** — minutes, not the ten to fifteen seconds the terminal's own
+**Hermes writes an `auth.json` of its own on first start** (#427), with the right shape and no `active_provider`, so the
+report reads that field and not whether the file is there. A demo Hermes that never went through `demo:auth -- hermes`
+still borrows your real Claude Code and Codex logins, so do that before a live Hermes session.
+
+**Hermes also starts SLOWLY in a cold home** — minutes, not the ten to fifteen seconds the terminal's own
 startup hint promises: a fresh home downloads model caches and runs plugin discovery before the TUI
 appears at all. Hermes 0.23 measured **~5.5 minutes, once per home**, even with a pre-copied `installs/`
 folder (611 MB) — it builds its own dependency environment — and it then asks a first-run telemetry
@@ -147,8 +148,8 @@ So at the end of every test run, and before handing the demo to the next one:
    that saves the now empty set of open sessions; a kill keeps the old one. Start once more and check the log:
    no `[spawn]` line after the boot means nothing was restored.
 3. **Take back what the test wrote into the demo's CLI homes:** permission rules and a `model` key in
-   `<demo>/stores/claude/settings.json`, a trust entry added for a scratch folder, a copied credential in a
-   scratch home. A measurement that needed its own home deletes that home afterwards.
+   `<demo>/stores/claude/settings.json`, a trust entry added for a scratch folder. A measurement
+   that needed its own home deletes that home afterwards.
 4. **Remove scratch folders the test created** under the demo directory (a repro copy of the app, a
    measurement working directory). The sessions a test wrote into the stores may stay: they are ordinary demo
    history, and the sidebar is meant to hold plenty of it.

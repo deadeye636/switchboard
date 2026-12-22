@@ -540,8 +540,9 @@ a liar in exactly this situation: a five-second poll written into one `eval` act
 "still nothing" for a session that had already come up. One `drive-app.js` call per sample costs a
 round trip and cannot lie about when it looked.
 
-For a live session in the **demo** instance, run `npm run demo:auth` first: an isolated home has no
-credentials and has never onboarded (see `docs/demo-env.md`).
+For a live session in the **demo** instance, check `npm run demo:auth` first: an isolated home needs a login of its
+own, which the user makes in their terminal (`npm run demo:auth -- <backend>`). Never copy a credential file there
+(see `docs/demo-env.md`).
 
 ## Measuring a CLI outside the app
 

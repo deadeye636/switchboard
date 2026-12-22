@@ -103,7 +103,7 @@ under `SWITCHBOARD_DEMO_DIR` and never reads `~/.claude`, `~/.codex`, `~/.pi` or
 npm run demo:start            # seed (idempotent) + launch
 npm run demo:start -- --debug # the same, with DevTools on port 9222
 npm run demo:seed             # just (re)seed the stores, no launch
-npm run demo:auth             # copy your CLI logins into the demo home, so a live session can run
+npm run demo:auth             # which CLIs are logged in in the demo home; `-- <backend>` logs one in
 ```
 
 Full details, including what each isolation variable covers: [`demo-env.md`](demo-env.md).

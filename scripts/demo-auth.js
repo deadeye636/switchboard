@@ -1,179 +1,210 @@
-// scripts/demo-auth.js — copy the CLI credentials you already have into the DEMO home, once (#241).
+// scripts/demo-auth.js — log a CLI in INSIDE the demo home, and say which ones are (#241).
 //
 // Why this exists. `npm run demo:start` points each CLI at an isolated home (CLAUDE_CONFIG_DIR,
 // CODEX_HOME, …) so a session launched from the demo writes its transcript into the demo store instead
 // of the user's real one. The credentials live in that same home — so an isolated CLI starts out logged
 // OUT, and a live demo session dies at the login prompt.
 //
-// Two ways round that. Log in once inside the demo home (works, costs a browser round-trip per backend
-// and again after every demo reset), or copy the token you already have. This script is the second one,
-// and it is a SEPARATE, explicit command on purpose: `demo:start` must never reach into the user's real
-// credential files on its own.
+// This script used to copy the user's own credential file into the demo. It does not any more: a login
+// is a refresh token that the CLI exchanges for a new one, so two homes holding the same token take it
+// away from each other, and a turn in the demo can log the user's real CLI out. The demo therefore gets
+// a login of its own, made by the CLI itself, and nothing here reads or writes a real home.
 //
-//   npm run demo:auth          # copy what is there, report what is not
-//   npm run demo:auth -- --force   # overwrite an existing demo credential file
-//
-// The copy is a snapshot. A refreshed/rotated token in the real home does not propagate, and an expired
-// demo copy shows up as "please log in" — run this again. Nothing is ever copied the other way: the demo
-// home is downstream of the real one, always.
+//   npm run demo:auth                    # which CLIs are logged in in the demo, and how to log in
+//   npm run demo:auth -- claude          # run that CLI's own login in the demo home
+//   npm run demo:auth -- pi anthropic    # Pi logs in per provider
 'use strict';
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { execFile, spawnSync } = require('child_process');
 
-const { resolveDemoDir } = require('./seed-demo');
+const { resolveDemoDir, demoEnv } = require('./seed-demo');
+const { isInside } = require('../src/app/path-containment');
+const { writeTextFile } = require('../src/app/safe-write');
 
-const FORCE = process.argv.slice(2).includes('--force');
+const STATUS_TIMEOUT_MS = 30000;
 
-// What each backend keeps its credentials in, and where that file lives in a demo home.
+// How each CLI logs in and how it says whether it is. WHERE its home is does not stand here: that is the
+// descriptor's `cliHomeEnv`, the same answer a session started in the demo gets.
 //
-// Only backends whose CLI home is actually relocated by the demo appear here. agy has no env var for its
-// store at all, so the demo cannot isolate its writes (see its descriptor's cliHomeEnv) and this script
-// has nothing to do for it. It is listed as `nothing` so the report says so out loud rather than staying
-// silent about it.
+// `status`: the CLI's own command, exit 0 = logged in, 1 = not (measured for both that have one).
+// `read`: for a CLI without such a command, the answer out of the DEMO home's own file. Names only.
 const BACKENDS = [
-  {
-    id: 'claude',
-    // The demo's Claude home is the PARENT of its projects store (the same derivation the descriptor uses).
-    demoHome: (demoDir) => path.join(demoDir, 'stores', 'claude'),
-    realHome: () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
-    // `.credentials.json` is the token. `.claude.json` is deliberately NOT copied: it carries the user's
-    // entire real project history, which would defeat the point of a clean demo — the CLI recreates it.
-    files: ['.credentials.json'],
-    // …but a config dir the CLI has never seen puts it in the FIRST-RUN WIZARD (theme, tips), so the
-    // session sits on a prompt that is not Claude's prompt and never writes a transcript. Measured, not
-    // assumed: that is exactly what the first live demo launch did. So mark onboarding done — three keys
-    // read off a real install, written into the demo's OWN .claude.json, nothing else carried over.
-    prime: primeClaudeConfig,
-  },
-  {
-    id: 'codex',
-    demoHome: (demoDir) => path.join(demoDir, 'stores', 'codex'),
-    realHome: () => process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
-    files: ['auth.json'],
-  },
-  {
-    id: 'hermes',
-    demoHome: (demoDir) => path.join(demoDir, 'stores', 'hermes'),
-    // Hermes' home IS its install directory — `%LOCALAPPDATA%\hermes` holds `hermes-agent/venv` right
-    // beside `state.db` — so an isolated home is emptier for it than for anyone else (#427).
-    realHome: () => process.env.HERMES_HOME || (process.platform === 'win32'
-      ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'hermes')
-      : path.join(os.homedir(), '.hermes')),
-    // MEASURED against a real install, keys only, never values: `auth.json` carries `version`,
-    // `providers`, `credential_pool`, `updated_at` and `active_provider`.
-    files: ['auth.json'],
-    // …and Hermes WRITES that file itself on first start, minus `active_provider` — a shape that looks
-    // like a credential and names nobody to talk to. Without this the copy would report "already there"
-    // and leave the demo exactly as stuck as before (#427).
-    supersedes: isUnusableHermesAuth,
-    // What is deliberately left behind, stated where the next reader will look: `.env` is not
-    // credentials (eleven tool-tuning assignments — TERMINAL_*, BROWSER_*, *_DEBUG), and `config.yaml`
-    // is the user's own 64-key configuration, which is the same thing `.claude.json` is for Claude.
-  },
-  {
-    id: 'pi',
-    demoHome: (demoDir) => path.join(demoDir, 'stores', 'pi-agent'),
-    realHome: () => process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent'),
-    files: ['auth.json'],
-  },
-  {
-    id: 'agy',
-    files: [],
-    nothing: 'no store env var, so the demo cannot isolate it at all',
-  },
+  // `envLogins`: a token in the shell makes `claude auth status` answer "logged in" for an empty home (measured).
+  { id: 'claude', login: ['auth', 'login'], status: ['auth', 'status'], prime: primeClaudeConfig,
+    envLogins: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'] },
+  { id: 'codex', login: ['login'], status: ['login', 'status'] },
+  // `hermes login` is deprecated; `hermes model` is where a provider is signed in to and chosen.
+  // Hermes borrows and refreshes the logins of Claude Code and Codex when it has none of its own, which is the
+  // sharing this script exists to avoid; its own setting turns that off, for the demo's sessions too.
+  { id: 'hermes', login: ['model'], before: ['config', 'set', 'auth.adopt_external_logins', 'false'], homeVar: 'HERMES_HOME', read: readHermesLogin },
+  // `pi auth check` answers for one named provider only, so the stored names are read instead.
+  { id: 'pi', login: ['auth', 'login'], needsProvider: true, homeVar: 'PI_CODING_AGENT_DIR', read: readPiLogin },
+  { id: 'agy', nothing: 'no store env var, so the demo cannot isolate it: it uses your real login' },
 ];
 
-// Mark Claude's first-run wizard as done in the DEMO config, so a live demo session lands on the real
-// prompt. Merges into whatever is there (the CLI writes this file itself on first start) and never
-// touches the user's own .claude.json.
-function primeClaudeConfig(demoHome) {
-  const file = path.join(demoHome, '.claude.json');
-  let config = {};
-  try { config = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* absent or unreadable — start fresh */ }
+/**
+ * Hermes writes an `auth.json` of its own on first start, with the right shape and no `active_provider`
+ * (#427), so the file being there says nothing; that field does.
+ */
+function readHermesLogin(home) {
+  const auth = readJson(path.join(home, 'auth.json'));
+  return auth && typeof auth.active_provider === 'string' && auth.active_provider ? [auth.active_provider] : [];
+}
 
+function readPiLogin(home) {
+  const auth = readJson(path.join(home, 'auth.json'));
+  return auth && typeof auth === 'object' && !Array.isArray(auth) ? Object.keys(auth) : [];
+}
+
+function readJson(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+// A config dir the CLI has never seen puts Claude in the FIRST-RUN WIZARD (theme, tips), so a session sits
+// on a prompt that is not Claude's prompt and never writes a transcript (measured on the first live demo
+// launch). Merges into the demo's OWN .claude.json; the user's is never read, it carries their whole
+// project history.
+function primeClaudeConfig(home) {
+  const file = path.join(home, '.claude.json');
+  const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  let config = {};
+  if (text.trim()) {
+    try { config = JSON.parse(text); } catch { config = null; }
+    if (!config || typeof config !== 'object' || Array.isArray(config)) return 'the demo .claude.json is not a JSON object and was left alone';
+  }
   if (config.hasCompletedOnboarding === true) return null;   // already primed, or the CLI onboarded itself
 
   config.hasCompletedOnboarding = true;
   config.theme = config.theme || 'dark';
-  fs.mkdirSync(demoHome, { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(config, null, 2));
-  return 'onboarding marked done in the demo .claude.json';
+  fs.mkdirSync(home, { recursive: true });
+  const res = writeTextFile(file, JSON.stringify(config, null, 2), { expectPrevious: text, mustExist: false });
+  return res.ok ? 'onboarding marked done in the demo .claude.json' : 'the demo .claude.json could not be written; the first session starts in the wizard';
 }
 
 /**
- * Is the `auth.json` sitting in the demo home the one Hermes wrote for itself rather than a credential?
+ * { <backend id>: its CLI home variables } for the demo, asked of the descriptors.
  *
- * Hermes creates the file on first start with the right shape and no `active_provider` — nothing is
- * chosen, so the session has nobody to talk to. Keyed on that field rather than on size or mtime,
- * because it is the one that decides, and unreadable-or-absent counts as unusable: the copy is the
- * safe answer either way.
+ * A child gets ALL of them (`childEnv`), not only its own: a CLI that looks into another one's home, as Hermes
+ * does, then finds the demo's there too.
  */
-function isUnusableHermesAuth(destFile) {
-  try {
-    const auth = JSON.parse(fs.readFileSync(destFile, 'utf8'));
-    return !auth || typeof auth.active_provider !== 'string' || !auth.active_provider;
-  } catch {
-    return true;
-  }
-}
-
-function copyCredentials(demoDir) {
-  const report = [];
-
+function demoHomes(demoDir) {
+  // `cliHomeEnv` reads the store overrides from process.env at call time.
+  Object.assign(process.env, demoEnv(demoDir));
+  const homes = {};
   for (const b of BACKENDS) {
-    if (!b.files.length) {
-      report.push({ id: b.id, state: 'skip', detail: b.nothing });
-      continue;
+    const env = require('../src/backends').get(b.id).cliHomeEnv();
+    if (!env) continue;
+    // The one thing this script must never do is log in somewhere else, also through a link.
+    for (const [name, dir] of Object.entries(env)) {
+      if (!path.isAbsolute(dir) || !isInside(dir, demoDir)) throw new Error(`${name} does not point into the demo directory`);
     }
-    const realHome = b.realHome();
-    const demoHome = b.demoHome(demoDir);
-
-    for (const name of b.files) {
-      const src = realHome ? path.join(realHome, name) : null;
-      const dest = path.join(demoHome, name);
-
-      if (!src || !fs.existsSync(src)) {
-        report.push({ id: b.id, state: 'missing', detail: `${name} not found in the real home — log in there first, or inside the demo home` });
-        continue;
-      }
-      // A file that is already there is kept — unless the backend can tell that what is there is not a
-      // credential at all. Without that, a CLI that writes its own empty one on first start makes this
-      // script report success about a demo it left exactly as stuck as before (#427).
-      const superseded = fs.existsSync(dest) && typeof b.supersedes === 'function' && b.supersedes(dest);
-      if (fs.existsSync(dest) && !FORCE && !superseded) {
-        report.push({ id: b.id, state: 'kept', detail: `${name} already in the demo home (--force to overwrite)` });
-        continue;
-      }
-      fs.mkdirSync(demoHome, { recursive: true });
-      fs.copyFileSync(src, dest);
-      // Best-effort owner-only on the platforms that honour it. Windows ignores the mode; the demo dir
-      // is a local scratch tree either way.
-      try { fs.chmodSync(dest, 0o600); } catch { /* not supported here */ }
-      report.push({ id: b.id, state: 'copied', detail: `${name} → demo home` });
-    }
-
-    if (typeof b.prime === 'function') {
-      const primed = b.prime(demoHome);
-      if (primed) report.push({ id: b.id, state: 'copied', detail: primed });
-    }
+    homes[b.id] = env;
   }
-  return report;
+  return homes;
 }
 
-function main() {
+const childEnv = (homes) => Object.assign({}, process.env, ...Object.values(homes));
+
+/** How to start a CLI found on PATH. An npm `.cmd` shim needs cmd.exe; every argument here is a plain word. */
+function commandFor(exe, args) {
+  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(exe)) return { file: exe, args, options: {} };
+  return {
+    file: process.env.ComSpec || 'cmd.exe',
+    args: ['/d', '/s', '/c', `""${exe}" ${args.join(' ')}"`],
+    options: { windowsVerbatimArguments: true },
+  };
+}
+
+function findCli(id) {
+  return require('../src/backends/file-store').findOnPath(id);
+}
+
+/** 'in' | 'out' | 'unknown' from the CLI's own status command. Its output names the account and is not shown. */
+function askStatus(exe, args, env, cwd) {
+  const { closeStdin } = require('../src/backends/cli-probe');
+  const cmd = commandFor(exe, args);
+  return new Promise((resolve) => {
+    closeStdin(execFile(cmd.file, cmd.args, { ...cmd.options, cwd, env, timeout: STATUS_TIMEOUT_MS, windowsHide: true },
+      (err) => resolve(!err ? 'in' : err.code === 1 ? 'out' : 'unknown')));
+  });
+}
+
+const loginHint = (b) => `npm run demo:auth -- ${b.id}${b.needsProvider ? ' <provider>' : ''}`;
+
+/** One row per backend: { id, state: 'in' | 'out' | 'unknown' | 'skip', detail }. */
+async function report(demoDir, { find = findCli, ask = askStatus } = {}) {
+  const homes = demoHomes(demoDir);
+  return Promise.all(BACKENDS.map(async (b) => {
+    if (b.nothing) return { id: b.id, state: 'skip', detail: b.nothing };
+    const exe = find(b.id);
+    if (!exe) return { id: b.id, state: 'skip', detail: 'not found on PATH' };
+    if (b.read) {
+      const names = b.read(homes[b.id][b.homeVar]);
+      return names.length
+        ? { id: b.id, state: 'in', detail: `logged in (${names.join(', ')})` }
+        : { id: b.id, state: 'out', detail: `not logged in: ${loginHint(b)}` };
+    }
+    const env = childEnv(homes);
+    for (const name of b.envLogins || []) delete env[name];
+    const state = await ask(exe, b.status, env, demoDir);
+    const detail = state === 'in' ? 'logged in' : `${state === 'out' ? 'not logged in' : 'its status command gave no answer'}: ${loginHint(b)}`;
+    return { id: b.id, state, detail };
+  }));
+}
+
+/** Run the CLI's own login in the demo home, in this terminal. Answers an exit code. */
+function login(demoDir, id, provider, { find = findCli, run = spawnSync, say = console.log } = {}) {
+  const b = BACKENDS.find((x) => x.id === id);
+  if (!b) { say(`Unknown backend "${id}". One of: ${BACKENDS.filter((x) => x.login).map((x) => x.id).join(', ')}`); return 2; }
+  if (b.nothing) { say(`${b.id}: ${b.nothing}`); return 2; }
+  if (b.needsProvider ? !/^[a-z0-9][\w.-]*$/i.test(provider || '') : provider !== undefined) {
+    say(`Usage: ${loginHint(b)}`);
+    return 2;
+  }
+  const exe = find(b.id);
+  if (!exe) { say(`${b.id} was not found on PATH.`); return 2; }
+
+  const homes = demoHomes(demoDir);
+  for (const dir of Object.values(homes).flatMap((env) => Object.values(env))) fs.mkdirSync(dir, { recursive: true });
+  const env = childEnv(homes);
+  const start = (args) => {
+    const cmd = commandFor(exe, args);
+    return run(cmd.file, cmd.args, { ...cmd.options, cwd: demoDir, env, stdio: 'inherit' });
+  };
+  if (b.before) {
+    const prepared = start(b.before);
+    if (prepared.error || prepared.status !== 0) { say(`\n${b.id}: ${b.before.join(' ')} failed, so no login was started.`); return 1; }
+  }
+  const res = start(provider === undefined ? b.login : [...b.login, provider]);
+  if (res.error || res.status !== 0) { say(`\n${b.id}: the login did not finish.`); return 1; }
+  const primed = b.prime ? b.prime(homes[b.id].CLAUDE_CONFIG_DIR) : null;
+  if (primed) say(`${b.id}: ${primed}`);
+  return 0;
+}
+
+async function main(args) {
   const demoDir = resolveDemoDir();
-  console.log(`\nSwitchboard DEMO — credentials into ${demoDir}\n`);
+  if (args.some((a) => a.startsWith('-')) || args.length > 2) {
+    console.log('Usage: npm run demo:auth [-- <backend> [<provider>]]\nIt no longer copies your logins, so there is no --force.');
+    return 2;
+  }
+  fs.mkdirSync(demoDir, { recursive: true });
+  console.log(`\nSwitchboard DEMO — CLI logins in ${demoDir}\n`);
+  if (args.length) return login(demoDir, args[0], args[1]);
 
-  const report = copyCredentials(demoDir);
-  const mark = { copied: '  +', kept: '  =', missing: '  !', skip: '  -' };
-  for (const r of report) console.log(`${mark[r.state] || '  ?'} ${r.id.padEnd(8)} ${r.detail}`);
-
-  const copied = report.filter(r => r.state === 'copied').length;
-  console.log(`\n  ${copied} file(s) copied. A copy is a snapshot — re-run this when a demo session says it is logged out.\n`);
+  const mark = { in: '  +', out: '  !', unknown: '  ?', skip: '  -' };
+  for (const r of await report(demoDir)) console.log(`${mark[r.state]} ${r.id.padEnd(8)} ${r.detail}`);
+  console.log('\n  A login copied in by an earlier version of this script still counts here: delete it and log in again\n  (docs/demo-env.md).\n');
+  return 0;
 }
 
-if (require.main === module) main();
+if (require.main === module) {
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (err) => {
+    console.error(`demo-auth failed: ${err.message}`);
+    process.exitCode = 1;
+  });
+}
 
-module.exports = { copyCredentials, BACKENDS };
+module.exports = { BACKENDS, report, login, commandFor };

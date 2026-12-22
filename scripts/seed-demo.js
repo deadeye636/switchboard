@@ -422,7 +422,24 @@ function seedWorktrees(repoDir, demoDir, created, skipped) {
 
 // ── The seed ─────────────────────────────────────────────────────────────────
 function resolveDemoDir() {
-  return (process.env.SWITCHBOARD_DEMO_DIR || 'C:/temp/switchboard').replace(/\\/g, '/');
+  // Absolute: a CLI started in a project resolves a relative home against that project, not against this checkout.
+  return path.resolve(process.env.SWITCHBOARD_DEMO_DIR || 'C:/temp/switchboard').replace(/\\/g, '/');
+}
+
+/**
+ * The seven variables that isolate a run in the demo directory. `demo-start.js` boots the app with them and
+ * `demo-auth.js` asks the descriptors for their CLI homes under them, so both mean the same homes.
+ */
+function demoEnv(demoDir = resolveDemoDir()) {
+  return {
+    SWITCHBOARD_DATA_DIR: path.join(demoDir, 'data'),
+    SWITCHBOARD_USER_DATA: path.join(demoDir, 'userData'),
+    SWITCHBOARD_STORE_CLAUDE: path.join(demoDir, 'stores', 'claude', 'projects'),
+    SWITCHBOARD_STORE_CODEX: path.join(demoDir, 'stores', 'codex', 'sessions'),
+    SWITCHBOARD_STORE_PI: path.join(demoDir, 'stores', 'pi'),
+    SWITCHBOARD_STORE_HERMES: path.join(demoDir, 'stores', 'hermes'),
+    SWITCHBOARD_STORE_AGY: path.join(demoDir, 'stores', 'agy'),
+  };
 }
 
 /**
@@ -711,4 +728,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { seedDemo, resolveDemoDir, BASE_MS, IDS };
+module.exports = { seedDemo, resolveDemoDir, demoEnv, BASE_MS, IDS };
