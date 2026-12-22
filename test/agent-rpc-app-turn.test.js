@@ -104,3 +104,72 @@ test('a draft in the composer holds the message until it is gone (#941)', async 
   await until(() => idleCount(h) === 1);
   assert.equal(prompts(h)[0].appTurn, true);
 });
+
+// #944: the view is told that a message waits, and why, in the held queue's op and in the attach answer.
+const heldOps = (h) => h.sent.filter((m) => m.ch === 'agent-event' && m.op.op === 'held').map((m) => m.op);
+const lastApp = (h) => { const last = heldOps(h).pop(); return last ? last.app : null; };
+
+test('a message a Stop holds back is told to the view as stopped, and the hint ends when it goes out (#944)', async (t) => {
+  const h = await started(t);
+  await agentRpc.sendTurn(sid(h), { text: 'a turn the user stops' });
+  agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the review r4 you started has ended (done).' });
+  assert.deepEqual(lastApp(h), { count: 1, reason: 'free' }, 'behind the running turn');
+  await agentRpc.abortTurn(sid(h));
+  await until(() => idleCount(h) === 1);
+  assert.deepEqual(lastApp(h), { count: 1, reason: 'stopped' });
+  const res = await agentRpc.attach(sid(h));
+  assert.deepEqual(res.held.app, { count: 1, reason: 'stopped' }, 'a view that mounts later shows the same');
+  await agentRpc.sendTurn(sid(h), { text: 'the user goes on' });
+  assert.notEqual((lastApp(h) || {}).reason, 'stopped');
+  await until(() => idleCount(h) === 3);
+  assert.equal(lastApp(h), null);
+});
+
+test('a message a draft holds back is told as draft, and the hint ends when the input is empty (#944)', async (t) => {
+  const h = await started(t);
+  agentRpc.noteDraft(sid(h), true);
+  assert.equal(heldOps(h).length, 0, 'a draft alone is nothing to tell');
+  agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the task t3 you started has ended (done).' });
+  assert.deepEqual(lastApp(h), { count: 1, reason: 'draft' });
+  agentRpc.noteDraft(sid(h), false);
+  assert.equal(lastApp(h), null);
+  await until(() => idleCount(h) === 1);
+  assert.equal(prompts(h)[0].appTurn, true);
+});
+
+test('a message sent at once is never announced; one no longer wanted takes its hint with it on a recheck (#944)', async (t) => {
+  const h = await started(t);
+  agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the review r5 you started has ended (done).' });
+  await until(() => idleCount(h) === 1);
+  assert.ok(heldOps(h).every((op) => !op.app));
+
+  let wanted = true;
+  agentRpc.noteDraft(sid(h), true);
+  agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the review r6 you started has ended (done).', wanted: () => wanted });
+  assert.deepEqual(lastApp(h), { count: 1, reason: 'draft' });
+  wanted = false;
+  agentRpc.recheckAppTurns(sid(h));
+  assert.equal(lastApp(h), null);
+  const told = heldOps(h).length;
+  agentRpc.recheckAppTurns(sid(h));
+  assert.equal(heldOps(h).length, told, 'nothing moved, nothing told');
+  agentRpc.recheckAppTurns('no-such-session');
+});
+
+test('behind the user\'s own queued prompts the hint says so, through send now and withdraw (#944)', async (t) => {
+  const h = await started(t);
+  await agentRpc.sendTurn(sid(h), { text: 'a turn the user stops' });
+  const first = await agentRpc.sendTurn(sid(h), { text: 'queued one' });
+  const second = await agentRpc.sendTurn(sid(h), { text: 'queued two' });
+  agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the review r7 you started has ended (done).' });
+  assert.deepEqual(lastApp(h), { count: 1, reason: 'held' });
+  await agentRpc.abortTurn(sid(h));
+  await until(() => idleCount(h) === 1);
+  assert.equal(lastApp(h).reason, 'stopped');
+  assert.equal(agentRpc.heldAction(sid(h), 'withdraw', second.held).ok, true);
+  assert.deepEqual(lastApp(h), { count: 1, reason: 'stopped' }, 'withdrawing a prompt keeps the hint');
+  assert.equal(agentRpc.heldAction(sid(h), 'send', first.held).ok, true);
+  assert.notEqual((lastApp(h) || {}).reason, 'stopped', 'send now ends the Stop\'s hold');
+  await until(() => idleCount(h) === 3);
+  assert.equal(lastApp(h), null);
+});

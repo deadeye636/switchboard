@@ -306,7 +306,8 @@ function createConversationView(getSession, container) {
     busySince: null,         // when the running turn began, for its elapsed time; null when not known (#691)
     suggestion: null,        // the next prompt the runtime proposed, offered in the empty input (#693)
     pendingSends: [],        // messages sent from here that the runtime has not played back yet: { text, el, at } (#694)
-    heldPrompts: { items: [], paused: false }, // prompts main holds while a turn runs: { id, text, images } (#702)
+    // prompts main holds while a turn runs: { id, text, images } (#702); `app`: Switchboard's own waiting messages (#944)
+    heldPrompts: { items: [], paused: false, app: null },
     tasks: [],               // what runs in the background: { id, kind, description, detail, toolUseId, startedAt } (#691)
     context: null,           // { percent, tokens, window, model, baseline?, breakdown? } as the backend last read them (#691, #758)
     mode: null,              // the permission mode, { id, label, symbol, tone } in the backend's words (#696)
@@ -630,9 +631,10 @@ function createConversationView(getSession, container) {
   }
   // The held prompts (#702), each with what can be done to it: taken back into the input to rework it, or
   // withdrawn. After a Stop the queue waits for the user, and each prompt can be sent from here.
+  let heldDrawn = '';
   function renderHeld() {
     heldEl.replaceChildren();
-    const { items, paused } = view.heldPrompts;
+    const { items, paused, app } = view.heldPrompts;
     for (const item of items) {
       const el = renderJsonlEntry({ type: 'user', message: { role: 'user', content: item.text } }, new Map());
       if (!el) continue;
@@ -661,7 +663,34 @@ function createConversationView(getSession, container) {
       el.appendChild(tag);
       heldEl.appendChild(el);
     }
-    if (items.length) toEnd();
+    const waiting = app && app.count > 0 ? appWaitRow(app) : null;
+    if (waiting) heldEl.appendChild(waiting);
+    // A row the app adds by itself must not pull a reader who scrolled up: only a change of the user's own prompts does.
+    const key = JSON.stringify([items.map((i) => i.id), paused]);
+    if (items.length && key !== heldDrawn) toEnd();
+    else if (waiting && stuck && shown()) toEnd();
+    heldDrawn = key;
+  }
+  // A message from Switchboard that waits for the session (#944, sent after the user's own prompts): that it waits and what
+  // for. Nothing to press: it goes out by itself.
+  const APP_WAIT_TEXT = {
+    stopped: 'waiting · you stopped the session, so this goes out after your next prompt',
+    draft: 'waiting · goes out once the input is empty',
+    held: 'waiting · goes out after your queued prompts',
+    free: 'waiting · goes out once the session is free',
+  };
+  function appWaitRow(app) {
+    const text = app.count === 1 ? 'Switchboard: a review or task you started has ended'
+      : `Switchboard: ${app.count} reviews or tasks you started have ended`;
+    const el = renderJsonlEntry({ type: 'user', message: { role: 'user', content: text } }, new Map());
+    if (!el) return null;
+    el.classList.add('conversation-pending', 'conversation-held');
+    el.dataset.appWait = app.reason;
+    const tag = document.createElement('span');
+    tag.className = 'conversation-pending-tag';
+    tag.textContent = APP_WAIT_TEXT[app.reason] || APP_WAIT_TEXT.free;
+    el.appendChild(tag);
+    return el;
   }
   heldEl.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-held-action]');
@@ -1065,6 +1094,7 @@ function createConversationView(getSession, container) {
   // (#941) do not start over a draft. Main forgets the draft when a view attaches, and the view reports its own after the
   // attach, so a window that died holding one does not hold either for good.
   let draftReported = false;
+  let disposed = false;
   function reportDraft(hasDraft = !!input.value.trim() || view.attachments.length > 0) {
     if (hasDraft === draftReported || !view.session) return;
     draftReported = hasDraft;
@@ -3313,7 +3343,7 @@ function createConversationView(getSession, container) {
         break;
       case 'mode': view.mode = op.mode || null; renderStatus(); break;
       case 'queue': view.queue = { steering: op.steering || [], followUp: op.followUp || [] }; renderStatus(); break;
-      case 'held': view.heldPrompts = { items: Array.isArray(op.items) ? op.items : [], paused: !!op.paused }; renderHeld(); break;
+      case 'held': view.heldPrompts = { items: Array.isArray(op.items) ? op.items : [], paused: !!op.paused, app: op.app || null }; renderHeld(); break;
       case 'held-back': {
         // The session ended with prompts still held (#702): each back into the input, images included.
         const items = Array.isArray(op.items) ? op.items : [];
@@ -3416,8 +3446,11 @@ function createConversationView(getSession, container) {
     renderStatus();
     let res;
     try { res = await window.api.agent.attach(view.session.sessionId); } catch { res = null; }
-    // Main has just forgotten any draft (#941): say what this composer holds now.
-    draftReported = false;
+    // Main has just forgotten any draft (#941): say what this composer holds now, an empty one too, because a message from
+    // Switchboard that a lost window's draft held back goes out on that word (#944).
+    // Not from a view closed meanwhile: the session may be another window's by now, with a draft of its own.
+    if (disposed) return;
+    draftReported = null;
     reportDraft();
     const held = pending;
     pending = null;
@@ -3442,7 +3475,7 @@ function createConversationView(getSession, container) {
     // fallback needs one (#854).
     if (view.busy && !view.busySince) view.busySince = Date.now();
     view.queue = res.queue || { steering: [], followUp: [] };
-    view.heldPrompts = res.held && Array.isArray(res.held.items) ? { items: res.held.items, paused: !!res.held.paused } : { items: [], paused: false };
+    view.heldPrompts = res.held && Array.isArray(res.held.items) ? { items: res.held.items, paused: !!res.held.paused, app: res.held.app || null } : { items: [], paused: false, app: null };
     renderHeld();
     view.tasks = Array.isArray(res.tasks) ? res.tasks : [];
     view.context = res.context || null;
@@ -3521,6 +3554,7 @@ function createConversationView(getSession, container) {
       renderJump();
     },
     dispose: () => {
+      disposed = true;
       reportDraft(false);
       document.removeEventListener('visibilitychange', onWindowVisibility);
       // A viewer still open over the view goes with it, so an agent's tail stops now rather than at its end (#787).

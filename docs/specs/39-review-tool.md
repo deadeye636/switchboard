@@ -141,6 +141,15 @@ pause ends at the Stop's idle edge when nothing of the user's is held). Its prom
 `maintenance_turn` table, matched by its words, spec 45 E7) and drawn folded as sent by Switchboard; the reply is the
 caller's own and is drawn as usual. A terminal caller declares no such field and keeps polling.
 
+**While the message waits** (#944) the conversation view shows a row for it below the held prompts, in their styling and
+with nothing to press: that a review or task has ended, and what the message waits for. The reasons are `stopped` (it goes
+out after the user's next prompt), `draft` (once the input is empty), `held` (after the user's queued prompts) and `free`
+(the running turn or an open question comes first). Main tells it as `app: { count, reason }` in the held queue's op and in the attach answer, so a
+view that mounts later or in another window shows the same. The row goes when the message is sent, and also when it is no
+longer wanted: the runner calls `agentRpc.recheckAppTurns` when the agent fetches or cancels
+the final result, when a kept result is dropped and when the caller ends. A view that
+attaches reports an empty input too, so a message that a lost window's draft held back goes out then.
+
 How long a result is kept (O6): **in memory, per registration, the last 8 results, dropped when the registration is
 released (the caller's session ends) or after one hour**, whichever is first. The review session's own transcript is the
 durable copy. An id that is gone answers one fixed sentence, the same one for an id that never existed (no existence

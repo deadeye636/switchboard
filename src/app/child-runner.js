@@ -108,11 +108,14 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
 
   function prune() {
     const t = now();
+    const told = [...records.values()].filter((r) => r.told && !r.fetchedFinal);
     for (const [id, rec] of records) {
       if (TERMINAL.has(rec.state) && t - rec.endedAt > KEEP_MS) records.delete(id);
     }
     const ended = [...records.values()].filter((r) => TERMINAL.has(r.state));
     while (ended.length > KEEP_RESULTS) records.delete(ended.shift().id);
+    // A message about a result that is gone would name an id nobody knows any more, so its hint goes too (#944).
+    if (told.some((rec) => records.get(rec.id) !== rec)) recheckCaller();
   }
 
   // The one way a child ends. Clears its timer, leaves the app-wide count, cuts the text and stops the session once.
@@ -164,11 +167,23 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     try {
       queued = ctx.agentRpc.queueAppTurn(caller, {
         text: S.ended(rec.id, rec.state),
-        // Asked again right before it is written: a result fetched meanwhile, or a caller gone, makes it moot.
-        wanted: () => !rec.fetchedFinal && !released && !quitting(),
+        // Asked again right before it is written: a result fetched or dropped meanwhile, or a caller gone, makes it moot.
+        wanted: () => !rec.fetchedFinal && records.get(rec.id) === rec && !released && !quitting(),
       });
     } catch (err) { log.warn(`${tag} the caller could not be told: ${err.message}`); }
     if (!queued || queued.ok !== true) log.info(`${tag} ${rec.id} ended; the caller takes no message (${(queued && queued.error) || 'no answer'})`);
+  }
+
+  // The agent has the final state now, so no message about it is sent (#941), and the hint about one that waits goes (#944).
+  function noteFetched(rec) {
+    if (rec.fetchedFinal) return;
+    rec.fetchedFinal = true;
+    if (rec.told) recheckCaller();
+  }
+  function recheckCaller() {
+    const caller = callerId();
+    if (!caller || !ctx.agentRpc || typeof ctx.agentRpc.recheckAppTurns !== 'function') return;
+    try { ctx.agentRpc.recheckAppTurns(caller); } catch (err) { log.warn(`${tag} the caller's waiting message could not be looked at: ${err.message}`); }
   }
 
   // What a policy's own observer members may reach. Nothing here is a second way to end a child.
@@ -477,8 +492,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     prune();
     const rec = typeof id === 'string' ? records.get(id) : null;
     if (!rec) return { ok: false, error: S.unknownId };
-    // The agent has the final state now, so no message about it is sent (#941).
-    if (TERMINAL.has(rec.state)) rec.fetchedFinal = true;
+    if (TERMINAL.has(rec.state)) noteFetched(rec);
     const elapsedMs = (rec.endedAt || now()) - rec.startedAt;
     const sessionId = sessionIdOf(rec);
     let base;
@@ -539,7 +553,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     const rec = typeof id === 'string' ? records.get(id) : null;
     if (!rec) return { ok: false, error: S.unknownId };
     // The answer below is the final state, so the caller is not also sent a message about it (#941).
-    rec.fetchedFinal = true;
+    noteFetched(rec);
     if (rec.state === 'running') {
       if (quitting()) {
         finish(rec, 'stopped', S.appQuitting);
@@ -560,7 +574,9 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     for (const rec of records.values()) {
       if (rec.state === 'running') finish(rec, 'stopped', quitting() ? S.appQuitting : S.callerEnded);
     }
+    const told = [...records.values()].some((rec) => rec.told);
     records.clear();
+    if (told && !quitting()) recheckCaller();
   }
 
   return { targets, start, result, waitResult, cancel, release };

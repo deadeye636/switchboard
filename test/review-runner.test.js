@@ -21,7 +21,7 @@ const TARGETS = [
 // A fake world. `open` decides what openTerminal answers; everything the runner did is recorded.
 function world({ open, quitting = false, callerIsReview = false, targets = TARGETS, notifyCaller = false, stored = {}, models = null, access } = {}) {
   const activeSessions = new Map([['caller-id', { _terminalTag: 'caller-tag', exited: false }]]);
-  const calls = { open: [], sent: [], aborted: [], timeline: [], links: [], told: [] };
+  const calls = { open: [], sent: [], aborted: [], timeline: [], links: [], told: [], rechecked: [] };
   const observers = new Map();
   const timers = [];
   const state = { now: 1000, quitting };
@@ -53,6 +53,7 @@ function world({ open, quitting = false, callerIsReview = false, targets = TARGE
       sendTurn: async (id, payload) => { calls.sent.push({ id, payload }); return { ok: true }; },
       abortTurn: async (id) => { calls.aborted.push(id); return { ok: true }; },
       queueAppTurn: (id, msg) => { calls.told.push({ id, ...msg }); return { ok: true }; },
+      recheckAppTurns: (id) => { calls.rechecked.push({ id, wanted: calls.told.map((m) => m.wanted()) }); },
     },
   };
   const runner = createReviewRunner({ projectPath: PROJECT, callerTag: 'caller-tag', callerIsReview, ctx, notifyCaller, access });
@@ -574,8 +575,12 @@ test('with notifyCaller the caller is told once when its review ends, and the me
   assert.equal(told.id, 'caller-id');
   assert.match(told.text, new RegExp(`review ${id} .*\\(done\\).*reviewResult`));
   assert.equal(told.wanted(), true, 'still wanted before the agent looked');
+  assert.deepEqual(w.calls.rechecked, []);
   w.runner.result(id);
   assert.equal(told.wanted(), false, 'the agent has the final state now');
+  assert.deepEqual(w.calls.rechecked, [{ id: 'caller-id', wanted: [false] }], 'a hint about the waiting message goes (#944)');
+  w.runner.result(id);
+  assert.equal(w.calls.rechecked.length, 1, 'once');
 });
 
 test('no message without notifyCaller, after a cancel, when the caller ends, or while the app quits (#941)', async () => {
@@ -713,4 +718,23 @@ test('a start in another project says that project\'s settings decide, not tools
   assert.match(res.error, /target project's settings decide/);
   const here = world({ targets: CHOOSING, stored: {}, models: MODELS });
   assert.match((await here.runner.start({ backend: 'claude-native', prompt: 'x', model: 'haiku' })).error, /Ask tools\/list/);
+});
+
+test('a waiting message is moot, and its hint rechecked, when its result is dropped or the caller ends (#944)', async () => {
+  const w = world({ notifyCaller: true });
+  await startOk(w);
+  w.obs().onBusy(true);
+  w.obs().onEntry({}, 'Looks fine.');
+  w.obs().onBusy(false);
+  w.state.now += 2 * 60 * 60 * 1000;
+  w.runner.result('nope'); // any call drops what is past its keep time
+  assert.deepEqual(w.calls.rechecked, [{ id: 'caller-id', wanted: [false] }]);
+
+  const gone = world({ notifyCaller: true });
+  await startOk(gone);
+  gone.obs().onBusy(true);
+  gone.obs().onEntry({}, 'Looks fine.');
+  gone.obs().onBusy(false);
+  gone.runner.release();
+  assert.deepEqual(gone.calls.rechecked, [{ id: 'caller-id', wanted: [false] }]);
 });

@@ -2245,3 +2245,53 @@ test('Escape in the menu closes the menu only, not the running turn', async () =
   assert.equal(h.calls.abort, 0);
   assert.equal(h.w.document.activeElement, h.entry.element.querySelector('.conversation-composer-plus'), 'the focus goes back to the button');
 });
+
+test('a waiting message from Switchboard has a row that says why, with nothing to press, and goes with it (#944)', async () => {
+  const { entry, settle } = setup({ attachAnswer: () => Promise.resolve({ ok: true, entries: [], seq: 0, held: { items: [], paused: false, app: { count: 1, reason: 'stopped' } } }) });
+  const conv = entry.conversation;
+  await conv.attach();
+  await settle();
+  const rows = () => [...entry.element.querySelectorAll('.conversation-held-prompts > *')];
+  assert.equal(rows().length, 1, 'from the attach answer');
+  assert.ok(rows()[0].classList.contains('conversation-held'));
+  assert.match(rows()[0].textContent, /you stopped the session/);
+  assert.equal(rows()[0].querySelector('button'), null);
+
+  conv.apply({ op: 'held', items: [{ id: 'h1', text: 'mine', images: 0 }], paused: false, app: { count: 2, reason: 'draft' } });
+  assert.equal(rows().length, 2);
+  assert.equal(rows()[0].dataset.heldId, 'h1', 'the user\'s own first');
+  assert.match(rows()[1].textContent, /2 reviews or tasks.*input is empty/);
+
+  conv.apply({ op: 'held', items: [], paused: false, app: null });
+  assert.equal(rows().length, 0);
+});
+
+test('an attach reports an empty input too, so a message a lost draft held back can go (#944)', async () => {
+  const { w, entry, settle } = setup();
+  const drafts = [];
+  w.api.agent.draft = (id, has) => { drafts.push(has); return Promise.resolve(); };
+  await entry.conversation.attach();
+  await settle();
+  assert.equal(drafts.pop(), false);
+});
+
+test('the row about a waiting message does not pull a reader who scrolled up (#944)', async () => {
+  const { w, entry, settle } = setup();
+  await settle();
+  const log = entry.element.querySelector('.conversation-log');
+  let scrollTop = 1700;
+  Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 300 });
+  Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => 2000 });
+  Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => scrollTop, set: (v) => { scrollTop = v; } });
+  scrollTop = 100;
+  log.dispatchEvent(new w.Event('scroll'));
+  const items = [{ id: 'h1', text: 'mine', images: 0 }];
+  entry.conversation.apply({ op: 'held', items: [], paused: false, app: { count: 1, reason: 'draft' } });
+  assert.equal(scrollTop, 100, 'the app\'s own row leaves the reader where they are');
+  entry.conversation.apply({ op: 'held', items, paused: false, app: { count: 1, reason: 'held' } });
+  assert.equal(scrollTop, 2000, 'a prompt the user queued is followed, as before');
+  scrollTop = 100;
+  log.dispatchEvent(new w.Event('scroll'));
+  entry.conversation.apply({ op: 'held', items, paused: false, app: { count: 1, reason: 'draft' } });
+  assert.equal(scrollTop, 100, 'only the app\'s reason moved');
+});

@@ -126,8 +126,8 @@ to a user send, never the reverse.
 
 One-way, view to main, on the empty/non-empty edge of the composer, handled in `agent-rpc.js`
 (`registerIpc`, no new handler in `main.js`), bound in `src/preload.js`. The view clears it on teardown; a re-key keeps it,
-because the session and its composer are the same. A window that dies holding a draft leaves it set, which only stops
-maintenance for that session. No mounted view means no draft (nothing can be typed), so main starts from none. The
+because the session and its composer are the same. A window that dies holding a draft leaves it set until a view
+attaches: the attach clears it, and the view then reports its own composer, an empty one too (#941, #944). No mounted view means no draft (nothing can be typed), so main starts from none. The
 signal cannot close the submit race (same path as the send); the main-side `turnInFlight` and the held queue do.
 
 ### One maintenance flag (E8)

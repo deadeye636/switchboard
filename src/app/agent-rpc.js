@@ -395,6 +395,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // A Stop holds the app's messages until the user sends something again (#702, owner decision E1). Their own flag, not
     // `heldPaused`: that one is dropped at the Stop's idle edge when no prompt of the user's is held.
     appTurnsPaused: false,
+    appWaitTold: 'null',     // what the view was last told of the waiting messages (#944), as JSON
     // What a backend offers per launch (`modesOffered`) is read from the options the spawn-applied hooks got.
     appliedOptions: appliedOptions || options || {},
     backendId: backendId || null, // whose approvals are remembered (#731)
@@ -788,6 +789,10 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // back (`appTurnTexts`); the reply is the session's own and is drawn as usual. A refusal puts it back and waits for the
   // next idle edge.
   function deliverAppTurn() {
+    writeAppTurn();
+    tellAppWait();
+  }
+  function writeAppTurn() {
     if (!state.appTurns.length || state.appTurnInFlight || state.appTurnsPaused || state.shellCarry.length) return;
     // Not over something the user is typing: the next Send would only be held behind it (as idle maintenance waits too).
     if (state.draft) return;
@@ -819,6 +824,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
       state.appTurnInFlight = false;
       state.appTurnTexts = state.appTurnTexts.filter((t) => t !== item.text);
       state.appTurns.unshift(item);
+      tellAppWait();
       ctx.log.info(`[agent-rpc] the session did not take a message from the app (${(res && res.error) || 'refused'}); it waits for the next idle edge`);
     });
   }
@@ -829,6 +835,19 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     state.appTurns.push({ text, wanted });
     deliverAppTurn();
   };
+  // What the view is told of the messages that wait (#944), as part of the held queue's answer: how many, and what they
+  // wait for: `stopped` (the user's next prompt), `draft` (an empty input), `held` (the user's own queued prompts) or `free`
+  // (the running turn, a question). Null when none waits; one its sender no longer wants does not count.
+  function appWaitView() {
+    state.appTurns = state.appTurns.filter(stillWanted);
+    if (!state.appTurns.length) return null;
+    return { count: state.appTurns.length, reason: state.appTurnsPaused ? 'stopped' : state.draft ? 'draft' : state.held.length ? 'held' : 'free' };
+  }
+  // Told only when the answer moved: this is asked at every moment the session may have become free.
+  function tellAppWait() {
+    if (!state.exited && JSON.stringify(appWaitView()) !== state.appWaitTold) tellHeld();
+  }
+  state.tellAppWait = tellAppWait;
 
   function report(kind, extra) {
     const found = findSession(tag);
@@ -1361,7 +1380,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     state.maintenance = null;
     state.reloading = false;
     if (back.length) sendOp(state, { op: 'held-back', items: back });
-    sendOp(state, { op: 'held', items: [], paused: false });
+    sendOp(state, { op: 'held', items: [], paused: false, app: null });
     // A background task does not outlive the process that ran it; the sidebar stops counting it (#691).
     if (state.tasks.length) { state.tasks = []; announceBackground(state); }
     // …and neither does a subagent (#769): an edge that said "started" is closed here, because the end the
@@ -1513,7 +1532,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     if (state.heldPaused || state.heldInFlight || state.held.length || state.asks.size) return false;
     // A message from the app waits for the session to be free (#941): a warm turn now would only delay it. One its sender no
     // longer wants does not count, so a message nobody needs cannot keep the session from its maintenance.
-    state.appTurns = state.appTurns.filter(stillWanted);
+    tellAppWait();
     if (state.appTurns.length || state.appTurnInFlight) return false;
     if (rpc.sendAcknowledged === false && state.owed > 0) return false;
     return (manual || !state.draft) && !state.shellRuns.size && !state.localCommands.size && !state.shellCarry.length;
@@ -1626,9 +1645,13 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // until they send a held prompt or a new one. What the view draws comes from here, so a view that mounts later
   // or in another window shows the same queue.
   function heldView() {
-    return { items: state.held.map(h => ({ id: h.id, text: h.text, images: h.images ? h.images.length : 0 })), paused: state.heldPaused };
+    return { items: state.held.map(h => ({ id: h.id, text: h.text, images: h.images ? h.images.length : 0 })), paused: state.heldPaused, app: appWaitView() };
   }
-  function tellHeld() { sendOp(state, { op: 'held', ...heldView() }); }
+  function tellHeld() {
+    const view = heldView();
+    state.appWaitTold = JSON.stringify(view.app);
+    sendOp(state, { op: 'held', ...view });
+  }
   //
   // Three guards beyond "idle, not paused, no question open":
   //   - one in flight at a time (`heldInFlight`): a runtime that acknowledges its turns turns busy only when
@@ -1834,6 +1857,7 @@ async function attach(askedId) {
   // A view that attaches reports its composer afresh (#941): a draft a reloaded or crashed window left behind would
   // otherwise hold idle maintenance and the app's messages for good.
   state.draft = false;
+  if (typeof state.tellAppWait === 'function') state.tellAppWait();
   // A handshake that failed has ended the session; a view mounting before the child is gone gets the reason.
   if (state.bootError) return { ok: false, error: state.bootError };
   if (typeof state.rpc.loadEntries === 'function') {
@@ -2096,6 +2120,7 @@ function noteDraft(sessionId, hasDraft) {
   state.draft = hasDraft === true;
   // A message from the app held back by the draft goes now (#941).
   if (!state.draft && typeof state.deliverShellCarry === 'function') state.deliverShellCarry();
+  if (typeof state.tellAppWait === 'function') state.tellAppWait();
 }
 
 async function sendTurn(sessionId, payload) {
@@ -2173,7 +2198,7 @@ async function sendTurn(sessionId, payload) {
   // The same for a prompt in the gap before a turn begins, and during maintenance: Pi refuses both (spec 45).
   const shellLine = /^\s*!/.test(text) && (typeof state.rpc.shellCommand === 'function' || typeof state.rpc.shellLineResult === 'function');
   // The user sent something: a Stop's hold on the app's messages is over, and they go after this turn (#941).
-  if (mode === 'prompt' && !shellLine) state.appTurnsPaused = false;
+  if (mode === 'prompt' && !shellLine) { state.appTurnsPaused = false; state.tellAppWait(); }
   if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || (state.held.length && !state.heldPaused))) {
     const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, skill, at: Date.now() };
     state.held.push(item);
@@ -2214,7 +2239,7 @@ async function abortTurn(sessionId) {
   const appPausedBefore = state.appTurnsPaused;
   if (state.held.length || state.busy) { state.heldPaused = true; state.tellHeld(); }
   // The app's messages wait as well, until the user sends something again (#941, E1).
-  if (state.appTurns.length || state.busy) state.appTurnsPaused = true;
+  if (state.appTurns.length || state.busy) { state.appTurnsPaused = true; state.tellAppWait(); }
   const answers = [];
   if (stopsLine && ownLines.length) { for (const run of ownLines) run.stop(); answers.push({ success: true }); }
   else if (stopsLine) answers.push(await state.request(state.rpc.shellAbortCommand));
@@ -2222,7 +2247,7 @@ async function abortTurn(sessionId) {
   const failed = answers.find(res => !res || res.success === false);
   if (failed && !pausedBefore) { state.heldPaused = false; state.tellHeld(); state.flushHeld(); }
   // A Stop that did not take holds no message of the app's either (#941).
-  if (failed && !appPausedBefore) { state.appTurnsPaused = false; state.deliverShellCarry(); }
+  if (failed && !appPausedBefore) { state.appTurnsPaused = false; state.deliverShellCarry(); state.tellAppWait(); }
   return failed ? { ok: false, error: 'The session did not stop.' } : { ok: true };
 }
 
@@ -2854,6 +2879,11 @@ module.exports = {
     if (!line.trim()) return { ok: false, error: 'Nothing to send.' };
     state.queueAppTurn(line, typeof wanted === 'function' ? wanted : null);
     return { ok: true };
+  },
+  // The sender of a waiting message knows its `wanted()` may have changed (#944): the hint in the view goes with it.
+  recheckAppTurns: (sessionId) => {
+    const state = stateFor(sessionId);
+    if (state && !state.exited) state.tellAppWait();
   },
   // For the tests, which drive a fake child through the same functions the IPC calls.
   attach, sendTurn, noteDraft, abortTurn, stopShellLine, answerAsk, listCommands, listSkills, completeArguments, completeSessionPaths, navigateBranch,
