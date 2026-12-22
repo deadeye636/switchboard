@@ -259,16 +259,27 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
   /** -> { ok: true, accepted } | { ok: false, error } */
   // What the caller may pick for this run (#940): a model and an effort the user released for the target in its settings
   // (`target.choices`, from the descriptor's `childChoices`), and that the target offers as far as its model list says.
-  // -> { ok: true, model, options } | { ok: false, error }. Nothing named: the stored model and options, as before.
+  // -> { ok: true, model, options } | { ok: false, error }. What the caller does not name is the value stored for the target.
   const lines = (v) => String(v == null ? '' : v).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   function storedModelOf(target, startPath) {
     try { return typeof ctx.storedModel === 'function' ? String(ctx.storedModel(target.id, startPath) || '') : ''; } catch { return ''; }
   }
+  function storedOptionsOf(target, startPath) {
+    try { return (typeof ctx.storedOptions === 'function' ? ctx.storedOptions(target.id, startPath) : null) || {}; } catch { return {}; }
+  }
+  // The effort stored for the target (#947), where the target says which option that is and its profile does not set it.
+  function storedEffortOf(target, stored) {
+    const option = target.choices && target.choices.effort ? target.choices.effort.option : null;
+    if (!option || Object.prototype.hasOwnProperty.call(target.options || {}, option)) return '';
+    return typeof stored[option] === 'string' ? stored[option] : '';
+  }
+  const effortOptions = (target, effort) => (effort ? { [target.choices.effort.option]: effort } : {});
+  /** What a start runs on when the caller names nothing. */
+  const storedChoice = (target, startPath) => ({ ok: true, model: storedModelOf(target, startPath),
+    options: effortOptions(target, storedEffortOf(target, storedOptionsOf(target, startPath))) });
   async function chosenFor(target, startPath, { model, effort, elsewhere = false }) {
     const storedModel = storedModelOf(target, startPath);
-    if (!model && !effort) return { ok: true, model: storedModel, options: {} };
-    let stored = {};
-    try { stored = (typeof ctx.storedOptions === 'function' ? ctx.storedOptions(target.id, startPath) : null) || {}; } catch { stored = {}; }
+    const stored = storedOptionsOf(target, startPath);
     const choices = target.choices || {};
     const kind = policy.name;
     // tools/list shows what this caller's own project releases; a start in another project reads that project's settings.
@@ -304,9 +315,8 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     const runModel = model || storedModel;
     // The effort this run would have: the caller's, else the stored one. A model the caller picked that does not take the
     // stored level is refused too, rather than started on a combination nobody chose.
-    const effortOption = choices.effort ? choices.effort.option : null;
-    const runEffort = effort || (effortOption && typeof stored[effortOption] === 'string' ? stored[effortOption] : '');
-    if (runEffort && rows && runModel && (effort || model)) {
+    const runEffort = effort || storedEffortOf(target, stored);
+    if (runEffort && rows && runModel) {
       const row = rows.find((r) => idOf(r) === runModel);
       const levels = row && Array.isArray(row.effortLevels) ? row.effortLevels : null;
       if (levels && !levels.includes(runEffort)) {
@@ -315,7 +325,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
           : `The model "${runModel}" on ${target.label} does not take the effort level "${runEffort}" set in Switchboard; name a released effort level too.` };
       }
     }
-    return { ok: true, model: runModel, options: effort ? { [choices.effort.option]: effort } : {} };
+    return { ok: true, model: runModel, options: effortOptions(target, runEffort) };
   }
 
   async function start({ backend, prompt, project, model, effort } = {}) {
@@ -344,7 +354,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     const chosenModel = typeof model === 'string' ? model.trim() : '';
     const chosenEffort = typeof effort === 'string' ? effort.trim() : '';
     // Only a start that names one waits on the check: a plain start reaches its caps in the same tick, as before.
-    let chosen = { ok: true, model: storedModelOf(target, startPath), options: {} };
+    let chosen = storedChoice(target, startPath);
     if (chosenModel || chosenEffort) {
       // A start the caps would refuse anyway does not wait for the model list first; the checks run again below.
       const busy = [...records.values()].find((r) => r.state === 'running');
@@ -415,6 +425,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     // reads these options as sent, so the model is named here: the one the user set for the target in Switchboard
     // (owner, 2026-10-29), because Claude in plan mode ignores its own settings' model and falls back to Opus
     // (measured; it raises Haiku to Sonnet either way). None set sends an empty `model`, and the CLI decides (O15).
+    // The stored effort goes along the same way (#947); none set sends no effort.
     // `spawnedBy` keeps the child from getting a group of the app's own server (depth 1).
     // A model or effort the caller chose (#940) replaces the stored one for this run only; the profile's options and the
     // policy's launch options are merged around it, so neither can loosen them.

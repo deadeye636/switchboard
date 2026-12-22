@@ -517,7 +517,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   running or the reply (a call does not block, because each CLI times tool calls out differently), and since #942
   `cancelReview` lets the caller stop its own review. The review is a
   real pipe-driven session of the target (claude-native in plan mode, pi-native behind its approval gate, codex-native in Codex' read-only sandbox) in the
-  caller's folder, on the model set for that backend in Switchboard. Claude's plan mode answers on Sonnet at the
+  caller's folder, on the model and effort set for that backend in Switchboard. Claude's plan mode answers on Sonnet at the
   least (a Haiku setting is raised) and on Opus when no model is set, so setting one keeps a review off Opus. Every approval it asks for is refused and counted. It gets no
   tools of the app's own, so it cannot start a review itself, also when resumed later. It runs for ten minutes at
   most, its answer is cut at 32 768 code points, and a caller runs one at a time, the app three. The row nests under
@@ -539,7 +539,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
 - **The caller picks a released model and effort (#940)** — `startReview` and `startTask` take an optional `model` and
   `effort`. Per target backend (Claude (GUI), Pi (GUI), and since #946 Codex (GUI)) the user releases in its settings which models and effort levels
   a calling agent may name (`callerModels`, `callerEfforts`); `tools/list` shows them per target. Anything else is
-  refused, nothing is swapped silently, and the permission mode, approval gate and sandbox stay the profile's. Spec:
+  refused, nothing is swapped silently, what is not named runs on the model and effort set for that backend (#947), and the permission mode, approval gate and sandbox stay the profile's. Spec:
   [`specs/39-review-tool.md`](specs/39-review-tool.md), "Caller's model and effort".
 - **Knowing when a review or task ended (#941)** — `reviewResult` and `taskResult` take an optional `waitSeconds`
   (at most 45 s) and answer as soon as the run ends, or a task needs the user. A caller driven over a pipe

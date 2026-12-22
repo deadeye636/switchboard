@@ -676,17 +676,54 @@ test('Codex (GUI) as it declares itself: released values start, others are refus
     assert.match(String(r.res.error), re, JSON.stringify(args));
     assert.equal(r.opts, undefined, 'nothing starts');
   }
-  const plain = await run({}, { model: 'gpt-6-luna', effort: 'high' });
-  assert.equal(plain.opts.model, 'gpt-6-luna');
-  assert.equal('effort' in plain.opts, false, 'a plain start is as before: the stored effort is not sent');
 });
 
-test('without model or effort the launch is as before, released or not (#940)', async () => {
+// #947: what the caller does not name is the value stored for the target, the effort like the model.
+for (const [id, option, words] of [['claude-native', 'effort', (l) => l.args.includes('--effort=high')],
+  ['pi-native', 'thinking', (l) => l.args[l.args.indexOf('--thinking') + 1] === 'high'], ['codex-native', 'effort', (l) => l.init.effort === 'high']]) {
+  test(`${id}: a review and a task launch at the stored effort, and at none when none is stored (#947)`, async () => {
+    const native = require(`../src/backends/${id}`);
+    const { reviewTargets, taskTargets } = require('../src/backends/review-targets');
+    const levels = ['low', 'high'];
+    for (const list of [reviewTargets, taskTargets]) {
+      const targets = list([native], new Set([id]));
+      const launch = async (stored, args = {}) => {
+        forgetRunning();
+        const w = world({ targets, stored: { [id]: stored }, models: [{ id: 'one', effortLevels: levels }, { id: 'two', effortLevels: levels }] });
+        const res = await w.runner.start({ backend: id, prompt: 'x', ...args });
+        assert.equal(res.ok, true, JSON.stringify(res));
+        const { opts } = w.calls.open[0];
+        for (const [k, v] of Object.entries(targets[0].options)) assert.deepEqual(opts[k], v, `the profile's ${k} stays`);
+        return { opts, launched: native.buildLaunch({ cwd: '/w', sessionId: 's', options: opts }) };
+      };
+      const plain = await launch({ model: 'one', [option]: 'high' });
+      assert.equal(plain.opts[option], 'high');
+      assert.ok(words(plain.launched), JSON.stringify(plain.launched));
+
+      const none = await launch({ model: 'one', [option]: '' });
+      assert.equal(option in none.opts, false);
+      assert.equal(words(none.launched), false);
+
+      const released = { model: 'one', [option]: 'high', callerModels: 'two', callerEfforts: 'low' };
+      assert.equal((await launch(released, { effort: 'low' })).opts[option], 'low', 'the one the caller named wins');
+      const model = await launch(released, { model: 'two' });
+      assert.deepEqual([model.opts.model, model.opts[option]], ['two', 'high'], 'a chosen model keeps the stored effort');
+    }
+  });
+}
+
+test('a stored effort never replaces one the profile sets (#947)', async () => {
+  const w = world({ targets: [{ ...CHOOSING[0], options: { ...CHOOSING[0].options, effort: 'low' } }], stored: { 'claude-native': { effort: 'high' } } });
+  await startOk(w, 'claude-native');
+  assert.equal(w.calls.open[0].opts.effort, 'low');
+});
+
+test('without model or effort the stored values decide, released or not (#940)', async () => {
   const w = world({ targets: CHOOSING, stored: RELEASED, models: MODELS });
   await startOk(w, 'claude-native');
   const { opts } = w.calls.open[0];
   assert.equal(opts.model, 'sonnet', 'the stored model');
-  assert.equal('effort' in opts, false);
+  assert.equal('effort' in opts, false, 'none stored');
 });
 
 test('a value that is not released, not offered or not taken by the model is refused, and nothing starts (#940)', async () => {

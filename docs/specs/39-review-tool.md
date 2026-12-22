@@ -43,7 +43,7 @@ Already recorded in spec 37 ("Later phases", slice 2b) and on #507. Binding for 
 | R1 | **Contract: handle and poll.** `startReview` answers an id; `reviewResult(id)` answers "running" or the text. Not one blocking call. | Spec 37 O2: a tool call has a per-CLI timeout (Claude about 5 min idle on HTTP, Codex 300 s in source, agy unknown), so a call that blocks for minutes is not safe on every caller. Polling holds whatever the timeout is. Since #941 the poll has two helpers: a bounded wait on the result call (O9) and, where the caller turns on `runEndMessages`, a message from the app when the run ends (see "Telling the caller"). |
 | R2 | **Runner: a real pipe-driven Switchboard session** through `src/app/agent-rpc.js`. claude-native and pi-native are the first targets. Not a headless one-shot CLI, not a request the user starts by hand. | Owner. The session, its approvals, its stop and its quit handling are the ones every pipe session already has. |
 | R3 | **Visible as a sidebar row**, recognisable as the caller's child. No tab of its own. | Owner. The user can always see and stop what the app started on their behalf. |
-| R4 | **Model: the target backend's default.** Changed (owner, 2026-10-29): the model stored for the target in Switchboard; none stored = the CLI decides (see O15 and "As built"). **Changed (owner, 2026-12-21, #940):** the caller may name a `model` and an `effort` the user released for that target ("Caller's model and effort"); without them, or with nothing released, the stored model as before. | Owner. The caller picks only from what the user released. |
+| R4 | **Model: the target backend's default.** Changed (owner, 2026-10-29): the model stored for the target in Switchboard; none stored = the CLI decides (see O15 and "As built"). **Changed (owner, 2026-12-21, #940):** the caller may name a `model` and an `effort` the user released for that target ("Caller's model and effort"); without them, or with nothing released, the stored model as before, and since #947 the stored effort. | Owner. The caller picks only from what the user released. |
 | R5 | **Guardrails:** opt-in toggle `reviewTools` (off by default, declared per backend in `configFields`, `appliesAt: 'spawn'`); the review session gets no review tool (depth 1); one running review per caller; at most 10 minutes, then stopped; the answer capped at about 32 KB; read-only. | Owner. The exact read-only mechanism per backend is a descriptor declaration, never a `switch (backendId)` (CLAUDE.md reflex 5); this spec proposes it. |
 
 ## Design
@@ -123,10 +123,13 @@ name the model, or when it names the model with levels that leave the effort out
 backend falls back to), the release decides. A chosen model that does not take the stored effort level is refused too, unless
 the caller also names a released level. `tools/list` shows what the caller's own project releases; a start with `project`
 reads the target project's settings, and its refusal says so. The
-choice replaces the stored model or effort for that run only. It never sets an option of the profile: an effort option the profile
+choice replaces the stored model or effort for that run only; what the caller does not name is the value stored for the target, and
+where none is stored the CLI decides (the stored effort is sent since #947; before, only the stored model was). It never sets an option of the profile: an effort option the profile
 sets is refused, and the profile and the policy's launch options are merged after the choice, so the permission mode, the
 approval gate and Codex' policy, sandbox and reviewer stay. An effort named without a model, where none is stored either, is
-checked against the select only: which model the CLI then takes is its own configuration's answer. A plain start (neither argument) takes no extra step and launches as before.
+checked against the select only: which model the CLI then takes is its own configuration's answer. A plain start (neither argument) asks no
+model list and launches on the stored model and effort, also when that model does not list the level: an ordinary session from the
+same settings sends the same pair.
 
 **Telling the caller** (#941)
 
@@ -186,7 +189,8 @@ session's), so a user's stored `permissionMode` or `approvalGate` cannot undo th
 read (pi-native's gate is applied through the runtime extension, which gets it). `buildLaunch` does not read the merge at
 all: it gets `sessionOptions` as sent, so claude-native's `permissionMode` reaches the argv from the profile alone, and no
 stored option the launch reads (`promptSuggestionsOff`, for one) reaches a review (Verified in T1, item 4, corrected). The
-one exception is `model`: since 2026-10-29 the runner names the model stored for the target itself (O15).
+exceptions are two values the runner names itself: the model stored for the target since 2026-10-29 (O15), and since #947 the
+effort stored for it.
 
 **2. Send one turn.** After the observer below is attached, `agentRpc.sendTurn(sessionId, { text })`
 (`src/app/agent-rpc.js`) writes the prompt as a turn. The runner sends it with the id the session holds at that moment
@@ -562,7 +566,7 @@ exported `cutText`.
     (`spawnOptionsFor`, `spawn.js:279-291`) as applying the stored `model` to the launch; T5's verifier (F3) found that
     `buildLaunch` never gets its merge, so the CLI's own default runs without help. **Changed (owner, 2026-10-29):** the
     runner sends the model stored for the target in Switchboard, because Claude in plan mode does not run its own
-    default and falls back to Opus (see "As built"); an empty `model` only when none is stored. See Verified in T1, item 4.
+    default and falls back to Opus (see "As built"); an empty `model` only when none is stored. Since #947 the stored effort too. See Verified in T1, item 4.
 16. **O16 Untrusted project at the target.** pi-native refuses to start in a project it does not trust. Recommendation: `startReview`
     answers the refusal sentence ("trust this project for Pi in Switchboard first"); no dialog from a tool call.
 17. **O17 A confirm dialog when the toggle is turned on.** Recommendation: text only, as spec 35 O10.
