@@ -105,6 +105,14 @@ test('pages that never end are read to the bound', async (t) => {
   assert.equal((await log(h)).filter((m) => m.method === 'thread/items/list').length, 40);
 });
 
+test('pictures are asked for whole, not as references (#928)', async (t) => {
+  const h = await resumed(t, { FAKE_HISTORY: '2' });
+  await attached(h);
+  const asked = (await log(h)).filter((m) => m.method === 'thread/items/list');
+  assert.ok(asked.length);
+  for (const m of asked) assert.equal(m.params.deferImages, undefined);
+});
+
 test('a command that still runs keeps its place, whether Codex lists it or not', async (t) => {
   const h = await resumed(t, { FAKE_HISTORY: '2' });
   await send(h, 'dev server');

@@ -81,6 +81,12 @@ test('the user\'s line with a picture, a skill and a mention', () => {
   assert.deepEqual(of({ type: 'userMessage', id: 'u', content: [] }), []);
 });
 
+test('a picture Codex lists as a reference is a placeholder, and the rest of the prompt stays (#928)', () => {
+  const imageRef = { turnId: 't', itemId: 'u', index: 1, width: 1, height: 1, sourceKey: null };
+  const [entry] = of({ type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'look' }, { type: 'image', imageRef, detail: null }] });
+  assert.deepEqual(entry.message.content, [{ type: 'text', text: 'look' }, { type: 'text', text: '[Image]' }]);
+});
+
 test('a command: what was asked for, its output, and an exit that is not 0', () => {
   assert.deepEqual(inputOf(command()), [['Bash', { command: 'echo hi' }]]);
   assert.deepEqual(inputOf(command({ commandActions: [{ type: 'read', command: 'cat a' }, { type: 'unknown', command: 'wc' }] })), [['Bash', { command: 'echo hi' }]],

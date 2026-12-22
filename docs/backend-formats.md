@@ -613,6 +613,12 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   in a turn. A `data:` URL (T12, 0.174.0): PNG, JPEG, GIF and WebP are taken, a picture of 5 MB in base64 as well, with or
   without a text, by `turn/start` and `turn/steer`. `thread/items/list` answers it as it was sent, the whole URL, after a resume
   in another process too. How a `localImage` is listed was not measured.
+- **Pictures after a resume (#928, 0.179.0, `scripts/measure-codex-resume-images.js`).** A history list can leave the pictures out:
+  `thread/items/list` with `deferImages: true` (experimental, default `false`) gives `{ type: "image", imageRef: { turnId, itemId,
+  index, width, height, sourceKey } }` without a `url`, and `thread/items/read` fetches an item whole (read from the schema, not run). The app does not send
+  `deferImages`, so a resumed thread lists the whole URL as before. A reference would be drawn as `[Image]`. Measured with
+  pictures in a prompt; pictures in a tool's result were not measured, nor 0.178. A picture Codex generated (`imageGeneration`) is
+  an item the app does not draw at all, live or resumed (#932).
 - **Starting it without the npm shim (T1).** Read from the 0.171.0 source: the npm package's `bin/codex.js` resolves
   `@openai/codex-<platform>/vendor/<target triple>/bin/codex.exe` (falling back to its own `vendor/`) and runs it with
   `CODEX_MANAGED_PACKAGE_ROOT` and `CODEX_MANAGED_BY_<package manager>` (`NPM` for npm) added; it does not touch `PATH`. Started directly without a shell, the native binary and the Node
