@@ -479,7 +479,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   sensitive, a regular file), so the renderer names no path of its own. The history viewer shows a card and
   the pager but no open buttons. `Documents in the conversation` (`card` or `inline`) and `Largest document with
   a thumbnail (KB)` are in the Sessions category. Pi returns no PDF pages, so its PDF reads stay text; Codex,
-  Hermes and agy do not stamp and keep their images inline; the open buttons are refused once the session has
+  Hermes and agy do not stamp and keep their images inline, but for a picture Codex (GUI) generated, which is a card since #932; the open buttons are refused once the session has
   exited. Since #811 a fenced `html` or `markdown` block in a message has a Preview button that opens the block
   rendered in the same viewer, HTML in a frame without scripts; the conversation view and the history viewer both show it.
   Since #838 every code block also has a Copy button that copies the block as written. Spec:

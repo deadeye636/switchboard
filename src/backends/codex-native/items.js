@@ -10,6 +10,8 @@
 // mark, which is how a view that loads the conversation while it runs tells a repeat from something new.
 'use strict';
 
+const { documentElement } = require('../document-ref');
+
 const iso = (ms) => (Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : undefined);
 
 function messageEntry(uuid, at, role, content, extra) {
@@ -17,9 +19,9 @@ function messageEntry(uuid, at, role, content, extra) {
   return { type: 'message', uuid, ...(timestamp ? { timestamp } : {}), message: { role, content }, ...extra };
 }
 
-function noteEntry(uuid, at, label) {
+function noteEntry(uuid, at, label, detail = '') {
   const timestamp = iso(at);
-  return { type: 'transcript-meta', uuid, ...(timestamp ? { timestamp } : {}), icon: 'i', label, detail: '', content: '' };
+  return { type: 'transcript-meta', uuid, ...(timestamp ? { timestamp } : {}), icon: 'i', label, detail, content: '' };
 }
 
 // --- What the user and the agent said ---
@@ -169,6 +171,53 @@ function callStatus(item) {
   return outcome && outcome.failed ? 'error' : 'done';
 }
 
+// --- Agents and pictures (#932) ---
+
+// An agent this one started, by the path Codex names it with (`/root/<name>`, a nested one `/root/<name>/<name>`). Codex
+// gives one item when it starts and another when it ends, and none for the call that did it; what is asked of a running one
+// is an item too. The agent's own conversation is a thread of its own and is not drawn here.
+const AGENT_SAID = { started: 'started', completed: 'finished', interacted: 'got a message', interrupted: 'was interrupted' };
+function agentNote(item, at) {
+  const name = String(item.agentPath || '').replace(/^\/root\//, '') || 'agent';
+  const said = AGENT_SAID[item.kind] || String(item.kind || '');
+  return noteEntry(item.id, at, `Agent ${name} ${said}`.trim(), [item.model, item.reasoningEffort].filter(Boolean).join(', '));
+}
+
+const PICTURE_TYPES = [['iVBORw0KGgo', 'image/png'], ['/9j/', 'image/jpeg'], ['UklGR', 'image/webp'], ['R0lGOD', 'image/gif']];
+
+// A picture Codex generated: the file it saved, as a card, and the picture itself where the item holds it. Read from the schema:
+// only Codex' own service makes one. Drawn when it is over, because its prompt is known only then.
+// Its state is a word of the service's, not one of the calls' own, so anything without an outcome is still being made: drawn as
+// finished, its entries would stand in the view under the keys the real ones come with.
+function pictureEntries(item, at) {
+  const failed = !!item.failure || item.status === 'failed';
+  if (!failed && item.status !== 'completed' && !item.result && !item.fileId && !item.savedPath && !item.imageRef) return [];
+  const content = [];
+  if (failed) {
+    const limit = item.failure && item.failure.type === 'usageLimitExceeded';
+    content.push({ type: 'text', text: limit ? 'No picture was generated: the usage limit is reached.' : 'No picture was generated.' });
+  } else {
+    const data = typeof item.result === 'string' ? item.result.replace(/^data:[^,]*,/, '') : '';
+    const type = PICTURE_TYPES.find(([start]) => data.startsWith(start));
+    const file = documentElement({ path: item.savedPath, kind: 'image', pages: type ? 1 : 0 });
+    if (file) content.push(file);
+    if (type) content.push({ type: 'image', source: { media_type: type[1], data } });
+    if (!content.length) content.push({ type: 'text', text: '[Image]' });
+  }
+  return [
+    messageEntry(item.id, at, 'assistant', [{ type: 'tool_use', id: item.id, name: 'ImageGeneration', input: item.revisedPrompt ? { prompt: item.revisedPrompt } : {} }]),
+    messageEntry(`${item.id}:result`, at, 'user', [{ type: 'tool_result', tool_use_id: item.id, content, is_error: failed }]),
+  ];
+}
+
+// What a web call did. Its query is known only when it is over; for a page it opened, Codex writes the address there.
+function webCall(item) {
+  const { type, url, pattern } = item.action || {};
+  if (type === 'openPage' && url) return { name: 'WebFetch', input: { url } };
+  if (type === 'findInPage' && url) return { name: 'WebFetch', input: { url, ...(pattern ? { pattern } : {}) } };
+  return { name: 'WebSearch', input: { query: item.query } };
+}
+
 /**
  * Everything a finished item is drawn as, in order; an item the view has nothing for is none. `times` is what came with
  * the item (`{ startedAtMs, completedAtMs }`): a newer Codex writes both into the item as well.
@@ -190,8 +239,10 @@ function entriesOf(item, times = {}) {
       return thinking ? [messageEntry(item.id, at, 'assistant', [{ type: 'thinking', thinking }])] : [];
     }
     case 'contextCompaction': return [noteEntry(item.id, at, 'Conversation compacted')];
-    // Its query is known only when it is over, and what it found is not in the item.
-    case 'webSearch': return [messageEntry(item.id, at, 'assistant', [{ type: 'tool_use', id: item.id, name: 'WebSearch', input: { query: item.query } }])];
+    // What it found is not in the item (`results` was null in every one measured).
+    case 'webSearch': return [messageEntry(item.id, at, 'assistant', [{ type: 'tool_use', id: item.id, ...webCall(item) }])];
+    case 'subAgentActivity': return [agentNote(item, at)];
+    case 'imageGeneration': return pictureEntries(item, at);
     case 'imageView': return [messageEntry(item.id, at, 'assistant', [{ type: 'tool_use', id: item.id, name: 'Read', input: { file_path: item.path } }])];
     default: return [callOf(item, times), resultOf(item, times)].filter(Boolean);
   }

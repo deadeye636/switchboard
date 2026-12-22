@@ -669,7 +669,7 @@ answers instead of the core learning its format:
   `src/app/documents.js` opens only a path its session's backend reported. Two contract additions come with it:
   the core passes its session's working directory to `createDecoder({ cwd })` and to
   `entriesFromMessages(res, { cwd })`, because Pi names a file relative to it and its normaliser sees one message
-  at a time; a half that does not need it ignores it. A backend that does not stamp (Codex, Hermes, agy) keeps
+  at a time; a half that does not need it ignores it. Codex (GUI) stamps only a picture Codex generated and saved (`imageGeneration`, #932). A backend that does not stamp (Hermes, agy) keeps
   its images inline. Spec 33 has the rest.
 - `answerCommand(id, answer, ask)` gets the question it answers, for a runtime that wants part of its own
   request back.

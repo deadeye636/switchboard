@@ -63,7 +63,9 @@ What the stampers decide per kind:
 - **Markdown, HTML**: the element, no images; the text result stays.
 - **Pi**: images and text kinds only. Pi's `read` of a PDF is the file's raw bytes as text, so a PDF read gets no
   element at all. A relative path with no cwd to resolve it against also gets none; nothing is guessed.
-- **Codex, Hermes, agy** do not stamp. They have no transcript normaliser in the shape the viewer reads and no pipe;
+- **Codex (GUI)** stamps one thing, a picture Codex generated and saved (`imageGeneration`, #932, spec 49), with the picture as
+  its thumbnail where the item holds it. Nothing else in its items says that a result is a file.
+- **Codex in the terminal, Hermes, agy** do not stamp. They have no transcript normaliser in the shape the viewer reads;
   their images stay inline as before. The card is emitted only where a backend stamps.
 
 The two rpc contract additions this needs are in `.claude/rules/backends.md`: the core hands the decoder its
@@ -293,7 +295,8 @@ with Ctrl/Cmd held. A card with pages, and a Markdown, HTML or PDF card on a pla
 - **L1.** An image-kind file read back as text, a Claude `.svg`, gets no card.
 - **M1.** Another `pages` spelling than digits, dashes and commas (lists with spaces are tolerated, open ranges are
   not measured) gets `N pages` and no range.
-- **Codex, Hermes and agy** do not stamp the element, so their images stay inline whatever the setting says.
+- **Codex, Hermes and agy** do not stamp the element, so their images stay inline whatever the setting says; the exception is a
+  picture Codex (GUI) generated (#932).
 - **Page total.** The document's own page count is never in a Claude result, so a partial read cannot say "3 of 40".
 - **Whole-PDF thumbnail.** Drawn since #782; a file rewritten while the window is open keeps the thumbnail it had.
 - **A link inside an HTML document (#764)** navigates the sandboxed frame. When it leads somewhere the app cannot

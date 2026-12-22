@@ -23,6 +23,8 @@ const ITEMS = [
   patch([{ path: 'a.txt', kind: { type: 'add' }, diff: 'one\ntwo\n' }]),
   { type: 'mcpToolCall', id: 'm1', server: 'srv', tool: 'look', arguments: { q: 1 }, status: 'completed', result: { content: [{ type: 'text', text: 'found' }] } },
   { type: 'webSearch', id: 'w1', query: 'q' },
+  { type: 'subAgentActivity', id: 's1', kind: 'started', agentThreadId: 't2', agentPath: '/root/helper', model: 'gpt-6-luna', reasoningEffort: 'low' },
+  { type: 'imageGeneration', id: 'g1', status: 'completed', revisedPrompt: 'a red dot', result: 'iVBORw0KGgoAAAA', savedPath: '/pictures/dot.png' },
   { type: 'plan', id: 'p1', text: 'the plan' },
   { type: 'contextCompaction', id: 'x1' },
   { type: 'agentMessage', id: 'a1', text: 'done', phase: 'final_answer' },
@@ -85,6 +87,44 @@ test('a picture Codex lists as a reference is a placeholder, and the rest of the
   const imageRef = { turnId: 't', itemId: 'u', index: 1, width: 1, height: 1, sourceKey: null };
   const [entry] = of({ type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'look' }, { type: 'image', imageRef, detail: null }] });
   assert.deepEqual(entry.message.content, [{ type: 'text', text: 'look' }, { type: 'text', text: '[Image]' }]);
+});
+
+test('an agent Codex started is a line when it starts and one when it ends (#932)', () => {
+  const line = (extra) => { const [e, more] = of({ type: 'subAgentActivity', id: 's', agentPath: '/root/helper', model: null, reasoningEffort: null, ...extra }); assert.equal(more, undefined); return [e.type, e.label, e.detail]; };
+  assert.deepEqual(line({ kind: 'started', model: 'gpt-6-luna', reasoningEffort: 'low' }), ['transcript-meta', 'Agent helper started', 'gpt-6-luna, low']);
+  assert.deepEqual(line({ kind: 'completed' }), ['transcript-meta', 'Agent helper finished', '']);
+  assert.equal(line({ kind: 'interrupted', agentPath: '/root/helper/inner' })[1], 'Agent helper/inner was interrupted');
+  assert.equal(line({ kind: 'interacted' })[1], 'Agent helper got a message');
+  assert.equal(line({ kind: 'somethingNew' })[1], 'Agent helper somethingNew', 'a kind of a newer Codex is said, not dropped');
+  assert.equal(callOf({ type: 'subAgentActivity', id: 's', kind: 'started' }), null, 'it is no call that runs');
+});
+
+test('a generated picture: its file as a card, the picture, or what went wrong (#932)', () => {
+  const picture = (extra) => { const [call, result] = of({ type: 'imageGeneration', id: 'g', status: 'completed', ...extra }); return { call: call.message.content[0], ...result.message.content[0] }; };
+  const png = 'iVBORw0KGgoAAAA';
+  const whole = picture({ revisedPrompt: 'a red dot', result: png, savedPath: 'C:\\pictures\\dot.png' });
+  assert.deepEqual([whole.call.name, whole.call.input], ['ImageGeneration', { prompt: 'a red dot' }]);
+  assert.deepEqual(whole.content, [{ type: 'document', path: 'C:\\pictures\\dot.png', kind: 'image', name: 'dot.png', pages: 1 }, { type: 'image', source: { media_type: 'image/png', data: png } }]);
+  assert.equal(whole.is_error, false);
+  assert.deepEqual(picture({ fileId: 'f', savedPath: '/p/dot.webp' }).content.map((b) => b.type), ['document']);
+  assert.deepEqual(picture({ result: `data:image/jpeg;base64,/9j/4AAQ` }).content, [{ type: 'image', source: { media_type: 'image/jpeg', data: '/9j/4AAQ' } }]);
+  // No file this app can show, no bytes it knows, a reference: a placeholder, never nothing.
+  for (const extra of [{ fileId: 'f' }, { result: '' }, { result: 'AAAA', savedPath: '/p/run.exe' }, { imageRef: { index: 0 } }]) assert.deepEqual(picture(extra).content, [{ type: 'text', text: '[Image]' }]);
+  // Still being made, in whatever word the service has for it: nothing yet, or the finished one would be skipped as known.
+  for (const status of ['in_progress', 'generating', 'inProgress', '']) assert.deepEqual(of({ type: 'imageGeneration', id: 'g', status, result: '' }), [], status);
+  assert.equal(picture({ status: 'generating', savedPath: '/p/dot.png' }).content[0].type, 'document', 'an outcome counts, whatever the word');
+  const limit = picture({ status: 'failed', result: '', failure: { type: 'usageLimitExceeded', limitId: 'x' } });
+  assert.deepEqual([limit.content[0].text, limit.is_error], ['No picture was generated: the usage limit is reached.', true]);
+  assert.equal(picture({ status: 'failed', result: '' }).content[0].text, 'No picture was generated.');
+});
+
+test('a web call says whether it searched, opened a page or looked in one (#932)', () => {
+  const web = (query, action) => { const { name, input } = of({ type: 'webSearch', id: 'w', query, action })[0].message.content[0]; return [name, input]; };
+  assert.deepEqual(web('codex', { type: 'search', query: 'codex', queries: ['codex'] }), ['WebSearch', { query: 'codex' }]);
+  assert.deepEqual(web('https://example.org/x', { type: 'openPage', url: 'https://example.org/x' }), ['WebFetch', { url: 'https://example.org/x' }]);
+  assert.deepEqual(web("'abc' in https://example.org/x", { type: 'findInPage', url: 'https://example.org/x', pattern: 'abc' }), ['WebFetch', { url: 'https://example.org/x', pattern: 'abc' }]);
+  assert.deepEqual(web('q', { type: 'openPage', url: null }), ['WebSearch', { query: 'q' }]);
+  assert.deepEqual(web('q', null), ['WebSearch', { query: 'q' }]);
 });
 
 test('a command: what was asked for, its output, and an exit that is not 0', () => {

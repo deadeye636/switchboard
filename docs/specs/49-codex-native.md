@@ -164,7 +164,9 @@ As built (T8, `src/backends/codex-native/items.js`): one mapping from an item to
 | `commandExecution` | a command block with the command asked for, not the shell's line; its output, and the exit code when it is not 0 |
 | `fileChange` | one block per file: new content, an edit (a rename shows both paths), a deletion |
 | `mcpToolCall`, `dynamicToolCall`, `collabAgentToolCall` | a call with its arguments and its result |
-| `webSearch`, `imageView` | a call without a result, when it is over |
+| `webSearch`, `imageView` | a call without a result, when it is over; a page opened or searched is a `WebFetch` with its address (#932) |
+| `subAgentActivity` | a line, "Agent <name> started" with its model and effort, "finished", "got a message", "was interrupted" (#932) |
+| `imageGeneration` | a call with its prompt when it is over, and the saved file as a document card with the picture in it (spec 33); `[Image]` without either, a sentence after a failure (#932) |
 | `plan` | text (O9) |
 | `contextCompaction` | a note |
 | anything else | nothing |
@@ -173,7 +175,8 @@ As built (T8, `src/backends/codex-native/items.js`): one mapping from an item to
 - What a stopped turn had written is drawn as the message it would have become, because Codex never finishes that item. After a
   failure too, but there it is no reply. An attempt Codex gives up and writes again is dropped.
 - A command that outlives its turn gets its result when it ends.
-- No `document` element: nothing in an item says that a result is a file that was read.
+- No `document` element but for a generated picture: nothing else in an item says that a result is a file.
+- An agent Codex starts has a thread of its own, and its turns are not drawn here nor listed in the sidebar (#932, decided 2026-12-22).
 - `turn/plan/updated` is not drawn. No turn has sent one here yet.
 - A call Codex rejects before it runs does not show, because Codex does not report it.
 

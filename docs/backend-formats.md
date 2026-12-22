@@ -617,8 +617,16 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   `thread/items/list` with `deferImages: true` (experimental, default `false`) gives `{ type: "image", imageRef: { turnId, itemId,
   index, width, height, sourceKey } }` without a `url`, and `thread/items/read` fetches an item whole (read from the schema, not run). The app does not send
   `deferImages`, so a resumed thread lists the whole URL as before. A reference would be drawn as `[Image]`. Measured with
-  pictures in a prompt; pictures in a tool's result were not measured, nor 0.178. A picture Codex generated (`imageGeneration`) is
-  an item the app does not draw at all, live or resumed (#932).
+  pictures in a prompt; pictures in a tool's result were not measured, nor 0.178. A picture Codex generated is
+  its own item, below.
+- **Agents, web calls, generated pictures (#932, 0.179.0, `scripts/measure-codex-agent-items.js`, a stand-in
+  model that called the tools).** `spawn_agent` gives one
+  `subAgentActivity` (`kind: "started"`, the call's id, `agentPath: "/root/<name>"`, model, effort) and no `collabAgentToolCall`; the end
+  gives a second one (`completed`, id `subagent-completed-<turn>`, no model). `wait_agent` is a `collabAgentToolCall`. The agent's own
+  turn arrives under its own `threadId`. `interacted` and `interrupted` are read from the schema. A `webSearch` carries `action`
+  (`search`, `openPage`, `findInPage`); for a page `query` holds the address, and `results` was null. All of them are listed after a resume as
+  they came. An `image_generation_call` of the stand-in gave no item, live or listed, so `imageGeneration` (`result` or `fileId`,
+  `savedPath`, `revisedPrompt`, `failure`) is read from the schema only.
 - **Starting it without the npm shim (T1).** Read from the 0.171.0 source: the npm package's `bin/codex.js` resolves
   `@openai/codex-<platform>/vendor/<target triple>/bin/codex.exe` (falling back to its own `vendor/`) and runs it with
   `CODEX_MANAGED_PACKAGE_ROOT` and `CODEX_MANAGED_BY_<package manager>` (`NPM` for npm) added; it does not touch `PATH`. Started directly without a shell, the native binary and the Node
