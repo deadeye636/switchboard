@@ -229,7 +229,8 @@ was. `src/app/task-runner.js` is the task's:
 - **Trust inherited (O16).** For a target that declares `trustBeforeStart`, the caller's project must already be trusted
   by it, or the start is refused before anything is made. The worktree is then granted that trust through the target's
   `projectTrust.set`. `task-worktree.js` `remove` takes it back through `ctx.revokeTrust`, which main answers by asking
-  every CLI that holds an answer for the path (`oneAskerPerCli`) and clearing a `true`.
+  every CLI that holds an answer for the path (`oneAskerPerCli`) and clearing a `true` with `projectTrust.set(path, null)`.
+  For Codex that also drops the worktree's table from `config.toml` when nothing else is in it (#945).
 - **The kind of child.** The launch carries `spawnKind: 'task'`. `src/app/terminal/spawn.js` sets `_review` (no busy
   edge, no attention) only for `spawnKind` `review`, the default for a launch without a kind, and keeps `_spawnKind`;
   a resume reads the kind back with the stored link. `src/app/live-sessions.js` reports it, so a task row is not drawn

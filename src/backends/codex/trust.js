@@ -116,6 +116,11 @@ function getMany(projectPaths) {
  * level is what Codex reads as "ask me", and inventing a value it may not know is worse than saying
  * nothing. An empty table is left behind, which is harmless and preserves any other keys the user put
  * there.
+ *
+ * `trusted: null` takes the answer back altogether (#945): the table goes too when nothing else is in it.
+ * That is for a folder the app itself trusted and has removed (a task's worktree), where every table left
+ * behind is one more dead entry in the user's config. Adding a table and dropping it again gives the text
+ * back as it was, so the append below keeps the file's own ending: its blank lines, or a missing newline.
  */
 function setTrust(toml, projectPath, trusted) {
   const src = String(toml || '');
@@ -132,8 +137,9 @@ function setTrust(toml, projectPath, trusted) {
   // No table yet: append one (only when there is something to say).
   if (start === -1) {
     if (!trusted) return src;
-    const body = src.replace(/\s*$/, '');
-    return `${body}${body ? '\n\n' : ''}${header}\ntrust_level = "trusted"\n`;
+    const endsLine = src === '' || src.endsWith('\n');
+    const gap = src === '' ? '' : (endsLine ? '\n' : '\n\n');
+    return `${src}${gap}${header}\ntrust_level = "trusted"${endsLine ? '\n' : ''}`;
   }
 
   // Table exists: find its body and replace/remove the trust_level line.
@@ -143,6 +149,15 @@ function setTrust(toml, projectPath, trusted) {
   }
   const body = lines.slice(start + 1, end).filter(l => !/^\s*trust_level\s*=/.test(l));
   if (trusted) body.unshift('trust_level = "trusted"');
+
+  if (trusted === null && body.every(l => !l.trim())) {
+    // The header goes, and with it the one blank line that set the table apart.
+    const before = lines.slice(0, start);
+    const after = [...body, ...lines.slice(end)];
+    if (before.length) { if (!before[before.length - 1].trim()) before.pop(); }
+    else if (after.length > 1 && !after[0].trim()) after.shift();
+    return [...before, ...after].join('\n');
+  }
 
   return [...lines.slice(0, start + 1), ...body, ...lines.slice(end)].join('\n');
 }
@@ -174,7 +189,8 @@ function pauseBeforeRetry(random = Math.random) {
 }
 
 /**
- * Write the trust level, through `safe-write.js` like every other write into a file a CLI owns (#542).
+ * Write the trust level (`true`, `false`, or `null` to take the answer back, see `setTrust`), through
+ * `safe-write.js` like every other write into a file a CLI owns (#542).
  *
  * The atomicity was here from the start; the BASELINE was not. This is a read-modify-write over a file
  * Codex rewrites whenever it is asked to remember something, and the whole document goes back — so

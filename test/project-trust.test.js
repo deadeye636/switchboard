@@ -166,6 +166,64 @@ test('set() updates EVERY spelling of the path — on the platform where they ar
   }
 });
 
+// --- Taking the answer back altogether (#945) ---
+
+const WT = 'D:\\data\\worktrees\\repo\\1a2b3c4d';
+
+test('null drops the table that granting added, and the text is what it was before', () => {
+  const texts = {
+    'a real config': REAL,
+    'an empty file': '',
+    'no newline at the end': 'model = "x"',
+    'blank lines at the end': 'model = "x"\n\n\n',
+    'a comment at the end': 'model = "x"\n# mine\n',
+  };
+  for (const [name, text] of Object.entries(texts)) {
+    const granted = trust.setTrust(text, WT, true);
+    assert.strictEqual(trust.parseTrust(granted).get(WT), 'trusted', name);
+    assert.strictEqual(trust.setTrust(granted, WT, null), text, name);
+  }
+});
+
+test('null drops only its own table, wherever it stands', () => {
+  // Codex added a project after the task's worktree was trusted.
+  const later = "\n[projects.'D:\\later']\ntrust_level = \"trusted\"\n";
+  assert.strictEqual(trust.setTrust(trust.setTrust(REAL, WT, true) + later, WT, null), REAL + later);
+  // And in a file that held nothing before.
+  assert.strictEqual(trust.setTrust(trust.setTrust('', WT, true) + later, WT, null), later.slice(1));
+});
+
+test('null keeps a table that holds anything else, without the trust_level line', () => {
+  for (const line of ['other_key = 1', '# a note']) {
+    const text = `model = "x"\n\n[projects.'${WT}']\ntrust_level = "trusted"\n${line}\n`;
+    assert.strictEqual(trust.setTrust(text, WT, null), `model = "x"\n\n[projects.'${WT}']\n${line}\n`);
+  }
+});
+
+test('set(path, null) gives the file back byte for byte, CRLF included; false still leaves the table', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-trust4-'));
+  const prev = process.env.CODEX_HOME;
+  const prevStore = process.env.SWITCHBOARD_STORE_CODEX;
+  delete process.env.SWITCHBOARD_STORE_CODEX;
+  process.env.CODEX_HOME = home;
+  const file = path.join(home, 'config.toml');
+  try {
+    for (const text of [REAL, REAL.replace(/\n/g, '\r\n')]) {
+      fs.writeFileSync(file, text);
+      assert.deepStrictEqual(trust.set(WT, true), { ok: true });
+      assert.strictEqual(trust.get(WT), true);
+      assert.deepStrictEqual(trust.set(WT, null), { ok: true });
+      assert.strictEqual(fs.readFileSync(file, 'utf8'), text);
+    }
+    assert.deepStrictEqual(trust.set('Z:\\temp', false), { ok: true });
+    assert.ok(fs.readFileSync(file, 'utf8').includes("[projects.'Z:\\temp']"), 'a project the user untrusts keeps its table');
+  } finally {
+    if (prev === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = prev;
+    if (prevStore !== undefined) process.env.SWITCHBOARD_STORE_CODEX = prevStore;
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 // --- Pi trust.json ---------------------------------------------------------------------------------
 
 test('Pi trust reads the nearest parent decision and preserves explicit false', () => {
