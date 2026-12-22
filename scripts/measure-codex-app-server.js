@@ -43,8 +43,9 @@
 //              answer quoted, so an `@` the server expands before the turn shows as a jump in input tokens with no item
 //              that read the file. The last measurement is in `docs/specs/49-codex-native.md`.
 // Options:
-//   --home       A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work. The account's
-//                `auth.json` is copied there from $CODEX_HOME or ~/.codex when missing, so delete <dir> afterwards.
+//   --home       A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work. It needs a
+//                login of its own, made once with `node scripts/measure-login.js codex --home=<dir>`; keep <dir> for the
+//                next run. Its config.toml is removed at each start.
 //   --version    Runs a published version through `npx -y @openai/codex@<version>` instead of the installed CLI.
 //   --exe        Starts this file instead of `codex` on PATH, without a shell: a native `codex.exe`, or a `.js` entry run
 //                with this Node (the npm package's `bin/codex.js`).
@@ -60,8 +61,8 @@
 
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { measureHomeOrExit } = require('./measure-login');
 
 const args = process.argv.slice(2);
 const action = args.find((a) => !a.startsWith('--'));
@@ -130,16 +131,11 @@ const IMAGE_PROMPT = 'What is the main colour of this image? Reply with one word
 // A 1x1 red PNG.
 const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
 
-const home = path.join(base, 'home');
+const home = measureHomeOrExit('codex', base);
 const work = path.join(base, 'work');
-fs.mkdirSync(home, { recursive: true });
 fs.mkdirSync(work, { recursive: true });
-const authDst = path.join(home, 'auth.json');
-if (!fs.existsSync(authDst)) {
-  const authSrc = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
-  if (!fs.existsSync(authSrc)) usage('No auth.json in $CODEX_HOME or ~/.codex: log in to Codex first.');
-  fs.copyFileSync(authSrc, authDst);
-}
+// What a run reports as written must come from this run: <dir> is kept.
+for (const name of ['probe.txt', 'a.txt', 'b.txt']) fs.rmSync(path.join(work, name), { force: true });
 if (action === 'trust') {
   fs.mkdirSync(path.join(work, '.codex'), { recursive: true });
   fs.writeFileSync(path.join(work, '.codex', 'config.toml'), `model = "${projectModel}"\n`);

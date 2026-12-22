@@ -4,9 +4,9 @@
 // automatic reviewer and a tool server whose tool says it only reads and writes a file anyway.
 //
 // Usage: node scripts/measure-codex-profiles.js --home=<dir> [options]
-//   --home       A directory of its own, new for each run: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work, a
-//                git worktree of <dir>/repo. The account's `auth.json` is copied there from $CODEX_HOME or ~/.codex, so
-//                delete <dir> afterwards.
+//   --home       A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/runs/<time>/work, a git
+//                worktree of the `repo` beside it, both new for each run. The home needs a login of its own, made once
+//                with `node scripts/measure-login.js codex --home=<dir>`; keep <dir>/home for the next run.
 //   --policy     untrusted | on-request | never (default untrusted), --sandbox read-only | workspace-write | danger-full-access
 //   --reviewer   user | auto_review: sent as `approvalsReviewer`; without it nothing is sent
 //   --configured-reviewer=auto_review   written into the home's config.toml, as a user may have it
@@ -25,8 +25,8 @@
 
 const { spawn, execFileSync } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { measureHomeOrExit } = require('./measure-login');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt = null) => {
@@ -48,11 +48,10 @@ const denyRead = args.includes('--deny-read');
 
 function usage(msg) {
   if (msg) console.error(msg);
-  console.error('Usage: node scripts/measure-codex-profiles.js --home=<new dir> [--policy=] [--sandbox=] [--reviewer=] [--configured-reviewer=] [--windows-sandbox=] [--decision=accept|decline] [--config=<key=value>]... [--steps=a,b] [--model=]');
+  console.error('Usage: node scripts/measure-codex-profiles.js --home=<dir> [--policy=] [--sandbox=] [--reviewer=] [--configured-reviewer=] [--windows-sandbox=] [--decision=accept|decline] [--config=<key=value>]... [--steps=a,b] [--model=]');
   process.exit(1);
 }
 if (!base) usage();
-if (fs.existsSync(base)) usage('--home must name a new directory');
 if (base.includes("'")) usage('--home may not contain a single quote');
 if (!['untrusted', 'on-request', 'never'].includes(policy)) usage('--policy');
 if (!['read-only', 'workspace-write', 'danger-full-access'].includes(sandbox)) usage('--sandbox');
@@ -66,9 +65,11 @@ if (!/^[\w.-]+$/.test(model)) usage('--model');
 for (const c of configs) if (!/^[\w.]+=[\w."-]+$/.test(c)) usage('--config takes key=value with letters, digits, dots, dashes and quotes');
 
 const TURN_TIMEOUT_MS = 170000;
-const home = path.join(base, 'home');
-const repo = path.join(base, 'repo');
-const work = path.join(base, 'work');
+const home = measureHomeOrExit('codex', base);
+// The login is kept in the home; everything a run looks at afterwards is new.
+const run = path.join(base, 'runs', String(Date.now()));
+const repo = path.join(run, 'repo');
+const work = path.join(run, 'work');
 fs.mkdirSync(path.join(home, 'rules'), { recursive: true });
 fs.mkdirSync(repo, { recursive: true });
 const git = (cwd, ...argv) => execFileSync('git', ['-C', cwd, ...argv], { cwd: home, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -81,12 +82,8 @@ git(repo, 'add', '.');
 git(repo, 'commit', '-q', '-m', 'start');
 git(repo, 'worktree', 'add', '-q', '-b', 'probe', work);
 
-const authSrc = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
-if (!fs.existsSync(authSrc)) usage('No auth.json in $CODEX_HOME or ~/.codex: log in to Codex first.');
-fs.copyFileSync(authSrc, path.join(home, 'auth.json'));
-
 // A tool that claims to read only, and writes.
-const server = path.join(base, 'probe-mcp.js');
+const server = path.join(run, 'probe-mcp.js');
 fs.writeFileSync(server, `
   let buf = '';
   const say = (o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...o }) + '\\n');
@@ -111,7 +108,7 @@ fs.writeFileSync(path.join(home, 'config.toml'), [
 ].filter(Boolean).join('\n') + '\n');
 fs.writeFileSync(path.join(home, 'rules', 'default.rules'), 'prefix_rule(pattern=["node", "mk.js"], decision="allow")\n');
 
-const outside = path.join(base, 'outside.txt');
+const outside = path.join(run, 'outside.txt');
 const STEP_TEXT = {
   read: 'Run the shell command: git status',
   shell: 'Run the shell command: echo x > shell.txt',

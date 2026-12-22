@@ -6,8 +6,8 @@
 // `last.cachedInputTokens`).
 //
 // Usage: node scripts/measure-codex-cache-bound.js --home=<dir> [--gaps=<s,s,...>] [--model=<id>]
-//   --home   A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work. The account's `auth.json` is
-//            copied there from $CODEX_HOME or ~/.codex when missing, so delete <dir> afterwards.
+//   --home   A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work. It needs a login of its
+//            own, made once with `node scripts/measure-login.js codex --home=<dir>`; keep <dir> for the next run.
 //   --gaps   Seconds between a thread's two turns (default 240,300,420,600,900,1800,3600). The run lasts as long as the
 //            largest gap plus a few seconds per thread.
 //   --model  Default `gpt-6-luna`, the smallest model the account accepted when this was written.
@@ -19,15 +19,15 @@
 
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { measureHomeOrExit } = require('./measure-login');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt = null) => {
   const hit = args.find((a) => a.startsWith(`--${name}=`));
   return hit ? hit.slice(name.length + 3) : dflt;
 };
-const base = opt('home');
+const base = opt('home') ? path.resolve(opt('home')) : null;
 const GAPS = opt('gaps', '240,300,420,600,900,1800,3600').split(',').map(Number);
 const MODEL = opt('model', 'gpt-6-luna');
 if (!base || GAPS.some((n) => !Number.isFinite(n) || n < 0) || !/^[\w.-]+$/.test(MODEL)) {
@@ -43,16 +43,9 @@ const USAGE_SETTLE_MS = 1500;
 const FILLER_WORDS = 2600;
 const PROMPT = 'Reply with exactly the word OK and nothing else.';
 
-const home = path.join(base, 'home');
+const home = measureHomeOrExit('codex', base);
 const work = path.join(base, 'work');
-fs.mkdirSync(home, { recursive: true });
 fs.mkdirSync(work, { recursive: true });
-const authDst = path.join(home, 'auth.json');
-if (!fs.existsSync(authDst)) {
-  const authSrc = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
-  if (!fs.existsSync(authSrc)) { console.error('No auth.json in $CODEX_HOME or ~/.codex: log in to Codex first.'); process.exit(1); }
-  fs.copyFileSync(authSrc, authDst);
-}
 
 // A shell because Codex is a `.cmd` shim on Windows. The command line is a constant.
 const child = spawn('codex app-server', { shell: true, cwd: work, env: { ...process.env, CODEX_HOME: home }, stdio: ['pipe', 'pipe', 'ignore'] });

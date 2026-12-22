@@ -14,8 +14,8 @@
 //
 // Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>] [--delay=<s> [--tool-timeout=<s>]]
 //   --home   A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work, the stdio stub and its log go to
-//            <dir>. The account's `auth.json` is copied there from $CODEX_HOME or ~/.codex when missing; the script removes
-//            exactly that copy as its last step (and in an exit handler), then delete <dir> yourself.
+//            <dir>. It needs a login of its own, made once with `node scripts/measure-login.js codex --home=<dir>`; keep
+//            <dir> for the next run.
 //   --model  Default `gpt-6-luna`, the smallest model the account accepted when this was written.
 //   --delay  Tool-timeout mode (#911): only the bearer server, only P1, and its `tools/call` answers after <s> seconds. Reports
 //            how the call ends and when, and whether Codex closed the connection before the answer.
@@ -27,8 +27,8 @@ const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
-const os = require('os');
 const path = require('path');
+const { measureHomeOrExit } = require('./measure-login');
 const { buildMcpInjection } = require('../src/backends/codex/mcp-inject');
 
 const args = process.argv.slice(2);
@@ -36,7 +36,7 @@ const opt = (name, dflt = null) => {
   const hit = args.find((a) => a.startsWith(`--${name}=`));
   return hit ? hit.slice(name.length + 3) : dflt;
 };
-const base = opt('home');
+const base = opt('home') ? path.resolve(opt('home')) : null;
 const MODEL = opt('model', 'gpt-6-luna');
 const DELAY_S = opt('delay') === null ? null : Number(opt('delay'));
 const TOOL_TIMEOUT_S = opt('tool-timeout') === null ? null : Number(opt('tool-timeout'));
@@ -53,26 +53,9 @@ for (const p of [process.execPath, path.resolve(base)]) {
   if (/['"%]/.test(p)) { console.error('A path holding \' " or % is not supported.'); process.exit(1); }
 }
 
-const home = path.join(base, 'home');
+const home = measureHomeOrExit('codex', base);
 const work = path.join(base, 'work');
-fs.mkdirSync(home, { recursive: true });
 fs.mkdirSync(work, { recursive: true });
-const authDst = path.join(home, 'auth.json');
-let authCopied = false;
-if (!fs.existsSync(authDst)) {
-  const authSrc = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
-  if (!fs.existsSync(authSrc)) { console.error('No auth.json in $CODEX_HOME or ~/.codex: log in to Codex first.'); process.exit(1); }
-  fs.copyFileSync(authSrc, authDst);
-  authCopied = true;
-}
-// Only the copy this run made, by name.
-function removeAuthCopy() {
-  if (!authCopied) return;
-  authCopied = false;
-  try { fs.unlinkSync(authDst); } catch { /* already gone */ }
-}
-process.on('exit', removeAuthCopy);
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(1));
 
 const TOKEN_A = crypto.randomBytes(12).toString('hex');
 const TOKEN_B = crypto.randomBytes(12).toString('hex');
@@ -302,8 +285,6 @@ async function turn(threadId, label, text, policy) {
     await sleep(500);
     stubA.close(); stubB.close();
     for (const e of stubLog.filter((x) => x.name === 'sbhttp' && /tools\/call/.test(x.what))) console.log(`${((e.at - started) / 1000).toFixed(1)}s stub ${e.name}: ${e.what}`);
-    removeAuthCopy();
-    console.log('auth copy removed');
     setTimeout(() => process.exit(), 300).unref();
     return;
   }
@@ -332,7 +313,5 @@ async function turn(threadId, label, text, policy) {
   console.log(`token value in the app-server's output: ${leaked ? `YES (${leaked} line(s))` : 'no'}`);
   console.log(`questions seen: ${questions.length}`);
   if (questions[0]) console.log(`first question, redacted: ${JSON.stringify(questions[0], null, 1)}`);
-  removeAuthCopy();
-  console.log('auth copy removed');
   setTimeout(() => process.exit(), 300).unref();
 })();

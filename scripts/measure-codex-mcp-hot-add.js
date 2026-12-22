@@ -12,8 +12,8 @@
 //
 // Usage: node scripts/measure-codex-mcp-hot-add.js --home=<dir> [--model=<id>] [--approval=never|on-request]
 //   --home   A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work, the stub and its log go
-//            to <dir>. The account's `auth.json` is copied there from $CODEX_HOME or ~/.codex when missing, so delete
-//            <dir> afterwards.
+//            to <dir>. It needs a login of its own, made once with `node scripts/measure-login.js codex --home=<dir>`;
+//            keep <dir> for the next run.
 //   --model  Default `gpt-6-luna`, the smallest model the account accepted when this was written.
 //   --approval  The thread's approval policy, default `on-request` (Codex then asks before a server's tool; the script
 //            accepts). Under `never` such a call fails.
@@ -22,15 +22,15 @@
 
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { measureHomeOrExit } = require('./measure-login');
 
 const args = process.argv.slice(2);
 const opt = (name, dflt = null) => {
   const hit = args.find((a) => a.startsWith(`--${name}=`));
   return hit ? hit.slice(name.length + 3) : dflt;
 };
-const base = opt('home');
+const base = opt('home') ? path.resolve(opt('home')) : null;
 const MODEL = opt('model', 'gpt-6-luna');
 const APPROVAL = opt('approval', 'on-request');
 if (!base || !/^[\w.-]+$/.test(MODEL) || !['never', 'on-request'].includes(APPROVAL)) {
@@ -42,16 +42,9 @@ const REQUEST_TIMEOUT_MS = 60000;
 const EXIT_GRACE_MS = 5000;
 const SETTLE_MS = 4000;
 
-const home = path.join(base, 'home');
+const home = measureHomeOrExit('codex', base);
 const work = path.join(base, 'work');
-fs.mkdirSync(home, { recursive: true });
 fs.mkdirSync(work, { recursive: true });
-const authDst = path.join(home, 'auth.json');
-if (!fs.existsSync(authDst)) {
-  const authSrc = path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'auth.json');
-  if (!fs.existsSync(authSrc)) { console.error('No auth.json in $CODEX_HOME or ~/.codex: log in to Codex first.'); process.exit(1); }
-  fs.copyFileSync(authSrc, authDst);
-}
 
 const STUB = `'use strict';
 const fs = require('fs');

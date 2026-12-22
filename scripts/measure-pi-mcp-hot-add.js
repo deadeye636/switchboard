@@ -14,8 +14,8 @@
 // model's short answers; no paths. `/reload` goes to the model as text (one short turn); --turns adds one more.
 //
 // Usage: node scripts/measure-pi-mcp-hot-add.js --dir=<dir> [--turns] [--provider=<id>] [--model=<id>]
-//   --dir       A directory of its own: the agent directory is <dir>/agent (the account's `auth.json` is copied there
-//               from ~/.pi/agent when missing, so delete <dir> afterwards), Pi runs in <dir>/work.
+//   --dir       A directory of its own: the agent directory is <dir>/agent (it needs a login of its own, made once
+//               with `node scripts/measure-login.js pi --dir=<dir>`; keep <dir> for the next run), Pi runs in <dir>/work.
 //   --provider  Default `anthropic`; --model default `claude-haiku-4-5`, the smallest the other Pi scripts use.
 // The last measurement is in `docs/specs/30-pi-native.md` ("A server added while the session runs"). The app's own extension
 // files, an http header across a reload and a reload during a turn: `scripts/measure-pi-mcp-app-rows.js`.
@@ -23,8 +23,8 @@
 
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { measureHomeOrExit } = require('./measure-login');
 const readline = require('readline');
 
 const args = process.argv.slice(2);
@@ -32,7 +32,7 @@ const opt = (name, dflt = null) => {
   const hit = args.find((a) => a.startsWith(`--${name}=`));
   return hit ? hit.slice(name.length + 3) : dflt;
 };
-const base = opt('dir');
+const base = opt('dir') ? path.resolve(opt('dir')) : null;
 const PROVIDER = opt('provider', 'anthropic');
 const MODEL = opt('model', 'claude-haiku-4-5');
 const TURNS = args.includes('--turns');
@@ -43,16 +43,9 @@ if (!base || !/^[\w.-]+$/.test(PROVIDER) || !/^[\w.-]+$/.test(MODEL)) {
 const TURN_TIMEOUT_MS = 120000;
 const SETTLE_MS = 4000;
 
-const agentDir = path.join(base, 'agent');
+const agentDir = measureHomeOrExit('pi', base, PROVIDER);
 const work = path.join(base, 'work');
-fs.mkdirSync(agentDir, { recursive: true });
 fs.mkdirSync(work, { recursive: true });
-const authDst = path.join(agentDir, 'auth.json');
-if (!fs.existsSync(authDst)) {
-  const authSrc = path.join(os.homedir(), '.pi', 'agent', 'auth.json');
-  if (!fs.existsSync(authSrc)) { console.error('No auth.json in ~/.pi/agent: log in to Pi first.'); process.exit(1); }
-  fs.copyFileSync(authSrc, authDst);
-}
 
 const STUB = `'use strict';
 const fs = require('fs');
