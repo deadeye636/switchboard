@@ -813,24 +813,7 @@ taskWorktrees.init({
   log,
   getAppQuitting: () => appQuitting,
   // A removed checkout takes back the trust a task's start granted it (spec 41 O16), from every CLI that holds an answer.
-  // Only an answer that is the path's OWN: a CLI that keys a checkout by its repository root (Claude on Windows), or
-  // inherits a trusted folder above it, answers `true` for the path too, and that answer is the caller's, not the task's.
-  // A CLI that cannot say where an answer comes from (no `describeMany`) clears the path's exact entry only.
-  revokeTrust: (p) => {
-    for (const b of backends.oneAskerPerCli(backends.list())) {
-      const trust = b && b.projectTrust;
-      if (!trust || typeof trust.get !== 'function' || typeof trust.set !== 'function') continue;
-      if (typeof trust.describeMany === 'function') {
-        let d = null;
-        try { d = trust.describeMany([p]).get(p) || null; } catch { d = null; }
-        if (d && d.trusted === true && d.scope === 'own') trust.set(p, null);
-        continue;
-      }
-      let held = null;
-      try { held = trust.get(p); } catch { held = null; }
-      if (held === true) trust.set(p, null);
-    }
-  },
+  trustAskers: () => backends.oneAskerPerCli(backends.list()),
   // A new checkout resolves to its project for settings at once, not after the next sweep (T3). `forget` first: a
   // task id reused for another repository in the same run would otherwise keep the first repository's fact.
   noteWorktree: (p) => {

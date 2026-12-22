@@ -307,11 +307,37 @@ async function status(worktreePath) {
 }
 
 // The trust a task's start granted this checkout (spec 41 O16) goes with it: a later folder at the same path is not
-// trusted because a removed task's was. `ctx.revokeTrust` knows which backends hold an answer; a failure is logged.
+// trusted because a removed task's was.
+//
+// Only an answer that is the path's OWN: a CLI that keys a checkout by its repository root (Claude on Windows), or
+// inherits a trusted folder above it, answers `true` for the path too, and that answer is the caller's, not the task's.
+// A CLI that cannot say where an answer comes from (no `describeMany`) clears the path's exact entry only.
+//
+// A CLI whose file could not be written keeps the folder trusted, and nothing tries again: the log says so. One CLI's
+// failure does not keep the others from being asked. A limit: a CLI that answers "not trusted" for a file it could not
+// READ (Codex and Claude do) is skipped without a word.
 function revokeTrust(worktreePath) {
-  if (typeof ctx.revokeTrust !== 'function') return;
-  try { ctx.revokeTrust(worktreePath); } catch (err) { warn(`taking back the trust of ${worktreePath} failed: ${err && (err.code || err.message)}`); }
+  if (typeof ctx.trustAskers !== 'function') { warn(`nobody was asked to take back the trust of ${worktreePath}`); return; }
+  let askers = [];
+  try { askers = ctx.trustAskers(); } catch (err) { warn(`taking back the trust of ${worktreePath} failed: ${reasonOf(err)}`); }
+  for (const b of askers) {
+    const trust = b && b.projectTrust;
+    if (!trust || typeof trust.get !== 'function' || typeof trust.set !== 'function') continue;
+    try {
+      if (!holdsOwnTrust(trust, worktreePath)) continue;
+      const answer = trust.set(worktreePath, null);
+      if (!answer || answer.ok !== true) warn(`${b.id} still trusts the removed worktree ${worktreePath}: ${(answer && answer.error) || 'no answer'}`);
+    } catch (err) { warn(`${b.id} may still trust the removed worktree ${worktreePath}: ${reasonOf(err)}`); }
+  }
 }
+
+function holdsOwnTrust(trust, worktreePath) {
+  if (typeof trust.describeMany !== 'function') return trust.get(worktreePath) === true;
+  const d = trust.describeMany([worktreePath]).get(worktreePath);
+  return !!d && d.trusted === true && d.scope === 'own';
+}
+
+const reasonOf = (err) => (err && (err.code || err.message)) || 'unknown error';
 
 /**
  * Remove an app-owned worktree. The branch stays: the work on it is the task's result (E5).

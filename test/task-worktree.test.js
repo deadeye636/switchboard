@@ -63,15 +63,14 @@ function setup({ quitting = false } = {}) {
   const dataDir = path.join(box, 'data');
   const db = fakeDb();
   const warnings = [];
-  const revoked = [];
-  service.init({ vcs, dataDir, db, log: { info() {}, warn: (m) => warnings.push(m) }, getAppQuitting: () => quitting, revokeTrust: (p) => revoked.push(p) });
-  return { box, dataDir, db, warnings, revoked };
+  service.init({ vcs, dataDir, db, log: { info() {}, warn: (m) => warnings.push(m) }, getAppQuitting: () => quitting });
+  return { box, dataDir, db, warnings };
 }
 
 const branches = (repo) => gitIn(repo, 'branch', '--list', '--format=%(refname:short)').split(/\r?\n/).filter(Boolean);
 
 test('create makes a worktree and a branch outside the project; remove takes the checkout and keeps the branch', { skip: !HAVE_GIT }, async () => {
-  const { box, dataDir, db, revoked } = setup();
+  const { box, dataDir, db } = setup();
   const repo = makeRepo(box);
   const head = gitIn(repo, 'rev-parse', 'HEAD').trim();
 
@@ -439,6 +438,7 @@ test('main.js hands the service a noteWorktree that forgets, then refreshes know
   const init = src.slice(src.indexOf("require('./app/task-worktree')"));
   const block = init.slice(0, init.indexOf('});') + 3);
   assert.match(block, /noteWorktree:/);
+  assert.match(block, /trustAskers: \(\) => backends\.oneAskerPerCli\(backends\.list\(\)\)/, 'without it no trust is ever taken back');
   assert.match(block, /require\('\.\/projects\/known-worktree'\)/);
   assert.ok(block.indexOf('.forget(') >= 0 && block.indexOf('.forget(') < block.indexOf('.refresh('), 'forget before refresh');
 });

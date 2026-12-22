@@ -228,8 +228,10 @@ was. `src/app/task-runner.js` is the task's:
   A folder that is not a repository refuses with the worktree service's sentence.
 - **Trust inherited (O16).** For a target that declares `trustBeforeStart`, the caller's project must already be trusted
   by it, or the start is refused before anything is made. The worktree is then granted that trust through the target's
-  `projectTrust.set`. `task-worktree.js` `remove` takes it back through `ctx.revokeTrust`, which main answers by asking
-  every CLI that holds an answer for the path (`oneAskerPerCli`) and clearing a `true` with `projectTrust.set(path, null)`.
+  `projectTrust.set`. `task-worktree.js` `remove` takes it back: it asks every CLI that holds an answer for the path
+  (`ctx.trustAskers`, main's `oneAskerPerCli`) and clears a `true` with `projectTrust.set(path, null)`. A CLI whose file
+  could not be written keeps the folder trusted; the log warns about it, and nothing tries again. A file
+  that cannot even be read (Codex, Claude) reads as "not trusted" and is passed over without a warning.
   For Codex that also drops the worktree's table from `config.toml` when nothing else is in it (#945).
 - **The kind of child.** The launch carries `spawnKind: 'task'`. `src/app/terminal/spawn.js` sets `_review` (no busy
   edge, no attention) only for `spawnKind` `review`, the default for a launch without a kind, and keeps `_spawnKind`;
