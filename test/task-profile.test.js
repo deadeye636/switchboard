@@ -10,7 +10,7 @@ const IDS = ['claude', 'claude-native', 'pi', 'pi-native', 'codex', 'codex-nativ
 const descriptors = IDS.map((id) => require(`../src/backends/${id}`));
 const all = new Set(IDS);
 
-test('every backend answers taskProfile, and only two of the pipe drivers answer a profile', () => {
+test('every backend answers taskProfile, and only the pipe drivers answer a profile', () => {
   const answers = Object.fromEntries(descriptors.map((d) => [d.id, d.taskProfile()]));
   assert.deepEqual(answers, {
     claude: null,
@@ -19,7 +19,7 @@ test('every backend answers taskProfile, and only two of the pipe drivers answer
     pi: null,
     'pi-native': { options: { approvalGate: true } },
     codex: null,
-    'codex-native': null,
+    'codex-native': { options: { approvalMode: 'untrusted', sandbox: 'danger-full-access', approvalsReviewer: 'user' } },
     agy: null,
     hermes: null,
   });
@@ -65,10 +65,11 @@ test('the capability row says the same as the hook, with a note for every answer
   }
 });
 
-test('taskTargets offers the two drivers when they can launch, with the task options, not the review ones', () => {
+test('taskTargets offers the pipe drivers when they can launch, with the task options, not the review ones', () => {
   assert.deepEqual(taskTargets(descriptors, all).map((t) => [t.id, t.options]), [
     ['claude-native', { permissionMode: 'default', permissionModeSent: true, promptSuggestionsOff: true, worktree: false, worktreeName: '', addDirs: '' }],
     ['pi-native', { approvalGate: true }],
+    ['codex-native', { approvalMode: 'untrusted', sandbox: 'danger-full-access', approvalsReviewer: 'user' }],
   ]);
   assert.deepEqual(taskTargets(descriptors, new Set(['pi-native'])).map((t) => t.id), ['pi-native']);
   assert.deepEqual(taskTargets(descriptors, null), []);

@@ -25,6 +25,7 @@
 //
 // Environment: FAKE_OPEN_ERROR, the message opening a thread is refused with; FAKE_HELLO_ERROR, the same for `initialize`.
 // FAKE_BEHIND_OPEN=1, a configuration warning during the handshake, and more right behind the answer that ends it.
+// FAKE_IN_FORCE, JSON laid over the permissions that opening a thread answers.
 // `fake/log` answers every line received so far.
 const received = [];
 let ready = false;
@@ -236,6 +237,10 @@ function handle(msg) {
         return;
       }
       answer({ thread: { id: threadId }, model: p.model || 'default-model', reasoningEffort: process.env.FAKE_EFFORT || null,
+        // The permissions in force, as Codex answers them; FAKE_IN_FORCE holds some back, as a managed configuration does.
+        approvalPolicy: p.approvalPolicy || 'on-request', approvalsReviewer: p.approvalsReviewer || 'auto_review',
+        sandbox: { type: { 'read-only': 'readOnly', 'danger-full-access': 'dangerFullAccess' }[p.sandbox] || 'workspaceWrite' },
+        ...JSON.parse(process.env.FAKE_IN_FORCE || '{}'),
         ...(process.env.FAKE_MODE ? { collaborationMode: { mode: process.env.FAKE_MODE, settings: { model: 'm' } } } : {}) });
       note('thread/started', { thread: { id: threadId } });
       return;

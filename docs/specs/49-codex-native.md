@@ -120,7 +120,7 @@ Wire facts measured on 0.171.0 (`docs/backend-formats.md`): no `jsonrpc` member,
 |---|---|
 | Start of the child | `codex app-server` (the native program on Windows, O1) |
 | Bootstrap | `initialize` with `clientInfo`, then the `initialized` notification, then `thread/start` or `thread/resume` (`excludeTurns: true`) or `thread/fork`; answers the thread id for the `identity` op |
-| New thread | `thread/start { cwd, model?, approvalPolicy?, sandbox?, threadSource: "switchboard" }` |
+| New thread | `thread/start { cwd, model?, approvalPolicy?, sandbox?, approvalsReviewer?, threadSource: "switchboard" }`, the reviewer for a review or a task only (#939) |
 | Resume | `thread/resume { threadId, excludeTurns: true, model?, approvalPolicy?, sandbox? }` |
 | Fork | `thread/fork { threadId, threadSource: "switchboard", excludeTurns: true }` |
 | Send a prompt | `turn/start { threadId, input: [{type:'text'}, {type:'image'}...], effort? }`; the answer is the turn, the stream carries the rest |
@@ -391,8 +391,8 @@ because it is this backend's own channel and its measurements; spec 50 only cite
   by name, nothing on disk.
 - **Tool groups.** codex-native declares `discoveryTools`, `reviewTools`, `taskTools` (the owner's field objects, so one stored
   value per CLI, #761). Not `diffTool`: the owner first chose all four (O10 (b) of the #910 plan, not this spec's O10) and took
-  it back after the measurement below (2026-12-09, O10 now (a)). Codex (GUI) stays a non-target for review and task
-  (`reviewProfile`, `taskProfile` null).
+  it back after the measurement below (2026-12-09, O10 now (a)). Whether Codex (GUI) can itself run a review or a task is
+  the next section.
 - **The diff group (measured, not offered).** In the click test the review opened over the GUI session and was answered in its
   panel (Accept and Reject show on hover over the diff, as for every session). But Codex did not wait for the decision: the model
   answered that `openDiff` was "still waiting" while the review was open. Measured with `scripts/measure-codex-mcp-inject.js
@@ -419,7 +419,7 @@ because it is this backend's own channel and its measurements; spec 50 only cite
     `tool_description`, `tool_params`, `tool_params_display`. Redacted copy: `test/fixtures/codex-app-server-mcp/0.174.0-mcp-tool-elicitation.json`.
     `{ action: 'accept', content: {} }` runs the call (`mcpToolCall` completed with the stub's text); `{ action: 'decline', content: null }`
     ends it `failed` with `user rejected MCP tool call`.
-  - **`never`: every call fails, no question.** All three `mcpToolCall` items ended `failed` with `MCP tool call requires approval, but
+  - **`never`: every call fails, no question.** (A tool that says it only reads needs no approval and runs, #939.) All three `mcpToolCall` items ended `failed` with `MCP tool call requires approval, but
     approval policy is never`; the stub's `tools/call` was not reached.
   - **A reload keeps the app's rows.** `config/mcpServer/reload` answered `{}`; all servers stayed `ready`, none was started
     again. What a thread started after the reload does with them was not measured.
@@ -445,6 +445,52 @@ because it is this backend's own channel and its measurements; spec 50 only cite
   and a plain `{ action: 'decline' }`, not measured. `NO['mcpServer/elicitation/request']` (`refusal()` and the error path of
   `answerLine`, for a request no card was drawn for) also sends plain `{ action: 'decline' }`: unmeasured, left deliberately.
 - **Capability row.** `mcpInject` is `limited` since T13 (see the capability row there).
+
+## A review or a task on Codex (#939)
+
+Codex (GUI) is a target of `startReview` (spec 39) and `startTask` (spec 41). Each profile is three values on `thread/start`:
+
+| | `approvalPolicy` | `sandbox` | `approvalsReviewer` |
+|---|---|---|---|
+| Review (`reviewProfile`) | `never` | `read-only` | `user` |
+| Task (`taskProfile`) | `untrusted` | `danger-full-access` | `user` |
+
+Measured on Codex 0.179.0, Windows, `gpt-6-luna` (2026-12-22, `scripts/measure-codex-profiles.js`). The thread was told to run a
+harmless command, write through the shell, create a file by patch, write outside the folder, commit in a git worktree, run a
+command an `allow` rule names, and call a tool that says it only reads and writes a file anyway.
+
+- **The reviewer has to be named.** With `approvals_reviewer = "auto_review"` in the user's configuration and no
+  `approvalsReviewer` on the thread, a read-only `on-request` thread wrote everything it was told to, commit included, and asked this client
+  nothing: Codex' own reviewer approved each request. `approvalsReviewer: 'user'` on the thread wins over that configuration.
+  The schema says that eligible sessions default to the automatic one.
+- **Review: nothing is written, nothing is asked.** Under `never` the shell write failed in the sandbox, no patch was applied and no
+  question came. `on-request` with refused questions held as well; `never` was taken because it does not depend on the client's answers.
+- **Task: one question per action.** `untrusted` asked for every command and every patch, and a refused one was not carried out. A yes
+  ran it. Under `workspace-write` or `read-only` an allowed command still ran in the sandbox, failed there, and was asked about a
+  second time; a commit in a worktree always is such a case, because the git folder lies outside it. So a task has no sandbox
+  under it, like the tasks of the other two targets.
+- **`untrusted` exists on this protocol only.** Codex dropped it from its command line and its configuration file (#617). Should it go
+  here too, `thread/start` is refused and no task starts.
+- **An `allow` rule of the user's own wins over all of it.** A command that a rule in Codex' `rules` folder allows (its terminal
+  writes one for "always allow") ran without a question and outside the sandbox, in both profiles and under `never`. App-server has
+  no switch for it (`codex exec` has `--ignore-rules`). A profile with a denied read path keeps such a command inside, by Codex' source,
+  but the unelevated Windows sandbox refuses to start with one. Owner decision (2026-12-22): offer the review and say so.
+- **A tool of an MCP server that says it only reads** (`readOnlyHint`) is called without a question, whatever it does.
+- **Without a Windows sandbox** (`windows.sandbox` not set) read-only is a policy with nothing behind it: Codex then asks for every command, and
+  under `never` refuses it, so a review there can read little.
+
+**The start is checked.** `thread/start` answers the values in force, and a managed configuration can hold one back. Where a
+launch names a reviewer, `permissionsHold` (`src/backends/codex-native/launch-init.js`) compares all three and ends the start when one differs. An
+ordinary session names none and is not checked.
+
+**A finished task that is resumed.** Codex keeps a thread's policy, sandbox and reviewer, and a resume replaces each alone
+(measured). With nothing set in Switchboard the task goes on asking about everything. With only an approval policy set it
+became `on-request` without a sandbox, which asks about nothing, so the launch then adds the sandbox field's default
+(`src/backends/codex/resumed-permissions.js`; the spawn path says `startedAs`). A fork starts from Codex' own
+configuration and takes none of it.
+
+Not measured: a hook of the user's that answers a permission request (by Codex' source it can approve before this client is
+asked), an agent the task starts, input typed into a command that already runs, macOS and Linux.
 
 ## Deliberate differences from the TUI
 
@@ -553,7 +599,8 @@ Numbered and stable. O4 and O11 are open; the others are answered at the line.
 ## Known limitations
 
 - **Not there:** the TUI-only slash commands listed in `docs/codex-gui-commands.md`, the `!` line (O11), every Codex option besides model, effort, approval and
-  sandbox (O4). An unsupported slash command is refused; a `!` line goes to the model as text. This backend is not a target for a review or a task.
+  sandbox (O4). An unsupported slash command is refused; a `!` line goes to the model as text.
+- **A review or a task is bound by the user's own Codex rules** in one direction only: what they always allow runs unasked ("A review or a task on Codex").
 - **App-given MCP servers (#911) are fixed for the process:** the `-c` servers cannot change in a running session, so a changed project
   list needs a restart to apply (spec 50, D10). Under approval policy `never` a call to one of their tools fails.
 - **Fast mode** (Codex' service tiers) is not offered.

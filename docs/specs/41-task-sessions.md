@@ -15,7 +15,7 @@ decision was answered as recommended. Each issue's first comment lists its own.
 |---|---|
 | E2 | A new `tasks` group (`startTask`, `taskResult`) beside `review`, with its own toggle; the runner is shared with the review. |
 | E3 | An approval a task raises is shown in its row; unanswered past a bound, it is refused and the task ends. A per-backend allow-list may follow. Corrected by E18 (2026-11-22): `needs-input` is what the task reports while the question is open, and it ends `failed` past the bound. |
-| E4 | Only pipe-driven backends can be a task target for now (claude-native, pi-native). |
+| E4 | Only pipe-driven backends can be a task target for now (claude-native, pi-native; codex-native since #939). |
 | E5 | The app manages the worktree outside the project tree. Nothing is merged automatically; the caller is told the branch. |
 | E6 | A writing task gets a worktree, a read-only one works in the caller's folder; a folder that is not a git repository refuses a writing task. |
 | E7 | A caller resumes only what it started. |
@@ -191,10 +191,11 @@ the migration and the store.
 ## Built: the task target declaration (#804 T4)
 
 Every backend answers `taskProfile()`: `null` to decline, or `{ options }` for the launch a writing task starts with. Per
-E4 only the two pipe drivers answer: claude-native with `permissionMode: 'default'` SENT as a flag
+E4 only the pipe drivers answer: claude-native with `permissionMode: 'default'` SENT as a flag
 (`permissionModeSent`), because the stored default sends nothing and an unconfigured Claude starts in auto mode on the
 models that take it (#776), so a task would edit without one ask; and no prompt suggestions. pi-native with the
-approval gate on. `taskTargets` (`src/backends/review-targets.js`) offers a backend only with a profile, a pipe and
+approval gate on. Since #939 codex-native answers too: `approvalMode: 'untrusted'`, `sandbox: 'danger-full-access'`,
+`approvalsReviewer: 'user'`, which asks before every command and patch (measured, spec 49, "A review or a task on Codex"). `taskTargets` (`src/backends/review-targets.js`) offers a backend only with a profile, a pipe and
 an answer reader, never a template, and only while it can launch. The capability row is `task`.
 
 Trust (O16, above) is not part of the profile: both targets declare `trustBeforeStart`, and the runner grants the

@@ -23,6 +23,7 @@ const { NOTICES, textOf, oneLineDescription, safeError } = require('../rpc-share
 const items = require('./items');
 const approvals = require('./approvals');
 const sessionCommands = require('./session-commands');
+const { permissionsHold } = require('./launch-init');
 const { version: APP_VERSION } = require('../../../package.json');
 
 // --- What is sent ---
@@ -37,7 +38,7 @@ function given(params) {
 const PAGE_ITEMS = 50;
 const MAX_PAGES = 40;
 
-const threadOptions = (init) => ({ cwd: init.cwd, model: init.model, approvalPolicy: init.approvalPolicy, sandbox: init.sandbox });
+const threadOptions = (init) => ({ cwd: init.cwd, model: init.model, approvalPolicy: init.approvalPolicy, sandbox: init.sandbox, approvalsReviewer: init.approvalsReviewer });
 
 const calls = {
   // `experimentalApi` is for the plan mode and the questions asked in it, which need it in every version (spec 49 E4).
@@ -228,6 +229,7 @@ function createInstance({ init, link }) {
     const opened = await ask(openCall(opts), (id) => { s.openId = id; });
     s.opening = false;
     if (!s.threadId) return { error: openFailure(opened && opened.error) };
+    if (!permissionsHold(opts, opened && opened.data)) return { error: 'Codex did not take the permissions this session has to run with, so it was not started.' };
     return { sessionId: s.threadId, notices: s.notices, context: s.context || (s.model ? { model: s.model } : null) };
   }
 

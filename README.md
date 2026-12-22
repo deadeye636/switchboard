@@ -189,13 +189,13 @@ chart rather than a row of zeroes.
   → [`docs/specs/35-session-discovery-tools.md`](docs/specs/35-session-discovery-tools.md),
   [`docs/specs/37-claude-on-the-seam.md`](docs/specs/37-claude-on-the-seam.md)
 - **A second opinion from another backend** — an opt-in launch option for Claude, Claude (GUI), Codex, agy, Pi and
-  Pi (GUI) gives the agent two tools: start a read-only review on Claude (GUI) or Pi (GUI) and poll for its answer. The review
-  is a real session in the same folder, shown under the caller in the sidebar, in plan mode or behind Pi's approval
-  gate, with every action it asks about refused. One at a time, ten minutes at most, no notifications. The prompt
+  Pi (GUI) gives the agent two tools: start a read-only review on Claude (GUI), Codex (GUI) or Pi (GUI) and poll for its answer.
+  The review is a real session in the same folder, shown under the caller in the sidebar, in plan mode, in Codex' read-only
+  sandbox or behind Pi's approval gate, with every action it asks about refused. One at a time, ten minutes at most, no notifications. The prompt
   and the files the reviewer reads go to that backend's vendor, so it is off by default.
   → [`docs/specs/39-review-tool.md`](docs/specs/39-review-tool.md)
 - **Hand a task to another backend** — a second opt-in launch option on the same backends gives the agent two tools to
-  start a task that may change files on Claude (GUI) or Pi (GUI) and poll for its result. The task works in a git
+  start a task that may change files on Claude (GUI), Codex (GUI) or Pi (GUI) and poll for its result. The task works in a git
   worktree of its own on a separate branch, and nothing is merged into the project. It starts in a mode that asks
   before edits and commands, and each question waits for you on its row; one left unanswered for ten minutes ends the
   task. The worktree is not a sandbox, and the target's own allow rules still apply. Off by default, for the same

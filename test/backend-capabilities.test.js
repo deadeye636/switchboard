@@ -157,8 +157,8 @@ const PINNED = {
     mcpInject: 'limited', // spec 49 (#911): -c rows fixed for the process; under policy never a call fails
     mcpPrune: 'no',   // spec 36, scope B: only the Claude family prunes; this one declines
     mcpReload: 'limited', // spec 50 T8: a manual reload re-reads config.toml; the app-given -c servers are fixed per process (restart notice)
-    review: 'no',     // spec 39: not measured over app-server yet
-    task: 'no',     // spec 41: not measured over app-server yet
+    review: 'yes',    // spec 39: reviewProfile in Codex' read-only sandbox (#939)
+    task: 'yes',    // spec 41: taskProfile, asks before every command and patch (#939)
     idleMaintenance: 'limited', // spec 45: one sample per gap
     sessionFlow: 'limited', // spec 46: read through its owner Codex
     sessionChanges: 'limited', // spec 47: through its owner Codex

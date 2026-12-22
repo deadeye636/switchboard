@@ -333,11 +333,12 @@ Which backends can be reviewed, and how each is made read-only, is a **descripto
 |---|---|---|---|---|
 | `claude-native` | `{ permissionMode: 'plan', promptSuggestionsOff: true }` (`--permission-mode plan`, no `--prompt-suggestions`) | Claude's plan mode; no suggested next prompt, since a review is one turn (owner, after T5's F3). Anything it still asks about arrives as an `approval` ask and is refused. | `plan` is in `PERMISSION_MODES` (`claude-native/index.js:36`); approvals come over `--permission-prompt-tool stdio` (line 129); refusing is `answerCommand(.., { cancelled: true })` (`rpc-protocol.js:1279-1340`) | Whether a user's own `permissions.allow` rule (for example `Bash(*)`) lets a write through plan mode **without an ask**; whether the model ends in `ExitPlanMode` with its review as the plan (O11). Measurements M2, M3; M3 answered (assistant text), the allow rule not tried (see "As built"). |
 | `pi-native` | `{ approvalGate: true }` | The approval gate: `bash`, `powershell`, `edit`, `write` and `subagent` are gated by name (`runtime-extension.js:68`), MCP tools and taken-over commands too (`index.js:48-52`). The session starts in mode `ask` (`launchMode`, line 180). Every ask is refused. | The gate exists and is on by default; its answers are the app's (`approvals.js:101`) | That the gate covers every tool a review could use to write. Spec 30 says plainly the gate is "a convenience, not a security boundary". Measurement M4. |
+| `codex-native` (#939) | `{ approvalMode: 'never', sandbox: 'read-only', approvalsReviewer: 'user' }` | Codex' read-only sandbox; nothing is asked. | Measured, spec 49, "A review or a task on Codex": a shell write, a patch, a write outside the folder and a commit left nothing behind, also with an automatic reviewer configured. | A command the user's own Codex `allow` rules name runs outside the sandbox (measured; the owner chose to offer the review and say so). So does an MCP tool whose server says it only reads. |
 
 **Honest wording.** "Read-only" here means *the agent is asked to, and the CLI's own mode or gate refuses the actions it
-can see*. It is not a sandbox. The toggle text and the tool description say so (see "Cost and privacy"), as spec 30 does.
+can see*. For Claude and Pi it is not a sandbox; for Codex it is one, with the user's own `allow` rules outside it. The toggle text and the tool description say so (see "Cost and privacy"), as spec 30 does.
 
-**Both backends need a trusted project.** pi-native declares `trustBeforeStart` (`pi-native/index.js:113`) and the spawn path
+**Every target needs a trusted project.** pi-native and codex-native declare `trustBeforeStart` (`pi-native/index.js:113`) and the spawn path
 refuses an untrusted project; claude-native asks the trust question itself (spec 32). A tool call must not open a dialog, so
 `startReview` answers the refusal sentence (O16).
 

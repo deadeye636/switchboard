@@ -771,7 +771,8 @@ else it adds, Claude's `--ide` included, or the flag is read as prompt. A templa
 
 **A review target is ONE hook, `reviewProfile()` (spec 39):** `{ options } | null`, answered by every backend (`null` to
 decline, with a comment naming why). The options are the read-only profile a review session starts with, in the backend's
-own option keys (claude-native `permissionMode: 'plan'` and `promptSuggestionsOff: true`, pi-native `approvalGate: true`). `src/backends/review-targets.js`
+own option keys (claude-native `permissionMode: 'plan'` and `promptSuggestionsOff: true`, pi-native `approvalGate: true`,
+codex-native `approvalMode: 'never'`, `sandbox: 'read-only'`, `approvalsReviewer: 'user'`). `src/backends/review-targets.js`
 (`reviewTargets`) is the one place that decides what is offered: a profile, a `transport`, an `rpc.assistantTextOf`, not a
 template, launchable. The `review` capability row says the same; `test/backend-parity.test.js` and
 `test/review-profile.test.js` pin both. A template does not inherit it (`NOT_INHERITED`).
@@ -781,7 +782,8 @@ template, launchable. The `review` capability row says the same; `test/backend-p
 **A task target is the same shape, `taskProfile()` (spec 41, #804):** `{ options } | null`, every backend answering,
 the options a WRITING task starts with (claude-native `permissionMode: 'default'` with `permissionModeSent: true`, so
 `--permission-mode default` is SENT — the stored default sends nothing, and an unconfigured Claude would start in auto
-mode (#776) — plus `promptSuggestionsOff`; pi-native `approvalGate: true`).
+mode (#776) — plus `promptSuggestionsOff`; pi-native `approvalGate: true`; codex-native `approvalMode: 'untrusted'`,
+`sandbox: 'danger-full-access'`, `approvalsReviewer: 'user'`, checked against the values Codex answers, spec 49).
 `taskTargets` in `src/backends/review-targets.js` applies the review's rule to it; the `task` capability row says the
 same, `test/task-profile.test.js` and `test/backend-parity.test.js` pin both, and a template does not inherit it.
 

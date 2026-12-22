@@ -516,7 +516,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   `review` group to the session's own MCP endpoint: `startReview` answers an id at once and `reviewResult` answers
   running or the reply (a call does not block, because each CLI times tool calls out differently), and since #942
   `cancelReview` lets the caller stop its own review. The review is a
-  real pipe-driven session of the target (claude-native in plan mode, pi-native behind its approval gate) in the
+  real pipe-driven session of the target (claude-native in plan mode, pi-native behind its approval gate, codex-native in Codex' read-only sandbox) in the
   caller's folder, on the model set for that backend in Switchboard. Claude's plan mode answers on Sonnet at the
   least (a Haiku setting is raised) and on Opus when no model is set, so setting one keeps a review off Opus. Every approval it asks for is refused and counted. It gets no
   tools of the app's own, so it cannot start a review itself, also when resumed later. It runs for ten minutes at
@@ -528,7 +528,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   adds a `tasks` group to the session's own MCP endpoint: `startTask` answers an id and a branch at once, `taskResult`
   answers running, `needs-input` while a question waits, or the result, and since #942 `cancelTask` stops it (worktree
   and branch kept). The task is a pipe-driven session of the target
-  (claude-native in its default permission mode, pi-native behind its approval gate) in a git worktree the app makes
+  (claude-native in its default permission mode, pi-native behind its approval gate, codex-native asking before every
+  command and patch) in a git worktree the app makes
   under its data folder, on a branch of its own; nothing is merged, and the caller gets the branch. It starts only when
   the target already trusts the project, and the worktree takes that trust over and gives it back on removal. Its
   questions go to the user and are never answered from remembered approvals; one unanswered for ten minutes ends the

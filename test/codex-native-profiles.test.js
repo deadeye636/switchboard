@@ -1,0 +1,61 @@
+'use strict';
+// How a review (spec 39) and a task (spec 41) open on Codex (GUI) (#939, spec 49 "A review or a task on Codex"), driven by the
+// real src/app/agent-rpc.js against the stand-in for `codex app-server`: what is sent, and that a Codex which keeps other
+// permissions in force ends the start.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { start, opened, notices, log, until } = require('./helpers/codex-native-harness');
+const { launchInit, permissionsHold } = require('../src/backends/codex-native/launch-init');
+const codexNative = require('../src/backends/codex-native');
+const PROFILES = [['a review', codexNative.reviewProfile().options], ['a task', codexNative.taskProfile().options]];
+
+for (const [what, options] of PROFILES) {
+  test(`${what} opens with its policy, its sandbox and the user as the one who approves`, async (t) => {
+    const h = await opened(t, { options });
+    const { params } = (await log(h))[2];
+    assert.deepEqual([params.approvalPolicy, params.sandbox, params.approvalsReviewer], [options.approvalMode, options.sandbox, 'user']);
+  });
+}
+
+const IN_FORCE = { never: { approvalPolicy: 'never', approvalsReviewer: 'user', sandbox: { type: 'readOnly' } },
+  untrusted: { approvalPolicy: 'untrusted', approvalsReviewer: 'user', sandbox: { type: 'dangerFullAccess' } } };
+
+test('the start holds only where Codex keeps all three values', () => {
+  for (const [what, options] of PROFILES) {
+    const init = launchInit({ cwd: '/project', options });
+    const kept = IN_FORCE[options.approvalMode];
+    assert.equal(permissionsHold(init, kept), true, what);
+    for (const held of [{ approvalsReviewer: 'auto_review' }, { approvalPolicy: 'on-request' }, { sandbox: { type: 'workspaceWrite' } }, { sandbox: null }]) {
+      assert.equal(permissionsHold(init, { ...kept, ...held }), false, `${what}, ${JSON.stringify(held)}`);
+    }
+    assert.equal(permissionsHold(init, undefined), false, `${what}, a Codex that does not say`);
+  }
+  assert.equal(permissionsHold(launchInit({ options: { approvalMode: 'never' } }), {}), true, 'an ordinary session is not held to it');
+});
+
+test('a review does not start where Codex keeps its automatic reviewer, and says so', async (t) => {
+  const h = start(t, { options: PROFILES[0][1] }, { FAKE_IN_FORCE: JSON.stringify({ approvalsReviewer: 'auto_review' }) });
+  await until(() => h.exits.length === 1);
+  assert.deepEqual(notices(h), [['error', 'Codex did not take the permissions this session has to run with, so it was not started.']]);
+});
+
+test('an ordinary session is not held to what Codex keeps, and names no reviewer', async (t) => {
+  const h = await opened(t, { options: { approvalMode: 'never', sandbox: 'read-only' } }, { FAKE_IN_FORCE: JSON.stringify({ approvalPolicy: 'on-request' }) });
+  assert.equal('approvalsReviewer' in (await log(h))[2].params, false);
+});
+
+test('a resumed task never runs a policy of the user\'s without a sandbox, in either Codex backend', () => {
+  const codex = require('../src/backends/codex');
+  const task = { resume: true, sessionId: 't', startedAs: 'task' };
+  const init = (launch, options) => { const i = codexNative.buildLaunch({ cwd: '/w', ...launch, options }).init; return [i.approvalPolicy, i.sandbox]; };
+  assert.deepEqual(init(task, { approvalMode: 'on-request' }), ['on-request', 'workspace-write']);
+  assert.deepEqual(init(task, { approvalMode: 'never', sandbox: 'read-only' }), ['never', 'read-only'], 'what the user set stays');
+  assert.deepEqual(init(task, {}), [null, null], 'the thread goes on asking about everything');
+  assert.deepEqual(init({ ...task, startedAs: null }, { approvalMode: 'on-request' }), ['on-request', null], 'a session of the user\'s own is left alone');
+  assert.deepEqual(init({ startedAs: 'task' }, codexNative.taskProfile().options), ['untrusted', 'danger-full-access'], 'the task\'s own start');
+  assert.deepEqual(codex.buildLaunch({ ...task, options: { approvalMode: 'on-request' } }).args, ['resume', 't', '-a', 'on-request', '-s', 'workspace-write']);
+  assert.equal(require('../src/backends/codex/resumed-permissions').SANDBOX_DEFAULT, codex.configFields.find((f) => f.id === 'sandbox').default);
+  const spawn = require('node:fs').readFileSync(require.resolve('../src/app/terminal/spawn.js'), 'utf8');
+  assert.match(spawn, /startedAs: spawnKind,/, 'the spawn path says what the session was started for');
+});

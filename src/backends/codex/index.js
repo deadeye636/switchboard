@@ -23,6 +23,7 @@ const trust = require('./trust');
 const resources = require('./resources');
 const plugins = require('./plugins');
 const resumeModel = require('./resume-model');
+const { resumedPermissions } = require('./resumed-permissions');
 const mcpInject = require('./mcp-inject');
 const { createFileStore, findOnPath } = require('../file-store');
 const { rewriteTranscript, codexLine } = require('../rewrite-cwd');
@@ -148,8 +149,8 @@ function splitList(value) {
   return String(value || '').split(',').map(s => s.trim()).filter(Boolean);
 }
 
-function buildLaunch({ cwd, resume, sessionId, forkFrom, options } = {}) {
-  const opts = options || {};
+function buildLaunch({ cwd, resume, sessionId, forkFrom, options, startedAs } = {}) {
+  const opts = resumedPermissions(options, { resume, startedAs });
   const args = [];
   const fork = forkFrom != null ? forkFrom : opts.forkFrom;
 
@@ -397,8 +398,8 @@ description:
     mcpInject: { state: 'yes', note: 'passes a per-session server with -c overrides and an env token; a real Codex lists the server and calls its tools' },
     mcpPrune: { state: 'no', note: 'declines; Codex hides a server only by its name, and Switchboard does not read Codex\'s config to learn them' },
     mcpReload: { state: 'no', note: 'declines; a session of this CLI has no channel to add or drop servers while it runs' },
-    review: { state: 'no', note: 'a review runs on a pipe, and Codex (GUI) does not take one yet' },
-    task: { state: 'no', note: 'a task runs on a pipe, and Codex (GUI) does not take one yet' },
+    review: { state: 'no', note: 'a review runs on a pipe; Codex\' pipe driver is Codex (GUI)' },
+    task: { state: 'no', note: 'a task runs on a pipe; Codex\' pipe driver is Codex (GUI)' },
     idleMaintenance: { state: 'no', note: 'it needs a pipe; Codex (GUI) does it' },
     sessionFlow: { state: 'limited', note: 'one lane with steps, an AGENTS.md block (not per file), context checkpoints, compactions and permission changes; one lane per spawned subagent, found by scanning later rollouts; risk marks are a built-in pattern list on the shell calls (heuristic) plus escalation requests and a policy without a sandbox, and the only approval read is the guardian\'s verdict on an escalated call (spec 46)' },
     usageWindows: { state: 'limited', note: 'read from the last rollout, so only as fresh as the last turn' },

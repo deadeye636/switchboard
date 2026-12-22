@@ -7,6 +7,7 @@
 // does something else.
 const protocol = require('../../src/backends/codex-native/rpc-protocol');
 const { askFor, answerLine, refusal, ASKED, REFUSED } = require('../../src/backends/codex-native/approvals');
+const codexNative = require('../../src/backends/codex-native');
 const { launchInit } = require('../../src/backends/codex-native/launch-init');
 
 const { calls, NOTIFICATIONS } = protocol;
@@ -43,6 +44,9 @@ module.exports = {
       { name: `a resume, ${how}`, message: calls.threadResume(launchInit({ cwd: 'x', resume: true, sessionId: 't', options })) },
       { name: `a fork, ${how}`, message: calls.threadFork(launchInit({ cwd: 'x', forkFrom: 't', options })) },
     ]),
+    // The two launches of the app's own: what a review and a task start with.
+    ...[['a review', codexNative.reviewProfile()], ['a task', codexNative.taskProfile()]].map(([how, { options }]) => (
+      { name: `a new thread for ${how}`, message: calls.threadStart(launchInit({ cwd: 'x', options })) })),
     { name: 'the handshake', message: calls.initialize() },
     { name: 'its end', message: calls.initialized() },
     { name: 'a prompt', message: calls.turnStart(turn) },

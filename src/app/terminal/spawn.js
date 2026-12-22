@@ -1077,6 +1077,9 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         sessionId,
         resumeRef,
         forkFrom: sessionOptions?.forkFrom,
+        // What the app started this session for, 'review' or 'task', read back on a resume (#939): a thread may have kept the
+        // permissions that kind started with, which only its backend knows. Null for a session of the user's.
+        startedAs: spawnKind,
         options: launchOptions,
         // The terminal's tag, which outlives every re-key: a backend may name the terminal by it (Hermes' breadcrumb
         // identity, #869). A backend that does not ask for it ignores it.

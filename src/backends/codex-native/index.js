@@ -21,6 +21,7 @@
 const codex = require('../codex');
 const appToolTexts = require('../app-tool-texts');
 const { TRANSPORT } = require('../codex/transport-marker');
+const { resumedPermissions } = require('../codex/resumed-permissions');
 const { resolveExecutable } = require('./executable');
 const { installedVersion, refusalFor } = require('./version');
 const { launchInit } = require('./launch-init');
@@ -67,14 +68,14 @@ function probe({ launch = false } = {}) {
  * The launch: the program itself, because a child on a pipe has no shell to find it through an npm shim, and one argument.
  * Which conversation to open, and with which options, is said over the pipe (`init`, spec 49 P3).
  */
-function buildLaunch({ cwd, resume, sessionId, forkFrom, options } = {}) {
+function buildLaunch({ cwd, resume, sessionId, forkFrom, options, startedAs } = {}) {
   return {
     command: findExecutable() || 'codex',
     args: ['app-server'],
     env: {},
     cwd,
     spawnMode: 'argv',
-    init: launchInit({ cwd, resume, sessionId, forkFrom, options }),
+    init: launchInit({ cwd, resume, sessionId, forkFrom, options: resumedPermissions(options, { resume, startedAs }) }),
   };
 }
 
@@ -84,10 +85,10 @@ const capabilities = {
   ...codex.capabilities,
   quota: { state: 'no', note: 'shown for the terminal Codex backend, whose account this is' },
   usageWindows: { state: 'no', note: 'the terminal Codex backend reads the account, and keeps it shown while this one is on (#885)' },
-  mcpInject: { state: 'limited', note: 'the servers are fixed for the process (-c overrides survive a reload, a changed list needs a restart); under approval policy never every call fails' },
+  mcpInject: { state: 'limited', note: 'the servers are fixed for the process (-c overrides survive a reload, a changed list needs a restart); under approval policy never every call that needs an approval fails' },
   mcpReload: { state: 'limited', note: 'a manual reload re-reads config.toml for the running thread (a server added there starts); the servers the app gave at launch (-c) are fixed for the process, so a changed project list gives a restart notice and no reload' },
-  review: { state: 'no', note: 'a review has not been measured over app-server yet' },
-  task: { state: 'no', note: 'a task has not been measured over app-server yet' },
+  review: { state: 'yes', note: 'in Codex\' read-only sandbox, asking nothing; a command the user\'s own Codex rules allow still runs outside it, and so does a tool whose server says it only reads' },
+  task: { state: 'yes', note: 'asks before every command and file change; a command the user\'s own Codex rules allow is not asked about' },
   idleMaintenance: { state: 'limited', note: 'a cache hit is judged from the turn\'s own figures; how long the cache holds was measured once per gap, on one model' },
   skillInvoke: { state: 'yes', note: 'the running app-server lists enabled skills and accepts a selected skill by name and path' },
   viewportPaging: { state: 'no', note: 'no terminal — the conversation view scrolls itself' },
@@ -159,10 +160,13 @@ module.exports = {
   // No automatic reload (-c rows are fixed per process): a changed list is a restart notice. `removes`: a server dropped from
   // config.toml goes on a manual reload, an app-given one stays.
   mcpReload: () => ({ manual: true, auto: 'notice', when: 'any', removes: 'dynamic-only' }),
-  // Not a review target (spec 39) and not a task target (spec 41) yet: what their read-only and asking profiles would be over
-  // app-server has not been measured.
-  reviewProfile: () => null,
-  taskProfile: () => null,
+  // A review (spec 39) and a task (spec 41), as measured (spec 49, "A review or a task on Codex"). `approvalsReviewer: 'user'` in
+  // both: Codex' own automatic reviewer, which a user may have configured, let every write through without a question.
+  // A review asks nothing and Codex' sandbox refuses its writes; a command the user's own Codex rules allow still runs.
+  reviewProfile: () => ({ options: { approvalMode: 'never', sandbox: 'read-only', approvalsReviewer: 'user' } }),
+  // `untrusted` is the one policy that asks before every command and patch: Codex dropped it from its command line, not from this
+  // protocol. No sandbox under it, because a command the user allowed would fail there and be asked about a second time.
+  taskProfile: () => ({ options: { approvalMode: 'untrusted', sandbox: 'danger-full-access', approvalsReviewer: 'user' } }),
   // Idle maintenance (spec 45). The cache held for 30 minutes and not for 60 (docs/backend-formats.md), so 25 is inside it; a
   // miss read nothing at all, so it can be called.
   idleMaintenance: () => ({ cacheClass: '30m', maxRefreshMs: 1500000, warm: true, compact: true, callsCold: true }),
