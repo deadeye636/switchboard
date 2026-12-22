@@ -140,7 +140,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     // The app's own shutdown ends every session; nothing is called into a closing app.
     if (rec.session && !quitting() && !rec.session.exited) {
       try {
-        ctx.stopSession(rec.session, sessionIdOf(rec), { timeline: ctx.timeline, reason: S.stopReason });
+        ctx.stopSession(rec.session, sessionIdOf(rec), { timeline: ctx.timeline, reason: S.stopReason, byApp: true });
       } catch (err) { log.warn(`${tag} the ${policy.name} session could not be stopped: ${err.message}`); }
     }
     prune();
@@ -427,7 +427,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     if (rec.state !== 'running') {
       // Ended while the session was starting (the cap, the caller gone): the session that did start is stopped too.
       if (rec.session && !quitting() && !rec.session.exited) {
-        try { ctx.stopSession(rec.session, rec.sessionId, { timeline: ctx.timeline, reason: S.stopReason }); } catch { /* gone */ }
+        try { ctx.stopSession(rec.session, rec.sessionId, { timeline: ctx.timeline, reason: S.stopReason, byApp: true }); } catch { /* gone */ }
       }
       return refuse(rec.reason || S.notStarted);
     }

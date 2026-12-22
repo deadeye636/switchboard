@@ -149,13 +149,30 @@ test('#898: a session the user stopped while it asked loses "Needs You", and kee
   assert.equal(calls.statusViews, 1, 'the row, the tab and the inbox repaint');
 });
 
+test('#943: a session the app ended while it asked loses "Needs You" too, and keeps its unread reply', () => {
+  const { sandbox, handlers, calls } = loadSessionIpc();
+  pendingSession(sandbox, 'sess-1');
+  sandbox.attentionSessions.add('sess-1');
+  sandbox.attentionReason.set('sess-1', 'Waiting for you to choose');
+  sandbox.responseReadySessions.add('sess-1');
+  sandbox.finishedAt.set('sess-1', 1);
+
+  handlers.onProcessExited('sess-1', 0, { startFailed: false, endedByApp: true });
+
+  assert.equal(sandbox.attentionSessions.has('sess-1'), false);
+  assert.equal(sandbox.attentionReason.has('sess-1'), false);
+  assert.equal(sandbox.responseReadySessions.has('sess-1'), true);
+  assert.equal(sandbox.finishedAt.has('sess-1'), true);
+  assert.equal(calls.statusViews, 1);
+});
+
 test('#259 stands: a session that ended on its own while it asked keeps "Needs You"', () => {
   const { sandbox, handlers } = loadSessionIpc();
   pendingSession(sandbox, 'sess-1');
   sandbox.attentionSessions.add('sess-1');
   sandbox.attentionReason.set('sess-1', 'Waiting for you to choose');
 
-  handlers.onProcessExited('sess-1', 1);
+  handlers.onProcessExited('sess-1', 1, { startFailed: false, endedByApp: false });
 
   assert.equal(sandbox.attentionSessions.has('sess-1'), true, 'a crash nobody saw is still flagged');
   assert.equal(sandbox.attentionReason.get('sess-1'), 'Waiting for you to choose');

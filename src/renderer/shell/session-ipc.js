@@ -364,9 +364,10 @@ window.api.onProcessExited((sessionId, exitCode, how) => {
   if (typeof clearTerminalAttentionNotice === 'function') clearTerminalAttentionNotice(sessionId);
   // …and the "Needs You" flag, when the USER stopped the session (#898). #259 keeps the flag of a session that crashed
   // or ended while nobody was looking; a Stop is the user acting on this very session, and the question it was asking
-  // died with its process. Only the flag and its reason: an unread reply and the finish stamp are about what the
-  // session said, not about what it asked, and stay until the user opens it.
-  if (userStopped && attentionSessions.delete(sessionId)) {
+  // died with its process. The same when the APP ended it (#943, `how.endedByApp`: a task cancelled, timed out or left by
+  // its caller): nobody can answer that question any more. Only the flag and its reason: an unread reply and the finish
+  // stamp are about what the session said, not about what it asked, and stay until the user opens it.
+  if ((userStopped || (how && how.endedByApp)) && attentionSessions.delete(sessionId)) {
     attentionReason.delete(sessionId);
     for (const item of sessionRowEls(sessionId)) item.classList.remove('needs-attention');
     refreshSessionStatusViews();

@@ -167,7 +167,8 @@ It holds **mounted terminals**. In panes mode a dormant session is in the window
 placeholder, selectable, and still flaggable, because the flags outlive a pty exit (#259) — and it is
 not in that map. One exception to that outliving: a session the USER stopped loses its "Needs You" flag at the exit
 (#898, `onProcessExited` in `shell/session-ipc.js`), because the question died with the process the user just ended;
-its unread reply stays. The user-stop mark is per window, so a Stop pressed in a detached window does not clear it in main. `window.sessionIdsInThisWindow()` (`shell/detach-window.js`) is the answer: the panes
+its unread reply stays. The same for one the APP ended (#943: a task cancelled, timed out or left by its caller), which main
+says with the exit (`how.endedByApp`, set by `stopSession`'s `byApp`), never a backend id or a task's kind. The user-stop mark is per window, so a Stop pressed in a detached window does not clear it in main. `window.sessionIdsInThisWindow()` (`shell/detach-window.js`) is the answer: the panes
 layout when panes mode is on, `openSessions` otherwise. It was derived twice before it was named, and
 the second derivation got it wrong.
 

@@ -57,7 +57,7 @@ const { composeMcpInjection, ownServerSource, externalServersSource, externalSer
 const { composeMcpPrune } = require('../mcp-prune');
 const { readExternalMcpPrune } = require('../external-mcp');
 const { conptyBuildHint } = require('./conpty');
-const { ownsId, deleteIfOwner, beginOpen, startFailed } = require('./session-identity');
+const { ownsId, deleteIfOwner, beginOpen, exitFacts } = require('./session-identity');
 const { measured } = require('../../perf');
 const { resolveResumeOptions, previewResumeOptions, withoutResumeMark } = require('./resume-options');
 const missingCwd = require('./missing-cwd');
@@ -2062,7 +2062,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
     session.mcpServer = null;
 
     const agent = session.pty && session.pty._agent;
-    const how = { startFailed: startFailed({ stopped, exitCode, aliveMs: Date.now() - (session._openedAt || 0), bootError: agent && (agent.bootError || agent.boot) }) };
+    const how = exitFacts(session, { stopped, exitCode, aliveMs: Date.now() - (session._openedAt || 0), bootError: agent && (agent.bootError || agent.boot) });
     // The window that RENDERS this session also needs the exit, or a detached terminal simply freezes
     // with no explanation while its exit banner is written into a window that no longer holds it (#2).
     // Main keeps getting it regardless — the sidebar, the badges and the relaunch hint live there.

@@ -104,3 +104,19 @@ test('a start that failed is told apart from a session that ended', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'terminal', 'spawn.js'), 'utf8');
   assert.match(src, /const stopped = session\.exited === true;[^\n]*\n\s*session\.exited = true;/, 'read before the exit marks it itself');
 });
+
+test('the exit says when the app itself stopped the session, and only then (#943)', () => {
+  const { exitFacts } = require('../src/app/terminal/session-identity');
+  const { stopSession } = require('../src/app/terminal/stop-session');
+  const timeline = { recordLifecycle() {} };
+  const facts = { stopped: true, exitCode: 1, aliveMs: 1500, bootError: null };
+  const byApp = { pty: { kill() {} } };
+  stopSession(byApp, 's1', { timeline, reason: 'x', byApp: true });
+  assert.deepEqual(exitFacts(byApp, facts), { startFailed: false, endedByApp: true });
+  const byUser = { pty: { kill() {} } };
+  stopSession(byUser, 's2', { timeline, reason: 'x' });
+  assert.deepEqual(exitFacts(byUser, facts), { startFailed: false, endedByApp: false });
+  assert.deepEqual(exitFacts({}, { ...facts, stopped: false }), { startFailed: true, endedByApp: false });
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'terminal', 'spawn.js'), 'utf8');
+  assert.match(src, /const how = exitFacts\(session, /, 'the exit handler asks it');
+});

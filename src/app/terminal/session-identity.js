@@ -60,4 +60,9 @@ function startFailed({ stopped, exitCode, aliveMs, bootError }) {
   return !!bootError || (exitCode !== 0 && aliveMs < FAILED_START_MS);
 }
 
-module.exports = { ownsId, deleteIfOwner, beginOpen, isOpening, startFailed };
+/** How a process ended, as `process-exited` tells the renderer: a failed start, or the app's own stop (#943, `stopSession`'s `byApp`). */
+function exitFacts(session, facts) {
+  return { startFailed: startFailed(facts), endedByApp: session._endedByApp === true };
+}
+
+module.exports = { ownsId, deleteIfOwner, beginOpen, isOpening, startFailed, exitFacts };

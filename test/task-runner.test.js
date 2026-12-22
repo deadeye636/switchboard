@@ -227,6 +227,7 @@ test('a task that ends while an ask is open leaves no bound behind; the caller e
   c.obs().onAsk({ id: 'q1', kind: 'approval' });
   c.runner.release();
   assert.equal(c.session().kills, 1);
+  assert.equal(c.session()._endedByApp, true, 'the exit says the app ended it (#943)');
   assert.deepEqual(c.armed(), []);
   assert.deepEqual(c.runner.result(t2.id), { ok: false, error: SENTENCES.unknownId });
 });
@@ -286,6 +287,7 @@ test('the overall cap ends a task as timeout, with its text and its branch; the 
     assert.equal(r.text, 'Half way through the rename.');
     assert.equal(r.branch, 'switchboard/task-x');
     assert.deepEqual(w.calls.aborted, [w.calls.open[0].id]);
+    assert.equal(w.session()._endedByApp, true, 'the exit says the app ended it (#943)');
   } finally { w_maxMs = undefined; }
 });
 
@@ -319,6 +321,7 @@ test('the caller cancels its running task: stopped with a cancel reason, its tex
   assert.equal(r.worktreePath, WT);
   assert.equal(w.session().kills, 1);
   assert.deepEqual(w.calls.aborted, [w.calls.open[0].id]);
+  assert.equal(w.session()._endedByApp, true, 'the exit says the app ended it (#943)');
   assert.deepEqual(w.calls.removed, [], 'the worktree and branch stay (E8)');
   assert.deepEqual(w.armed(), [], 'neither the cap nor the question bound is left');
   assert.deepEqual(w.runner.cancel(id), w.runner.result(id), 'cancelling it again answers its final state');
@@ -349,4 +352,23 @@ test('a task runs on a released model and effort; its profile stays (#940)', asy
   assert.equal(opts.effort, 'low');
   assert.equal(opts.permissionMode, 'default');
   assert.equal(opts.spawnKind, 'task');
+});
+
+test('a task the user stopped, or whose process died, is not marked as ended by the app (#943)', async () => {
+  const w = world();
+  const { id } = await startOk(w);
+  w.obs().onBusy(true);
+  w.obs().onAsk({ id: 'q1', kind: 'approval' });
+  stopSession(w.session(), w.calls.open[0].id, { timeline: w.ctx.timeline, reason: 'Stopped by the user.' });
+  w.obs().onExit();
+  assert.equal(w.runner.result(id).result.state, 'stopped');
+  assert.equal(w.session()._endedByApp, undefined);
+
+  const c = world();
+  await startOk(c);
+  c.obs().onBusy(true);
+  c.obs().onAsk({ id: 'q1', kind: 'approval' });
+  c.session().exited = true; // as the exit handler marks a process that died by itself
+  c.obs().onExit();
+  assert.equal(c.session()._endedByApp, undefined);
 });

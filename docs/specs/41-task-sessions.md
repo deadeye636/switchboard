@@ -366,7 +366,9 @@ and how each was answered:
 
 - **A Stop clears "Needs You" (#898).** A session the user stopped while it asked loses the flag and its reason at the
   exit (`onProcessExited` in `src/renderer/shell/session-ipc.js`); its unread reply and finish stamp stay. A session that
-  ended on its own keeps the flag, as #259 decided.
+  ended on its own keeps the flag, as #259 decided. A task the app ended (a cancel, the time limit, an unanswered question,
+  the caller's end) loses it like one the user stopped (#943): `child-runner.js` stops it with `byApp`, and the exit
+  carries `endedByApp`.
 - **A quit ends the task, logged (#899).** `killAll` in `src/app/session-shutdown.js`, the one module both kill sites use,
   releases each live session's MCP injection before the kill. That is what ends a task or review the session started
   (E8); it used to run only in the exit handler, which a quit does not wait for.

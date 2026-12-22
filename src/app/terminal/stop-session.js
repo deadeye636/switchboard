@@ -7,8 +7,9 @@
 /**
  * -> { ok: true } | { ok: false, error: 'not running' }
  * `reason` is the sentence the timeline records ("Stopped by the user.", "Stopped: the review ended.").
+ * `byApp`: the app ended it, not the user (#943). Kept on the session, and the exit says it (`how.endedByApp`).
  */
-function stopSession(session, sessionId, { timeline, reason } = {}) {
+function stopSession(session, sessionId, { timeline, reason, byApp } = {}) {
   if (!session || session.exited) return { ok: false, error: 'not running' };
   // Mark it dead here, not only in ptyProcess.onExit: kill() is asynchronous (very
   // visibly so under ConPTY), and until onExit lands, get-active-sessions would keep
@@ -17,6 +18,7 @@ function stopSession(session, sessionId, { timeline, reason } = {}) {
   // process for a session the user just stopped (#130). onExit still fires and does
   // the real cleanup; setting this twice is harmless.
   session.exited = true;
+  if (byApp === true) session._endedByApp = true;
   // Recorded HERE and not in the exit handler: this is the one place that knows the process did not
   // simply end, someone ended it (#396). The exit that follows says the process is gone; only this
   // says why.
