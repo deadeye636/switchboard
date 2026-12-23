@@ -11,6 +11,8 @@
 //
 // Protocol (via parentPort):
 //   inbound:  { id: string, type: string, query: string, limit: number, titleOnly: boolean }
+//             { id: string, scope: string, query: string, limit: number } — bounded to the session ids in `scope`
+//             (a JSON array), answered with `scopedHits` rows (#923)
 //   outbound: { id: string, results: Array } on success
 //             { id: string, error: string }  on error
 //
@@ -59,7 +61,7 @@ try {
 // Query length cap + MATCH building shared with db.js searchByType — the cap
 // stays applied here too as a belt-and-braces defence in case the main-thread
 // truncation is bypassed by future callers (#79 rationale in search-query-util.js).
-const { buildFtsMatch } = require('../db/search-query-util');
+const { buildFtsMatch, SCOPED_SESSION_SQL, scopedHits } = require('../db/search-query-util');
 
 const searchQuery = db.prepare(`
   SELECT search_map.id, snippet(search_fts, 1, '<mark>', '</mark>', '...', 40) as snippet
@@ -70,9 +72,15 @@ const searchQuery = db.prepare(`
   LIMIT ?
 `);
 
+const scopedQuery = db.prepare(SCOPED_SESSION_SQL);
+
 parentPort.on('message', (msg) => {
-  const { id, type, query, limit, titleOnly } = msg;
+  const { id, type, query, limit, titleOnly, scope } = msg;
   try {
+    if (typeof scope === 'string') {
+      parentPort.postMessage({ id, results: scopedHits(scopedQuery.all(buildFtsMatch(query), scope, limit), query) });
+      return;
+    }
     const results = searchQuery.all(type, buildFtsMatch(query, titleOnly), limit || 50);
     parentPort.postMessage({ id, results });
   } catch (e) {

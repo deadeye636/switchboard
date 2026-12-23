@@ -16,7 +16,7 @@ Today every tool of the app's own MCP server answers only for the project of the
 With this feature an agent can also:
 
 - list the projects that let its project in (`listProjects`),
-- read the sessions and handoffs of such a project (the four `discovery` tools take an optional `project`),
+- read the sessions and handoffs of such a project (the reading `discovery` tools take an optional `project`),
 - start a review or a task there (`startReview` and `startTask` take an optional `project`).
 
 Nothing of that works unless the **target** project holds a grant for the **calling** project. The user manages grants on
@@ -77,7 +77,7 @@ Out, with a reason:
 | Tool | Change |
 |---|---|
 | `listProjects` (new, group `discovery`) | The caller's own project first (`self: true`), then every project whose settings grant the caller read or start: `{ id, name, self, access: ['read'] \| ['start'] \| ['read','start'] }`. No path, no other project. `name` is the project's display name. |
-| `listSessions`, `readSession`, `listHandoffs`, `readHandoff` | Optional `project` (handle or name). Needs the **read** grant on the target. The answers are the ones of spec 35 for the target's directory (same caps, same turn view); `self` is false everywhere. |
+| `listSessions`, `searchSessions` (#923), `readSession`, `listHandoffs`, `readHandoff` | Optional `project` (handle or name). Needs the **read** grant on the target. The answers are the ones of spec 35 for the target's directory (same caps, same turn view); `self` is false everywhere. |
 | `startReview`, `startTask` | Optional `project`. Needs the **start** grant. The child opens in the target (the review in its folder, read-only; the task in a worktree of it) on the backend chosen from the runner's targets, as today. |
 | `reviewResult`, `taskResult` | Unchanged. Not re-checked: see O8. |
 

@@ -14,7 +14,7 @@ const bridge = require('../src/servers/mcp-bridge');
 const { DISCOVERY_TOOLS } = require('../src/servers/discovery-tools');
 
 const log = { info() {}, debug() {}, warn() {}, error() {} };
-const NAMES = ['listProjects', 'listSessions', 'readSession', 'listHandoffs', 'readHandoff'];
+const NAMES = ['listProjects', 'listSessions', 'searchSessions', 'readSession', 'listHandoffs', 'readHandoff'];
 let seq = 0;
 
 function fakeReader(overrides = {}) {
@@ -40,7 +40,7 @@ function open(opts) {
   return { entry, send, close: () => bridge.shutdownMcpServer(entry.sessionId, log) };
 }
 
-test('tools/list exposes exactly the four discovery tools when the entry carries a reader', async () => {
+test('tools/list exposes exactly the discovery tools when the entry carries a reader', async () => {
   const h = open({ groups: ['discovery'], discovery: fakeReader() });
   const res = await h.send('tools/list');
   assert.deepEqual(res.result.tools.map((t) => t.name), NAMES);
@@ -104,6 +104,9 @@ test('bad arguments are isError results and never reach the reader', async () =>
     ['readSession', { sessionId: 's', turns: 'many' }],
     ['readSession', { sessionId: 's', roles: 'assistant' }],
     ['listSessions', { limit: -1 }],
+    ['listSessions', { since: 'yesterday' }],
+    ['searchSessions', {}],
+    ['searchSessions', { query: 'ab' }],
     ['listHandoffs', { limit: 'x' }],
     ['readHandoff', { id: '' }],
     ['readHandoff', { id: 'a.md', offset: 'start' }],

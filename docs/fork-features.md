@@ -502,8 +502,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   [`specs/34-switchboard-mcp-server.md`](specs/34-switchboard-mcp-server.md).
 - **Session discovery tools for agy, Codex and Claude (#507, Phase 1 and slice 2a)** — an opt-in `discoveryTools` launch option
   adds a second read-only tool group to the per-session MCP endpoint of the diff tool. The agent is offered
-  four tools: list the other sessions of its project, read the last turns of one, list the project's handoff
-  packets, read one. Every output is capped, a session or handoff is named by id, and a session of another
+  tools to list the other sessions of its project (by backend, time and title), find one by its text (#923; the search
+  covers the beginning of each session), read the last turns of one, list the project's handoff packets and read one. Every output is capped, a session or handoff is named by id, and a session of another
   project answers the same as one that does not exist. Switchboard writes nothing and spawns nothing. Sessions
   of every backend can be read. agy, Codex and, since spec 37, Claude and claude-native can call the tools; Pi
   and Hermes cannot yet. The scope is the caller's own directory, worktrees not included. What an agent reads is

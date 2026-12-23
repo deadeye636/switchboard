@@ -39,7 +39,7 @@ const claude = require('../src/backends/claude');
 const claudeNative = require('../src/backends/claude-native');
 
 const log = { info() {}, debug() {}, warn() {}, error() {} };
-const TOOLS = ['listProjects', 'listSessions', 'readSession', 'listHandoffs', 'readHandoff'];
+const TOOLS = ['listProjects', 'listSessions', 'searchSessions', 'readSession', 'listHandoffs', 'readHandoff'];
 
 // ---- fixture: two projects, sessions of two (invented) backend ids, one long transcript, handoffs ----------
 handoffs.init({
@@ -243,7 +243,7 @@ for (const shape of Object.keys(SHAPES)) {
     assert.equal(field.appliesAt, 'spawn');
   });
 
-  test(`[${shape}] toggle on: the registration carries the discovery group and tools/list is exactly the four tools`, async () => {
+  test(`[${shape}] toggle on: the registration carries the discovery group and tools/list is exactly the discovery tools`, async () => {
     const reader = readerFor(projectA, `${shape}-list`);
     const s = await spawn(shape, { sessionId: `${shape}-list`, projectPath: projectA, options: { discoveryTools: true }, reader });
     try {
@@ -287,7 +287,7 @@ for (const shape of Object.keys(SHAPES)) {
     assert.deepEqual(contentsOf(tmpHome), before, 'nothing was written');
   });
 
-  test(`[${shape}] the four tools answer over HTTP, bounded, and a wrong token gets 401`, async () => {
+  test(`[${shape}] the tools answer over HTTP, bounded, and a wrong token gets 401`, async () => {
     const reader = readerFor(projectA, 'a-1');
     const s = await spawn(shape, { sessionId: `${shape}-tools`, projectPath: projectA, options: { discoveryTools: true }, reader });
     try {

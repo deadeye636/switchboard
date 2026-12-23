@@ -231,6 +231,7 @@ async function handleOfB(client) {
 
 const READ_TOOLS = (target) => [
   ['listSessions', { project: target }],
+  ['searchSessions', { query: 'secret', project: target }],
   ['readSession', { sessionId: 'b-1', project: target }],
   ['listHandoffs', { project: target }],
   ['readHandoff', { id: '.handoffs/anything.md', project: target }],
@@ -274,7 +275,7 @@ test('no grant, asking off: every tool answers the one refusal for an unknown na
   }
 });
 
-test('a read grant on B for A: the four read tools answer B only; listProjects lists A and B without a path', async () => {
+test('a read grant on B for A: the read tools answer B only; listProjects lists A and B without a path', async () => {
   resetDb();
   const w = await world('read');
   try {

@@ -17,6 +17,16 @@ const PROJECT_PROP = {
   description: 'Optional. Another project, by an id from listProjects or by its exact name. Needs the user\'s read grant on that project; a refusal is final. Omit it for this project.',
 };
 
+// The optional filters of listSessions and searchSessions (#923).
+const FILTER_PROPS = {
+  backend: { type: 'string', description: 'Optional. Only sessions of this backend, by its id or label as in a row.' },
+  since: { type: 'string', description: 'Optional. Only sessions active at or after this ISO date or time (UTC unless it names an offset).' },
+  until: { type: 'string', description: 'Optional. Only sessions last active at or before this ISO date or time; a plain date includes that whole day.' },
+};
+// The index matches one phrase of at least three characters (trigrams), at most FTS_QUERY_MAX_CHARS of them.
+const QUERY_MIN = 3;
+const QUERY_MAX = 48;
+
 const DISCOVERY_TOOLS = [
   {
     name: 'listProjects',
@@ -25,10 +35,29 @@ const DISCOVERY_TOOLS = [
   },
   {
     name: 'listSessions',
-    description: `List the sessions of this project, newest first. ${DATA_NOTE}`,
+    description: `List the sessions of this project, newest first, optionally filtered. To find a session by what was said in it, use searchSessions. ${DATA_NOTE}`,
     inputSchema: {
       type: 'object',
-      properties: { limit: { type: 'integer', description: 'How many sessions to return at most.' }, project: PROJECT_PROP },
+      properties: {
+        limit: { type: 'integer', description: 'How many sessions to return at most.' },
+        ...FILTER_PROPS,
+        title: { type: 'string', description: 'Optional. Only sessions whose title contains this text, in any case.' },
+        project: PROJECT_PROP,
+      },
+    },
+  },
+  {
+    name: 'searchSessions',
+    description: `Find sessions of this project by text, best match first. Search first, then read only the sessions you need with readSession. The answer holds one short excerpt per session, not its turns. Only the beginning of each session is searched, so no hit does not mean the text never came up. ${DATA_NOTE}`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: `One word or exact phrase, ${QUERY_MIN} to ${QUERY_MAX} characters, in any case. It is not split into words, and it does not match across a line break.` },
+        limit: { type: 'integer', description: 'How many sessions to return at most.' },
+        ...FILTER_PROPS,
+        project: PROJECT_PROP,
+      },
+      required: ['query'],
     },
   },
   {
@@ -37,7 +66,7 @@ const DISCOVERY_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        sessionId: { type: 'string', description: 'A session id from listSessions.' },
+        sessionId: { type: 'string', description: 'A session id from listSessions or searchSessions.' },
         turns: { type: 'integer', description: 'How many recent turns to return at most.' },
         roles: { type: 'string', enum: ['both', 'user'], description: '"user" returns only the user side of each turn.' },
         maxCharsPerTurn: { type: 'integer', description: 'Cut each side of a turn to this many characters.' },
@@ -86,6 +115,35 @@ function badCount(args, names) {
   return null;
 }
 
+// An ISO date or time as one full ISO instant, or null. Without an offset it is UTC, as every time the tools answer.
+// A plain date is that day's first moment, or its last with `end`.
+function isoBound(value, end) {
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:\d{2})?)?$/i.exec(String(value).trim());
+  if (!m) return null;
+  // A day the month does not have rolls over in Date, so the calendar day is checked on its own.
+  const day = new Date(`${m[1]}T00:00:00Z`);
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== m[1]) return null;
+  const t = new Date(`${m[1]}T${m[2] || (end ? '23:59:59.999' : '00:00')}${(m[3] || 'Z').toUpperCase()}`);
+  return Number.isNaN(t.getTime()) ? null : t.toISOString();
+}
+
+// The optional filters as reader arguments: only the ones that were sent, so a plain call stays the one of before.
+function filterArgs(args, names) {
+  const call = {};
+  for (const n of names) {
+    const v = args[n];
+    if (v === undefined || v === null || v === '') continue;
+    if (typeof v !== 'string' || !v.trim()) return { error: `${n} must be a non-empty string` };
+    if (n === 'since' || n === 'until') {
+      const at = isoBound(v, n === 'until');
+      if (!at) return { error: `${n} must be an ISO date or time, for example 2026-01-31 or 2026-01-31T14:00Z` };
+      call[n] = at;
+    } else call[n] = v;
+  }
+  if (call.since && call.until && call.since > call.until) return { error: 'since must not be later than until' };
+  return { call };
+}
+
 // The `project` argument: absent stays absent (the call object is then the one of before spec 51), a string passes on,
 // anything else is a shape error. Whether it names a project the caller may reach is the reader's check.
 function withProject(args, call) {
@@ -102,8 +160,22 @@ const PREPARE = {
   listSessions(args) {
     const error = badCount(args, ['limit']);
     if (error) return { error };
-    const p = withProject(args, { limit: args.limit });
+    const f = filterArgs(args, ['backend', 'since', 'until', 'title']);
+    if (f.error) return f;
+    const p = withProject(args, { limit: args.limit, ...f.call });
     return p.error ? p : { method: 'listSessions', call: p.call };
+  },
+  searchSessions(args) {
+    const query = typeof args.query === 'string' ? args.query.trim() : '';
+    if (Array.from(query).length < QUERY_MIN || query.length > QUERY_MAX || /[\u0000-\u001f]/.test(query)) {
+      return { error: `query must be one word or phrase of ${QUERY_MIN} to ${QUERY_MAX} characters on one line` };
+    }
+    const error = badCount(args, ['limit']);
+    if (error) return { error };
+    const f = filterArgs(args, ['backend', 'since', 'until']);
+    if (f.error) return f;
+    const p = withProject(args, { query, limit: args.limit, ...f.call });
+    return p.error ? p : { method: 'searchSessions', call: p.call };
   },
   readSession(args) {
     if (typeof args.sessionId !== 'string' || !args.sessionId.trim()) return { error: 'sessionId must be a non-empty string' };
@@ -151,4 +223,4 @@ async function run(toolName, args, { reader, log } = {}) {
   }
 }
 
-module.exports = { DISCOVERY_TOOLS, run, NO_READER, FAILED };
+module.exports = { DISCOVERY_TOOLS, run, NO_READER, FAILED, QUERY_MAX };

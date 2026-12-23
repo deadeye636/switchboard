@@ -6,15 +6,17 @@ const { DISCOVERY_TOOLS, run } = require('../src/servers/discovery-tools');
 
 const byName = Object.fromEntries(DISCOVERY_TOOLS.map((t) => [t.name, t]));
 
-test('every reading tool takes an optional string project, and nothing else about its schema changed', () => {
-  for (const n of ['listSessions', 'readSession', 'listHandoffs', 'readHandoff']) {
+test('every reading tool takes an optional string project, and its arguments are the documented ones', () => {
+  for (const n of ['listSessions', 'searchSessions', 'readSession', 'listHandoffs', 'readHandoff']) {
     const props = byName[n].inputSchema.properties;
     assert.equal(props.project.type, 'string');
     assert.ok(!(byName[n].inputSchema.required || []).includes('project'));
   }
   assert.deepEqual(byName.readSession.inputSchema.required, ['sessionId']);
   assert.deepEqual(byName.readHandoff.inputSchema.required, ['id']);
-  assert.deepEqual(Object.keys(byName.listSessions.inputSchema.properties), ['limit', 'project']);
+  assert.deepEqual(Object.keys(byName.listSessions.inputSchema.properties), ['limit', 'backend', 'since', 'until', 'title', 'project']);
+  assert.deepEqual(Object.keys(byName.searchSessions.inputSchema.properties), ['query', 'limit', 'backend', 'since', 'until', 'project']);
+  assert.deepEqual(byName.searchSessions.inputSchema.required, ['query']);
   assert.deepEqual(Object.keys(byName.readSession.inputSchema.properties), ['sessionId', 'turns', 'roles', 'maxCharsPerTurn', 'project']);
   assert.deepEqual(Object.keys(byName.listHandoffs.inputSchema.properties), ['limit', 'project']);
   assert.deepEqual(Object.keys(byName.readHandoff.inputSchema.properties), ['id', 'offset', 'maxChars', 'project']);

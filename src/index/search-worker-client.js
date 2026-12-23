@@ -10,11 +10,12 @@
 // requiring Electron or better-sqlite3.  main.js passes real dependencies;
 // tests inject mocks.
 //
-// Factory: createSearchWorkerClient(deps) → { startWorker, searchViaWorker }
+// Factory: createSearchWorkerClient(deps) → { startWorker, searchViaWorker, searchSessionsIn, drainPending, shutdown }
 //
 // deps:
 //   workerFactory(dbPath)   → Worker-like object with .on() and .postMessage()
 //   searchByType(type, q, limit, titleOnly) → Array  (synchronous fallback)
+//   searchSessionsIn(ids, q, limit) → Array          (synchronous fallback of the scoped search; throws on a failure)
 //   log                     → { warn, error } (electron-log or console)
 //   dbPath                  → string passed through to workerFactory
 //   maxRestarts             → optional; default 5
@@ -24,6 +25,7 @@ function createSearchWorkerClient(deps) {
   const {
     workerFactory,
     searchByType,
+    searchSessionsIn: searchSessionsInSync,
     log,
     dbPath,
     maxRestarts = 5,
@@ -33,7 +35,7 @@ function createSearchWorkerClient(deps) {
 
   let worker = null;
   let workerReady = false;
-  const pending = new Map(); // correlationId → { resolve, timer }
+  const pending = new Map(); // correlationId → { resolve, timer, failed }; `failed` is what a lost query answers
   let counter = 0;
 
   // Circuit-breaker state
@@ -43,7 +45,7 @@ function createSearchWorkerClient(deps) {
   let shuttingDown = false;  // set by shutdown() to suppress restart/respawn
 
   /**
-   * Resolve all in-flight search promises with [] and clear the map.
+   * Resolve all in-flight search promises with their `failed` answer ([] for the search bar) and clear the map.
    * Called from both `error` and `exit` handlers so neither path orphans
    * a pending IPC call.  A native crash (SIGSEGV) fires only `exit`, so
    * without this the renderer's window.api.search() would hang forever.
@@ -51,7 +53,7 @@ function createSearchWorkerClient(deps) {
   function drainPending() {
     for (const [id, p] of pending) {
       if (p.timer) clearTimeout(p.timer);
-      p.resolve([]);
+      p.resolve(p.failed);
       pending.delete(id);
     }
   }
@@ -79,7 +81,7 @@ function createSearchWorkerClient(deps) {
       if (msg.error) {
         // Resolve with empty results — same behaviour as the synchronous
         // searchByType catch branch.
-        p.resolve([]);
+        p.resolve(p.failed);
       } else {
         p.resolve(msg.results);
       }
@@ -152,8 +154,35 @@ function createSearchWorkerClient(deps) {
         resolve(searchByType(type, query, 50, !!titleOnly));
       }, queryTimeoutMs);
       if (timer.unref) timer.unref();
-      pending.set(id, { resolve, timer });
+      pending.set(id, { resolve, timer, failed: [] });
       worker.postMessage({ id, type, query, limit: 50, titleOnly: !!titleOnly });
+    });
+  }
+
+  /**
+   * The search bounded to a set of session ids (#923). Answers the hits, or null when the search itself failed:
+   * its caller tells an agent "nothing found", and a lost query must not read like that.
+   */
+  function searchSessionsIn(ids, query, limit) {
+    const sync = () => {
+      if (shuttingDown) return null;   // the database may be closed already
+      try { return searchSessionsInSync(ids, query, limit); } catch (err) {
+        log.warn(`[search-worker] scoped search failed: ${err && err.message}`);
+        return null;
+      }
+    };
+    if (!workerReady || !worker) return Promise.resolve(sync());
+    return new Promise((resolve) => {
+      const id = String(++counter);
+      const timer = setTimeout(() => {
+        if (!pending.has(id)) return;
+        pending.delete(id);
+        log.warn(`[search-worker] scoped query timed out after ${queryTimeoutMs} ms`);
+        resolve(null);   // no fallback: a query too slow for the worker would block the main process
+      }, queryTimeoutMs);
+      if (timer.unref) timer.unref();
+      pending.set(id, { resolve, timer, failed: null });
+      worker.postMessage({ id, scope: JSON.stringify(ids), query, limit });
     });
   }
 
@@ -175,7 +204,7 @@ function createSearchWorkerClient(deps) {
     workerReady = false;
   }
 
-  return { startWorker, searchViaWorker, drainPending, shutdown };
+  return { startWorker, searchViaWorker, searchSessionsIn, drainPending, shutdown };
 }
 
 module.exports = { createSearchWorkerClient };

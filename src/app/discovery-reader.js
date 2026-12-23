@@ -1,8 +1,8 @@
 'use strict';
 // The reader behind the session-discovery tools (#507 Phase 1, spec 35).
 //
-// For ONE project — the caller session's — it answers four questions: which sessions the project has
-// (across backends), a bounded view of one session's recent turns, which handoff packets the project
+// For ONE project — the caller session's — it answers five questions: which sessions the project has
+// (across backends), which of them mention a text (#923), a bounded view of one session's recent turns, which handoff packets the project
 // keeps, and one slice of a packet. It reads only what the app already indexes, spawns nothing, writes
 // nothing and has no IPC handler: the bridge handler calls it through `entry.discovery` (spec 35, D8).
 //
@@ -25,8 +25,12 @@ const NO_SUCH_HANDOFF = 'No such handoff in this project.';
 const UNAVAILABLE = 'Session discovery is not available right now.';
 const NO_PROJECT = 'This session has no project, so there is nothing to list.';
 
+// Said on every search answer: the index holds the start of a session, readSession the end of one (spec 35).
+const SEARCH_NOTE = 'Only the beginning of each session is searched, so no hit does not mean a text never came up. readSession returns the end of a session, so the matching passage may not be in it.';
+
 const LIMITS = Object.freeze({
   sessions: { def: 25, max: 100 },
+  hits: { def: 20, max: 50 },
   handoffs: { def: 20, max: 50 },
   handoffChars: { def: 16000, max: 32000 },
 });
@@ -66,6 +70,8 @@ function capabilityState(descriptor, id) {
  *   projectPath        the caller's project; every answer is bounded to it
  *   callerSessionId    the calling session, marked `self` in the list
  *   getCachedSessions  () => session_cache rows (all projects; this module filters)
+ *   searchSessions     (ids, query, limit) => Promise<{ id, matchIn, snippet }[] | null> — the search index, asked only
+ *                      about the ids handed in, best first; null when the search failed
  *   getSessionMeta     () => Map<sessionId, { name, archived }> — what the user decided
  *   activeSessions     Map<sessionId, { exited }> — the live-process map
  *   backends           the registry (`get(id)`) — the only source of a backend's label and transcript reader
@@ -103,13 +109,17 @@ function createDiscoveryReader(deps = {}) {
       return !!s && !s.exited;
     }
 
+    function titleOf(row, m) {
+      return (m && m.name) || row.aiTitle || row.summary || row.firstPrompt || '';
+    }
+
     function rowOf(row, meta) {
       const m = meta && meta.get ? meta.get(row.sessionId) : null;
       const backendId = row.backendId || null;
       return {
         id: row.sessionId,
         backend: { id: backendId, label: labelOf(backendId) },
-        title: cap((m && m.name) || row.aiTitle || row.summary || row.firstPrompt || '', TITLE_CAP),
+        title: cap(titleOf(row, m), TITLE_CAP),
         firstPrompt: cap(row.firstPrompt || '', FIRST_PROMPT_CAP),
         state: isLive(row.sessionId) ? 'running' : 'stopped',
         lastActivity: iso(row.lastEntryAt || row.modified),
@@ -134,17 +144,73 @@ function createDiscoveryReader(deps = {}) {
         const m = meta.get ? meta.get(row.sessionId) : null;
         if (m && m.archived) continue;
         if (pathKey(row.projectPath) !== key) continue;
-        out.push({ row, view: rowOf(row, meta) });
+        out.push({ row, view: rowOf(row, meta), title: titleOf(row, m) });
       }
       out.sort((a, b) => String(b.view.lastActivity || '').localeCompare(String(a.view.lastActivity || '')));
       return out;
     }
 
+    /**
+     * The derived sessions the optional filters leave (#923): `backend` (id or label), `since` / `until` (ISO, against the
+     * last activity, both ends included) and `title` (part of the full title, any case). A backend no session of the
+     * project has is a sentence naming the ones it has, because an empty list would read as "nothing happened there".
+     */
+    function filtered(all, args) {
+      let rows = all;
+      if (args.backend) {
+        const wanted = args.backend.trim().toLowerCase();
+        rows = rows.filter(({ view: { backend } }) => [backend.id, backend.label].some((v) => String(v || '').toLowerCase() === wanted));
+        if (!rows.length && all.length) {
+          const known = [...new Set(all.map((e) => e.view.backend.id).filter(Boolean))].sort().join(', ');
+          return { error: `No session of this project ran on that backend. Backends here: ${known}.` };
+        }
+      }
+      const time = (e) => (e.view.lastActivity ? Date.parse(e.view.lastActivity) : NaN);
+      if (args.since) rows = rows.filter((e) => time(e) >= Date.parse(args.since));
+      if (args.until) rows = rows.filter((e) => time(e) <= Date.parse(args.until));
+      if (args.title) {
+        const part = args.title.trim().toLowerCase();
+        rows = rows.filter((e) => e.title.toLowerCase().includes(part));
+      }
+      return { rows };
+    }
+
+    async function searchSessions(args = {}) {
+      if (!hasProject) return { ok: false, error: NO_PROJECT };
+      try {
+        const derived = derive();
+        if (!derived || typeof deps.searchSessions !== 'function') return unavailable('searchSessions: a reader is missing');
+        const { rows, error } = filtered(derived, args);
+        if (error) return { ok: false, error };
+        const limit = clamp(args.limit, LIMITS.hits.def, LIMITS.hits.max);
+        // One more than asked for, so the answer can say whether hits were left out.
+        const hits = rows.length ? await deps.searchSessions(rows.map((e) => e.row.sessionId), args.query, limit + 1) : [];
+        if (!Array.isArray(hits)) return unavailable('searchSessions: the search failed');
+        const byId = new Map(rows.map((e) => [e.row.sessionId, e.view]));
+        const found = hits.filter((h) => byId.has(h.id));
+        return {
+          ok: true,
+          searched: rows.length,
+          more: found.length > limit,
+          sessions: found.slice(0, limit).map((h) => {
+            const { id, title, backend, lastActivity, self } = byId.get(h.id);
+            return { id, title, backend, lastActivity, matchIn: h.matchIn, snippet: h.snippet, self };
+          }),
+          note: SEARCH_NOTE,
+        };
+      } catch (err) {
+        warn('searchSessions failed', err);
+        return { ok: false, error: UNAVAILABLE };
+      }
+    }
+
     function listSessions(args = {}) {
       if (!hasProject) return { ok: false, error: NO_PROJECT };
       try {
-        const all = derive();
-        if (!all) return unavailable('listSessions: the session reader is missing');
+        const derived = derive();
+        if (!derived) return unavailable('listSessions: the session reader is missing');
+        const { rows: all, error } = filtered(derived, args);
+        if (error) return { ok: false, error };
         const limit = clamp(args.limit, LIMITS.sessions.def, LIMITS.sessions.max);
         return { ok: true, total: all.length, sessions: all.slice(0, limit).map((e) => e.view) };
       } catch (err) {
@@ -286,7 +352,7 @@ function createDiscoveryReader(deps = {}) {
       }
     }
 
-    return { listSessions, readSession, listHandoffs, readHandoff };
+    return { listSessions, searchSessions, readSession, listHandoffs, readHandoff };
   }
 
   const own = readerFor(projectPath, ownCallerId);
@@ -329,6 +395,7 @@ function createDiscoveryReader(deps = {}) {
 
   return {
     listSessions: route('listSessions'),
+    searchSessions: route('searchSessions'),
     readSession: route('readSession'),
     listHandoffs: route('listHandoffs'),
     readHandoff: route('readHandoff'),
@@ -336,4 +403,4 @@ function createDiscoveryReader(deps = {}) {
   };
 }
 
-module.exports = { createDiscoveryReader, NO_SUCH_SESSION, NO_SUCH_HANDOFF, UNAVAILABLE, LIMITS };
+module.exports = { createDiscoveryReader, NO_SUCH_SESSION, NO_SUCH_HANDOFF, UNAVAILABLE, SEARCH_NOTE, LIMITS };

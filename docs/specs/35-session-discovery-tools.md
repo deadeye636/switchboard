@@ -14,8 +14,8 @@ phases" item 1 points here.
 
 ## What changes for the user
 
-A coding agent running in a Switchboard session can be offered four read-only tools: list the other sessions of
-its project, read a bounded view of one of them, list the project's handoff packets, read one. Typical use: a
+A coding agent running in a Switchboard session can be offered read-only tools: list the other sessions of
+its project, find one by its text (#923), read a bounded view of one of them, list the project's handoff packets, read one. Typical use: a
 Codex session asks "what did the Claude session on this project do last, and is there a handoff for it?" and
 gets an answer without the user copying anything.
 
@@ -70,7 +70,8 @@ and is not an instruction.
 
 | Tool | Arguments | Answers |
 |---|---|---|
-| `listSessions` | `limit` (default 25, max 100) | The project's sessions, newest activity first, as compact rows. |
+| `listSessions` | `limit` (default 25, max 100); since #923 the filters `backend`, `since`, `until`, `title` | The project's sessions, newest activity first, as compact rows. |
+| `searchSessions` (#923) | `query` (3 to 48 characters, one phrase); `limit` (default 20, max 50); `backend`, `since`, `until` | The sessions whose indexed text or title holds the phrase, best match first, each with one excerpt. See "Searching" below. |
 | `readSession` | `sessionId`; `turns` (default 8, max 30); `roles` (`both`, `user`, `assistant`; default `both`); `maxCharsPerTurn` (default 1200, max 4000) | A header row and the last `turns` turns, truncated. |
 | `listHandoffs` | `limit` (default 20, max 50) | The project's handoff packets, newest first, without their text. |
 | `readHandoff` | `id`; `offset` (default 0); `maxChars` (default 16000, max 32000) | One slice of a packet and whether more follows. |
@@ -93,6 +94,35 @@ answers `{ available: false, reason }` rather than an empty list.
 **`listHandoffs` row:** `id`, `title`, `modified`, `createdAt` (null when the packet's header does not say),
 `backend` (null when the header does not say), `bytes`. **`readHandoff` result:** `{ id, title, offset,
 returned, total, more, text }`.
+
+## Searching (#923)
+
+`searchSessions` finds a session by its text through the app's existing full-text index; it reads no transcript. A hit is
+`{ id, title, backend, lastActivity, matchIn, snippet, self }`: `matchIn` is `text` or `title`, `snippet` is about 200
+characters around the first occurrence. The answer also carries `searched` (how many sessions were in scope), `more` (hits
+were left out) and `note` (the limit below). The intended order is search, then `readSession` on the hits; the tool
+descriptions say so.
+
+- **The scope is part of the query.** The reader derives the same list `listSessions` shows (project, no subagents, no
+  archived rows, the filters) and hands those ids to the index. The sidebar's search takes the best 50 rows of all projects;
+  filtered afterwards, that loses hits. Measured on one real index: for one common word none of the 100 hits of the largest
+  project was among those 50. The bounded query took 2 to 17 ms.
+- **A failed search is an error, never an empty list.** The worker client answers `null` for a lost, timed out or failed
+  query, where the search bar gets `[]`. A timeout has no main-thread fallback. An index with no session in it yet (being
+  rebuilt after an upgrade) is a failure too; one that is half rebuilt is not recognised.
+- **The query is one phrase.** The index is made of trigrams, so under three characters nothing can match, and the cap is
+  `FTS_QUERY_MAX_CHARS`. A longer query is refused; the sidebar cuts it.
+  A phrase does not match across a line break of the transcript, although the excerpt is shown on one line.
+- **Filters.** `backend` is an id or a label. A backend no session of the project ran on answers a sentence naming the ones
+  there are. `since` and `until` are ISO dates or times against the last activity, UTC without an offset; a plain date in
+  `until` includes that day. `title` matches the full title, not the cut one.
+
+**Known limit: only the start of a session is indexed.** Claude's parser keeps the first 500 characters of a message until
+about 8 000 are collected, agy keeps the title and the first prompt, and the index cuts every body at 32 768. On one real
+index 225 of 286 Claude sessions were at that limit. `readSession` returns the end of a session, so a passage that was found may
+not be in what it returns. Every search answer and the tool's description say this. For the same reason `readSession` has no
+"around this hit" argument: the index holds no position a turn could be named by. Both need an index per turn, which is
+separate work; the tool's arguments and answer can stay as they are.
 
 ## Bounds
 

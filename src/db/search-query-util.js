@@ -28,4 +28,45 @@ function buildFtsMatch(query, titleOnly) {
   return titleOnly ? 'title:' + escaped : escaped;
 }
 
-module.exports = { FTS_QUERY_MAX_CHARS, buildFtsMatch };
+// The search bounded to a set of session ids (#923), for the MCP discovery group. The bound is part of the QUERY:
+// taking the best rows of every project and filtering afterwards loses a project's hits behind the others'. The
+// caller decides which sessions are in scope and hands their ids in as one JSON array.
+// Bound parameters, in order: the MATCH expression, the JSON array of ids, the limit.
+const SCOPED_SESSION_SQL = `
+  SELECT search_map.id AS id, search_content.title AS title, search_content.body AS body
+  FROM search_fts
+  JOIN search_map ON search_fts.rowid = search_map.rowid
+  JOIN search_content ON search_content.rowid = search_map.rowid
+  WHERE search_map.type = 'session' AND search_fts MATCH ?
+    AND search_map.id IN (SELECT value FROM json_each(?))
+  ORDER BY rank
+  LIMIT ?
+`;
+
+const EXCERPT_CHARS = 200;
+
+/** Up to `max` characters of `text` around the first occurrence of `query` on one line, or null when it is not in there. */
+function excerptAround(text, query, max = EXCERPT_CHARS) {
+  const source = String(text || '');
+  const needle = String(query || '').slice(0, FTS_QUERY_MAX_CHARS);
+  if (!needle) return null;
+  // A pattern, not two lowercased copies: lowercasing can change a string's length, and the position with it.
+  const hit = new RegExp(needle.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'iu').exec(source);
+  if (!hit) return null;
+  const room = Math.max(0, max - hit[0].length);
+  const end = Math.min(source.length, Math.max(0, hit.index - Math.floor(room / 2)) + max);
+  const start = Math.max(0, end - max);
+  // A cut through a surrogate pair leaves half a character at either edge.
+  const cut = source.slice(start, end).replace(/^[\uDC00-\uDFFF]/, '').replace(/[\uD800-\uDBFF]$/, '');
+  return (start > 0 ? '…' : '') + cut.replace(/\s+/g, ' ').trim() + (end < source.length ? '…' : '');
+}
+
+/** The rows of SCOPED_SESSION_SQL as hits: the id, where the words are, and a short excerpt; never the whole text. */
+function scopedHits(rows, query) {
+  return rows.map((row) => {
+    const inText = excerptAround(row.body, query);
+    return { id: row.id, matchIn: inText === null ? 'title' : 'text', snippet: inText === null ? (excerptAround(row.title, query) || '') : inText };
+  });
+}
+
+module.exports = { FTS_QUERY_MAX_CHARS, buildFtsMatch, SCOPED_SESSION_SQL, EXCERPT_CHARS, excerptAround, scopedHits };

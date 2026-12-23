@@ -10,8 +10,9 @@ spec adds no transport, no token and no tool.
 
 ## What changes for the user
 
-A Claude session (terminal, or the piped `claude-native`) can be offered the four read-only discovery tools
-(`listSessions`, `readSession`, `listHandoffs`, `readHandoff`) that agy and Codex sessions can already be offered.
+A Claude session (terminal, or the piped `claude-native`) can be offered the read-only discovery tools
+(`listSessions`, `readSession`, `listHandoffs`, `readHandoff`; `listProjects` since #918 and `searchSessions` since #923) that
+agy and Codex sessions can already be offered.
 The offer is a new launch toggle, `discoveryTools`, **off by default**, on the Configure dialog and the backend
 defaults of both Claude backends. With it on, Claude sees the tools as `mcp__switchboard__*`.
 

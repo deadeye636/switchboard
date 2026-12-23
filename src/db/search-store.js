@@ -33,7 +33,7 @@ const FTS_BODY_MAX_CHARS = 32768; // 32 768 JS characters (UTF-16 code units); s
 
 // Query length cap + MATCH building shared with the search worker — rationale
 // lives in search-query-util.js (#79).
-const { buildFtsMatch } = require('./search-query-util');
+const { buildFtsMatch, SCOPED_SESSION_SQL, scopedHits } = require('./search-query-util');
 
 // search_content holds the plaintext the fts5 index reads columns from.
 // It is the single authoritative copy: title is full-length; body is
@@ -114,6 +114,7 @@ const stmts = {
     ORDER BY rank
     LIMIT ?
   `),
+  scopedSessionQuery: db.prepare(SCOPED_SESSION_SQL),
 };
 
 
@@ -239,6 +240,11 @@ function searchByType(type, query, limit = 50, titleOnly = false) {
   }
 }
 
+/** The main-thread fallback of the scoped session search (#923). THROWS on a failure: "no hits" would be a false answer. */
+function searchSessionsIn(ids, query, limit) {
+  return scopedHits(stmts.scopedSessionQuery.all(buildFtsMatch(query), JSON.stringify(ids), limit), query);
+}
+
 function isSearchIndexPopulated() {
   const row = stmts.searchMapCountByType.get('session');
   return row.cnt > 0;
@@ -247,5 +253,5 @@ function isSearchIndexPopulated() {
 
 module.exports = {
   upsertSearchEntries, updateSearchTitle, deleteSearchSession, deleteSearchFolder, deleteSearchType,
-  searchByType, isSearchIndexPopulated,
+  searchByType, searchSessionsIn, isSearchIndexPopulated,
 };

@@ -24,8 +24,8 @@ function diffTool({ via, approval }) {
 /** discoveryTools. `vendorNote`: how the cross-vendor reach reads for this CLI's vendor. */
 function discoveryTools({ via, approval, vendorNote = 'a conversation of one vendor can reach another vendor\'s model' }) {
   return {
-    description: 'Offers read-only tools to list and read this project\'s sessions and handoff packets.',
-    more: `The tools list this project's sessions, read the last turns of one, and list and read its handoff packets. They reach the agent through ${via}. What an agent reads there may come from sessions of ANY backend in the same project, so ${vendorNote}. ${OFFER}, ${approval}, and nothing is written.`,
+    description: 'Offers read-only tools to list, search and read this project\'s sessions and handoff packets.',
+    more: `The tools list this project's sessions, search them by text, read the last turns of one, and list and read its handoff packets. They reach the agent through ${via}. What an agent reads there may come from sessions of ANY backend in the same project, so ${vendorNote}. ${OFFER}, ${approval}, and nothing is written.`,
   };
 }
 

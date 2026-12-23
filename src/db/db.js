@@ -165,6 +165,7 @@ module.exports = {
   deleteSearchFolder: searchStore.deleteSearchFolder,
   deleteSearchType: searchStore.deleteSearchType,
   searchByType: searchStore.searchByType,
+  searchSessionsIn: searchStore.searchSessionsIn,
   isSearchIndexPopulated: searchStore.isSearchIndexPopulated,
   // A snapshot of what THIS run's migrations did — a value, not a getter, exactly as it always was.
   searchFtsRecreated,
