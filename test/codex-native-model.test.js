@@ -30,7 +30,7 @@ test('a model picked is the session\'s, and its figures wait for its own', async
   await until(() => h.proc._agent.context.percent);
   await list(h);
   const res = await agentRpc.setModel(h.id, 'm-small');
-  assert.deepEqual(res.context, { model: 'm-small' }, 'no figure of the model before');
+  assert.deepEqual([res.context.model, res.context.percent, res.context.usage.map((g) => g.id)], ['m-small', undefined, ['total']], 'no figure of the model before, only what the conversation used in all (#921)');
   assert.deepEqual(await changes(h), [{ model: 'm-small' }]);
   assert.deepEqual((await list(h)).models.filter((m) => m.current).map((m) => m.value), ['m-small']);
   await send(h, 'hello');
@@ -120,6 +120,9 @@ test('a model Codex changes to by itself is on the line, and a turn just before 
   say('turn/completed', { turn: { id: 'u1', status: 'completed' } });
   say('turn/started', { turn: { id: 'u2' } });
   assert.equal(figures('u2'), 1);
+  const total = { inputTokens: 30, totalTokens: 31 };
+  say('thread/tokenUsage/updated', { turnId: 'u2', tokenUsage: { last: { inputTokens: 10 }, total, modelContextWindow: 100 } });
+  assert.deepEqual(settings('c'), [{ model: 'c', usage: [{ id: 'total', label: 'Whole conversation', session: true, rows: [{ label: 'Input', tokens: 30 }, { label: 'Total', tokens: 31 }] }] }], 'the last request was the old model\'s');
 });
 
 test('an effort the model does not take is not shown as its own', () => {

@@ -129,7 +129,7 @@ Wire facts measured on 0.171.0 (`docs/backend-formats.md`): no `jsonrpc` member,
 | Stop | `turn/interrupt { threadId, turnId }`; the turn ends `interrupted` and the decoder marks `outcome: 'stopped'` |
 | Busy and idle | `turn/started` and `turn/completed` (P4, O3) |
 | Streamed text, reasoning, tool activity | `item/agentMessage/delta`, `item/reasoning/*`, `item/started` and `item/completed` for `commandExecution`, `fileChange`, `mcpToolCall`, `webSearch`, `plan` and the others; one mapper for these and for items paged from history (P1) |
-| Context fill, usage, cache figures | `thread/tokenUsage/updated` (`last`, `total`, `modelContextWindow`); `usageOf` answers per call from `last` |
+| Context fill, usage, cache figures | `thread/tokenUsage/updated` (`last`, `total`, `modelContextWindow`); `usageOf` answers per call from `last`; the sidebar lists `last` and `total` (#921, spec 43) |
 | Command approval | server request `item/commandExecution/requestApproval` → an `ask` op; the answer `{ decision: accept | acceptForSession | decline | cancel }` goes back under the server's request id |
 | File-change approval | `item/fileChange/requestApproval`, same decisions |
 | Permission request, MCP elicitation | `item/permissions/requestApproval`, `mcpServer/elicitation/request` → asks; exact card shape decided in T9 |

@@ -170,6 +170,7 @@ module.exports = {
     // its own — a tool runs inside its turn — so it declares no `stopTaskCommand` (#692, spec 30).
     contextCommand: protocol.statsCommand,
     contextFromResponse: protocol.contextFromResponse,
+    usageFromResponse: protocol.usageFromResponse,
     // The model is not in that answer; `get_state`, asked anyway for the session id, names it (#692).
     modelFromState: protocol.modelFromState,
     // The model of the running session, picked from the line under the input (#865): Pi's configured models, the switch,

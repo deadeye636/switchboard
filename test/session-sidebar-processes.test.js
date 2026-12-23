@@ -5,7 +5,7 @@ const test = require('node:test');
 const { after } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { processRows, sidebarCpu, sidebarBytes, processHeadFigure, contextHeadFigure, contextHeadBarHtml } = require('../src/renderer/session/session-sidebar');
+const { processRows, sidebarCpu, sidebarBytes, processHeadFigure, contextHeadFigure, contextHeadBarHtml, sidebarUsageHtml } = require('../src/renderer/session/session-sidebar');
 const { setupSessionSidebar, closeSessionSidebarWindows } = require('./helpers/session-sidebar-dom');
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -271,6 +271,19 @@ test('#842: a collapsed header speaks name and figure apart, and says what the f
 test('#842: an open group hides the spoken figure with the drawn one (jsdom loads no stylesheet, so the rule is read)', () => {
   const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'renderer', 'style.css'), 'utf8');
   assert.match(css, /\.ssb-group\[open\] > summary > \.ssb-group-figure,\s*\.ssb-group\[open\] > summary > \.ssb-group-figure-sr \{ display: none; \}/);
+});
+
+test('the token figures beside the fill (#921): a list per group, parts set in, everything escaped, nothing without rows', () => {
+  global.escapeHtml = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  try {
+    for (const none of [undefined, null, [], [{ id: 'a', label: 'A', rows: [] }], [null]]) assert.equal(sidebarUsageHtml(none), '');
+    const html = sidebarUsageHtml([{ id: 'last', label: 'Last <b>', rows: [{ label: 'Input', tokens: 13573 }, { label: 'from cache', tokens: 13428, part: true }, { label: 'Cost', text: '$0.01' }] }]);
+    assert.match(html, /data-usage="last"/);
+    assert.match(html, /Last &lt;b>/);
+    assert.match(html, /<div class="ssb-cat" title="13\D573 tokens"><span class="ssb-row-main">Input<\/span><span class="ssb-row-meta">13\.6k</);
+    assert.match(html, /ssb-usage-part"[^>]*><span class="ssb-row-main">from cache/);
+    assert.match(html, /<div class="ssb-cat"><span class="ssb-row-main">Cost<\/span><span class="ssb-row-meta">\$0\.01</);
+  } finally { delete global.escapeHtml; }
 });
 
 // #876: the collapsed Context header also shows the bar — the stacked one with a breakdown, a plain fill without.

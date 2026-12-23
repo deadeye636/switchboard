@@ -133,6 +133,26 @@ rest; E2 a local task inserts its title plus a task reference.
   `id`, the inventory id main computes (`skillId`), so Edit opens that skill's page without the window building an id.
 - Pure parts: `sidebarRowModel`, `sidebarInsertText`, `sidebarCopyText`, `sidebarItemHtml` (`test/session-sidebar-rows.test.js`).
 
+## The token figures (#921)
+
+Where a backend answers `context.usage`, the Context group lists those figures under the fill:
+`[{ id, label, session?, rows: [{ label, tokens | text, part? }] }]`, `part` meaning "contained in the row above" and `session` "counted over the
+whole session". The backend decides which rows
+there are, in its own folder; a field its CLI does not send has no row.
+
+| Backend | What it reports | Source |
+|---|---|---|
+| Codex (GUI) | Last request and whole conversation, each: input, of it from cache and written to cache, output, of it reasoning, total. No cost. | `thread/tokenUsage/updated` |
+| Pi (GUI) | Whole session: input, output, read from cache, written to cache, total, and the cost where Pi has a price for the model. | `get_session_stats` |
+
+The groups marked `session` stay when the model is switched; Codex' last request goes with the fill, because it was the old model's. Pi
+reports its figures also where it has no fill (right after a compaction, or for a model without a window): they are then updated beside
+the fill there was, or shown without one (`usageFromResponse`).
+
+Neither CLI says which part of the window is instructions, tools or messages, and the app does not work it out: counted figures would look as
+exact as Claude's measured ones. So there is no bar by category and no share of the window here. A terminal session shows the fill alone, as
+before; so does Claude, whose breakdown says more. The tooltip of a row has the exact number.
+
 ## The context breakdown (#758)
 
 Where a backend answers `context.breakdown`, the Context group draws one bar, a row per category, and a collapsible list

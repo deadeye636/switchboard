@@ -479,6 +479,19 @@ test('a pi-native context answer carries no breakdown and no baseline', () => {
   assert.deepEqual(Object.keys(context).sort(), ['model', 'percent', 'tokens', 'window']);
 });
 
+test('the token figures Pi counts over the session, with the cost where it has a price (#921)', () => {
+  const of = (data) => protocol.contextFromResponse({ success: true, data: { contextUsage: { percent: 12, tokens: 100, contextWindow: 1000 }, ...data } }).usage;
+  const tokens = { input: 10, output: 20, cacheRead: 300, cacheWrite: 40, total: 370 };
+  assert.deepEqual(of({ tokens, cost: 0.01234 }), [{ id: 'session', label: 'Whole session', session: true, rows: [{ label: 'Input', tokens: 10 }, { label: 'Output', tokens: 20 },
+    { label: 'Read from cache', tokens: 300 }, { label: 'Written to cache', tokens: 40 }, { label: 'Total', tokens: 370 }, { label: 'Cost', text: '$0.0123' }] }]);
+  assert.equal(of({ tokens, cost: 0 })[0].rows.length, 5, 'a model without a price has no cost');
+  assert.equal(of({ tokens: { input: 'x' } }), undefined);
+  const bare = { success: true, data: { tokens, cost: 1.5, contextUsage: { tokens: null, contextWindow: 1000, percent: null } } };
+  assert.equal(protocol.contextFromResponse(bare), null, 'right after a compaction there is no fill');
+  assert.equal(protocol.usageFromResponse(bare)[0].rows.at(-1).text, '$1.50', 'but there are figures');
+  assert.equal(protocol.usageFromResponse({ success: false }), null);
+});
+
 // #865, measured on Pi 1.5.2: get_available_models / set_model { provider, modelId }.
 test('the model picker: Pi lists its configured models and switches by provider and id', () => {
   assert.deepEqual(protocol.modelsCommand('a'), { id: 'a', type: 'get_available_models' });

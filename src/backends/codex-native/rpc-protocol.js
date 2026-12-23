@@ -123,6 +123,18 @@ function turnFailure(error, codexVersion) {
   return `${said}\nChoose another model, or update Codex${codexVersion ? ` (${codexVersion.join('.')} is installed)` : ''}.`;
 }
 
+// The figures Codex sends with it, `last` for one call of the model and `total` for the conversation. The cached part is inside the
+// input and the reasoning inside the output, so they are drawn as parts. What was written to the cache is as well: `totalTokens` is input
+// plus output (measured), which leaves it no other place. A figure above 0 was never seen there.
+const USAGE_ROWS = [['inputTokens', 'Input'], ['cachedInputTokens', 'from cache', true], ['cacheWriteInputTokens', 'written to cache', true],
+  ['outputTokens', 'Output'], ['reasoningOutputTokens', 'reasoning', true], ['totalTokens', 'Total']];
+function usageGroups(usage) {
+  return [['last', 'Last request'], ['total', 'Whole conversation']].map(([id, label]) => {
+    const u = usage[id] && typeof usage[id] === 'object' ? usage[id] : {};
+    return { id, label, ...(id === 'total' ? { session: true } : {}), rows: USAGE_ROWS.filter(([key]) => Number.isFinite(u[key])).map(([key, name, part]) => ({ label: name, tokens: u[key], ...(part ? { part: true } : {}) })) };
+  }).filter((g) => g.rows.length);
+}
+
 // How full the context is: what the last call sent, which includes the cached part, against the model's window — the
 // figures the sidebar reads out of the rollout (`../codex/parser.js`). The first report after a compaction carries 0 and
 // the real one follows, so a zero is no figure.
@@ -130,7 +142,7 @@ function contextOf(usage, model) {
   const tokens = usage && usage.last ? Number(usage.last.inputTokens) : 0;
   const window = usage ? Number(usage.modelContextWindow) : 0;
   if (!(tokens > 0) || !(window > 0)) return null;
-  return { percent: Math.min(100, Math.round((tokens / window) * 100)), tokens, window, model: model || '' };
+  return { percent: Math.min(100, Math.round((tokens / window) * 100)), tokens, window, model: model || '', usage: usageGroups(usage) };
 }
 
 /** The notifications the decoder reads; the others are not about anything the view draws. */
@@ -318,9 +330,15 @@ function createInstance({ init, link }) {
     return { effort: [s.wanted, s.effort].find(takes) || (row && row.defaultReasoningEffort) || null, fast: false };
   }
 
+  // The fill and the last request were the old model's. What the conversation used in all is about no model.
+  function contextAfterSwitch(model) {
+    const whole = ((s.context && s.context.usage) || []).filter((g) => g.session);
+    return { model, ...(whole.length ? { usage: whole } : {}) };
+  }
+
   // The model and the effort are kept for the next switch, which has to name them.
   function settingsUpdated({ collaborationMode, model, effort }) {
-    const ops = typeof model === 'string' && model && modelIs(model) ? [{ op: 'context', context: { model } }] : [];
+    const ops = typeof model === 'string' && model && modelIs(model) ? [{ op: 'context', context: contextAfterSwitch(model) }] : [];
     s.effort = effort || null;
     const mode = modeInfo(collaborationMode && collaborationMode.mode);
     if (!mode || mode.id === s.mode) return ops;

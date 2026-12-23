@@ -560,7 +560,8 @@ protocol is JSON-RPC over JSONL on the process's stdin and stdout; the request a
   `thread/items/list`."
 - **The cache report per turn.** `thread/tokenUsage/updated` carries `tokenUsage.last` and `tokenUsage.total`; the
   schema gives both `inputTokens`, `cachedInputTokens`, `cacheWriteInputTokens`, `outputTokens` and
-  `reasoningOutputTokens`. The measurement read `inputTokens` and `cachedInputTokens`. How long the cache holds: "How long Codex' cache holds (#734)" below.
+  `reasoningOutputTokens`, and `totalTokens`. All six arrive on 0.179.0 (#921); the total is input plus output, the cached part is inside the
+  input. `cacheWriteInputTokens` was 0 in every report seen, so where a written part is counted is not measured. How long the cache holds: "How long Codex' cache holds (#734)" below.
 - **Turn edges (T1).** Every turn — plain, interrupted, steered, failed — ran `thread/status/changed` (`active`),
   `turn/started`, the items, then `thread/status/changed` (`idle`) immediately followed by `turn/completed`. Only
   `turn/completed` carries the outcome (`turn.status`: `completed`, `interrupted`, `failed`) and `turn.error` (`message`,

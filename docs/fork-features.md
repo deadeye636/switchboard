@@ -1057,7 +1057,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   sidebar open or closed (#831). Its state survives a restart. The groups can be put in any order by dragging a grip or with Alt+Up /
   Alt+Down, one order for every sidebar in every window (#829), and hidden or shown again from a right-click list on a
   heading or from Settings → Sessions; a hidden group reads nothing (#835). On a Claude session driven over a pipe,
-  Context breaks the fill down by category, memory file, skill, custom agent and MCP tool (#758). One row pattern (#822):
+  Context breaks the fill down by category, memory file, skill, custom agent and MCP tool (#758); on a Codex or Pi one it lists the
+  token counts the CLI reports, and Pi's cost (#921). One row pattern (#822):
   a click inserts into the session's prompt through the pickers' own path (Shift leaves the template out), hover buttons
   open, copy or edit, a memory file opens read-only and an MCP server opens the server manager.
 - **Context baseline** (#758) — before the first turn, the session line draws the fill dimmed and says that nothing has

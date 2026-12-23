@@ -448,7 +448,8 @@ own answer, over the documented `get_session_stats`.
 
 The session line under the input (#691, spec 32 has the view) reads the same answer: `contextUsage.percent`
 and `contextWindow` become the context fill, asked at the start and after every settled run. That answer names no
-categories, so a pi-native session answers no breakdown (#758). It answers no baseline either: whether its fill before
+categories, so a pi-native session answers no breakdown (#758). The token counts and the cost of the same answer are listed in the sidebar's
+Context group (#921, spec 43). It answers no baseline either: whether its fill before
 the first turn needs that mark was not measured. Its tooltip stays without both.
 
 **The model comes from `get_state` (#692).** `get_session_stats` does not name it. `get_state`, which is asked at

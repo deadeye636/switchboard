@@ -596,6 +596,17 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     const res = await request(rpc.contextCommand);
     let context = null;
     try { context = res && res.success !== false ? rpc.contextFromResponse(res) : null; } catch { context = null; }
+    // No fill, but the figures beside it (`usageFromResponse`, #921): they go into the context there is, whose fill stays as it was.
+    if (!context && res && asked >= state.contextApplied && typeof rpc.usageFromResponse === 'function') {
+      let usage = null;
+      try { usage = rpc.usageFromResponse(res); } catch { usage = null; }
+      if (usage) {
+        state.contextApplied = asked;
+        state.context = { ...(state.context || (state.stateModel ? { model: state.stateModel } : {})), usage };
+        sendOp(state, { op: 'context', context: state.context });
+      }
+      return null;
+    }
     if (!context || asked < state.contextApplied) return context;
     if (!context.model && state.stateModel) context = { ...context, model: state.stateModel };
     state.contextApplied = asked;
@@ -2624,8 +2635,10 @@ async function setModel(sessionId, value) {
   let context = typeof state.followContext === 'function' ? await state.followContext() : null;
   if (!context && state.stateModel) {
     // The runtime had no fill to give (Pi right after a compaction): the figures of the old model are dropped
-    // rather than kept beside the new name.
-    context = { model: state.stateModel };
+    // rather than kept beside the new name. What was counted over the whole session
+    // (a `usage` group the backend marks `session`, #921) is about no model and stays.
+    const usage = state.context && Array.isArray(state.context.usage) ? state.context.usage.filter((g) => g && g.session === true) : [];
+    context = { model: state.stateModel, ...(usage.length ? { usage } : {}) };
     state.context = context;
     sendOp(state, { op: 'context', context });
     notifyWindowMoved();   // the live window is gone with the figures

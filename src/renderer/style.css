@@ -3248,6 +3248,10 @@ body.restoring-sessions #restore-progress { display: flex; }
 .ssb-stack { display: flex; gap: 2px; height: 6px; margin: 6px 4px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: hidden; }
 .ssb-stack > i { display: block; flex: none; min-width: 1px; background: var(--ssb-slot-none); }
 .ssb-cat { display: flex; align-items: center; gap: 6px; padding: 1px 4px; font-size: 11px; }
+/* The token figures a CLI reports beside the fill (#921). */
+.ssb-usage { margin-top: 6px; }
+.ssb-usage-head { padding: 1px 4px; font-size: 10px; color: #7a7a90; }
+.ssb-usage-part { padding-left: 16px; color: #9a9ab0; }
 .ssb-cat-share { flex: none; width: 38px; text-align: right; font-size: 10px; color: #7a7a90; }
 .ssb-swatch { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--ssb-slot-none); }
 .ssb-swatch[data-kind="free"] { background: rgba(255, 255, 255, 0.08); }

@@ -397,11 +397,22 @@ function contextHeadBarHtml(figures, breakdown) {
   return `<i class="ssb-head-fill" style="width:${width}%"></i>`;
 }
 
+// The token figures a backend reports beside the fill (`context.usage`, #921): `[{ id, label, session?, rows: [{ label, tokens | text, part? }] }]`,
+// `part` = contained in the row above it, `session` = counted over the whole session, so a model switch leaves it. They are what the CLI counted, not shares of the window, so they have no bar and no share.
+function sidebarUsageHtml(usage) {
+  return (Array.isArray(usage) ? usage : []).filter((g) => g && Array.isArray(g.rows) && g.rows.length).map((g) =>
+    `<div class="ssb-usage" data-usage="${escapeHtml(g.id)}"><div class="ssb-usage-head">${escapeHtml(g.label)}</div>`
+    + g.rows.map((r) => `<div class="ssb-cat${r.part ? ' ssb-usage-part' : ''}"${Number.isFinite(r.tokens) ? ` title="${escapeHtml(r.tokens.toLocaleString())} tokens"` : ''}>`
+      + `<span class="ssb-row-main">${escapeHtml(r.label)}</span>`
+      + `<span class="ssb-row-meta">${escapeHtml(Number.isFinite(r.tokens) ? sidebarTokens(r.tokens) : r.text || '')}</span></div>`).join('')
+    + '</div>').join('');
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     sidebarStateOf, sidebarSharedStateOf, sidebarKeepsOwn, sameSidebarState, sidebarToggleAction, clampSidebarWidth, withSidebarState, patchSidebarState, rekeySidebarState, orderSidebarGroups, openTaskRows, sidebarContextFigures, sidebarServerRows, sidebarShownWidth,
     instructionGroups, instructionRow, repositoryRows, repositorySignature, repositoryRowHtml, processRows, sidebarCpu, sidebarBytes, processHeadFigure, contextHeadFigure,
-    contextHeadBarHtml, sidebarRowActions, sidebarRowModel, sidebarInsertText, sidebarCopyText, sidebarItemHtml,
+    contextHeadBarHtml, sidebarUsageHtml, sidebarRowActions, sidebarRowModel, sidebarInsertText, sidebarCopyText, sidebarItemHtml,
     sidebarTokens, sidebarCategoryShare, sidebarBarSegments, contextLineDetails,
     SESSION_SIDEBAR_KEEP, SESSION_SIDEBAR_WIDTH,
   };
@@ -1407,7 +1418,8 @@ const SESSION_SIDEBAR_GROUPS = [
       const figures = sidebarContextFigures(fromView, session.contextFill, session.lastModel);
       // The header's figure and its bar (#876) are written in one place.
       sidebarUpdateContextHead(entry);
-      if (!figures) return sidebarNote('No figure for this session yet.');
+      const usage = sidebarUsageHtml(fromView && fromView.usage);
+      if (!figures) return sidebarNote(usage ? 'No fill for this session yet.' : 'No figure for this session yet.') + usage;
       const percent = Math.max(0, Math.min(100, figures.percent));
       const tokens = Number.isFinite(Number(figures.tokens)) && Number.isFinite(Number(figures.window))
         ? `${Number(figures.tokens).toLocaleString()} of ${Number(figures.window).toLocaleString()} tokens` : '';
@@ -1417,7 +1429,8 @@ const SESSION_SIDEBAR_GROUPS = [
         + (tokens ? `<div class="ssb-note">${escapeHtml(tokens)}</div>` : '')
         + (figures.model ? `<div class="ssb-note">${escapeHtml(figures.model)}</div>` : '')
         + (fromView && fromView.baseline ? sidebarNote(CONTEXT_BASELINE_NOTE) : '')
-        + (breakdown ? sidebarBreakdownHtml(entry, breakdown, figures.window) : '');
+        + (breakdown ? sidebarBreakdownHtml(entry, breakdown, figures.window) : '')
+        + usage;
     },
   },
   {

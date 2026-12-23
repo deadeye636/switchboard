@@ -8,6 +8,9 @@ const { start, opened, ops, notices, log, send, idle, busy, until, agentRpc, pro
 
 // --- Opening ---
 
+// The fill without the token figures beside it, which have a test of their own.
+const fill = ({ usage: _usage, ...context }) => context;
+
 test('a new conversation: the handshake, then a marked thread with what the user set, then its id', async (t) => {
   const h = await opened(t, { options: { model: 'm', effort: 'high', approvalMode: 'on-request', sandbox: 'read-only' } });
   const [hello, ready, open, ...rest] = await log(h);
@@ -45,7 +48,7 @@ test('a fork names its parent and is marked again, whatever else the launch says
 
 test('what arrives in the same breath as the opened conversation is not lost', async (t) => {
   const h = await opened(t, { resume: true, sessionId: 'old-thread' }, { FAKE_BEHIND_OPEN: '1' });
-  assert.deepEqual(h.proc._agent.context, { percent: 10, tokens: 20000, window: 200000, model: 'm' });
+  assert.deepEqual(fill(h.proc._agent.context), { percent: 10, tokens: 20000, window: 200000, model: 'm' });
   await until(() => h.proc._agent.startNotices.length === 2);
   assert.deepEqual(h.proc._agent.startNotices.map((n) => n.text), ['something about the configuration', 'something about this thread'],
     'kept for the view that attaches after the start');
@@ -93,8 +96,8 @@ test('a turn: busy from its start to its end, and the context it left', async (t
   await idle(h);
   assert.deepEqual((await log(h)).at(-1).params, { threadId: 'new-thread', input: [{ type: 'text', text: 'hello' }], effort: 'low' });
   assert.deepEqual(h.signals.map((s) => s.kind), ['busy', 'idle']);
-  assert.deepEqual(ops(h, 'context').at(-1).context, { percent: 25, tokens: 50000, window: 200000, model: 'default-model' });
-  assert.deepEqual(h.proc._agent.context, { percent: 25, tokens: 50000, window: 200000, model: 'default-model' }, 'kept for a view that attaches later');
+  assert.deepEqual(fill(ops(h, 'context').at(-1).context), { percent: 25, tokens: 50000, window: 200000, model: 'default-model' });
+  assert.deepEqual(fill(h.proc._agent.context), { percent: 25, tokens: 50000, window: 200000, model: 'default-model' }, 'kept for a view that attaches later');
   assert.deepEqual(notices(h), []);
 });
 
@@ -230,6 +233,17 @@ test('a question of the server\'s under the id of our own request is not taken f
 });
 
 // --- The reader on its own ---
+
+// #921: the figures as Codex 0.17x wrote them for a real session (the same numbers are in its rollout).
+test('the token figures Codex sends are listed, and a field it leaves out has no row', () => {
+  const { createDecoder } = protocol.createInstance({ init: null, link: { write: () => true, request: async () => ({}) } });
+  const say = (tokenUsage) => createDecoder().decode({ method: 'thread/tokenUsage/updated', params: { turnId: 't', tokenUsage } })[0].context.usage;
+  const last = { inputTokens: 13573, cachedInputTokens: 13428, cacheWriteInputTokens: 0, outputTokens: 30, reasoningOutputTokens: 0, totalTokens: 13603 };
+  const usage = say({ last, total: { ...last, inputTokens: 53275, totalTokens: 53415 }, modelContextWindow: 258400 });
+  assert.deepEqual(usage.map((g) => [g.id, g.label, g.session === true, g.rows.length]), [['last', 'Last request', false, 6], ['total', 'Whole conversation', true, 6]]);
+  assert.deepEqual(usage[0].rows.map((r) => [r.label, r.tokens, r.part === true]), [['Input', 13573, false], ['from cache', 13428, true], ['written to cache', 0, true], ['Output', 30, false], ['reasoning', 0, true], ['Total', 13603, false]]);
+  assert.deepEqual(say({ last: { inputTokens: 5 }, modelContextWindow: 10 }), [{ id: 'last', label: 'Last request', rows: [{ label: 'Input', tokens: 5 }] }]);
+});
 
 test('what is a response and what is not', () => {
   assert.deepEqual(protocol.responseOf({ id: 'a', result: { x: 1 } }), { id: 'a', payload: { success: true, data: { x: 1 } } });

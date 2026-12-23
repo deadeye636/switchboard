@@ -129,9 +129,14 @@ test('a session watched by an observer that answers nothing sends the same ops a
     const h = harness();
     t.after(() => stopped(h));
     await until(() => h.rekeys.length === 1);
+    // The figures are asked at the start and after a turn, and their answer comes when it comes: waited for, so that both runs have
+    // it in the same place.
+    const figures = (n) => until(() => opsOf(h).filter(o => o.op === 'context').length >= n);
+    await figures(1);
     if (observer) agentRpc.observe('fake-session', observer);
     await agentRpc.sendTurn('fake-session', { text: 'hello', mode: 'prompt' });
     await until(() => h.signals.some(s => s.kind === 'idle'));
+    await figures(2);
     await agentRpc.sendTurn('fake-session', { text: 'ask me', mode: 'prompt' });
     await until(() => opsOf(h).some(o => o.op === 'ask'));
     // A `partial` frame is the streamed text throttled by a timer (`PARTIAL_INTERVAL_MS`): how many arrive depends on how

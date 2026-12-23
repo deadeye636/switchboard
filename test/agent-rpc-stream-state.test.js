@@ -198,6 +198,21 @@ test('the fill is asked once more when the servers have settled, and not again a
   assert.equal(fillAsks(h), 2);
 });
 
+test('an answer without a fill still brings the figures beside it, and leaves the fill there was (#921)', async (t) => {
+  const answers = [{ percent: 42, tokens: 42, window: 100, model: 'm', usage: 'first' }, null];
+  const h = streamHarness(t, { rpc: {
+    contextCommand: (id) => ({ type: 'ctl', request_id: id, what: 'ctx' }),
+    contextFromResponse: () => (answers.length ? answers.shift() : null),
+    usageFromResponse: () => 'second',
+  } });
+  t.after(() => stopped(h));
+  await until(() => ops(h).some((o) => o.op === 'context'));
+  await agentRpc.sendTurn('launch-id', { text: 'hello', mode: 'prompt' });
+  await until(() => ops(h).filter((o) => o.op === 'context').length >= 2);
+  const context = ops(h).filter((o) => o.op === 'context').pop().context;
+  assert.deepEqual(context, { percent: 42, tokens: 42, window: 100, model: 'm', usage: 'second' });
+});
+
 test('nothing to wait for asks the fill no second time', async (t) => {
   const { looks, rpc } = settleRpc([null]);
   const h = streamHarness(t, { rpc, timeouts: { contextSettleMs: 10 } });
@@ -278,6 +293,22 @@ test('a model is listed, switched, and the fill is asked again; a value the runt
   assert.equal(res.context.model, 'b', 'the answer carries the fill asked after the switch');
   assert.equal(ops(h).filter((o) => o.op === 'context').pop().context.model, 'b');
   assert.equal((await agentRpc.listModels('launch-id')).models.find((m) => m.value === 'b').current, true);
+});
+
+test('a switch the runtime has no fill for drops the old fill and keeps what was counted over the session (#921)', async (t) => {
+  const running = {};
+  const groups = [{ id: 'last', rows: [] }, { id: 'all', session: true, rows: [] }];
+  const rpc = modelRpc([], running);
+  const fill = rpc.contextFromResponse;
+  rpc.contextFromResponse = (res) => (running.model ? null : { ...fill(res), usage: groups });
+  rpc.usageFromResponse = () => groups;
+  rpc.modelFromSwitch = () => 'Model B';
+  const h = streamHarness(t, { rpc });
+  t.after(() => stopped(h));
+  await until(() => ops(h).some((o) => o.op === 'context'));
+  const res = await agentRpc.setModel('launch-id', 'b');
+  assert.deepEqual(res.context, { model: 'Model B', usage: [groups[1]] });
+  assert.deepEqual(ops(h).filter((o) => o.op === 'context').pop().context, res.context);
 });
 
 // #872: effort and fast mode of the running session — read with the list, set only as the model in force offers them,

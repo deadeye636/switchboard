@@ -411,10 +411,11 @@ const messagesCommand = (id) => ({ id, type: 'get_messages' });
 // counts and their total, the cost, and an optional context reading.
 const statsCommand = (id) => ({ id, type: 'get_session_stats' });
 
-// The same answer, read for the line under the input (#691): the context reading only. `null` when Pi has
+// The same answer, read for the line under the input (#691) and the sidebar: the context reading, with the token counts beside it. `null` when Pi has
 // none — right after a compaction its tokens and percent are null until the next turn fills them in.
 function contextFromResponse(response) {
   const d = response && response.success !== false ? response.data : null;
+  const figures = usageFromResponse(response);
   const usage = d && typeof d === 'object' ? d.contextUsage : null;
   if (!usage || !Number.isFinite(usage.percent) || !Number.isFinite(usage.contextWindow)) return null;
   return {
@@ -422,7 +423,20 @@ function contextFromResponse(response) {
     tokens: Number.isFinite(usage.tokens) ? usage.tokens : null,
     window: usage.contextWindow,
     model: '',
+    ...(figures ? { usage: figures } : {}),
   };
+}
+
+// What Pi counted over the whole session, for the sidebar's Context group (#921). Its four token counts are separate ones that
+// add up to the total. A cost of 0 is what Pi answers for a model it has no price for, so it is no figure. Null when it sent none.
+// Pi answers them also where it has no fill: right after a compaction, and for a model without a window.
+function usageFromResponse(response) {
+  const d = response && response.success !== false ? response.data : null;
+  const t = d && d.tokens && typeof d.tokens === 'object' ? d.tokens : {};
+  const rows = [['input', 'Input'], ['output', 'Output'], ['cacheRead', 'Read from cache'], ['cacheWrite', 'Written to cache'], ['total', 'Total']]
+    .filter(([key]) => Number.isFinite(t[key])).map(([key, label]) => ({ label, tokens: t[key] }));
+  if (d && Number.isFinite(d.cost) && d.cost > 0) rows.push({ label: 'Cost', text: spend(d.cost) });
+  return rows.length ? [{ id: 'session', label: 'Whole session', session: true, rows }] : null;
 }
 
 // A capacity may be rounded; a figure that is part of a sum may NOT, or the parts stop adding up to the
@@ -1011,6 +1025,7 @@ module.exports = {
   statsCommand,
   statsNotice,
   contextFromResponse,
+  usageFromResponse,
   exportCommand,
   exportFileName,
   exportNotice,

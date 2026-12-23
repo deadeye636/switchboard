@@ -436,7 +436,8 @@ Each session has a collapsible sidebar, opened from the session's toolbar: its r
 processes, its context fill, its project's tasks and notes, its handoffs, the instructions that apply to it, and its
 connectors. Processes opens as an overview (how many, CPU, memory) with the process tree folded below, and a folded
 Processes or Context group still shows its figure in the heading. On a Claude session driven over a pipe, the context
-group breaks the fill down by category, memory file, skill, custom agent and MCP tool. A click on a task, issue, handoff or
+group breaks the fill down by category, memory file, skill, custom agent and MCP tool; on a Codex or Pi session driven over a pipe it
+lists the token counts the CLI reports, and Pi's cost. A click on a task, issue, handoff or
 skill puts it into the session's prompt; small buttons on hover open it, copy it or edit it. Its sections can be reordered
 by their grips, and a right click on a heading hides or shows them, for every session; a setting decides whether a new
 session starts with the sidebar open or closed.
