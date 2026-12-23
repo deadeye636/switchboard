@@ -405,6 +405,7 @@
     const conversationFileInsertValue = fieldValue('conversationFileInsert', 'path');
     const sessionSidebarDefaultValue = fieldValue('sessionSidebarDefault', 'closed');
     const sessionSidebarScopeValue = sessionSidebarScopeOf(current);
+    const sessionSidebarTaskRowsValue = fieldValue('sessionSidebarTaskRows', 30);
     // #835: what the window opened with; each switch re-reads the stored list before it writes (wired below).
     const sidebarHidden = hiddenSidebarGroups(fieldValue('sessionSidebarHidden', []));
     // Built here, like `idleMaintenanceFields`: the names come from lib/sidebar-groups.js, and the template stays a pure
@@ -1094,7 +1095,7 @@ ${window.settingsInstructions.sectionHtml('project')}
         handoffReadPromptValue, help, isMacPlatform, isWinPlatform, logLevelValue, maxAgeValue,
         mouseModeValue, nextAttentionShortcutLabel, notifyEnabledValue, notifyOnReadyValue,
         pixelSessionIconValue, sidebarProjectSecondLineValue, contextFillHandoffPercentValue, showContextFillValue, showBackgroundTasksValue,
-        projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, conversationFileInsertValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
+        projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, conversationFileInsertValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarTaskRowsValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
         runningInboxMinutesValue, runningInboxModeValue, scIsMac, scShortcuts, secretRefCleanupValue,
         secretRefSweepValue, shellProfileValue, shellProfiles,
         awaySummaryValue,
@@ -1720,6 +1721,10 @@ ${window.settingsInstructions.sectionHtml('project')}
         settings.conversationFileInsert = settingsViewerBody.querySelector('#sv-conversation-file-insert')?.value === 'at' ? 'at' : 'path';
         settings.sessionSidebarDefault = settingsViewerBody.querySelector('#sv-session-sidebar-default')?.value === 'open' ? 'open' : 'closed';
         settings.sessionSidebarScope = sessionSidebarScopeOf({ sessionSidebarScope: settingsViewerBody.querySelector('#sv-session-sidebar-scope')?.value });
+        {
+          const rows = parseInt(settingsViewerBody.querySelector('#sv-session-sidebar-task-rows')?.value, 10);
+          settings.sessionSidebarTaskRows = Number.isFinite(rows) ? Math.max(5, Math.min(200, rows)) : 30;
+        }
         settings.forgeIssuesEnabled = settingsViewerBody.querySelector('#sv-forge-enabled').checked;
         settings.forgeProvider = settingsViewerBody.querySelector('#sv-forge-provider').value || 'auto';
         settings.forgeGhPath = (settingsViewerBody.querySelector('#sv-forge-gh-path').value || '').trim();

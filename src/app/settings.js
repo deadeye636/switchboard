@@ -105,6 +105,8 @@ const SETTING_DEFAULTS = {
   // Where a session sidebar's state (open, width, open groups) applies (#893): 'session' | 'project' | 'global'. The
   // states themselves are written by the sidebar and have no default.
   sessionSidebarScope: 'session',
+  // How many tasks, and how many issues, a session sidebar shows before "Show more" (#950), 5 to 200.
+  sessionSidebarTaskRows: 30,
   terminalTheme: 'switchboard',
   shellProfile: 'auto',
   // T-2.5/T-3.7: the Terminal bucket's shell (in-app plain terminal + External Terminal).

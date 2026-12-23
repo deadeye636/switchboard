@@ -19,7 +19,8 @@
 // dev build the installed app's database. `test/main-modules-no-db.test.js` guards it.
 'use strict';
 
-const { BrowserWindow, dialog, ipcMain, Menu, screen, shell } = require('electron');
+const { BrowserWindow, dialog, ipcMain, Menu, screen } = require('electron');
+const { keepLinksOutside } = require('./external-links');
 const { worktreeLabelOf, settingsOwnerPath } = require('../shared/worktree-path');
 const { findCatalogItem } = require('../shared/mcp-addon-catalog');
 const path = require('path');
@@ -335,16 +336,7 @@ function createWindow() {
   try { require('./detach').restoreWindows(); } catch { /* module not wired in a test build */ }
 
   // Open external links in the system browser instead of a child BrowserWindow
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
-    return { action: 'deny' };
-  });
-  mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (url !== mainWindow.webContents.getURL()) {
-      event.preventDefault();
-      if (/^https?:\/\//i.test(url)) shell.openExternal(url).catch(() => {});
-    }
-  });
+  keepLinksOutside(mainWindow);
   // Override window.open so xterm WebLinksAddon's default handler (which does
   // window.open() then sets location.href) routes through our IPC instead of
   // creating a child BrowserWindow.

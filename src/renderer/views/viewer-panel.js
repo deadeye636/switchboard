@@ -104,6 +104,19 @@ function dropForeignAddress(_node, data) {
   }
 }
 
+// Someone else's Markdown as HTML that is safe in the app's own document: an issue's preview, in the panel (#874) and in
+// the sidebar's overlay (#950). `dropForeignAddress` is on only for this one call, so the filtering happens before
+// anything reaches the DOM. No `style`, `class` or `id` either: with those a text could wear the app's own look or
+// stand in for a dialog.
+function foreignMarkdownHtml(content) {
+  DOMPurify.addHook('uponSanitizeAttribute', dropForeignAddress);
+  try {
+    return DOMPurify.sanitize(window.marked.parse(content), { FORBID_TAGS: ['style'], FORBID_ATTR: ['style', 'class', 'id'] });
+  } finally {
+    DOMPurify.removeHook('uponSanitizeAttribute');
+  }
+}
+
 window._applyViewerFormatSettings = () => {
   for (const panel of _livePanels) {
     if (!panel.container || !panel.container.isConnected) { _livePanels.delete(panel); continue; }
@@ -767,16 +780,9 @@ class ViewerPanel {
       // A text with no file behind it is someone else's (#874: an issue from a public forge), so while it is
       // sanitized every address that is not a web link or an inline image is dropped — DOMPurify keeps a
       // protocol-relative `//host/share` source, which in this `file:` document is a network path (the #77 class).
-      // The hook is on only for that one call, so the filtering happens before anything reaches the DOM.
-      const foreign = this.virtual === true;
-      if (foreign) DOMPurify.addHook('uponSanitizeAttribute', dropForeignAddress);
-      let html;
-      try {
-        html = DOMPurify.sanitize(window.marked.parse(content), { FORBID_TAGS: ['style'] });
-      } finally {
-        if (foreign) DOMPurify.removeHook('uponSanitizeAttribute');
-      }
-      this.previewEl.innerHTML = html;
+      this.previewEl.innerHTML = this.virtual === true
+        ? foreignMarkdownHtml(content)
+        : DOMPurify.sanitize(window.marked.parse(content), { FORBID_TAGS: ['style'] });
     }
   }
 

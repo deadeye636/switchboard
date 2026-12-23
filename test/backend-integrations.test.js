@@ -229,6 +229,7 @@ const ALLOWED_BINDINGS = {
   'src/renderer/session/shell-line-status.js': [],
   'src/renderer/session/branch-tree-dialog.js': [],
   'src/renderer/session/servers-dialog.js': [],
+  'src/renderer/session/issue-preview-dialog.js': [],
   'src/renderer/jsonl/document-card.js': [],
   'src/renderer/jsonl/document-viewer.js': [],
   'src/renderer/session/conversation-view.js': [],

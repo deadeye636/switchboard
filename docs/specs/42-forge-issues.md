@@ -62,6 +62,10 @@ Decisions are on the issue (three comments of 2026-11-09). What was built:
 - **Hybrid.** The state (open, closed, all) and the two toggles "Assigned to me" and "Opened by me" go to the CLI as
   arguments, because the list is capped and a closed issue or someone else's would never reach a local filter. The
   free text and the label filter what was read, in the window.
+- **The free text is words (#950).** Every word has to occur, in any order, ignoring case, in the number, title, labels,
+  author or description (a task: title, project and session name, note, quote). The Tasks view and the sidebar share
+  the rule (`issueMatchRank` and `taskMatchRank` in `src/renderer/views/tasks-logic.js`). Until then the whole text was
+  one substring, so "sidebar search" did not find "Search in the sidebar".
 - **Past the cap, the forge searches the text too (#897).** When the list read reached its 100 and the free text holds two
   characters or more, the Tasks view and the session sidebar ask main once per text, 400 ms after the last keystroke,
   for the same query plus `search`. gh gets `--search=<text>`, glab `--search=<text> --in=title,description`: one
@@ -106,12 +110,33 @@ Decisions are on the issue (three comments of 2026-11-09). What was built:
 - **An order** beside the text: newest, oldest, recently updated, least recently updated (the modes of `sortTasks`),
   for both lists. It is stored as `sort` in the same `forgeIssueFilter:<owner>` row, so it is kept per project like the
   filter. The list now asks for each issue's creation time too (`createdAt`, `created_at`).
+- **While a text is entered, the closest matches come first (#950)**: number and title, then labels and author, then the
+  description (a task: title, then project and session name, then note and quote), each group in the chosen order. A row
+  that needed the long text says `in description` or `in note`. What only the forge's own search found stands last
+  (`rankedIssueRows`). The Tasks view keeps its own order, and its cards show the text.
+- **The field has a ×** while it holds text (#950). × and Escape empty it and keep the caret there; with the field empty,
+  Escape closes the filter popover as before.
+- **30 rows per list, then "Show more" (#950).** The global setting `sessionSidebarTaskRows` (5 to 200) holds for the
+  tasks and the issues, each list on its own; "Show more" adds as many again and moves the caret to the first new
+  row. Another text, filter or order starts over, a refresh does not. The other sidebar groups keep their fixed 30, and
+  the 100 issues read per query are a different limit.
 - **A preview** hover button on an issue row (the click still inserts the issue id). It reads one issue with its
   comments on the click, never ahead of it — `forge-issue-read`, `readIssue(projectPath, number)`: gh `issue view
   --json`, GitLab two `glab api` GETs (the issue and its notes, system notes left out), because `glab issue view
   --output json` documents no comments. The GitLab path is not yet measured against a live instance. The issue is
-  drawn as Markdown (`issuePreviewMarkdown`) in the session's preview, read-only, as a text with no file behind it
-  (`openTextInPanel`: nothing watched, no path shown, no external open). Its Markdown is someone else's, so while it is sanitized every address that is not an http(s) link or a `data:image/` source is dropped (`dropForeignAddress` in `src/renderer/views/viewer-panel.js`): a protocol-relative `//host/share` image would otherwise be a network path in the app's `file:` document. A read-only preview cannot switch to the Live editor, which resolves `file:` images.
+  drawn as Markdown (`issuePreviewMarkdown`), read-only.
+  - **It opens in an overlay (#950)**, `src/renderer/session/issue-preview-dialog.js`: a control dialog that shows at once
+    and fills when the read is done, or says why it failed. Escape, a click outside and × close it, and the caret goes
+    back to the row. Until then the preview was a tab, which is a lot for a quick look.
+  - **"Open as tab"** shows the same text in the session's preview, for reading it beside the terminal, as a text with
+    no file behind it (`openTextInPanel`: nothing watched, no path shown, no external open). A read-only preview cannot
+    switch to the Live editor, which resolves `file:` images.
+  - **Its Markdown is someone else's**, so both go through `foreignMarkdownHtml` (`src/renderer/views/viewer-panel.js`).
+    While it is sanitized, every address that is not an http(s) link or a `data:image/` source is dropped
+    (`dropForeignAddress`): a protocol-relative `//host/share` image would otherwise be a network path in the app's
+    `file:` document. A link opens in the browser in a detached window too (`src/app/external-links.js`); until #950 it
+    replaced the app there. `style`, `class` and `id` go too (#950), or a text could wear the app's own look or pass for a
+    dialog.
 - **The forge's own pages** as two icons with a tooltip in the issues' subhead: the issue list and a new issue. The
   URLs are built in main from the parsed remote (`web` in the list answer; GitHub `/issues`, GitLab `/-/issues`) and
   opened in the browser. A project without a known forge has neither.
@@ -182,6 +207,10 @@ For #874 against this repository (2026-11-13): the list now asks `--json number,
 as `{ author: { login }, body, createdAt, … }`; an issue without comments answers `comments: []`. The sidebar bar, the
 order, the preview of an issue with its comments and the two forge pages were clicked in an isolated demo instance
 whose test project carried this repository as its remote (read calls only).
+
+For #950 (2026-12-23), in an isolated demo instance with this repository as the test project's remote: the search, ×,
+Escape, "Show more", the setting applied from the settings window, and the overlay with its three ways to close and "Open
+as tab" were clicked. The list was below 100 issues, so the forge's own search was covered by tests only.
 
 ## Known gaps
 

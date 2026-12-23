@@ -115,6 +115,7 @@
     "conversation-view.js",
     "sidebar-groups.js",
     "session-changes-rows.js",
+    "issue-preview-dialog.js",
     "session-sidebar.js",
     "settings-project-tags.js",
     "dialogs.js",

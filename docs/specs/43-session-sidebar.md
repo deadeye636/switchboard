@@ -93,7 +93,7 @@ It replaced the switch `sessionSidebarShared` of #892. A blob that has only that
   windows on one project share main's answer for 30 seconds per query (#830, spec 42). The sidebar's reload button asks
   again for every open group; a button in the issues subhead reads only the issues, forced.
   The issue filters sit under the subhead: a text field, and a "Filter" button whose popover holds the state, the label
-  and the two "me" toggles. A control with the caret keeps it across the group's redraw (`data-ssb-focus`).
+  and the two "me" toggles. How the text matches, its × and "Show more" (#950) are in spec 42. A control with the caret keeps it across the group's redraw (`data-ssb-focus`).
 - **Focus returns to the session** after a handoff insert, or Enter would press the row again, and after the sidebar is
   closed.
 - **The head has Reload only.** The session's toolbar button opens and closes the sidebar; a close button in the head
@@ -110,7 +110,7 @@ rest; E2 a local task inserts its title plus a task reference.
 | Row | Click | Shift+click | Hover buttons |
 |---|---|---|---|
 | Local task | the `taskInsertTemplate` setting (default `{title} (task #{id})`), through `taskInsertText`; Shift the bare title | the title | open in the Tasks view, copy the title |
-| Forge issue | `#number` | same | open in the browser (when it has a url), copy `#number` |
+| Forge issue | `#number` | same | preview in an overlay (#950, spec 42), open in the browser (when it has a url), copy `#number` |
 | Handoff | the path, with no template (requirement 4) | same | open in the preview (editable), copy the path |
 | Skill | the invocation from the backend's `skillInvocation` hook, through `skillInsertText` (template only for a skill with none), submitted unless `submitSkillOnPick` is off | same | edit: Settings → Plugins → Skills on that skill |
 | Instruction file, memory file | opens read-only in the preview (#823) | same | none |

@@ -33,19 +33,72 @@ function nextTaskStatus(status) {
   return TASK_STATUS_ORDER[(i + 1) % TASK_STATUS_ORDER.length];
 }
 
-// A case-insensitive text substring over a forge issue's number, title, author, labels and description (#816), and
+// The words of a text (`issueMatchRank`) over a forge issue's number, title, author, labels and description (#816), and
 // since #830 an exact label. The second argument is the text alone, or `{ text, label }`.
 function filterIssues(issues, filter) {
   const f = filter && typeof filter === 'object' ? filter : { text: filter };
-  const needle = (typeof f.text === 'string' ? f.text : '').trim().toLowerCase();
+  const words = searchWords(f.text);
   const label = typeof f.label === 'string' ? f.label : '';
-  if (!needle && !label) return issues || [];
+  if (!words.length && !label) return issues || [];
   return (issues || []).filter((i) => {
     if (label && !(i.labels || []).includes(label)) return false;
-    if (!needle) return true;
-    return ['#' + i.number, i.title, i.author, i.body, ...(i.labels || [])]
-      .filter(Boolean).join(' ').toLowerCase().includes(needle);
+    return issueMatchRank(i, words) >= 0;
   });
+}
+
+// --- The text search of tasks and issues (#950) ---
+// Every word has to occur, in any order and in any field, ignoring case. The rank says how far down the fields the
+// words had to be looked for: 0 the title (and an issue's number), 1 also the names around it, 2 only with the long
+// text (an issue's description, a task's note or quote), -1 not at all.
+const MATCH_IN_TEXT = 2;
+
+function searchWords(text) {
+  return typeof text === 'string' ? text.toLowerCase().split(/\s+/).filter(Boolean) : [];
+}
+
+function matchRank(words, tiers) {
+  let hay = '';
+  for (let rank = 0; rank < tiers.length; rank++) {
+    hay += '\n' + tiers[rank].filter(Boolean).join('\n').toLowerCase();
+    if (words.every((w) => hay.includes(w))) return rank;
+  }
+  return -1;
+}
+
+function issueMatchRank(i, words) {
+  return matchRank(words, [['#' + i.number, i.title], [i.author, ...(i.labels || [])], [i.body]]);
+}
+
+function taskMatchRank(t, words) {
+  return matchRank(words, [[t.title], [t.projectDisplayName, t.sessionName], [t.note, t.quote]]);
+}
+
+// The rows with the closest matches first; within one rank the order given stays. Without a text nothing moves.
+function rankRows(rows, text, rankOf) {
+  const words = searchWords(text);
+  if (!words.length) return rows;
+  return rows.map((row) => ({ row, rank: rankOf(row, words) })).sort((a, b) => a.rank - b.rank).map((r) => r.row);
+}
+
+function rankTasks(tasks, text) { return rankRows(tasks, text, taskMatchRank); }
+
+// The issues to list for a filter, in the sidebar's order: those read, closest match first and by `sort` within a rank,
+// then what only the forge's own search found (#897), by `sort` alone, because the forge matched by its own rules.
+function rankedIssueRows(loaded, found, filter, sort) {
+  const local = filterIssues(loaded, filter);
+  const held = new Set(local);
+  const extra = found ? issueRowsWithSearch(loaded, found, filter).filter((i) => !held.has(i)) : [];
+  return [...rankRows(sortTasks(local, sort), filter && filter.text, issueMatchRank), ...sortTasks(extra, sort)];
+}
+
+// What a row says when its title gives no hint of why it matched, or ''.
+function issueMatchNote(issue, text) {
+  const words = searchWords(text);
+  return words.length && issueMatchRank(issue, words) === MATCH_IN_TEXT ? 'in description' : '';
+}
+function taskMatchNote(task, text) {
+  const words = searchWords(text);
+  return words.length && taskMatchRank(task, words) === MATCH_IN_TEXT ? 'in note' : '';
 }
 
 // --- Issue filters (#830, spec 42) ---
@@ -139,7 +192,7 @@ function forgeSearchText(answer, text) {
 }
 
 // The issues to show: those read, filtered here by text and label, then what the forge's own search found that is not
-// among them, by label only (the forge matched the text by its own rules, words rather than a substring). Each issue once,
+// among them, by label only (the forge matched the text by its own rules). Each issue once,
 // told apart by its web address: a GitHub search may carry a qualifier such as `repo:` and bring another repository's #12,
 // which must not stand in for this one's.
 function issueRowsWithSearch(loaded, found, filter) {
@@ -165,18 +218,15 @@ function issueSearchNote(search, added, provider) {
   return added ? ` · ${added} more found on ${where}` : ` · nothing more on ${where}`;
 }
 
-// Filter by status ('all' or a specific status) and a case-insensitive text
-// substring over title, note, quote, project and session names.
+// Filter by status ('all' or a specific status) and by the words of a text over title, note, quote, project and
+// session names (`taskMatchRank`, the rule the issues follow too).
 function filterTasks(tasks, opts) {
   const o = opts || {};
   const status = o.status && o.status !== 'all' ? o.status : null;
-  const text = (o.text || '').trim().toLowerCase();
+  const words = searchWords(o.text);
   return (tasks || []).filter((t) => {
     if (status && t.status !== status) return false;
-    if (!text) return true;
-    const hay = [t.title, t.note, t.quote, t.projectDisplayName, t.sessionName]
-      .filter(Boolean).join(' ').toLowerCase();
-    return hay.includes(text);
+    return taskMatchRank(t, words) >= 0;
   });
 }
 
@@ -241,6 +291,10 @@ if (typeof module !== 'undefined' && module.exports) {
     nextTaskStatus,
     filterTasks,
     filterIssues,
+    rankTasks,
+    rankedIssueRows,
+    issueMatchNote,
+    taskMatchNote,
     ISSUE_FILTER_KEY_PREFIX,
     ISSUE_FILTER_EVENT,
     issueFilterKey,

@@ -44,9 +44,36 @@ test('filterTasks by status ("all" keeps everything)', () => {
 test('filterTasks text search spans title, note, quote and names (case-insensitive)', () => {
   assert.deepStrictEqual(filterTasks(sample, { text: 'CLIPPED' }).map(t => t.id), [1]);   // note
   assert.deepStrictEqual(filterTasks(sample, { text: 'create table' }).map(t => t.id), [2]); // quote
-  assert.deepStrictEqual(filterTasks(sample, { text: 'sess c' }).map(t => t.id), [3]);      // session name
+  assert.deepStrictEqual(filterTasks(sample, { text: 'sess docs' }).map(t => t.id), [3]);   // session name and title
   assert.deepStrictEqual(filterTasks(sample, { text: 'other' }).map(t => t.id), [3, 4]);    // project name
   assert.strictEqual(filterTasks(sample, { text: 'nomatch' }).length, 0);
+});
+
+test('the text search takes the words one by one, in any order and field (#950)', () => {
+  const { filterIssues } = require('../src/renderer/views/tasks-logic');
+  const issues = [{ number: 1, title: 'Search in the sidebar', labels: ['ui'], author: 'ann', body: '' }];
+  for (const q of ['sidebar search', 'SEARCH  Sidebar', 'ui search ann', '#1 side']) assert.equal(filterIssues(issues, q).length, 1, q);
+  assert.equal(filterIssues(issues, 'sidebar missing').length, 0, 'every word has to occur');
+  assert.deepStrictEqual(filterTasks(sample, { text: 'table create' }).map(t => t.id), [2]);
+});
+
+test('matches are ranked title, names, long text; the sort holds within a rank (#950)', () => {
+  const { rankedIssueRows, rankTasks, issueMatchNote, taskMatchNote } = require('../src/renderer/views/tasks-logic');
+  const issue = (number, title, extra) => ({ number, title, labels: [], author: 'a', body: '', createdAt: number, url: 'u' + number, ...extra });
+  const loaded = [
+    issue(1, 'Crash on start'), issue(2, 'Other', { labels: ['crash'] }), issue(3, 'Third', { body: 'a crash' }),
+    issue(4, 'Fourth', { body: 'crash too' }), issue(5, 'Crash again'), issue(6, 'Nothing'),
+  ];
+  const found = [issue(90, 'Crash far back'), issue(5, 'Crash again')];
+  assert.deepStrictEqual(rankedIssueRows(loaded, found, { text: 'crash' }, 'newest').map((i) => i.number), [5, 1, 2, 4, 3, 90], 'the forge\'s finds last');
+  assert.deepStrictEqual(rankedIssueRows(loaded, null, { text: 'crash' }, 'oldest').map((i) => i.number), [1, 5, 2, 3, 4]);
+  assert.deepStrictEqual(rankedIssueRows(loaded, null, { text: '' }, 'newest').map((i) => i.number), [6, 5, 4, 3, 2, 1], 'no text, the plain order');
+  assert.equal(issueMatchNote(loaded[2], 'crash'), 'in description');
+  assert.equal(issueMatchNote(loaded[0], 'crash'), '');
+  assert.equal(issueMatchNote(loaded[2], ''), '');
+  const tasks = [{ id: 1, title: 'x', note: 'find me' }, { id: 2, title: 'Find me' }];
+  assert.deepStrictEqual(rankTasks(tasks, 'find').map((t) => t.id), [2, 1]);
+  assert.equal(taskMatchNote(tasks[0], 'find'), 'in note');
 });
 
 test('filterTasks combines status and text', () => {

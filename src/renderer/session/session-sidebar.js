@@ -18,7 +18,9 @@
 // issueQueryOf, issueLabels, issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT, and since #874
 // filterTasks, sortTasks, issuePreviewMarkdown, and since #897 forgeSearchText, issueRowsWithSearch, issueSearchNote
 // (views/tasks-logic.js, loaded after this file: every reference is inside a
-// function; the window listener spells the event name itself), and openTextInPanel (views/file-panel.js, #874).
+// function; the window listener spells the event name itself), and openTextInPanel (views/file-panel.js, #874), and since
+// #950 rankTasks, rankedIssueRows, issueMatchNote, taskMatchNote (views/tasks-logic.js) and showIssuePreviewDialog
+// (session/issue-preview-dialog.js).
 // The Changes group (#870, spec 47) reads changesHeadFigure, changesRowModel, changesRowIndex, changesModelHtml and
 // changesClearedText (lib/session-changes-rows.js, loaded before this file).
 //
@@ -30,7 +32,7 @@
 // toolbars (`sessionSidebarToggle`, `sessionSidebarIsOpen`), the re-key (`rekeySessionSidebar`), the conversation
 // view's `context` op (`sessionSidebarContextChanged`), its session line's tooltip (`contextLineDetails`) and
 // `reapplyGlobalSettings` in app.js (`sessionSidebarOrderChanged`, #829; `sessionSidebarHiddenChanged`, #835;
-// `sessionSidebarSharedChanged`, #892, #893), the session tab's menu in views/panes-view.js (`sessionSidebarOffersOwn`,
+// `sessionSidebarSharedChanged`, #892, #893; `sessionSidebarRowLimitChanged`, #950), the session tab's menu in views/panes-view.js (`sessionSidebarOffersOwn`,
 // `sessionSidebarKeepsOwn`, `sessionSidebarSetKeepsOwn`, `SESSION_SIDEBAR_KEEP_OWN`, #893) and
 // `loadProjects` in app.js after it refreshed the session objects (`sessionSidebarSessionsChanged`, #840).
 
@@ -41,6 +43,8 @@ const SESSION_SIDEBAR_KEEP = 300;
 // The repository costs a filesystem walk and, when the poller does not hold the directory, one status run (#821).
 const SESSION_SIDEBAR_OPEN_GROUPS = ['repository', 'tasks', 'context'];
 const SESSION_SIDEBAR_ROWS = 30;
+// How many tasks and how many issues show before "Show more" (#950), the global setting `sessionSidebarTaskRows`.
+const SESSION_SIDEBAR_TASK_ROWS = { min: 5, default: 30, max: 200 };
 // The one wording of #893's choice: this file's right-click list and the session tab's menu (views/panes-view.js).
 const SESSION_SIDEBAR_KEEP_OWN = 'Keep own sidebar state';
 
@@ -582,13 +586,46 @@ function sidebarIssueQueryMoved(a, b) {
 // The sort choices of the bar (#874), the modes of `sortTasks`, for the tasks and the issues alike.
 const SIDEBAR_SORTS = [['newest', 'Newest'], ['oldest', 'Oldest'], ['updated', 'Recently updated'], ['updated_oldest', 'Least recently updated']];
 
+// The rows a list shows: the setting, plus what "Show more" added (#950). `entry.sidebarRowsMore` is `{ task, issue }`; another
+// text, filter or order starts from the setting again, a re-read of the same list does not.
+function sidebarTaskRowLimit() {
+  const n = typeof appGlobalSettings !== 'undefined' && appGlobalSettings ? appGlobalSettings.sessionSidebarTaskRows : undefined;
+  if (!Number.isFinite(n)) return SESSION_SIDEBAR_TASK_ROWS.default;
+  return Math.max(SESSION_SIDEBAR_TASK_ROWS.min, Math.min(SESSION_SIDEBAR_TASK_ROWS.max, Math.floor(n)));
+}
+function sidebarRowsShown(entry, kind) {
+  return sidebarTaskRowLimit() + ((entry.sidebarRowsMore && entry.sidebarRowsMore[kind]) || 0);
+}
+function sidebarListHtml(entry, kind, rows, metaOf) {
+  const shown = sidebarRowsShown(entry, kind);
+  const left = rows.length - shown;
+  entry.sidebarRowLimitDrawn = sidebarTaskRowLimit();
+  return rows.slice(0, shown).map((r) => sidebarItem(entry, kind, r, metaOf(r))).join('')
+    + (left > 0 ? `<button type="button" class="ssb-head-btn ssb-more" data-ssb="more" data-kind="${kind}">Show more (${left} left)</button>` : '');
+}
+// The next rows, with the caret on the first of them: the button it was on is redrawn or gone.
+function sidebarShowMore(entry, kind) {
+  const before = sidebarRowsShown(entry, kind);
+  entry.sidebarRowsMore = { ...entry.sidebarRowsMore, [kind]: before };   // one more limit's worth
+  sidebarRedrawIssueList(entry);
+  const next = entry.sidebar.querySelectorAll(`.ssb-${kind}-list .ssb-row`)[before];
+  if (next) next.focus();
+}
+// The setting changed in another window (`reapplyGlobalSettings`, app.js).
+function sessionSidebarRowLimitChanged() {
+  for (const entry of openSessions.values()) {
+    if (entry && entry.sidebar && entry.sidebarRowLimitDrawn && entry.sidebarRowLimitDrawn !== sidebarTaskRowLimit()) sidebarRedrawIssueList(entry);
+  }
+}
+
 // The local tasks after the bar's text and order (#874). `entry.sidebarTaskRows` is what the last read found.
 function sidebarTaskListHtml(entry) {
   const all = entry.sidebarTaskRows || [];
   const filter = entry.sidebarIssueFilter || normalizeIssueFilter(null);
-  const rows = sortTasks(filterTasks(all, { text: entry.sidebarIssueText || '' }), filter.sort);
+  const text = entry.sidebarIssueText || '';
+  const rows = rankTasks(sortTasks(filterTasks(all, { text }), filter.sort), text);
   if (!rows.length) return sidebarNote(all.length ? 'No tasks match the filter.' : 'No open tasks.');
-  return rows.slice(0, SESSION_SIDEBAR_ROWS).map((t) => sidebarItem(entry, 'task', t)).join('');
+  return sidebarListHtml(entry, 'task', rows, (t) => [t.status === 'in_progress' ? 'In progress' : '', taskMatchNote(t, text)].filter(Boolean).join(' · '));
 }
 
 // The rows and the count; a keystroke in the text field redraws only these.
@@ -600,13 +637,13 @@ function sidebarIssueListParts(entry) {
   const textFilter = { text: entry.sidebarIssueText || '', label: filter.label };
   const local = filterIssues(answer.issues, textFilter);
   const search = sidebarHeldIssueSearch(entry);
-  const rows = sortTasks(search && search.ok === true ? issueRowsWithSearch(answer.issues, search.issues, textFilter) : local, filter.sort);
+  const rows = rankedIssueRows(answer.issues, search && search.ok === true ? search.issues : null, textFilter, filter.sort);
   const word = filter.state === 'all' ? '' : ` ${filter.state}`;
   const count = issueCountLabel(rows.length, answer.issues.length, answer.limit) + word
     + issueSearchNote(search, rows.length - local.length, answer.provider);
   const none = filter.state === 'closed' ? 'No closed issues.' : filter.state === 'all' ? 'No issues.' : 'No open issues.';
   const list = rows.length
-    ? rows.slice(0, SESSION_SIDEBAR_ROWS).map((i) => sidebarItem(entry, 'issue', i, i.state === 'closed' && filter.state !== 'open' ? 'closed' : '')).join('')
+    ? sidebarListHtml(entry, 'issue', rows, (i) => [i.state === 'closed' && filter.state !== 'open' ? 'closed' : '', issueMatchNote(i, textFilter.text)].filter(Boolean).join(' · '))
     : sidebarNote(answer.issues.length ? 'No issues match the filter.' : none);
   return { count, list };
 }
@@ -628,7 +665,7 @@ function sidebarIssueBarHtml(entry) {
     : '');
   return `
     <div class="ssb-issue-bar">
-      <input type="text" class="ssb-issue-search" data-ssb-focus="issue-search" placeholder="${issuesOn ? 'Filter tasks and issues…' : 'Filter tasks…'}" aria-label="${issuesOn ? 'Filter tasks and issues' : 'Filter tasks'}" value="${escapeHtml(entry.sidebarIssueText || '')}">
+      <span class="ssb-search-wrap"><input type="text" class="ssb-issue-search" data-ssb-focus="issue-search" placeholder="${issuesOn ? 'Filter tasks and issues…' : 'Filter tasks…'}" aria-label="${issuesOn ? 'Filter tasks and issues' : 'Filter tasks'}" value="${escapeHtml(entry.sidebarIssueText || '')}"><button type="button" class="ssb-search-clear" data-ssb="search-clear" title="Clear" aria-label="Clear the filter text"${entry.sidebarIssueText ? '' : ' hidden'}>&times;</button></span>
       <select class="ssb-sort" data-ssb-focus="sort" aria-label="Order" title="Order of the tasks and issues">${SIDEBAR_SORTS.map(([v, l]) => `<option value="${v}"${v === filter.sort ? ' selected' : ''}>${l}</option>`).join('')}</select>
       ${issuesOn ? `<button type="button" class="ssb-head-btn ssb-issue-filter-btn" data-ssb="issue-filter" data-ssb-focus="issue-filter" aria-haspopup="true" aria-expanded="${open ? 'true' : 'false'}" title="State, label and the issues that are yours">Filter${active ? ` · ${active}` : ''}</button>
       <div class="ssb-issue-pop"${open ? '' : ' hidden'}>
@@ -718,8 +755,22 @@ async function sidebarRunIssueSearch(entry, want) {
   sidebarRedrawIssueList(entry);
 }
 
-// The tasks and the issues after a keystroke or another order, without the bar (it holds the caret).
+// The text of the bar, typed or cleared (#950).
+function sidebarSetIssueText(entry, text) {
+  entry.sidebarIssueText = text;
+  entry.sidebarRowsMore = null;
+  const clear = entry.sidebar.querySelector('.ssb-search-clear');
+  if (clear) clear.hidden = !text;
+  sidebarRedrawIssueList(entry);
+  sidebarScheduleIssueSearch(entry);
+}
+function sidebarClearIssueText(entry) {
+  const input = entry.sidebar.querySelector('.ssb-issue-search');
+  if (input) { input.value = ''; input.focus(); }
+  sidebarSetIssueText(entry, '');
+}
 
+// The tasks and the issues after a keystroke or another order, without the bar (it holds the caret).
 function sidebarRedrawIssueList(entry) {
   const root = entry.sidebar;
   const tasks = root && root.querySelector('.ssb-task-list');
@@ -893,6 +944,7 @@ async function sidebarChangeIssueFilter(entry, patch) {
   }
   if (entry.sidebarIssueOwner !== owner) return; // the session moved to another project meanwhile
   entry.sidebarIssueFilter = next;
+  entry.sidebarRowsMore = null;
   // Only a stored change is announced: the other view must not show what the row does not hold.
   if (saved) window.dispatchEvent(new CustomEvent(ISSUE_FILTER_EVENT, { detail: { owner, filter: next, from: 'sidebar', sessionId: entry.session.sessionId } }));
   if (sidebarIssueQueryMoved(before, next)) sidebarReloadTasksGroup(entry);
@@ -915,6 +967,7 @@ if (typeof window !== 'undefined') window.addEventListener('switchboard:issue-fi
     if (d.from === 'sidebar' && d.sessionId === entry.session.sessionId) continue;
     const before = entry.sidebarIssueFilter || normalizeIssueFilter(null);
     entry.sidebarIssueFilter = normalizeIssueFilter(d.filter);
+    entry.sidebarRowsMore = null;
     if (sidebarIssueQueryMoved(before, entry.sidebarIssueFilter)) { sidebarReloadTasksGroup(entry); continue; }
     const bar = entry.sidebar.querySelector('.ssb-issue-bar');
     if (bar) bar.outerHTML = sidebarIssueBarHtml(entry);
@@ -1029,17 +1082,29 @@ async function sessionSidebarRowClick(entry, key, plain) {
   sidebarInsert(entry, text);
 }
 
-// An issue read-only in the session's preview (#874): read on the click, never ahead of it, and drawn as Markdown.
-async function sessionSidebarPreviewIssue(entry, src) {
+// An issue read-only (#874), in an overlay (#950): read on the click, never ahead of it, and drawn as Markdown. "Open as
+// tab" shows the same text in the session's preview, for reading it beside the terminal.
+function sessionSidebarPreviewIssue(entry, src, key) {
   const session = sidebarSessionOf(entry);
-  if (!session.projectPath || src.number == null || typeof openTextInPanel !== 'function') return;
-  let res;
-  try { res = await window.api.forgeIssueRead(session.projectPath, src.number); } catch { res = null; }
-  if (!res || !res.ok || !res.issue) {
-    window.showControlToast?.({ message: (res && res.message) || 'The issue could not be read.', timeoutMs: 3000 });
-    return;
-  }
-  openTextInPanel(entry.session.sessionId, { name: `Issue #${res.issue.number}.md`, content: issuePreviewMarkdown(res.issue, res.provider) });
+  if (!session.projectPath || src.number == null || typeof showIssuePreviewDialog !== 'function') return;
+  showIssuePreviewDialog({
+    title: `#${src.number} ${src.title || ''}`,
+    load: async () => {
+      let res;
+      try { res = await window.api.forgeIssueRead(session.projectPath, src.number); } catch { res = null; }
+      if (!res || !res.ok || !res.issue) return { ok: false, message: (res && res.message) || 'The issue could not be read.' };
+      return { ok: true, name: `Issue #${res.issue.number}.md`, content: issuePreviewMarkdown(res.issue, res.provider) };
+    },
+    openTab: ({ name, content }) => {
+      if (openSessions.get(entry.session.sessionId) === entry) openTextInPanel(entry.session.sessionId, { name, content });
+    },
+    // The button that opened it shows only while its row has the pointer or the caret, so the row takes the caret.
+    onClose: () => {
+      const rows = entry.sidebar ? [...entry.sidebar.querySelectorAll('.ssb-row')] : [];
+      const row = rows.find((r) => r.dataset.key === key);
+      if (row) row.focus();
+    },
+  });
 }
 
 // A hover button. Open leads out of the sidebar to the kind's own view; none of these touch the prompt.
@@ -1060,7 +1125,7 @@ async function sessionSidebarRowAct(entry, key, act) {
     else if (kind === 'handoff' && typeof openFileInPanel === 'function') openFileInPanel(entry.session.sessionId, src.filePath);
     return;
   }
-  if (act === 'preview' && kind === 'issue') { sessionSidebarPreviewIssue(entry, src); return; }
+  if (act === 'preview' && kind === 'issue') { sessionSidebarPreviewIssue(entry, src, key); return; }
   if (act === 'edit' && kind === 'skill') {
     const projectPath = session.projectPath || null;
     const project = src.scope === 'project' && projectPath;
@@ -1371,6 +1436,7 @@ const SESSION_SIDEBAR_GROUPS = [
       if (entry.sidebarIssueOwner !== owner) {
         entry.sidebarIssueOwner = owner;
         entry.sidebarIssueText = '';
+        entry.sidebarRowsMore = null;
         entry.sidebarIssueSupports = null;
       }
       entry.sidebarTaskRows = openTaskRows(res && res.tasks);
@@ -2076,6 +2142,8 @@ function buildSidebar(entry) {
     switch (el.dataset.ssb) {
       case 'refresh': loadOpenSidebarGroups(entry, true); break;
       case 'issues-refresh': sidebarReadIssues(entry, true); break;
+      case 'search-clear': sidebarClearIssueText(entry); break;
+      case 'more': sidebarShowMore(entry, el.dataset.kind); break;
       case 'row': sessionSidebarRowClick(entry, el.dataset.key, e.shiftKey === true); break;
       case 'act': sessionSidebarRowAct(entry, el.dataset.key, el.dataset.act); break;
       case 'servers': sessionSidebarOpenServers(entry); break;
@@ -2113,9 +2181,7 @@ function buildSidebar(entry) {
   // The bar (#830, #874): the text redraws the task and issue rows only; state, label and order are stored.
   root.addEventListener('input', (e) => {
     if (!e.target.classList || !e.target.classList.contains('ssb-issue-search')) return;
-    entry.sidebarIssueText = e.target.value;
-    sidebarRedrawIssueList(entry);
-    sidebarScheduleIssueSearch(entry);
+    sidebarSetIssueText(entry, e.target.value);
   });
   root.addEventListener('change', (e) => {
     const t = e.target;
@@ -2125,8 +2191,15 @@ function buildSidebar(entry) {
     else if (t.classList.contains('ssb-changes-range')) sidebarChangesSetView(entry, { range: t.value });
     else if (t.classList.contains('ssb-sort')) sidebarChangeIssueFilter(entry, { sort: t.value });
   });
-  // Escape closes the popover and hands the caret back to its button; it never reaches the session.
+  // Escape in the text field empties it (#950). Elsewhere in the bar, or with the field empty, it closes the popover and
+  // hands the caret back to its button; neither reaches the session.
   root.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !e.isComposing && e.target.classList && e.target.classList.contains('ssb-issue-search') && e.target.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      sidebarClearIssueText(entry);
+      return;
+    }
     if (e.key !== 'Escape' || !entry.sidebarIssuePopOpen || !e.target.closest || !e.target.closest('.ssb-issue-bar')) return;
     e.preventDefault();
     e.stopPropagation();

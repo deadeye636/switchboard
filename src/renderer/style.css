@@ -3208,7 +3208,13 @@ body.restoring-sessions #restore-progress { display: flex; }
   font-size: 11px;
   padding: 0 6px;
 }
-.ssb-issue-search { flex: 1; }
+/* #950: the field with its clear button, which takes the main search bar's look. */
+.ssb-search-wrap { position: relative; display: flex; flex: 1; min-width: 0; }
+.ssb-issue-search { flex: 1; width: 100%; padding-right: 20px; }
+.ssb-search-clear { position: absolute; right: 0; top: 0; height: 100%; display: flex; align-items: center; padding: 0 6px; background: none; border: none; color: #7a7a90; font-size: 14px; line-height: 1; cursor: pointer; transition: color 0.15s; }
+.ssb-search-clear[hidden] { display: none; }
+.ssb-search-clear:hover, .ssb-search-clear:focus-visible { color: #b0b0c4; }
+.ssb-more { display: block; width: 100%; margin-top: 2px; font-size: 11px; text-align: left; }
 /* #874: the bar sits under the headline; the order select stays narrow beside the text. */
 .ssb-sort { flex: 0 1 auto; max-width: 34%; }
 .ssb-issue-search:focus,
@@ -3732,6 +3738,18 @@ html body .terminal-container.conversation-container:not(.visible) {
 .branch-tree-here { flex: none; color: #3ecf5a; font-size: 11px; }
 .branch-tree-empty { padding: 10px; color: #7a7a90; font-size: 12px; }
 .branch-tree-hint { margin-top: 8px; min-height: 1.45em; }
+/* An issue read in an overlay (#950, session/issue-preview-dialog.js): a control dialog around the Markdown preview. */
+.control-dialog.issue-preview-dialog { display: flex; flex-direction: column; width: min(860px, 100%); max-height: 100%; }
+.issue-preview-head { display: flex; align-items: baseline; gap: 12px; }
+.issue-preview-head h3 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.issue-preview-close { font-size: 18px; line-height: 1; }
+/* The text opens with the title the dialog already carries. */
+.issue-preview-body > h1:first-child { display: none; }
+.issue-preview-body { min-height: 120px; margin-top: 12px; border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; overflow-wrap: anywhere; }
+.issue-preview-body:focus { outline: none; border-color: rgba(128, 136, 255, 0.5); }
+/* The dialog's own text rules are for a message, not for a document. */
+.issue-preview-dialog .markdown-preview p { max-height: none; overflow: visible; color: inherit; font-size: inherit; line-height: inherit; white-space: normal; }
+.issue-preview-dialog .markdown-preview h3 { margin: 1.2em 0 0.5em; font-size: 1.15em; }
 /* A session's MCP servers (#728, session/servers-dialog.js): the CLI's own /mcp as a control dialog — a list in
    groups, a server's details, its actions as a numbered menu. The selected line is the branch tree's. */
 .control-dialog.servers-dialog { width: min(640px, 100%); }

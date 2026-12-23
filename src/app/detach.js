@@ -25,6 +25,7 @@
 'use strict';
 
 const path = require('path');
+const { keepLinksOutside } = require('./external-links');
 
 let ctx = null;
 
@@ -638,6 +639,7 @@ function createDetachWindow({ sessionId = null, title = '', at = null, view = nu
   });
   win.setMenu(null);
   detachedWins.add(win);
+  keepLinksOutside(win);
   // `win=detached` is the identity; `detached=<id>` and `view=<kind>` are what it opens ON, and a
   // window can have neither yet (a restore fills it afterwards). Query values are strings, so an
   // absent one is left out rather than sent as "null".

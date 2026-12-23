@@ -11,6 +11,8 @@ const { JSDOM } = require('jsdom');
 
 const ROOT = path.join(__dirname, '..');
 
+const renderer = (p) => fs.readFileSync(path.join(ROOT, 'src', 'renderer', p), 'utf8');
+
 function setup() {
   const dom = new JSDOM('<!DOCTYPE html><html><body></body></html>', { url: 'file:///app/index.html', runScripts: 'outside-only' });
   const ctx = dom.getInternalVMContext();
@@ -45,8 +47,21 @@ test('the foreign-text hook keeps web links and inline images and drops every ot
   w.close();
 });
 
-test('the preview turns the hook on only for a text with no file behind it', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'views', 'viewer-panel.js'), 'utf8');
-  assert.match(src, /const foreign = this\.virtual === true;\s*\n\s*if \(foreign\) DOMPurify\.addHook\('uponSanitizeAttribute', dropForeignAddress\);/);
-  assert.match(src, /finally \{\s*\n\s*if \(foreign\) DOMPurify\.removeHook\('uponSanitizeAttribute'\);/);
+test('foreignMarkdownHtml drops foreign addresses and what could restyle the app, and leaves no hook behind', () => {
+  const dom = setup();
+  const w = dom.window;
+  w.marked = { parse: (s) => s };
+  const render = vm.runInContext('foreignMarkdownHtml', dom.getInternalVMContext());
+  assert.equal(render('<img src="//host/share/x.png">'), '<img>');
+  assert.equal(render('<div class="control-dialog-overlay" id="x" style="position:fixed">a</div>'), '<div>a</div>');
+  assert.match(w.DOMPurify.sanitize('<img src="./pic.png">'), /src="\.\/pic\.png"/);
+  w.marked = { parse: () => { throw new Error('no'); } };
+  assert.throws(() => render('x'));
+  assert.match(w.DOMPurify.sanitize('<img src="./pic.png">'), /src="\.\/pic\.png"/, 'nor after a parse that failed');
+  w.close();
+});
+
+test('both places that draw a foreign text use it', () => {
+  assert.match(renderer('views/viewer-panel.js'), /this\.virtual === true\s*\n\s*\? foreignMarkdownHtml\(content\)/);
+  assert.match(renderer('session/issue-preview-dialog.js'), /body\.innerHTML = foreignMarkdownHtml\(doc\.content\);/);
 });

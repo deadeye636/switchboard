@@ -54,6 +54,7 @@ back on Save.
 | `sessionSidebarDefault` | Session sidebar on a new session: whether it starts open in a session with no stored state (#831, spec 43) | `open` \| `closed` | `closed` | global |
 | `sessionSidebarScope` | Where the session sidebar's state (open or closed, width, expanded sections) applies: each session, each project (a worktree follows its project) or all sessions. It replaced the switch `sessionSidebarShared` (#892); a blob that has only that one, on, reads as `global` (#893, spec 43) | `session` \| `project` \| `global` | `session` | global |
 | `sessionSidebarSharedState` | The state every session shows in the scope `global`, and the one a project without a state of its own shows in the scope `project`. Written by the sidebar; cleared by the settings screen when the scope changes (#892, #893, spec 43). Not shown in the UI | `{ open, width, groups }` \| `null` | none | global |
+| `sessionSidebarTaskRows` | Tasks and issues shown in the session sidebar: rows per list before "Show more" (#950, spec 42) | number, 5-200 | `30` | global |
 | `spellCheck` | Check spelling | bool | `true` | global |
 | `spellCheckLanguages` | Spelling languages | language codes separated by commas; empty means `de-DE, en-US`; hidden on macOS, where the OS decides | empty | global |
 | `documentPreview` | Documents in the conversation | `card` \| `inline` | `card` | global |
