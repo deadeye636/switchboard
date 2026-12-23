@@ -410,8 +410,9 @@ because it is this backend's own channel and its measurements; spec 50 only cite
     worked. With 400 s the model asked twice and ended its turn after about 100 s with "still pending". With texts that say
     not to end the turn while it is pending (`--firm`) it asked four times and ended after about 200 s.
   - So neither way alone carries a decision that takes longer than a few minutes: something has to start a turn once the user
-    has decided. Codex (GUI) has that path (`queueAppTurn` in `src/app/agent-rpc.js`), a terminal session has not. `codex queue
-    --thread <id> --message <text>` exists on 0.179.0; whether a running terminal session takes such a message is not measured.
+    has decided. Codex (GUI) has that path (`queueAppTurn` in `src/app/agent-rpc.js`), for a terminal session the app has
+    none yet, but `codex queue --thread <id> --message <text>` reaches a running one (measured on 0.179.0, see "A message
+    queued from outside" in `docs/backend-formats.md`).
   The app's diff decision may take up to 10 minutes
   (`DIFF_TIMEOUT_MS`, `src/servers/mcp-bridge.js`). Terminal Codex offers `diffTool` and is affected the same way; #912
   tracks both.

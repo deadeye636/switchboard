@@ -434,6 +434,15 @@ Measured on Codex CLI 0.160.1, in a Codex home of its own, without Switchboard.
   one of five tries, and was free again at the next try, at most 15 s later. A block that lasts was not
   reproduced. `thread-writer-locks/<id>.lock` stays on disk after a hard kill and blocks nothing; `codex exec
   resume` took such a thread at once.
+- **A message queued from outside reaches a running TUI (#912, 0.179.0, `scripts/measure-codex-queue.js`).** `codex queue
+  --thread <id> --message <text>`, run as a second process with the same `CODEX_HOME`, exits 0 at once. An idle session
+  starts a turn on it after 1 to 5 s, and the TUI draws the message and the reply. A busy one takes it when its turn has ended.
+  One run each for a new session, a resumed one, one with `--no-daemon` and one started with a `-c mcp_servers.*` key, the
+  last with the daemon running and stopped. The message is in the rollout as an ordinary `UserMessage`, with nothing that says
+  it was queued. The text is an argument, so it is in the process list. Two things to expect: once the command was refused
+  (`cannot queue through an embedded app server while a local app-server daemon is running`), not reproduced; and while the
+  TUI still showed its update question, the turn ran without it. Not measured: a session with a draft in its input, one
+  showing an approval, and from which version on the command exists.
 - **A fresh daemon can fail its first resume.** Right after it started, the TUI ended after about 30 s with exit
   code 1 and `account/read failed during TUI bootstrap: … workspace routing discovery failed (code -32603)`, and
   its log said `failed to refresh available models: Connection failed`. The next resume worked. A resume that
