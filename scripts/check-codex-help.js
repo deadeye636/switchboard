@@ -46,6 +46,13 @@ const AUDITED_EXCLUDED = new Set([
   // runs a session (the app-server daemon, #759), not what the session does, and nobody has measured a session
   // under it here.
   '--no-daemon',
+  // "Open the session on Codex Cloud" (0.179.0). The session runs in the cloud, so this app expects no local rollout
+  // for the scan to find, adopt or resume: the same call as Claude's `--cloud` (#537). Read from the help, not
+  // measured with an account.
+  '--cloud',
+  // "Use this saved Cloud environment when starting a thread with --cloud": it only means something beside --cloud,
+  // which is not offered. It does not set environment variables, whatever the name suggests.
+  '--env',
 ]);
 
 // A select field whose CLI writes its accepted values in PROSE rather than declaring them, so there is

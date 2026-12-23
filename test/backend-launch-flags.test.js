@@ -143,6 +143,10 @@ test('a flag that starts a session this app cannot follow is not offered (#537)'
   for (const flag of ['--cloud', '--environment', '--teleport']) {
     assert.ok(excludedFlags('claude').includes(flag), `${flag} is audited out`);
   }
+  // Codex' own cloud flag, and the one that only goes with it (0.179.0): the same is expected there, not measured.
+  for (const flag of ['--cloud', '--env']) {
+    assert.ok(excludedFlags('codex').includes(flag), `codex ${flag} is audited out`);
+  }
 });
 
 test('a one-click "stop asking me" is not offered (#537)', () => {
