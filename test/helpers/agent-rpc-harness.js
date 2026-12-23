@@ -81,8 +81,10 @@ function harness({ dataDir, env, timeouts, rpc, fixture, forkFrom, options, appl
   const proc = agentRpc.start({
     tag, rpc: rpc || piNative.rpc, command: process.execPath, args: [fixture || FIXTURE], cwd: SESSION_CWD, env: { ...process.env, ...(env || {}) }, label: 'Fake', timeouts, forkFrom, options, appliedOptions, backendId, init,
   });
+  let gone = false;
+  proc.onExit(() => { gone = true; });
   activeSessions.set('launch-id', { pty: proc, _terminalTag: tag, exited: false });
-  return { activeSessions, sent, signals, rekeys, clipped, logged, warned, proc, tag };
+  return { activeSessions, sent, signals, rekeys, clipped, logged, warned, proc, tag, isGone: () => gone };
 }
 
 // Kill the child AND wait for it to be gone, so a file's tests do not pile up processes. Waiting is NOT what
@@ -90,11 +92,16 @@ function harness({ dataDir, env, timeouts, rpc, fixture, forkFrom, options, appl
 // read to the end, and an op parsed after that can arm the partial timer (PARTIAL_INTERVAL_MS) and be sent
 // well after the short wait below has ended. And under load the 2 s fallback can resolve before 'exit'
 // at all, so the exit handler's own `held` op arrives during the next test.
+//
+// The child is ended by its pid and not through `proc.kill()`: that runs `taskkill` on Windows, close to a second per test,
+// and a stand-in has no process tree to take down. The app's own way of stopping is what the tests that call `proc.kill()`
+// themselves are about. A child that has already ended has nothing to wait for.
 const stopped = (h) => new Promise((resolve) => {
   let done = false;
   const end = () => { if (!done) { done = true; setTimeout(resolve, 20); } };
+  if (h.isGone()) { end(); return; }
   h.proc.onExit(end);
-  h.proc.kill();
+  try { process.kill(h.proc.pid); } catch { h.proc.kill(); }
   setTimeout(end, 2000);
 });
 
