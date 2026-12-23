@@ -21,11 +21,11 @@ const LEGACY_SESSION_BACKEND = 'claude';
 
 /**
  * @param {(key: string) => any} getSetting   `getSetting('global')` and `getSetting('project:<owner>')`, or undefined.
- * @param {{ liveWindowOf?: Function, listBackends?: () => object[] }} [opts] `listBackends` answers the FULL registry list (#761),
+ * @param {{ liveWindowOf?: Function, reportedWindowOf?: Function, listBackends?: () => object[] }} [opts] `listBackends` answers the FULL registry list (#761),
  *   asked once and only when a launch layer is first read; without it a driver sees its own entry alone.
  * @returns {{ envFor, launchOptionsFor, windowOf, windowOfAsync }}
  */
-function createContextWindowResolver(getSetting, { liveWindowOf, listBackends } = {}) {
+function createContextWindowResolver(getSetting, { liveWindowOf, reportedWindowOf, listBackends } = {}) {
   // The user's per-backend variables, resolved like the spawn resolves them: a `$VAR` that names a set variable
   // becomes its value, one that does not is DROPPED, so the process's own variable shows through. Resolved against
   // this process's environment only; a reference to one of Switchboard's saved variables is not followed here.
@@ -91,13 +91,21 @@ function createContextWindowResolver(getSetting, { liveWindowOf, listBackends } 
     if (typeof liveWindowOf !== 'function' || !row || !row.sessionId) return null;
     try { return liveWindowOf(row.sessionId) || null; } catch { return null; }
   };
+  // What the CLI reported about this session at the end of a turn (#931) rides on the row: whether it still holds for the row's
+  // model is the descriptor's decision.
+  const withReport = (row) => {
+    if (typeof reportedWindowOf !== 'function' || !row.sessionId) return row;
+    let reportedWindow = null;
+    try { reportedWindow = reportedWindowOf(row.sessionId) || null; } catch { /* unknown */ }
+    return reportedWindow ? { ...row, reportedWindow } : row;
+  };
   const windowOf = (row, backend) => {
     const running = live(row);
     if (running) return running;
     if (!row || !backend || typeof backend.contextWindow !== 'function') return null;
     const envKey = backend.isProfile ? (backend.baseId || LEGACY_SESSION_BACKEND) : backend.id;
     try {
-      return backend.contextWindow(row, { env: envFor(envKey), launchOptions: launchOptionsFor(row, backend, envKey) }) || null;
+      return backend.contextWindow(withReport(row), { env: envFor(envKey), launchOptions: launchOptionsFor(row, backend, envKey) }) || null;
     } catch { return null; }
   };
   // The same answer for a caller on the main thread's request path (the Flow tab): a descriptor that declares
@@ -110,7 +118,7 @@ function createContextWindowResolver(getSetting, { liveWindowOf, listBackends } 
     if (typeof backend.contextWindowAsync !== 'function') return null;
     const envKey = backend.isProfile ? (backend.baseId || LEGACY_SESSION_BACKEND) : backend.id;
     try {
-      return (await backend.contextWindowAsync(row, { env: envFor(envKey), launchOptions: launchOptionsFor(row, backend, envKey) })) || null;
+      return (await backend.contextWindowAsync(withReport(row), { env: envFor(envKey), launchOptions: launchOptionsFor(row, backend, envKey) })) || null;
     } catch { return null; }
   };
   return { envFor, launchOptionsFor, windowOf, windowOfAsync };

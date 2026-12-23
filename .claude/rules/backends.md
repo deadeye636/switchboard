@@ -56,7 +56,8 @@ ended its predecessor; the renderer names such a row after the session it contin
 of its own), which **context window** a stored row's last turn ran against (`contextWindow`, #620 — Codex
 reports it, Pi reads its own catalog, Claude resolves `[1m]` from a `/model` spec, the stored launch model,
 `ANTHROPIC_MODEL` and its settings files against a MEASURED table, where the larger window among the specs
-naming a model wins and rank decides only whether a family alias counts (#621); the core must ask with the user's
+naming a model wins and rank decides only whether a family alias counts (#621); since #931 what the CLI reported at the end of a turn
+(`readContextReport`, kept by `src/app/context-report.js`, handed back as `row.reportedWindow`) comes before that inference; the core must ask with the user's
 per-backend variables and stored launch options, or a 1M session reads as 200k and raises a false handoff
 badge; Hermes and agy decline and therefore show no health badge — Spec 28), whether it still **owes a turn** it has
 not announced (`readTurnQueue`, #495 — a `Stop` that arrives with a prompt still queued is a `Stop`

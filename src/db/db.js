@@ -74,6 +74,8 @@ module.exports = {
   // --- session + project metadata, the register, auto-hide (meta-store.js) ---
   getMeta: metaStore.getMeta,
   getAllMeta: metaStore.getAllMeta,
+  getReportedWindow: metaStore.getReportedWindow,
+  setReportedWindow: metaStore.setReportedWindow,
   setName: metaStore.setName,
   toggleStar: metaStore.toggleStar,
   setArchived: metaStore.setArchived,
@@ -201,6 +203,7 @@ module.exports = {
   deleteChangesStateForSession: (sessionId) => {
     changesStore.deleteChangesStateForSession(sessionId);
     maintenanceStore.setIdleOverride(sessionId, null);
+    metaStore.setReportedWindow(sessionId, null);
   },
   // --- the stats aggregates (stats-store.js) ---
   getStatsPayload: statsStore.getStatsPayload,

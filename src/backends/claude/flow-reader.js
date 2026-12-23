@@ -28,7 +28,8 @@ const {
 } = require('../flow-lines');
 const { appToolStep } = require('../flow-app-tools');
 const { LIMITATIONS, CAPABILITIES } = require('./flow-capabilities');
-const { resolveClaudeVariant, windowFor, parseSpec, specNamesModel } = require('./model-windows');
+const { flowCap } = require('../flow-hook');
+const { resolveClaudeVariant, windowFor, parseSpec, specNamesModel, hasSingleWindow } = require('./model-windows');
 const { modelCommandSpec } = require('./session-reader');
 const { commandFlags, modeFlag, resultFlags, attachmentEvent } = require('./flow-flags');
 
@@ -176,14 +177,14 @@ function makeBuilder(laneId, sourceId, limits, shared, opts) {
     return specNamesModel(modelSpec, model) ? modelSpec : null;
   }
 
-  function checkpointOf(input, model, note) {
+  function checkpointOf(input, model, note, ts) {
     const spec = specFor(model);
     const cp = {
       input: evidence(input, 'tokens', 'measured', note),
       window: windowEvidence(model, input, spec),
       model: typeof model === 'string' ? model : null,
     };
-    if (opts.useHint && limits.windowHint) hinted.push({ cp, model, input, oneM: !!(spec && /\[1m\]\s*$/i.test(spec)), exactBare: exactBareSpec(spec, model) });
+    if (opts.useHint && limits.windowHint) hinted.push({ cp, model, input, ts, oneM: !!(spec && /\[1m\]\s*$/i.test(spec)), exactBare: exactBareSpec(spec, model) });
     return cp;
   }
 
@@ -220,8 +221,18 @@ function makeBuilder(laneId, sourceId, limits, shared, opts) {
     if (!hinted.length) return;
     const hintModel = limits.hintModel || lastModel;
     const target = hintModel ? parseSpec(hintModel) : null;
-    for (const { cp, model, input, oneM, exactBare } of hinted) {
+    // The newest request the CLI's report (#931) came after: the one it speaks for.
+    const covered = limits.reportedAt ? hinted.filter(h => Number.isFinite(h.ts) && h.ts <= limits.reportedAt).pop() : null;
+    for (const h of hinted) {
+      const { cp, model, input, oneM, exactBare } = h;
       const mine = typeof model === 'string' ? parseSpec(model) : null;
+      // It holds for that request, and for every one on a model that has a single window. Any other request on a model with a 1M
+      // variant may have run on the other one.
+      if (limits.reportedAt && mine && target && mine.model === target.model && input <= limits.windowHint
+        && (h === covered || hasSingleWindow(mine.model))) {
+        cp.window = evidence(limits.windowHint, 'tokens', 'measured', 'Reported by the CLI at the end of a turn.');
+        continue;
+      }
       if (oneM) continue;
       if (mine && target && mine.model === target.model && input <= limits.windowHint) {
         cp.window = evidence(limits.windowHint, 'tokens', 'estimated', "Estimated from the session's settings.");
@@ -390,7 +401,7 @@ function makeBuilder(laneId, sourceId, limits, shared, opts) {
     const input = inputOf(message.usage);
     let checkpoint = null;
     if (input > 0 && isNewRequest) {
-      checkpoint = checkpointOf(input, model, 'Input of this request: input + cache read + cache creation.');
+      checkpoint = checkpointOf(input, model, 'Input of this request: input + cache read + cache creation.', ctx.ts);
       if (!firstRequestSeen) {
         firstRequestSeen = true;
         if (startStep) {
@@ -454,7 +465,7 @@ function makeBuilder(laneId, sourceId, limits, shared, opts) {
     if (!step) return;
     // "Before" is the last non-zero request input ahead of the compaction, "after" the next non-zero one. The
     // boundary line's own figures stay as reported values; the summarising call's usage is never read.
-    if (lastInput != null) step.checkpoint = checkpointOf(lastInput, lastModel, 'The last request input before the compaction.');
+    if (lastInput != null) step.checkpoint = checkpointOf(lastInput, lastModel, 'The last request input before the compaction.', ctx.ts);
     pendingCompaction = step;
     lastCompaction = step;
   }
@@ -594,7 +605,7 @@ function agentLanes(read, shared) {
  * directory, read here (async) into one lane per `agent-<id>.jsonl`. Async: the files are streamed. Never rejects for a
  * read problem: an unreadable file, an abort and every cap end in a snapshot whose `complete` is false and whose
  * limitations say why. The caps and the abort signal cover the whole snapshot, not one file. `opts`: `signal`,
- * `windowHint` (`{ windowTokens }`, main's answer from the session's settings, used for the main lane's model only),
+ * `windowHint` (`{ windowTokens, model, reportedAt }`, main's answer from the session's settings, used for the main lane's model only),
  * and for tests `maxLineBytes`, `maxSteps`, `maxBytes`.
  */
 async function readSessionFlow(sources, opts = {}) {
@@ -607,6 +618,7 @@ async function readSessionFlow(sources, opts = {}) {
     maxBytes: opts.maxBytes || MAX_SNAPSHOT_BYTES,
     windowHint: opts.windowHint && Number(opts.windowHint.windowTokens) > 0 ? Number(opts.windowHint.windowTokens) : null,
     // The model the hint was resolved for (the stored row's, or the pending `/model` switch's); absent: the lane's last model.
+    reportedAt: opts.windowHint && Number(opts.windowHint.reportedAt) > 0 ? Number(opts.windowHint.reportedAt) : null,
     hintModel: opts.windowHint && typeof opts.windowHint.model === 'string' && opts.windowHint.model ? opts.windowHint.model : null,
   };
   const readOpts = { maxLineBytes: opts.maxLineBytes || MAX_LINE_BYTES, signal: opts.signal };
@@ -675,12 +687,16 @@ async function readSessionFlow(sources, opts = {}) {
   else if (!failed && !main.hasStart()) limitation('empty-transcript', 'The transcript holds no lines yet.');
   const caps = {};
   for (const id of Object.keys(CAPABILITIES)) caps[id] = { ...CAPABILITIES[id] };
+  // Every window shown was reported by the CLI: nothing here is an inference (#931).
+  const checkpoints = steps.filter(s => s.checkpoint);
+  const allReported = checkpoints.length > 0 && checkpoints.every(s => s.checkpoint.window && s.checkpoint.window.basis === 'measured');
+  if (allReported) caps.contextCheckpoints = flowCap('yes');
   return {
     schemaVersion: 1,
     snapshotId: `claude-${Date.now().toString(36)}`,
     fingerprint: null,
     capabilities: caps,
-    limitations: LIMITATIONS.map(l => ({ ...l })).concat(shared.limitations),
+    limitations: LIMITATIONS.filter(l => !(allReported && l.id === 'window-inferred')).map(l => ({ ...l })).concat(shared.limitations),
     lanes: [{
       id: LANE_ID, parentLaneId: null, depth: 0, label: 'Main', kind: 'main',
       spawnAnchor: null, returnAnchor: null, summaryOnly: false, sessionRef: null,

@@ -707,6 +707,12 @@ const migrations = [
   (db) => {
     try { db.exec('ALTER TABLE session_meta ADD COLUMN idleOverride TEXT'); } catch {}
   },
+  // The context window the CLI itself reported for a session (#931), a JSON object `{ model, windowTokens, at }`. It comes from a
+  // hook and is in no transcript, so a scan cannot bring it back: it sits in session_meta, not in session_cache. NULL = never
+  // reported. Nothing is backfilled.
+  (db) => {
+    try { db.exec('ALTER TABLE session_meta ADD COLUMN reportedWindow TEXT'); } catch {}
+  },
 ];
 
 /**

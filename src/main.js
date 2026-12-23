@@ -186,7 +186,7 @@ const { encodeProjectPath } = require('./session/encode-project-path');
 
 
 const {
-  getMeta, getAllMeta, toggleStar, setName, setArchived, getOpener, setOpener, copyOpener,
+  getMeta, getAllMeta, getReportedWindow, setReportedWindow, toggleStar, setName, setArchived, getOpener, setOpener, copyOpener,
   setSpawnedBy, getSpawnedBy, rekeySpawnLinks,
   toggleProjectFavorite, getFavoritedProjects, getProjectDisplayNames,
   getProjectMeta, setProjectAutoHidden, resetProjectAutoHide, getAutoHiddenProjects,
@@ -1611,6 +1611,14 @@ turnHold.init({
   },
 });
 
+const contextReport = require('./app/context-report').createContextReport({
+  // A session the index has not seen yet is known by its running entry.
+  backendOf: (sessionId) => {
+    const id = (activeSessions.get(sessionId) || {}).backendId || (getCachedSession(sessionId) || {}).backendId;
+    return id ? backends.get(id) : null;
+  },
+  load: getReportedWindow, save: setReportedWindow, notifyChanged: () => notifyRendererProjectsChanged(), log,
+});
 hooks.init({
   getMainWindow: () => mainWindow,
   getSetting,
@@ -1642,6 +1650,8 @@ hooks.init({
     const backend = row && row.backendId ? backends.get(row.backendId) : null;
     if (backend && typeof backend.noteTurnQueue === 'function') backend.noteTurnQueue(sessionId, state);
   },
+  // #931: the context window the CLI reports at the end of a turn.
+  noteContextReport: (sessionId, payload) => contextReport.note(sessionId, payload),
 });
 hooks.registerIpc(ipcMain);
 const { startAttentionHookServer, removeClaudeAttentionHook, attentionHooksEnabled } = hooks;
@@ -2483,7 +2493,7 @@ processUsage.registerIpc(ipcMain);
 
 // The Flow tab of a session (#826, spec 46): a short-lived worker reads the transcript into one snapshot.
 const flowRead = require('./app/session-flow');
-flowRead.init({ getCachedSession, getSetting, getTimelineEvents, liveWindowOf: (id) => agentRpc.liveWindowOf(id), getAppQuitting: () => appQuitting, log });
+flowRead.init({ getCachedSession, getSetting, reportedWindowOf: getReportedWindow, getTimelineEvents, liveWindowOf: (id) => agentRpc.liveWindowOf(id), getAppQuitting: () => appQuitting, log });
 flowRead.registerIpc(ipcMain);
 
 // What a session changed since the last review (#870, spec 47): the derived rows, the lineage timeline and the version

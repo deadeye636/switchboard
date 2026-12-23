@@ -16,6 +16,7 @@ const registry = require('../projects/project-registry');
 const backends = require('../backends');
 // The window of a stored row, asked with the user's variables and stored launch options (#620).
 const { createContextWindowResolver } = require('./context-window');
+const { readReportedWindow } = require('../db/reported-window-record');
 // A row with no explicit backendId predates the multi-LLM era and is Claude by definition — the same
 // named default `index-writes.js` uses to route a row to its descriptor.
 const LEGACY_SESSION_BACKEND = 'claude';
@@ -190,7 +191,7 @@ function buildProjectsFromCache(showArchived) {
   // the archive filter.
   // The window of each row's last turn, asked with the user's per-backend variables and the stored launch options
   // (#620). Built once per build; the layering is `src/index/context-window.js`, shared with the Flow tab.
-  const resolver = createContextWindowResolver(getSetting, { liveWindowOf: liveWindowOf, listBackends: () => backends.list() });
+  const resolver = createContextWindowResolver(getSetting, { liveWindowOf: liveWindowOf, reportedWindowOf: (id) => readReportedWindow(metaMap.get(id)?.reportedWindow), listBackends: () => backends.list() });
 
   // Which backends may launch right now (#670) — ready, enabled and not known to be missing — resolved once
   // per build and only when a row needs it (one with a transport or a stored view), because `list()` asks

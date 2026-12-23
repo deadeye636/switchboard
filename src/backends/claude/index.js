@@ -600,7 +600,8 @@ function collectSpecs(opts, configured) {
 function contextWindow(row, opts = {}) {
   // A row naming no model has no window, and asking the settings files for it would only cost reads.
   if (!row || (!row.lastModel && !row.lastModelSpec)) return null;
-  return modelWindows.resolveClaudeWindow(row, collectSpecs(opts, settingsSpecs(row.projectPath)));
+  const v = modelWindows.applyReport(row, modelWindows.resolveClaudeVariant(row, collectSpecs(opts, settingsSpecs(row.projectPath))));
+  return v ? { windowTokens: v.windowTokens, source: v.source } : null;
 }
 
 /**
@@ -609,9 +610,9 @@ function contextWindow(row, opts = {}) {
  */
 async function contextWindowAsync(row, opts = {}) {
   if (!row || (!row.lastModel && !row.lastModelSpec)) return null;
-  const v = modelWindows.resolveClaudeVariant(row, collectSpecs(opts, await settingsSpecsAsync(row.projectPath)));
+  const v = modelWindows.applyReport(row, modelWindows.resolveClaudeVariant(row, collectSpecs(opts, await settingsSpecsAsync(row.projectPath))));
   // The model the window is about rides along: the Flow tab applies it to the checkpoints that ran on that model only (#852).
-  return v ? { windowTokens: v.windowTokens, source: v.source, model: v.model } : null;
+  return v ? { windowTokens: v.windowTokens, source: v.source, model: v.model, ...(v.reportedAt ? { reportedAt: v.reportedAt } : {}) } : null;
 }
 
 // ── The model a RESUME should launch on (#754) ───────────────────────────────────────────────────────
@@ -746,6 +747,8 @@ module.exports = {
   contextWindow,
   // The same answer without a synchronous read, for the Flow tab's request path (#826).
   contextWindowAsync,
+  // What a hook payload says about the window, kept by the core and handed back as `row.reportedWindow` (#931).
+  readContextReport: modelWindows.readContextReport,
   // The launch option a RESUME of this session should carry (#754), as `{ options: { <key>: value }, label }`
   // or `null`. The core asks it ONCE, on the resume of one session — never in a scan, the index or a list —
   // and awaits it with a short timeout; a throw, a timeout or `null` launches exactly as before. So a real

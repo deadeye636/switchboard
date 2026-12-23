@@ -17,6 +17,7 @@
 const { db } = require('./connection');
 const { runWithBusyRetry } = require('./sqlite-busy-retry');
 const settingsStore = require('./settings-store');
+const { readReportedWindow } = require('./reported-window-record');
 
 const stmts = {
   get: db.prepare('SELECT * FROM session_meta WHERE sessionId = ?'),
@@ -45,6 +46,12 @@ const stmts = {
   `),
   // A caller that moved to a new id keeps its children: every row naming the old id names the new one.
   moveSpawnedBy: db.prepare('UPDATE session_meta SET spawnedBy = ? WHERE spawnedBy = ?'),
+  // The context window the CLI reported for a session (#931); read back by `readReportedWindow`.
+  upsertReportedWindow: db.prepare(`
+    INSERT INTO session_meta (sessionId, reportedWindow) VALUES (?, ?)
+    ON CONFLICT(sessionId) DO UPDATE SET reportedWindow = excluded.reportedWindow
+  `),
+  clearReportedWindow: db.prepare('UPDATE session_meta SET reportedWindow = NULL WHERE sessionId = ?'),
   // Project favorites (toggle on the real projectPath, analog to upsertStar)
   projectFavoriteToggle: db.prepare(`
     INSERT INTO project_meta (projectPath, favorited) VALUES (?, 1)
@@ -74,6 +81,18 @@ const stmts = {
 
 function getMeta(sessionId) {
   return stmts.get.get(sessionId) || null;
+}
+
+/** `{ model, windowTokens, at }` the CLI last reported for the session, or null. */
+function getReportedWindow(sessionId) {
+  const meta = getMeta(sessionId);
+  return readReportedWindow(meta && meta.reportedWindow);
+}
+
+/** Store what the CLI reported; null clears it. */
+function setReportedWindow(sessionId, value) {
+  if (typeof sessionId !== 'string' || !sessionId) return;
+  runWithBusyRetry(() => (value ? stmts.upsertReportedWindow.run(sessionId, JSON.stringify({ model: value.model, windowTokens: value.windowTokens, at: value.at })) : stmts.clearReportedWindow.run(sessionId)));
 }
 
 function getAllMeta() {
@@ -251,7 +270,7 @@ function getProjectDisplayNames() {
 }
 
 module.exports = {
-  getMeta, getAllMeta, setName, toggleStar, setArchived, setOpener, getOpener, copyOpener,
+  getMeta, getAllMeta, getReportedWindow, setReportedWindow, setName, toggleStar, setArchived, setOpener, getOpener, copyOpener,
   setSpawnedBy, getSpawnedBy, rekeySpawnLinks,
   toggleProjectFavorite, getFavoritedProjects, getProjectDisplayNames,
   getProjectMeta, setProjectAutoHidden, resetProjectAutoHide, getAutoHiddenProjects,

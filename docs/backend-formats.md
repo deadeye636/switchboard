@@ -1592,8 +1592,9 @@ is `docs/specs/28-session-health.md`.
   until the next API call the last usage record is the pre-compaction fill, and the reader marks it
   (`compactedSinceLastTurn`, #698). `compactMetadata.postTokens` counts only the kept conversation, 44k–80k
   below the next call's input; spec 28 has the table.
-- The status-line input carries `context_window.{context_window_size, used_percentage}`. Hooks
-  (`UserPromptSubmit`, `Stop`) carry neither the model nor the window. The app reads neither.
+- The status-line input carries `context_window.{context_window_size, used_percentage}`; the app does not read it.
+- The hooks `PreToolUse`, `PostToolUse` and `Stop` carry `model` and `context_window.context_window_size` (measured on CLI 2.1.357,
+  #931), `UserPromptSubmit` neither. The size is the model's full window, also under `--autocompact`. The app reads it from `Stop`.
 - **The window is not in the store**; the table the app uses is in `src/backends/claude/model-windows.js`,
   with how it was measured.
 

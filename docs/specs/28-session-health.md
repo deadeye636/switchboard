@@ -150,9 +150,28 @@ bare spec.
 | `claude-opus-4-6`, `claude-sonnet-4-5` | 200 000 | 1 000 000 |
 | `claude-sonnet-4-6` | 200 000 | refused on the measuring account (429 "Usage credits required for 1M context"); the CLI names it 1M |
 | `claude-opus-4-5`, `claude-haiku-4-5` | 200 000 | — |
+| `claude-haiku-5-5` (CLI 2.1.357) | 1 000 000 | 1 000 000 |
 
-The aliases resolved to `opus` → `claude-opus-5`, `sonnet` → `claude-sonnet-5`, `haiku` → `claude-haiku-4-5`,
+The aliases resolved to `opus` → `claude-opus-5`, `sonnet` → `claude-sonnet-5`, `haiku` → `claude-haiku-4-5` (since CLI 2.1.357 `claude-haiku-5-5`, which the table's alias follows),
 `fable` → `claude-fable-5-2`. `default` names no model and counts as no spec.
+
+**Since #931 the CLI says it itself.** Measured on CLI 2.1.357 with Haiku, hooks registered from a `--settings` file: `PreToolUse`,
+`PostToolUse` and `Stop` carry `model` and `context_window.context_window_size`, `UserPromptSubmit` carries neither. The size is the
+model's full window: with `--autocompact 100000` it was still 1 000 000, so it does not tell where the CLI will compact. The binding hook
+every terminal session has already listens to `Stop`, so nothing was added to the turn. The core hands the payload to the
+descriptor's `readContextReport` (`src/app/context-report.js`), keeps the answer per session in `session_meta.reportedWindow`, and
+gives it back on the row as `reportedWindow` (`src/index/context-window.js`). The time it came is kept too, because a report only
+speaks for the turn it ended:
+
+- **It came at the session's last entry** (up to 5 s before it: the CLI writes its end-of-turn lines after the hook): it decides. Only a
+  `/model` spec in the transcript that names a larger window stays above it, because it may have been typed right after the turn.
+- **It is older**: a turn is running, or the session was resumed or continued without a report, perhaps on another variant. A `/model`
+  spec in the transcript decides as in rule 1 below, and else the larger window of report and inference wins (E12).
+- **The last turn did not fit in it, or ran on another model**: it is not used.
+
+Two things follow. A `/model …[1m]` in the transcript of a session that was later resumed without it keeps the badge late. And where an old
+bare `/model` spec contradicts the report, the spec counts while a turn runs, as it did before. An older CLI and a session that has finished no turn since have none and are resolved as below; so is
+a session driven over a pipe once it has stopped. A resume still picks its model by the inference.
 
 `src/backends/claude/model-windows.js` holds the table and `resolveClaudeWindow`:
 
@@ -320,7 +339,8 @@ comparable with the first measurement, which ran over fake rows without director
 ## Known gaps
 
 Each gap below reads a 1M session against 200k, so a turn between 160k and 200k can raise a FALSE badge —
-the failure #620 was filed about, narrowed to these cases:
+the failure #620 was filed about, narrowed to these cases. Since #931 none of them applies between the turns of a session whose CLI
+reported its window at the end of the last one:
 
 - **A Claude model whose 1M window is opt-in** (Sonnet 4.5/4.6, Opus 4.6) reads as 200k when `[1m]` is named
   nowhere the app can see. A one-off Configure override is not stored, and a `$VAR` reference to one of

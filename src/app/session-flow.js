@@ -79,10 +79,11 @@ function descriptorFor(row) {
  */
 async function windowHintFor(row, backend) {
   if (typeof ctx.getSetting !== 'function') return null;
-  const answer = await createContextWindowResolver(ctx.getSetting, { liveWindowOf: ctx.liveWindowOf, listBackends: () => backends.list() }).windowOfAsync(row, backend);
+  const answer = await createContextWindowResolver(ctx.getSetting, { liveWindowOf: ctx.liveWindowOf, reportedWindowOf: ctx.reportedWindowOf, listBackends: () => backends.list() }).windowOfAsync(row, backend);
   const windowTokens = answer ? Number(answer.windowTokens) : 0;
   const model = answer && typeof answer.model === 'string' && answer.model ? answer.model : null;
-  return windowTokens > 0 ? (model ? { windowTokens, model } : { windowTokens }) : null;
+  // `reportedAt`: the CLI said it itself, at that time (#931); the reader decides which requests that covers.
+  return windowTokens > 0 ? { windowTokens, ...(model ? { model } : {}), ...(Number(answer.reportedAt) > 0 ? { reportedAt: Number(answer.reportedAt) } : {}) } : null;
 }
 
 // --- fingerprints (size, mtime, a hash of the first 4 KB) ---

@@ -523,7 +523,9 @@ abort and every cap end in a snapshot with `complete: false` and a limitation (`
 - **Checkpoints.** `message.usage` input + cache read + cache creation, `measured`, on the first step of a request (a repeated
   `message.id` is the same request); a request with a zero input has none. The window is `windowFor(parseSpec(model))` from
   `model-windows.js` and is `estimated`, decided by `resolveClaudeVariant` (#620/#621): the model's base window, the 1M window when the model string carries `[1m]`, and the 1M window when the request exceeded the base window (the floor); `unknown` for a model without a window; hence
-  `contextCheckpoints` is `partial` (`window-inferred`). The reader never subtracts two checkpoints.
+  `contextCheckpoints` is `partial` (`window-inferred`). Where the hint is one the CLI reported (`reportedAt`, #931, spec 28), the window is
+  `measured` for the newest request the report came after, and for every request on a model the measured table gives a single window; when no checkpoint is left with an
+  inferred window, the capability is `yes` and the limitation is left out. The reader never subtracts two checkpoints.
 - **Compaction.** `detail.before` is the last non-zero request input ahead of it, `detail.after` the next non-zero one (`unknown` when
   none follows); the boundary line's `preTokens`/`postTokens` stay as `reportedPreTokens`/`reportedPostTokens`; the summary line is
   `detail.summary` of the compaction and is never a prompt. Its `checkpoint` is the "before" reading.

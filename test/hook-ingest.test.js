@@ -452,6 +452,13 @@ test('the busy edge of a waiting binding is FALSE, not the kind (#529)', async (
   assert.ok(ctx);
 });
 
+test('a binding hands its payload on, for what the CLI says about its context window (#931)', async () => {
+  const seen = [];
+  makeCtx({ adoptSessionId: () => null, noteContextReport: (id, p) => seen.push([id, p.context_window]), log: { info() {}, warn() {}, debug() {}, error() {} } });
+  await post(BIND_URL, { session_id: 'sess-9', hook_event_name: 'Stop', context_window: { context_window_size: 5 } }, TOKEN);
+  assert.deepEqual(seen, [['sess-9', { context_window_size: 5 }]]);
+});
+
 test('an ordinary busy binding is unchanged and raises no attention (#529)', async () => {
   const ctx = bindCtx();
   await post(BIND_URL, { session_id: 'sess-9', kind: 'busy' }, TOKEN);

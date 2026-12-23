@@ -40,6 +40,8 @@ const WINDOWS = {
   'claude-sonnet-4-5': { base: BASE_200K, oneM: ONE_M },
   'claude-opus-4-5': { base: BASE_200K, oneM: null },
   'claude-haiku-4-5': { base: BASE_200K, oneM: null },
+  // Measured on CLI 2.1.357 (#931), where `haiku` resolves to it: 1M bare and with the suffix.
+  'claude-haiku-5-5': { base: ONE_M, oneM: ONE_M },
 };
 
 // What the CLI's aliases resolved to, measured the same way. They move with CLI releases — and a user can
@@ -48,7 +50,7 @@ const WINDOWS = {
 const ALIASES = {
   opus: 'claude-opus-5',
   sonnet: 'claude-sonnet-5',
-  haiku: 'claude-haiku-4-5',
+  haiku: 'claude-haiku-5-5',
   fable: 'claude-fable-5-2',
 };
 
@@ -188,4 +190,46 @@ function resolveClaudeVariant(row, configuredSpecs = []) {
   return { model, oneM: best.windowTokens > bare, windowTokens: best.windowTokens, source: best.source, switched };
 }
 
-module.exports = { WINDOWS, ALIASES, parseSpec, familyOf, specNamesModel, windowFor, resolveClaudeWindow, resolveClaudeVariant };
+/**
+ * What a hook payload says about the window (#931): `{ model, windowTokens }` or null. Measured on CLI 2.1.357: `PreToolUse`,
+ * `PostToolUse` and `Stop` carry `model` and `context_window.context_window_size`, `UserPromptSubmit` does not. The size is the
+ * model's full window, also when `--autocompact` sets an earlier compaction. A model of another provider stays without a window.
+ */
+function readContextReport(payload) {
+  const spec = parseSpec(payload && payload.model);
+  const size = payload && payload.context_window && payload.context_window.context_window_size;
+  if (!spec || !spec.model.startsWith('claude-') || !Number.isInteger(size) || size <= 0) return null;
+  return { model: spec.model, windowTokens: size };
+}
+
+// The CLI writes its end-of-turn lines (`stop_hook_summary`, `turn_duration`) just after the `Stop` hook.
+const AFTER_STOP_MS = 5000;
+
+/**
+ * The CLI's own report (`row.reportedWindow`, `{ model, windowTokens, at }`) over the resolved window `v`, for the same model.
+ * A report that came at the session's last entry decides: it is what the turn ran against. Only a `/model` spec in the transcript that
+ * names a larger window stays above it: it may have been typed right after the turn.
+ * An older one describes an earlier turn. The session may have been switched, or resumed with another variant, since: a
+ * `/model` spec in the transcript decides as it always did (E9), and else the larger window wins (E12: late, never false).
+ * A turn that did not fit in the reported window did not run in it.
+ */
+function applyReport(row, v) {
+  const report = v && row && row.reportedWindow;
+  if (!report || report.model !== v.model || !(report.windowTokens > 0)) return v;
+  if ((Number(row.lastInputTokens) || 0) > report.windowTokens) return v;
+  // The same window: nothing to decide, but the CLI did say it, and the flow asks when.
+  if (v.windowTokens === report.windowTokens) return { ...v, reportedAt: report.at };
+  if (v.source === 'transcript-spec' && v.windowTokens > report.windowTokens) return v;
+  const last = row.lastEntryAt ? Date.parse(row.lastEntryAt) : NaN;
+  const current = Number.isFinite(report.at) && Number.isFinite(last) && last <= report.at + AFTER_STOP_MS;
+  if (!current && (v.source === 'transcript-spec' || v.windowTokens > report.windowTokens)) return v;
+  return { ...v, windowTokens: report.windowTokens, source: 'reported', reportedAt: report.at };
+}
+
+/** Is there only one window this model can run in, by the measured table? An id the table does not know answers false. */
+function hasSingleWindow(model) {
+  const entry = WINDOWS[model];
+  return !!entry && (entry.oneM === null || entry.oneM === entry.base);
+}
+
+module.exports = { hasSingleWindow, readContextReport, applyReport, WINDOWS, ALIASES, parseSpec, familyOf, specNamesModel, windowFor, resolveClaudeWindow, resolveClaudeVariant };

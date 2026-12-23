@@ -182,6 +182,8 @@ function handleHookRequest(req, res, token = attentionHookToken) {
             ctx.log.warn(`[session-bind] could not follow terminal=${tag.slice(0, 8)}: ${err.message}`);
           }
         }
+        // The CLI's own word on its context window, where this event carries one (#931).
+        if (sessionId && typeof ctx.noteContextReport === 'function') ctx.noteContextReport(sessionId, hook);
         // What the binding says about the session's lifecycle goes through the same function every other
         // producer of such an edge uses — the runtime-driven backend reads the same facts off its own pipe
         // (#568) and must not get a second, subtly different delivery.

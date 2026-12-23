@@ -68,6 +68,8 @@ const SHIPPED = [
   '81c20833b9b3', // [34] session_change_meta (#870)
   '683ef41e3e67', // [35] session_change_entry (#870)
   'ec67fb1550b4', // [36] session_meta.changesView (#870)
+  'd555ba5220a0', // [37] session_meta.idleOverride (#827)
+  '903883859b71', // [38] session_meta.reportedWindow (#931)
 ];
 
 function fingerprint(fn) {
