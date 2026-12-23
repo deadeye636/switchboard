@@ -132,6 +132,23 @@ columns and bumped Claude, Codex and Pi together). A parser that is missed leave
 without the field for good. Bumping before the column exists is the other mistake: it re-reads every session
 for a value nothing stores, and the storage step then has to force a second full re-read.
 
+## The search index: three tables, one transaction (#959)
+
+`search_fts` keeps no text of its own, and nothing but `src/db/search-store.js` keeps it in step with `search_content` and
+`search_map`. Two rules for every write there, each paid for by a damaged index:
+
+- **One transaction around the whole write**, retried as a whole. Three statements of their own leave the tables apart when
+  the process ends between them.
+- **A row is taken out of the index only if it is in it.** `search_fts_docsize` has one row per indexed row; ask it. During a
+  repair rows with text and without an index entry are normal.
+
+`src/db/search-index-repair.js` finds and removes what is out of step, `src/app/search-repair.js` decides when: before the
+upkeep pass of each launch (a check of a few milliseconds), soon after start when a quit cut a rebuild short, and once per
+launch after a query failed with `SQLITE_CORRUPT_VTAB`. While rows are missing a search answer says it is partial. A rebuild runs on main in slices of about 30 ms; do not move it into a worker, which would hold the
+write lock all the while. Do not run FTS5's `integrity-check` on a schedule: 2 s on the main thread for a 62 MB index.
+**A failed search is `null` / `{ ok: false }`, never an empty list.** `test/search-index-repair.test.js` runs the real store
+on a database in memory by replacing `./connection` before it loads.
+
 ## The session-changes tables: derived rows and user-state rows (#870, spec 47)
 
 `src/db/changes-store.js` (required below `runMigrations`, like every store) holds two kinds of row, and a delete has to know which.

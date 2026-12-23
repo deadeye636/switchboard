@@ -110,8 +110,9 @@ descriptions say so.
 - **The caller's own session is left out** (seen with a real model, 2026-12-23): it holds the question, so it matched the
   words being looked for and was once the only hit.
 - **A failed search is an error, never an empty list.** The worker client answers `null` for a lost, timed out or failed
-  query, where the search bar gets `[]`. A timeout has no main-thread fallback. An index with no session in it yet (being
-  rebuilt after an upgrade) is a failure too; one that is half rebuilt is not recognised.
+  query. A timeout has no main-thread fallback. An index with no session in it yet (being
+  rebuilt after an upgrade) is a failure too, and so is one that a repair is filling again (#959); one that is half
+  rebuilt after an upgrade is not recognised.
 - **The query is one phrase.** The index is made of trigrams, so under three characters nothing can match, and the cap is
   `FTS_QUERY_MAX_CHARS`. A longer query is refused; the sidebar cuts it.
   A phrase does not match across a line break of the transcript, although the excerpt is shown on one line.

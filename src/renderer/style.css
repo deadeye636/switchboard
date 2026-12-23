@@ -1041,6 +1041,8 @@ body.pixel-session-icon .sidebar-tab.pi-phase-work .pi-work .pi-frame-b { animat
   position: relative;
 }
 
+#search-note { padding: 2px 12px 6px; font-size: 11px; color: #e0a040; }
+
 #search-input {
   width: 100%;
   background: rgba(255,255,255,0.04);

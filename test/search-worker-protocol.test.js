@@ -8,9 +8,9 @@
 // Covers:
 //   1. searchViaWorker registers a pending entry; mock worker replies → Promise
 //      resolves with those results.
-//   2. Worker reply with { id, error } → Promise resolves with [] (not null/throw).
+//   2. Worker reply with { id, error } → Promise resolves with null: failed, not "nothing found" (#959).
 //   3. Not-ready fallback → calls searchByType synchronously and returns its result.
-//   4. exit event drains pending promises (they resolve with [], do not hang).
+//   4. exit event drains pending promises (they resolve with null, do not hang).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -53,6 +53,7 @@ function makeClient(opts = {}) {
     goOnlineImmediately = true,
     searchByType = () => [],
     maxRestarts = 5,
+    onFailure,
   } = opts;
 
   let createdMock = null;
@@ -66,6 +67,7 @@ function makeClient(opts = {}) {
       return mock;
     },
     searchByType,
+    onFailure,
     log: { warn: () => {}, error: () => {} },
     dbPath: '/fake/db.sqlite',
     maxRestarts,
@@ -117,11 +119,12 @@ test('searchViaWorker: resolves with worker results on successful reply', async 
 });
 
 // ---------------------------------------------------------------------------
-// 2. Worker reply with { id, error } → Promise resolves with [] (not null/throw)
+// 2. Worker reply with { id, error } → Promise resolves with null, and the code is handed on
 // ---------------------------------------------------------------------------
 
-test('searchViaWorker: resolves with [] when worker replies with an error', async () => {
-  const { client, getMock, replyWith } = makeClient();
+test('searchViaWorker: a failed query is null, not an empty list, and its code is handed on', async () => {
+  const codes = [];
+  const { client, getMock, replyWith } = makeClient({ onFailure: (code) => codes.push(code) });
   const mock = getMock();
 
   let capturedMsg = null;
@@ -132,10 +135,11 @@ test('searchViaWorker: resolves with [] when worker replies with an error', asyn
   assert.ok(capturedMsg, 'postMessage should have been called');
 
   // Simulate the worker reporting an error.
-  replyWith({ id: capturedMsg.id, error: 'SQLITE_ERROR: fts5: syntax error' });
+  replyWith({ id: capturedMsg.id, error: 'database disk image is malformed', code: 'SQLITE_CORRUPT_VTAB' });
 
   const results = await resultPromise;
-  assert.deepEqual(results, [], 'error reply should resolve with [] not throw');
+  assert.equal(results, null);
+  assert.deepEqual(codes, ['SQLITE_CORRUPT_VTAB']);
 });
 
 // ---------------------------------------------------------------------------
@@ -162,11 +166,19 @@ test('searchViaWorker: falls back to searchByType when worker is not ready', asy
   assert.equal(syncCallArgs.titleOnly, true);
 });
 
+test('searchViaWorker: a failure of the fallback on this thread is null as well', async () => {
+  const codes = [];
+  const searchByType = () => { throw Object.assign(new Error('x'), { code: 'SQLITE_CORRUPT_VTAB' }); };
+  const { client } = makeClient({ goOnlineImmediately: false, searchByType, onFailure: (code) => codes.push(code) });
+  assert.equal(await client.searchViaWorker('session', 'hello', false), null);
+  assert.deepEqual(codes, ['SQLITE_CORRUPT_VTAB']);
+});
+
 // ---------------------------------------------------------------------------
-// 4. exit event drains pending promises (resolve with [], do not hang)
+// 4. exit event drains pending promises (resolve with null, do not hang)
 // ---------------------------------------------------------------------------
 
-test('exit event drains in-flight promises with [] before restarting', async () => {
+test('exit event drains in-flight promises with null before restarting', async () => {
   // Use maxRestarts=0 so the exit handler does not try to respawn (would need
   // a second workerFactory call and complicate the test).
   const { client, getMock, fireExit } = makeClient({ maxRestarts: 0 });
@@ -186,8 +198,8 @@ test('exit event drains in-flight promises with [] before restarting', async () 
 
   // Both promises must resolve (not hang).
   const [r1, r2] = await Promise.all([p1, p2]);
-  assert.deepEqual(r1, [], 'first pending promise should resolve with []');
-  assert.deepEqual(r2, [], 'second pending promise should resolve with []');
+  assert.equal(r1, null);
+  assert.equal(r2, null);
 });
 
 // ---------------------------------------------------------------------------

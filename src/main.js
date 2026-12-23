@@ -205,7 +205,7 @@ const {
   getSessionChanges, addChangeEntry, setChangeStartSha, listChangeEntries, getChangesView, setChangesView,
   getFolderMeta, getAllFolderMeta, setFolderMeta,
   upsertSearchEntries, updateSearchTitle, deleteSearchSession, deleteSearchFolder, deleteSearchType,
-  searchByType, searchSessionsIn, isSearchIndexPopulated, searchFtsRecreated,
+  searchByType, searchSessionsIn, isSearchIndexPopulated, searchFtsRecreated, searchIndexRepair,
   getSetting, setSetting, deleteSetting, listSettings,
   listSavedVariables, listAllSavedVariables, getSavedVariable, saveSavedVariable, deleteSavedVariable, touchSavedVariable,
   reorderSavedVariables,
@@ -236,7 +236,12 @@ try { applyLogLevel(getSetting('global')?.logLevel); } catch { /* first run: def
 // lives in search-worker-client.js so it can be unit-tested without Electron.
 const { createSearchWorkerClient } = require('./index/search-worker-client');
 
+// The index's own check and repair (#959). `appQuitting` is a `let` further down, so it is asked, never captured.
+const searchRepair = require('./app/search-repair').createSearchRepair({ repair: searchIndexRepair, getAppQuitting: () => appQuitting, log });
+setImmediate(() => searchRepair.resume());   // after this file has run: `appQuitting` is declared below
+
 const searchClient = createSearchWorkerClient({
+  onFailure: (code) => searchRepair.noteFailure(code),
   workerFactory: (dbPath) => new Worker(
     path.join(__dirname, 'workers', 'search-query.js'),
     { workerData: { dbPath } }
@@ -250,7 +255,7 @@ const searchClient = createSearchWorkerClient({
 searchClient.startWorker();
 
 /**
- * Send a search query to the worker and return a Promise<results[]>.
+ * Send a search query to the worker and return a Promise<results[]>, or null when the search failed (#959).
  * Falls back to the synchronous searchByType on the main thread if the
  * worker is not yet ready (first-launch race or circuit-breaker open).
  */
@@ -1341,8 +1346,10 @@ ipcMain.handle('get-usage', async () => {
 // Routed through the search-query worker so that slow FTS5 phrase queries
 // (e.g. a 60-char pasted URL) do not block the Electron main event loop.
 // The renderer already awaits window.api.search(...) — this change is transparent.
-ipcMain.handle('search', (_event, type, query, titleOnly) => {
-  return searchViaWorker(type, query, titleOnly);
+// `ok: false` is a search that failed, which is not "nothing found"; `partial` says the index is being filled again (#959).
+ipcMain.handle('search', async (_event, type, query, titleOnly) => {
+  const results = await searchViaWorker(type, query, titleOnly);
+  return { ok: results !== null, results: results || [], partial: searchRepair.isIndexing() };
 });
 
 // The spell check of a text field (#815): its switch and languages come from the settings blob, and its menu is
@@ -2583,7 +2590,7 @@ spawn.init({
   // #918: one access check per registration that has a group using it (null when cross-project access is off).
   projectAccessFor: (opts) => projectAccessWiring.forCaller(opts),
   // #507: the project-scoped reader behind the discovery tools, one per registration ({ projectPath, callerSessionId }).
-  createDiscoveryReader: (scope) => require('./app/discovery-reader').createDiscoveryReader({ ...scope, getCachedSessions: getAllCached, searchSessions: async (ids, query, limit) => (isSearchIndexPopulated() ? searchClient.searchSessionsIn(ids, query, limit) : null), // an index not built yet is a failure, not "no hits"
+  createDiscoveryReader: (scope) => require('./app/discovery-reader').createDiscoveryReader({ ...scope, getCachedSessions: getAllCached, searchSessions: async (ids, query, limit) => (isSearchIndexPopulated() && !searchRepair.isIndexing() ? searchClient.searchSessionsIn(ids, query, limit) : null), // an index not built yet is a failure, not "no hits"
     getSessionMeta: getAllMeta, activeSessions, backends, handoffs, isForeignNetworkFile: (p) => isForeignNetworkFile(p), log }),
   // Spec 39: the review runner behind the review tools, one per registration ({ projectPath, callerTag }).
   createReviewRunner: (scope) => require('./app/review-runner').createReviewRunner({ ...scope, maxMs: Number(process.env.SWITCHBOARD_REVIEW_MAX_MS) || undefined, ctx: { listTargets: () => require('./backends/review-targets').reviewTargets(backends.list(), backends.launchableIds()), openTerminal: (...args) => spawn.openTerminal(...args), agentRpc, activeSessions, stopSession, timeline, linkSession: (childId, parentId, kind) => setSpawnedBy(childId, parentId, kind), storedModel: (backendId, projectPath) => { const b = backends.get(backendId); return b ? (spawn.spawnOptionsFor(b, projectPath, {}).model || '') : ''; }, storedOptions: (backendId, projectPath) => { const b = backends.get(backendId); return b ? spawn.spawnOptionsFor(b, projectPath, {}) : {}; }, listModels: (backendId) => backendModels.listModels(backendId, ''), notifyProjectsChanged: () => notifyRendererProjectsChanged(), getAppQuitting: () => appQuitting, log } }),
@@ -2690,6 +2697,7 @@ const lifecycle = require('./app/lifecycle');
 // module takes the DB through ctx, so it stays loadable without Electron.
 const dbUpkeep = require('./app/db-upkeep');
 dbUpkeep.init({
+  repairSearchIndex: () => searchRepair.run(),
   db: { freeSpace, optimizeSearchIndex, needsFullVacuum, incrementalVacuum, fullVacuum, autoVacuumMode },
   activeSessions,
   getAppQuitting: () => appQuitting,

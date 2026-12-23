@@ -84,6 +84,6 @@ parentPort.on('message', (msg) => {
     const results = searchQuery.all(type, buildFtsMatch(query, titleOnly), limit || 50);
     parentPort.postMessage({ id, results });
   } catch (e) {
-    parentPort.postMessage({ id, error: e.message });
+    parentPort.postMessage({ id, error: e.message, code: e.code });
   }
 });

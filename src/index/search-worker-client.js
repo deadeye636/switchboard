@@ -14,7 +14,8 @@
 //
 // deps:
 //   workerFactory(dbPath)   → Worker-like object with .on() and .postMessage()
-//   searchByType(type, q, limit, titleOnly) → Array  (synchronous fallback)
+//   searchByType(type, q, limit, titleOnly) → Array  (synchronous fallback; throws on a failure)
+//   onFailure(code)         → optional; a query failed with this SQLite code (#959: a corrupt index is rebuilt)
 //   searchSessionsIn(ids, q, limit) → Array          (synchronous fallback of the scoped search; throws on a failure)
 //   log                     → { warn, error } (electron-log or console)
 //   dbPath                  → string passed through to workerFactory
@@ -27,6 +28,7 @@ function createSearchWorkerClient(deps) {
     searchByType,
     searchSessionsIn: searchSessionsInSync,
     log,
+    onFailure = () => {},
     dbPath,
     maxRestarts = 5,
     restartWindowMs = 10000,
@@ -35,7 +37,7 @@ function createSearchWorkerClient(deps) {
 
   let worker = null;
   let workerReady = false;
-  const pending = new Map(); // correlationId → { resolve, timer, failed }; `failed` is what a lost query answers
+  const pending = new Map(); // correlationId → { resolve, timer }; a lost or failed query answers null
   let counter = 0;
 
   // Circuit-breaker state
@@ -45,7 +47,7 @@ function createSearchWorkerClient(deps) {
   let shuttingDown = false;  // set by shutdown() to suppress restart/respawn
 
   /**
-   * Resolve all in-flight search promises with their `failed` answer ([] for the search bar) and clear the map.
+   * Resolve all in-flight search promises with null, the answer of a search that failed, and clear the map.
    * Called from both `error` and `exit` handlers so neither path orphans
    * a pending IPC call.  A native crash (SIGSEGV) fires only `exit`, so
    * without this the renderer's window.api.search() would hang forever.
@@ -53,7 +55,7 @@ function createSearchWorkerClient(deps) {
   function drainPending() {
     for (const [id, p] of pending) {
       if (p.timer) clearTimeout(p.timer);
-      p.resolve(p.failed);
+      p.resolve(null);
       pending.delete(id);
     }
   }
@@ -79,9 +81,10 @@ function createSearchWorkerClient(deps) {
       pending.delete(msg.id);
       if (p.timer) clearTimeout(p.timer);
       if (msg.error) {
-        // Resolve with empty results — same behaviour as the synchronous
-        // searchByType catch branch.
-        p.resolve(p.failed);
+        // null, never an empty list: "nothing found" would be a false answer (#959).
+        log.warn(`[search-worker] query failed: ${msg.error}`);
+        p.resolve(null);
+        onFailure(msg.code);
       } else {
         p.resolve(msg.results);
       }
@@ -133,14 +136,24 @@ function createSearchWorkerClient(deps) {
     });
   }
 
+  // A search on this thread, for when there is no worker to ask: the hits, or null when it failed.
+  function onThisThread(search) {
+    if (shuttingDown) return null;   // the database may be closed already
+    try { return search(); } catch (err) {
+      log.warn(`[search-worker] search on the main thread failed: ${err && err.message}`);
+      onFailure(err && err.code);
+      return null;
+    }
+  }
+
   /**
-   * Send a search query to the worker and return a Promise<results[]>.
+   * Send a search query to the worker and return a Promise<results[]>, or null when the search failed.
    * Falls back to the synchronous searchByType on the main thread if the
    * worker is not yet ready (first-launch race or circuit-breaker open).
    */
   function searchViaWorker(type, query, titleOnly) {
     if (!workerReady || !worker) {
-      return Promise.resolve(searchByType(type, query, 50, !!titleOnly));
+      return Promise.resolve(onThisThread(() => searchByType(type, query, 50, !!titleOnly)));
     }
     return new Promise((resolve) => {
       const id = String(++counter);
@@ -151,10 +164,10 @@ function createSearchWorkerClient(deps) {
         if (!pending.has(id)) return;
         pending.delete(id);
         log.warn(`[search-worker] query timed out after ${queryTimeoutMs} ms — synchronous fallback`);
-        resolve(searchByType(type, query, 50, !!titleOnly));
+        resolve(onThisThread(() => searchByType(type, query, 50, !!titleOnly)));
       }, queryTimeoutMs);
       if (timer.unref) timer.unref();
-      pending.set(id, { resolve, timer, failed: [] });
+      pending.set(id, { resolve, timer });
       worker.postMessage({ id, type, query, limit: 50, titleOnly: !!titleOnly });
     });
   }
@@ -164,14 +177,7 @@ function createSearchWorkerClient(deps) {
    * its caller tells an agent "nothing found", and a lost query must not read like that.
    */
   function searchSessionsIn(ids, query, limit) {
-    const sync = () => {
-      if (shuttingDown) return null;   // the database may be closed already
-      try { return searchSessionsInSync(ids, query, limit); } catch (err) {
-        log.warn(`[search-worker] scoped search failed: ${err && err.message}`);
-        return null;
-      }
-    };
-    if (!workerReady || !worker) return Promise.resolve(sync());
+    if (!workerReady || !worker) return Promise.resolve(onThisThread(() => searchSessionsInSync(ids, query, limit)));
     return new Promise((resolve) => {
       const id = String(++counter);
       const timer = setTimeout(() => {
@@ -181,7 +187,7 @@ function createSearchWorkerClient(deps) {
         resolve(null);   // no fallback: a query too slow for the worker would block the main process
       }, queryTimeoutMs);
       if (timer.unref) timer.unref();
-      pending.set(id, { resolve, timer, failed: null });
+      pending.set(id, { resolve, timer });
       worker.postMessage({ id, scope: JSON.stringify(ids), query, limit });
     });
   }

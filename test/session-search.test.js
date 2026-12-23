@@ -107,7 +107,7 @@ test('a scoped search that failed answers null, not "nothing found"', async () =
   const bar = client.searchViaWorker('session', 'needle', false);
   on.exit(11);
   assert.equal(await lost, null);
-  assert.deepEqual(await bar, [], 'the search bar keeps its empty list');
+  assert.equal(await bar, null, 'the search bar says so too (#959)');
   // The timer is unref'd, so something has to keep this process alive until it fires.
   const alive = setTimeout(() => {}, 5000);
   assert.equal(await clientWith({ timeout: 5 }).client.searchSessionsIn(['a'], 'needle', 5), null);

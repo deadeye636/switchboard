@@ -161,6 +161,9 @@ answers no turn line is asked first through `agentRpc.turnQueueOf`, which counts
 wrote while a turn ran — #660), `session-shutdown.js` (stopping every CLI
 process and CHECKING that it stopped — #424), `db-upkeep.js` (when the database is compacted and how
 much of it — #430; the SQL is `src/db/compact.js`, what needs to know about the app is here),
+`search-repair.js` (when the search index is checked, repaired and rebuilt — #959; a factory over the pure
+`src/db/search-index-repair.js`, run by the upkeep timer before its pass and once per launch after a corrupt query. Slices with a
+pause, stopped by a quit, picked up by the next launch; `isIndexing()` marks a search answer as partial. No IPC, db-free, Electron-free),
 `dev-reload.js` (a dev run following an edit under `src/` — `src/renderer/**` reloads the windows, the
 rest of `src/` restarts the app through `app.relaunch()` + `app.quit()` so the teardown runs, #665; it
 replaced `electron-reloader`, and the module header has the two measured defects that retired it),

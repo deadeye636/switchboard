@@ -14,6 +14,11 @@
 // to touch search_content AND search_fts, in the right order, or snippet() reads a row that is not there.
 // search_map is the third leg — id/type/folder per rowid — so a delete can find its rows without scanning.
 //
+// EVERY WRITE IS ONE TRANSACTION, AND A ROW LEAVES THE INDEX ONLY IF IT IS IN IT (#959). The deletes used to be three
+// statements of their own, and a process that ended between them left the tables apart. `search_fts_docsize` has one row
+// per indexed row, so the deletes ask it: FTS5 takes a row out by its text and does not notice one it never held. That keeps
+// them correct while `search-index-repair.js` fills the index again.
+//
 // db.js re-exports these names unchanged; nothing outside src/db/ knows this file exists.
 'use strict';
 
@@ -76,13 +81,13 @@ const stmts = {
   // search_fts holds only the trigram index and reads columns from search_content
   // at query time. Delete/insert must keep both tables in sync.
   searchDeleteContentBySession: db.prepare('DELETE FROM search_content WHERE rowid IN (SELECT rowid FROM search_map WHERE type = \'session\' AND id = ?)'),
-  searchDeleteBySession: db.prepare('DELETE FROM search_fts WHERE rowid IN (SELECT rowid FROM search_map WHERE type = \'session\' AND id = ?)'),
+  searchDeleteBySession: db.prepare("DELETE FROM search_fts WHERE rowid IN (SELECT m.rowid FROM search_map m JOIN search_fts_docsize d ON d.id = m.rowid WHERE m.type = 'session' AND m.id = ?)"),
   searchMapDeleteBySession: db.prepare('DELETE FROM search_map WHERE type = \'session\' AND id = ?'),
   searchDeleteContentByFolder: db.prepare('DELETE FROM search_content WHERE rowid IN (SELECT rowid FROM search_map WHERE type = \'session\' AND folder = ?)'),
-  searchDeleteByFolder: db.prepare('DELETE FROM search_fts WHERE rowid IN (SELECT rowid FROM search_map WHERE type = \'session\' AND folder = ?)'),
+  searchDeleteByFolder: db.prepare("DELETE FROM search_fts WHERE rowid IN (SELECT m.rowid FROM search_map m JOIN search_fts_docsize d ON d.id = m.rowid WHERE m.type = 'session' AND m.folder = ?)"),
   searchMapDeleteByFolder: db.prepare('DELETE FROM search_map WHERE type = \'session\' AND folder = ?'),
   searchDeleteContentByType: db.prepare('DELETE FROM search_content WHERE rowid IN (SELECT rowid FROM search_map WHERE type = ?)'),
-  searchDeleteByType: db.prepare('DELETE FROM search_fts WHERE rowid IN (SELECT rowid FROM search_map WHERE type = ?)'),
+  searchDeleteByType: db.prepare('DELETE FROM search_fts WHERE rowid IN (SELECT m.rowid FROM search_map m JOIN search_fts_docsize d ON d.id = m.rowid WHERE m.type = ?)'),
   searchMapDeleteByType: db.prepare('DELETE FROM search_map WHERE type = ?'),
   // Insert: search_content row first (external-content protocol requires the
   // content row to exist before the fts5 shadow row is written).
@@ -98,6 +103,8 @@ const stmts = {
   searchUpdateTitle: db.prepare('UPDATE search_content SET title = ? WHERE rowid = (SELECT rowid FROM search_map WHERE id = ? AND type = ?)'),
   searchDeleteContentByRowid: db.prepare('DELETE FROM search_content WHERE rowid = ?'),
   searchDeleteByRowid: db.prepare('DELETE FROM search_fts WHERE rowid = ?'),
+  searchIsIndexed: db.prepare('SELECT 1 FROM search_fts_docsize WHERE id = ?').pluck(),
+  searchMapMove: db.prepare('UPDATE search_map SET rowid = (SELECT MAX(id) + 1 FROM search_fts_docsize) WHERE rowid = ?'),
   searchMapDeleteByRowid: db.prepare('DELETE FROM search_map WHERE rowid = ?'),
   searchContentGet: db.prepare('SELECT title, body FROM search_content WHERE rowid = ?'),
   // fts5 external-content delete command: removes the shadow row by its old
@@ -127,12 +134,17 @@ const upsertSearchEntriesBatch = db.transaction((entries) => {
     // causing duplicate search results and unbounded table growth.
     const existing = stmts.searchMapLookup.get(e.id, e.type);
     if (existing) {
-      stmts.searchDeleteByRowid.run(existing.rowid);
+      if (stmts.searchIsIndexed.get(existing.rowid)) stmts.searchDeleteByRowid.run(existing.rowid);
       stmts.searchDeleteContentByRowid.run(existing.rowid);
       stmts.searchMapDeleteByRowid.run(existing.rowid);
     }
     const result = stmts.searchInsertMap.run(e.id, e.type, e.folder || null);
-    const rid = result.lastInsertRowid;
+    let rid = result.lastInsertRowid;
+    // A new row id can be one a damaged index still holds (#959). Its old words would then find this session.
+    if (stmts.searchIsIndexed.get(rid)) {
+      stmts.searchMapMove.run(rid);
+      rid = stmts.searchMapLookup.get(e.id, e.type).rowid;
+    }
     const title = e.title || '';
     // Truncate body to FTS_BODY_MAX_CHARS: bounds search_content size and
     // keeps the fts5 index compact without sacrificing meaningful snippets
@@ -145,6 +157,12 @@ const upsertSearchEntriesBatch = db.transaction((entries) => {
   }
 });
 
+// One write to the three tables: all of it or nothing, and a busy database retries the whole of it.
+function writeWhole(fn) {
+  // `immediate`: a transaction that reads first is refused at once by a busy database instead of waiting for it.
+  runWithBusyRetry(() => db.transaction(fn).immediate());
+}
+
 function deleteSearchSession(sessionId) {
   // External-content FTS5 protocol: delete from search_fts FIRST while
   // search_content rows still exist. SQLite reads search_content to locate the
@@ -153,7 +171,7 @@ function deleteSearchSession(sessionId) {
   // search_map is deleted last because the rowid sub-select in the two DELETE
   // stmts above still needs to resolve. Kept in runWithBusyRetry (HaydnG) for
   // SQLITE_BUSY resilience under concurrent writers.
-  runWithBusyRetry(() => {
+  writeWhole(() => {
     stmts.searchDeleteBySession.run(sessionId);
     stmts.searchDeleteContentBySession.run(sessionId);
     stmts.searchMapDeleteBySession.run(sessionId);
@@ -168,7 +186,7 @@ function deleteSearchSession(sessionId) {
 function deleteSearchFolder(folder, scope) {
   if (!scope) {
     // Same external-content FTS5 ordering: FTS delete before content delete.
-    runWithBusyRetry(() => {
+    writeWhole(() => {
       stmts.searchDeleteByFolder.run(folder);
       stmts.searchDeleteContentByFolder.run(folder);
       stmts.searchMapDeleteByFolder.run(folder);
@@ -187,8 +205,8 @@ function deleteSearchFolder(folder, scope) {
   const mapSel = "SELECT rowid FROM search_map WHERE type = 'session' AND folder = ?"
     + ` AND id ${op} (${sub})`;
 
-  runWithBusyRetry(() => {
-    prepScoped(`DELETE FROM search_fts WHERE rowid IN (${mapSel})`).run(folder, ...c.params);
+  writeWhole(() => {
+    prepScoped(`DELETE FROM search_fts WHERE rowid IN (SELECT id FROM search_fts_docsize WHERE id IN (${mapSel}))`).run(folder, ...c.params);
     prepScoped(`DELETE FROM search_content WHERE rowid IN (${mapSel})`).run(folder, ...c.params);
     prepScoped(`DELETE FROM search_map WHERE rowid IN (${mapSel})`).run(folder, ...c.params);
   });
@@ -196,7 +214,7 @@ function deleteSearchFolder(folder, scope) {
 
 function deleteSearchType(type) {
   // Same external-content FTS5 ordering: FTS delete before content delete.
-  runWithBusyRetry(() => {
+  writeWhole(() => {
     stmts.searchDeleteByType.run(type);
     stmts.searchDeleteContentByType.run(type);
     stmts.searchMapDeleteByType.run(type);
@@ -213,7 +231,7 @@ function updateSearchTitle(id, type, title) {
   // is also patched: delete the old shadow row then re-insert with the new
   // title so trigram search on title reflects the rename immediately.
   try {
-    runWithBusyRetry(() => {
+    writeWhole(() => {
       const mapRow = stmts.searchMapLookup.get(id, type);
       if (!mapRow) return;
       const rid = mapRow.rowid;
@@ -224,20 +242,19 @@ function updateSearchTitle(id, type, title) {
       // Patch the fts5 index: external-content delete + reinsert.
       // The 'delete' command removes the old shadow row without touching the
       // content table; the plain insert adds the updated shadow row.
+      // A row the repair has not indexed yet gets its new title from the content table when its turn comes.
+      if (!stmts.searchIsIndexed.get(rid)) return;
       stmts.searchFtsDeleteRow.run(rid, contentRow.title, contentRow.body);
       stmts.searchFtsInsertRow.run(rid, title, contentRow.body);
     });
   } catch {}
 }
 
+/** The main-thread fallback of the search. THROWS on a failure (#959), like the scoped one below: its caller says so. */
 function searchByType(type, query, limit = 50, titleOnly = false) {
-  try {
-    // Truncation + quoting + title: filter — see search-query-util.js for the
-    // trigram-phrase rationale behind the length cap.
-    return stmts.searchQuery.all(type, buildFtsMatch(query, titleOnly), limit);
-  } catch {
-    return [];
-  }
+  // Truncation + quoting + title: filter — see search-query-util.js for the
+  // trigram-phrase rationale behind the length cap.
+  return stmts.searchQuery.all(type, buildFtsMatch(query, titleOnly), limit);
 }
 
 /** The main-thread fallback of the scoped session search (#923). THROWS on a failure: "no hits" would be a false answer. */

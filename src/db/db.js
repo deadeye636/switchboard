@@ -169,6 +169,8 @@ module.exports = {
   searchByType: searchStore.searchByType,
   searchSessionsIn: searchStore.searchSessionsIn,
   isSearchIndexPopulated: searchStore.isSearchIndexPopulated,
+  // The check and the repair of the index (#959); when they run is `src/app/search-repair.js`.
+  searchIndexRepair: require('./search-index-repair').createSearchIndexRepair(db),
   // A snapshot of what THIS run's migrations did — a value, not a getter, exactly as it always was.
   searchFtsRecreated,
   // --- settings + saved variables (settings-store.js) ---

@@ -36,6 +36,25 @@ let searchDebounceTimer = null;
 const searchClear = document.getElementById('search-clear');
 const searchTitlesToggle = document.getElementById('search-titles-toggle');
 let searchTitlesOnly = false;
+const searchNote = document.getElementById('search-note');
+
+// One line under the search field (#959). Empty hides it.
+function setSearchNote(text) {
+  if (searchNote.textContent !== text) searchNote.textContent = text;
+  searchNote.hidden = !text;
+}
+
+// The hits of one query. A search that failed throws, so the list is shown unfiltered instead of empty. Null when the field
+// holds another query by now: its own answer is on the way, or it was cleared.
+const stillAsked = (query) => searchInput.value.trim() === query;
+async function searchHits(type, query) {
+  let answer = null;
+  try { answer = await window.api.search(type, query, searchTitlesOnly); } catch { /* said below */ }
+  if (!stillAsked(query)) return null;
+  if (!answer || !answer.ok) throw new Error('search failed');
+  setSearchNote(answer.partial ? 'The search index is being repaired. Some matches may be missing.' : '');
+  return answer.results;
+}
 
 // Load persisted preference
 (async () => {
@@ -58,6 +77,7 @@ searchTitlesToggle.addEventListener('click', async () => {
 });
 
 function clearSearch() {
+  setSearchNote('');
   searchInput.value = '';
   searchBar.classList.remove('has-query');
   if (searchDebounceTimer) { clearTimeout(searchDebounceTimer); searchDebounceTimer = null; }
@@ -78,6 +98,7 @@ function clearSearch() {
 // typing — we want no results filter applied, but we must not wipe the
 // partially-typed text.
 function resetSearchFilter() {
+  setSearchNote('');
   if (activeTab === 'sessions') {
     searchMatchIds = null;
     searchMatchProjectPaths = null;
@@ -112,7 +133,8 @@ async function runSearchQuery() {
   }
   try {
     if (activeTab === 'sessions') {
-      const results = await window.api.search('session', query, searchTitlesOnly);
+      const results = await searchHits('session', query);
+      if (!results) return;
       searchMatchIds = new Set(results.map(r => r.id));
       searchMatchProjectPaths = null;
       // Also match projects by name — the custom display name or the path
@@ -129,18 +151,16 @@ async function runSearchQuery() {
       }
       refreshSidebar({ resort: true });
     } else if (activeTab === 'plans') {
-      const results = await window.api.search('plan', query, searchTitlesOnly);
+      const results = await searchHits('plan', query);
+      if (!results) return;
       const matchIds = new Set(results.map(r => r.id));
       // FTS ids for plans are the full filePath now (#227 — plans span every backend's plans dir, so a
       // bare filename is no longer unique), the same key the list is filtered by.
       renderPlans(cachedPlans.filter(p => matchIds.has(p.filePath)));
     }
   } catch {
-    if (activeTab === 'sessions') {
-      searchMatchIds = null;
-      searchMatchProjectPaths = null;
-      refreshSidebar({ resort: true });
-    }
+    resetSearchFilter();
+    setSearchNote('The search failed. The list is not filtered.');
   }
 }
 
@@ -212,4 +232,5 @@ async function triggerRebuildAndSearch() {
 // new tab. Harmless today (an empty query routes to clearSearch, a redundant re-render) but latent.
 window._cancelSearchDebounce = () => {
   if (searchDebounceTimer) { clearTimeout(searchDebounceTimer); searchDebounceTimer = null; }
+  setSearchNote('');   // it is about the search the tab switch has just emptied
 };

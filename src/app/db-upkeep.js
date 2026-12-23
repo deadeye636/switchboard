@@ -34,6 +34,8 @@ let ran = false;
  *   fullVacuum / autoVacuumMode — the compact.js surface, through the db.js façade
  * @param {Map} context.activeSessions  live sessions; a non-empty map defers the expensive form
  * @param {() => boolean} context.getAppQuitting  a quit that beat the timer must not start a VACUUM
+ * @param {() => Promise<void>} [context.repairSearchIndex]  runs before the scheduled pass (#959): a rebuilt index is merged and
+ *   its old pages handed back by the pass that follows
  * @param {object} context.log
  */
 function init(context) {
@@ -114,9 +116,10 @@ function start({ delayMs = DEFAULT_DELAY_MS } = {}) {
   if (timer) return timer;
   timer = setTimeout(() => {
     timer = null;
-    try { runUpkeep(); } catch (err) {
-      ctx.log.warn('[db-upkeep] pass failed:', err && err.message ? err.message : err);
-    }
+    Promise.resolve()
+      .then(() => (ctx.repairSearchIndex ? ctx.repairSearchIndex() : undefined))
+      .then(() => runUpkeep())
+      .catch((err) => { ctx.log.warn('[db-upkeep] pass failed:', err && err.message ? err.message : err); });
   }, delayMs);
   if (typeof timer.unref === 'function') timer.unref();
   return timer;

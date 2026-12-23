@@ -63,7 +63,7 @@ probe('getStatsFirstDate', () => db.getStatsFirstDate());
 probe('getStatsProjectPaths', () => db.getStatsProjectPaths());
 probe('isSearchIndexPopulated', () => db.isSearchIndexPopulated());
 // The third argument is `limit`, not `titleOnly`. Passing a boolean bound `false` as the limit,
-// better-sqlite3 rejected it, searchByType's own catch returned [] — so this line reported "array(0)"
+// better-sqlite3 rejected it, and searchByType, which caught its errors until #959, returned [] — so this line reported "array(0)"
 // forever and verified nothing. It was wrong in the pre-split code too, which is why the old/new
 // comparison never noticed.
 probe('searchByType', () => db.searchByType('session', 'the', 50, false));
