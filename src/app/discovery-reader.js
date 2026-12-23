@@ -180,8 +180,12 @@ function createDiscoveryReader(deps = {}) {
       try {
         const derived = derive();
         if (!derived || typeof deps.searchSessions !== 'function') return unavailable('searchSessions: a reader is missing');
-        const { rows, error } = filtered(derived, args);
+        const { rows: matching, error } = filtered(derived, args);
         if (error) return { ok: false, error };
+        // The caller's own session is left out: it holds the question, so it would match nearly every search. Asked by id
+        // and not by `self`, which a call that names its own project does not carry (spec 51).
+        const own = ownCallerId();
+        const rows = matching.filter((e) => e.row.sessionId !== own);
         const limit = clamp(args.limit, LIMITS.hits.def, LIMITS.hits.max);
         // One more than asked for, so the answer can say whether hits were left out.
         const hits = rows.length ? await deps.searchSessions(rows.map((e) => e.row.sessionId), args.query, limit + 1) : [];
@@ -193,8 +197,8 @@ function createDiscoveryReader(deps = {}) {
           searched: rows.length,
           more: found.length > limit,
           sessions: found.slice(0, limit).map((h) => {
-            const { id, title, backend, lastActivity, self } = byId.get(h.id);
-            return { id, title, backend, lastActivity, matchIn: h.matchIn, snippet: h.snippet, self };
+            const { id, title, backend, lastActivity } = byId.get(h.id);
+            return { id, title, backend, lastActivity, matchIn: h.matchIn, snippet: h.snippet };
           }),
           note: SEARCH_NOTE,
         };

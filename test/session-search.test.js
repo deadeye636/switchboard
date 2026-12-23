@@ -152,13 +152,13 @@ test('the search is asked only about sessions the list would show, and keeps the
   const rows = [row('a', mine), row('named', mine, { backendId: 'beta' }), row('self', mine), row('old', mine), row('sub', mine, { parentSessionId: 'a' }), row('theirs', tempProject())];
   const { reader, asked } = readerWith(mine, rows, { hits: [{ id: 'named', matchIn: 'text', snippet: 's1' }, { id: 'theirs', matchIn: 'text', snippet: 'SECRET' }, { id: 'a', matchIn: 'title', snippet: 's2' }] });
   const res = await reader.searchSessions({ query: 'needle' });
-  assert.deepEqual([...asked[0].ids].sort(), ['a', 'named', 'self']);
+  assert.deepEqual([...asked[0].ids].sort(), ['a', 'named'], 'not the caller itself, which holds the question');
   assert.equal(asked[0].limit, 21, 'one more than the default, to know about more');
   assert.deepEqual(res, {
-    ok: true, searched: 3, more: false, note: SEARCH_NOTE,
+    ok: true, searched: 2, more: false, note: SEARCH_NOTE,
     sessions: [
-      { id: 'named', title: 'Given Name', backend: { id: 'beta', label: 'Beta CLI' }, lastActivity: '2026-10-02T10:00:00.000Z', matchIn: 'text', snippet: 's1', self: false },
-      { id: 'a', title: 'title a', backend: { id: 'alpha', label: 'Alpha CLI' }, lastActivity: '2026-10-02T10:00:00.000Z', matchIn: 'title', snippet: 's2', self: false },
+      { id: 'named', title: 'Given Name', backend: { id: 'beta', label: 'Beta CLI' }, lastActivity: '2026-10-02T10:00:00.000Z', matchIn: 'text', snippet: 's1' },
+      { id: 'a', title: 'title a', backend: { id: 'alpha', label: 'Alpha CLI' }, lastActivity: '2026-10-02T10:00:00.000Z', matchIn: 'title', snippet: 's2' },
     ],
   });
   assert.ok(!JSON.stringify(res).includes(path.basename(mine)), 'no path');
@@ -193,6 +193,10 @@ test('another project is searched only after the read check passed', async () =>
   const granted = readerWith(mine, rows, { access: { check: async (kind) => { assert.equal(kind, 'read'); return { ok: true, path: other }; } } });
   await granted.reader.searchSessions({ query: 'needle', project: 'x' });
   assert.deepEqual(granted.asked[0].ids, ['b']);
+  // Its own project by name: the caller's session stays out there too.
+  const own = readerWith(mine, [...rows, row('self', mine)], { access: { check: async () => ({ ok: true, path: mine }) } });
+  await own.reader.searchSessions({ query: 'needle', project: 'mine' });
+  assert.deepEqual(own.asked[0].ids, ['a']);
 });
 
 test('the filters: backend by id or label, both ends of the time range, part of the full title', () => {

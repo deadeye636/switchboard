@@ -98,7 +98,7 @@ returned, total, more, text }`.
 ## Searching (#923)
 
 `searchSessions` finds a session by its text through the app's existing full-text index; it reads no transcript. A hit is
-`{ id, title, backend, lastActivity, matchIn, snippet, self }`: `matchIn` is `text` or `title`, `snippet` is about 200
+`{ id, title, backend, lastActivity, matchIn, snippet }`: `matchIn` is `text` or `title`, `snippet` is about 200
 characters around the first occurrence. The answer also carries `searched` (how many sessions were in scope), `more` (hits
 were left out) and `note` (the limit below). The intended order is search, then `readSession` on the hits; the tool
 descriptions say so.
@@ -107,6 +107,8 @@ descriptions say so.
   archived rows, the filters) and hands those ids to the index. The sidebar's search takes the best 50 rows of all projects;
   filtered afterwards, that loses hits. Measured on one real index: for one common word none of the 100 hits of the largest
   project was among those 50. The bounded query took 2 to 17 ms.
+- **The caller's own session is left out** (seen with a real model, 2026-12-23): it holds the question, so it matched the
+  words being looked for and was once the only hit.
 - **A failed search is an error, never an empty list.** The worker client answers `null` for a lost, timed out or failed
   query, where the search bar gets `[]`. A timeout has no main-thread fallback. An index with no session in it yet (being
   rebuilt after an upgrade) is a failure too; one that is half rebuilt is not recognised.

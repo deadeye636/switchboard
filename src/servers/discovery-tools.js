@@ -48,7 +48,7 @@ const DISCOVERY_TOOLS = [
   },
   {
     name: 'searchSessions',
-    description: `Find sessions of this project by text, best match first. Search first, then read only the sessions you need with readSession. The answer holds one short excerpt per session, not its turns. Only the beginning of each session is searched, so no hit does not mean the text never came up. ${DATA_NOTE}`,
+    description: `Find other sessions of this project by text, best match first; your own is left out. Search first, then read only the sessions you need with readSession. The answer holds one short excerpt per session, not its turns. Only the beginning of each session is searched, so no hit does not mean the text never came up. ${DATA_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
