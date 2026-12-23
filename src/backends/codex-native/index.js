@@ -145,6 +145,7 @@ module.exports = {
     mcpReloadResult: protocol.mcpReloadResult,
   },
   cliHomeEnv: codex.cliHomeEnv,
+  prepareIsolatedHome: codex.prepareIsolatedHome,
   changelogSource: null,   // the same CLI as `codex`, which already names its changelog — asking twice lists it twice
   supportsFork: true,      // `thread/fork` (measured)
   supportsSubagents: false,

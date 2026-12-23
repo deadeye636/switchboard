@@ -920,11 +920,17 @@
   function integrationsHtml(backend, ctx) {
     const spec = backend.integrations;
     if (!spec || !Array.isArray(spec.fields)) return '';
-    // `toggle` is the only type that exists. An unknown type must render NOTHING rather than fall
+    // `toggle` and `select` are the types that exist. An unknown type must render NOTHING rather than fall
     // through to a checkbox — a control that stores something other than what it shows is worse than an
     // absent one. A new type adds a branch here.
-    const fields = spec.fields.filter(f => f.type === 'toggle');
+    const fields = spec.fields.filter(f => f.type === 'toggle' || f.type === 'select');
     if (!fields.length) return '';
+    const control = (f) => {
+      if (f.type === 'toggle') return `<label class="settings-toggle"><input type="checkbox" id="${esc(f.domId)}" ${ctx.fieldValue(f.id, false) ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>`;
+      const value = ctx.fieldValue(f.id, f.default);
+      return `<select class="settings-select" id="${esc(f.domId)}">${(f.choices || []).map(c =>
+        `<option value="${esc(c)}" ${c === value ? 'selected' : ''}>${esc((f.choiceLabels || {})[c] || c)}</option>`).join('')}</select>`;
+    };
     return `
       <div class="settings-section">
         <div class="settings-section-title">${esc(spec.title || 'Integrations')}</div>
@@ -938,7 +944,7 @@
             ${window.modelChoices.moreHtml(f)}
           </div>
           <div class="settings-field-control">
-            <label class="settings-toggle"><input type="checkbox" id="${esc(f.domId)}" ${ctx.fieldValue(f.id, false) ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
+            ${control(f)}
           </div>
         </div>`).join('')}
       </div>`;

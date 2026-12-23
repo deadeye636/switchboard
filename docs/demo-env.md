@@ -58,12 +58,35 @@ loaded once `CLAUDE_CONFIG_DIR` is set, on every Claude version measured (2.1.34
 projects lie outside your home. For an isolated instance whose project lies **inside** your home the versions differ:
 2.1.340 walks up from the project, reaches your home and loads `~/.claude/CLAUDE.md` and `~/.claude/rules` as the
 memory of a parent folder (without the files those import); 2.1.352 skips your home's `.claude` there too. The
-changelog puts that change in 2.1.347 and calls it breaking. A session that needs your global instructions can
-get them on every version without Switchboard writing anything into `~/.claude`: put `@~/.claude/CLAUDE.md` (and one
-`@~/.claude/rules/<file>.md` line per rule) into the store's `CLAUDE.md`; an imported file's own imports come along.
-Linking the store's `rules` folder to `~/.claude/rules` with a directory junction is read like a real folder too, but
-then a session in the isolated instance can change your real rules. `docs/backend-formats.md` (Claude) has the
+changelog puts that change in 2.1.347 and calls it breaking. `docs/backend-formats.md` (Claude) has the
 measurement.
+
+**Giving a demo session your global instructions (#938).** Settings → Backends → Claude → Integrations has "Your global
+Claude instructions". The field is there only in an isolated instance, and it applies from the next session start:
+
+| Level | What the session reads | Where Claude's edits land |
+|---|---|---|
+| **Off** (default) | only the demo store's own instructions | the demo store |
+| **Read** | also your `~/.claude/CLAUDE.md` and rules | Claude's edit tools are refused under `~/.claude` |
+| **Shared** | the same as Read | your real files, the rules folder included |
+
+Before each Claude launch Switchboard brings the store to that level:
+
+- `CLAUDE.md` gets a marked block with the import lines. Text of your own around it stays.
+- `rules/switchboard-global` holds copies of the rules an import would change (one with a `paths:` header loads always
+  once it is imported). An edit Claude makes there is lost at the next launch. Under Shared the same name is a link to
+  your real rules folder.
+- `settings.json` gets the entry `Edit(~/.claude/**)` under `permissions.deny`, for Read only.
+- A store whose `rules` folder is a link of your own is left as it is, and a `CLAUDE.md` or `settings.json` that is a
+  link is not replaced. The log says so (`[global-instructions]`); remove the link to use the setting.
+- `.switchboard-global-instructions.json` records which of these Switchboard added. Off takes back those and nothing else.
+
+A rule file you add or change while a session runs reaches it with the next launch. Under Shared, new rule files are in
+the linked folder at once, and Claude decides when it reads them.
+
+Read stops the edit tools, not a shell command, and a session in Restricted mode ignores `settings.json` and so the
+refusal. Shared means a test in the demo can change the instructions every Claude session on your machine reads. Set it
+back to Off and start one session before you delete a demo store by hand: that removes the link to your real rules.
 
 **The login.** Credentials live in the CLI's home, so an isolated home starts out logged out. The demo gets a login of
 its own, made once per CLI and kept until that home is deleted:

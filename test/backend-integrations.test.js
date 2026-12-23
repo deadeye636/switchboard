@@ -39,8 +39,9 @@ test('an integrations declaration is complete and typed', () => {
     for (const f of spec.fields) {
       assert.ok(f.id, `${backend.id}: an integration field needs an id — it IS the setting key`);
       assert.ok(f.domId, `${backend.id}.${f.id} needs a domId — settings-panel.js finds the control by it`);
-      assert.equal(f.type, 'toggle',
-        `${backend.id}.${f.id}: "toggle" is the only type backends-panel.js renders; a new one needs a branch there`);
+      assert.ok(['toggle', 'select'].includes(f.type),
+        `${backend.id}.${f.id}: "toggle" and "select" are the types backends-panel.js renders; a new one needs a branch there`);
+      if (f.type === 'select') assert.ok(f.choices.includes(f.default), `${backend.id}.${f.id}: the default is one of the choices`);
       assert.ok(f.label, `${backend.id}.${f.id} needs a label — it is rendered`);
       assert.ok(f.description, `${backend.id}.${f.id} needs a description — every other settings control has one`);
     }
@@ -72,7 +73,7 @@ test('every backend carries its own one-line description', () => {
 // fields off the descriptor, so a capability that is not named there simply never arrives — which looks
 // exactly like "the backend declares nothing" and renders nothing, with no error.
 test('backends-list carries the integrations declaration over IPC', () => {
-  assert.match(read('src/main.js'), /integrations:\s*b\.integrations/,
+  assert.match(read('src/main.js'), /integrations:\s*backends\.integrationsOf\(b\)/,
     'main.js `backends-list` must pass `integrations` through, or the panel never sees it');
   assert.match(read('src/main.js'), /endpointEnv:\s*b\.endpointEnv/,
     'main.js `backends-list` must pass `endpointEnv` through, or the profile editor hides the Endpoint fields for every base');

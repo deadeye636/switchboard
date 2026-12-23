@@ -635,6 +635,11 @@ test('every backend declares cliHomeEnv — an isolated CLI home or an honest nu
   }
 });
 
+test('every backend answers prepareIsolatedHome, and only the Claude family has something to give (#938)', () => {
+  const answers = Object.fromEntries(READY.map(b => [b.id, b.prepareIsolatedHome === null ? null : typeof b.prepareIsolatedHome]));
+  for (const [id, answer] of Object.entries(answers)) assert.equal(answer, /^claude/.test(id) ? 'function' : null, id);
+});
+
 // #193: session lineage is a NEUTRAL feature — the core stamps lineageParentId at one sink by calling each
 // backend's resolveLineage(row). Every backend must ANSWER the hook, even if only to decline (return null),
 // so no backend's provenance can quietly hard-wire itself into the core. A backend that DOES record a link

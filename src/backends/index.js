@@ -330,6 +330,8 @@ function profileToDescriptor(p) {
     // base's too (#241). Without forwarding it, a template launched from an isolated instance would write
     // into the user's real store while its base backend wrote into the demo one.
     cliHomeEnv: base && typeof base.cliHomeEnv === 'function' ? base.cliHomeEnv : () => null,
+    // …and so is what that home is given before a launch (#938): a template starts in the same store.
+    prepareIsolatedHome: base ? base.prepareIsolatedHome || null : null,
     probe: base && typeof base.probe === 'function' ? base.probe : undefined,
     // A template's CLI reads the base's customization directories, because it IS the base's binary
     // reading the base's home (#605). Left off, `app/skills.js` — which resolves the descriptor from the
@@ -880,8 +882,20 @@ function _seedDefaults() {
 
 _seedDefaults();
 
+/**
+ * The backend's declared integrations as this instance shows them. A field marked `isolatedOnly` (#938) means something
+ * only where the CLI runs on a home of its own, so a normal instance does not get it. Null when nothing is left.
+ */
+function integrationsOf(b) {
+  const spec = b && b.integrations;
+  if (!spec) return null;
+  const isolated = typeof b.cliHomeEnv === 'function' && b.cliHomeEnv() !== null;
+  const fields = (spec.fields || []).filter(f => isolated || !f.isolatedOnly);
+  return fields.length ? { ...spec, fields } : null;
+}
+
 module.exports = {
-  init, register, get, has, list, backendCoreEnv,
+  init, register, get, has, list, backendCoreEnv, integrationsOf,
   getDefaultLaunchTarget, forgetPathListing, isEnabled, isLaunchable, launchable, launchableIds, isOpenerFor, oneAskerPerCli, openerFor, recordOwnerOf, rowOwnerOf, cliOwnerOf, storesRead, usageReaders, storeIsRead, profileToDescriptor,
   _resetForTests, _seedDefaults, plannedDummy,
 };

@@ -1086,6 +1086,16 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // identity, #869). A backend that does not ask for it ignores it.
         terminalTag,
       });
+      // An isolated instance's CLI home may be given something of the user's before the CLI reads it (#938). The hook does
+      // nothing in a normal instance, takes the global settings blob and names its own key there; it never fails a launch.
+      if (typeof backend.prepareIsolatedHome === 'function') {
+        try {
+          const prepared = backend.prepareIsolatedHome({ settings: ctx.getSetting('global') || {}, log: ctx.log });
+          if (prepared && prepared !== 'off') ctx.log.info(`[isolated-home] session=${sessionId} ${backend.id}: ${prepared}`);
+        } catch (err) {
+          ctx.log.warn(`[isolated-home] session=${sessionId} could not be prepared: ${err.message}`);
+        }
+      }
       // LIVE RE-IDENTIFICATION (#223). A backend that can tell us mid-flight that this terminal moved to
       // a new session id gets the chance to set that up now: it receives the terminal's tag and the URL
       // our ingest listens on, and answers with whatever its launch needs. Claude writes a per-spawn hook

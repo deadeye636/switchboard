@@ -423,6 +423,7 @@
     const documentPreviewMaxKBValue = fieldValue('documentPreviewMaxKB', 2048);
     const documentPdfThumbnailsValue = fieldValue('documentPdfThumbnails', true);
     const attentionHooksValue = fieldValue('attentionHooks', false);
+    const isolatedGlobalInstructionsValue = fieldValue('isolatedGlobalInstructions', 'off');
     const secretRefCleanupValue = fieldValue('secretRefCleanupOnSessionStop', true);
     const secretRefSweepValue = fieldValue('secretRefSweepMinutes', 0);
     // Two shells, split by intent (T-2.5): `shellProfile` hosts Claude and every backend CLI
@@ -1750,6 +1751,11 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         {
           const el = settingsViewerBody.querySelector('#sv-attention-hooks');
           settings.attentionHooks = el ? el.checked : attentionHooksValue;
+        }
+        {
+          // The same page, drawn only in an isolated instance (#938); without the control the stored value stays.
+          const el = settingsViewerBody.querySelector('#sv-isolated-global-instructions');
+          settings.isolatedGlobalInstructions = el ? el.value : isolatedGlobalInstructionsValue;
         }
         const svSecretCleanup = settingsViewerBody.querySelector('#sv-secret-ref-cleanup');
         if (svSecretCleanup) settings.secretRefCleanupOnSessionStop = svSecretCleanup.checked;

@@ -223,6 +223,7 @@ module.exports = {
     runtimeExtension.writeRuntimeExtension({ dir, tag, options, log }),
   releaseRuntimeExtension: (file, log) => runtimeExtension.removeRuntimeExtension(file, log),
   cliHomeEnv: pi.cliHomeEnv,
+  prepareIsolatedHome: pi.prepareIsolatedHome,
   changelogSource: null,   // the same CLI as `pi`, which already names its changelog — asking twice lists it twice
   supportsFork: true,      // `pi --mode rpc --fork <id>` — the flag is Pi's, not the mode's
   supportsSubagents: false,

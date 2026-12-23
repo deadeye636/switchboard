@@ -1506,6 +1506,12 @@ what a level the model does not list does (the last bullet but one); everything 
   directory's `CLAUDE.md` holding `@~/.claude/CLAUDE.md` and `@~/.claude/rules/<file>.md`, all of them load on both
   versions, the imported file's own import included; with its `rules` folder a directory junction to the home's
   `rules`, the rule loads too and is listed under its real path. `scripts/measure-claude-config-dir.js` repeats it.
+  **Measured for #938 on 2.1.357:** a rule with a `paths:` header is left out at the start when it is read from a `rules`
+  folder, and loads **always** when it is imported, so an import drops the condition. A link or a real folder one level
+  inside the store's own `rules` is read recursively like the folder itself, `paths:` included, beside the store's own
+  rules. A `permissions.deny` entry `Edit(~/.claude/**)` in the store's `settings.json` refuses the Edit and Write tools on
+  files there even under `--permission-mode bypassPermissions` (one Haiku turn each); `~` is the user's home there,
+  not the config directory. An edit through a `rules` link reaches the real file.
 - **Claude: a session of another account (#927, measured on 2.1.340 and 2.1.352 with `claude-haiku-4-5`, a copy of
   a test session whose `session-owner` names another account and organization).** A transcript records its owner as
   `{type:'session-owner', accountUuid, organizationUuid}`, written again at every turn (so the last one counts; a

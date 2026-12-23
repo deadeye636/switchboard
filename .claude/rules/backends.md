@@ -891,6 +891,14 @@ on a running session is worse than a missed one, so the hook fails toward silenc
 measured there, and the rule has no parents elsewhere) and nothing for a network path, which the rule's synchronous
 real-path walk would otherwise touch on the main thread (#780).
 
+## What an isolated home is given: `prepareIsolatedHome` (#938)
+
+Called by the spawn path before every launch with the global settings; `null` on every backend but the Claude family. It
+works only with the store override set, stays synchronous (sessions restored at once share one store), and takes back only
+what its state file says it added. A setting of that kind is an `integrations` field with `isolatedOnly: true`, not a
+`configFields` option: the store is one for all sessions, so a per-project or per-session value would contradict itself.
+Claude's levels and what each writes: `docs/demo-env.md`; the measurements behind them: `docs/backend-formats.md`.
+
 ## "Is something else already running this session?" is THREE hooks (#172, #607)
 
 `liveOwnersCached()` reads a cache and **never spawns**; `refreshLiveOwners()` is the one that costs a

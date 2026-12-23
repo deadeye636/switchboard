@@ -230,6 +230,7 @@ module.exports = {
   // point our scan at a demo store, but cannot move agy's own writes there. Declining is the honest
   // answer; a made-up variable would look like isolation and silently not be one.
   cliHomeEnv: () => null,
+  prepareIsolatedHome: null,   // #938: declined, only Claude has the setting
   label: 'Antigravity CLI',
   description: "Google's terminal coding agent.",   // shown in the Backends settings list (#212)
   tier: 1,

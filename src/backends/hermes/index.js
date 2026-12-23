@@ -248,6 +248,7 @@ module.exports = {
   // backend, and a backend without a public changelog simply declares nothing.
   changelogSource,
   cliHomeEnv,
+  prepareIsolatedHome: null,   // #938: declined, only Claude has the setting
   label: 'Hermes',
   description: 'General AI agent with its own session store.',   // shown in the Backends settings list (#212)
   tier: 1,

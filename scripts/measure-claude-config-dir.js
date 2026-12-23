@@ -16,7 +16,8 @@
 //   node scripts/measure-claude-config-dir.js --dir <folder outside your home> <claude executable> [<another> ...]
 //
 // Prints one line per executable and case, naming the loaded files relative to the case folder. Everything is
-// written under a fresh folder inside --dir and removed at the end.
+// written under a fresh folder inside --dir and removed at the end. The cases added for #938 cover a rule with a
+// `paths:` header, a link inside the store's own `rules`, and what the app writes for the levels `read` and `shared`.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -31,6 +32,8 @@ function layout(base, name, setup, projectInHome) {
   write(path.join(home, '.claude', 'CLAUDE.md'), 'MARKER-GLOBAL\n@./nested.md\n');
   write(path.join(home, '.claude', 'nested.md'), 'MARKER-NESTED\n');
   write(path.join(home, '.claude', 'rules', 'r1.md'), 'MARKER-RULE\n');
+  write(path.join(home, '.claude', 'rules', 'scoped.md'), '---\npaths:\n  - "nowhere/*.md"\n---\nMARKER-SCOPED\n');
+  write(path.join(home, '.claude', 'rules', 'sub', 'r2.md'), 'MARKER-SUB\n');
   const cfg = path.join(root, 'cfg');
   const proj = projectInHome ? path.join(home, 'work', 'proj') : path.join(root, 'proj');
   fs.mkdirSync(cfg, { recursive: true });
@@ -84,6 +87,9 @@ function run(exe, { root, home, cfg, proj }, useCfg) {
   });
 }
 
+const applyLevel = (level, home, cfg) => require('../src/backends/claude/global-instructions')
+  .apply({ level, store: cfg, home: path.join(home, '.claude') });
+
 const CASES = [
   ['no CLAUDE_CONFIG_DIR', null, false],
   ['config dir, empty', null, true],
@@ -92,6 +98,18 @@ const CASES = [
     write(path.join(cfg, 'CLAUDE.md'), 'MARKER-CFG\n@~/.claude/CLAUDE.md\n');
     fs.symlinkSync(path.join(home, '.claude', 'rules'), path.join(cfg, 'rules'), 'junction');
   }, true],
+  // #938: a rule with a `paths:` header, imported and through a link that is one folder INSIDE the store's own `rules`.
+  ['config dir, scoped import', ({ cfg }) => write(path.join(cfg, 'CLAUDE.md'), '@~/.claude/rules/scoped.md\n'), true],
+  ['config dir, link inside rules', ({ home, cfg }) => {
+    write(path.join(cfg, 'rules', 'own.md'), 'MARKER-OWN\n');
+    fs.symlinkSync(path.join(home, '.claude', 'rules'), path.join(cfg, 'rules', 'global'), 'junction');
+  }, true],
+  ['config dir, copied rules', ({ home, cfg }) => {
+    fs.cpSync(path.join(home, '.claude', 'rules'), path.join(cfg, 'rules', 'global'), { recursive: true });
+  }, true],
+  // What the app itself writes for the two levels of `isolatedGlobalInstructions`.
+  ['level read', ({ home, cfg }) => applyLevel('read', home, cfg), true],
+  ['level shared', ({ home, cfg }) => applyLevel('shared', home, cfg), true],
   ['config dir, project in home', null, true, true],
 ];
 
@@ -117,10 +135,17 @@ async function main() {
   const base = fs.mkdtempSync(path.join(dir, 'sb-claude-config-dir-'));
   try {
     for (const exe of exes) {
-      for (const [i, [name, setup, useCfg, projectInHome]] of CASES.entries()) {
-        const l = layout(path.join(base, String(exes.indexOf(exe))), `case${i}`, setup, projectInHome);
-        console.log(`${path.basename(exe)} #${exes.indexOf(exe)}  ${name.padEnd(28)} ${await run(exe, l, useCfg)}`);
-      }
+      // Three at a time: each case has a home of its own, and a CLI start is mostly waiting.
+      const answers = [];
+      const queue = [...CASES.entries()];
+      await Promise.all(Array.from({ length: 3 }, async () => {
+        for (let next = queue.shift(); next; next = queue.shift()) {
+          const [i, [, setup, useCfg, projectInHome]] = next;
+          const l = layout(path.join(base, String(exes.indexOf(exe))), `case${i}`, setup, projectInHome);
+          answers[i] = await run(exe, l, useCfg);
+        }
+      }));
+      CASES.forEach(([name], i) => console.log(`${path.basename(exe)} #${exes.indexOf(exe)}  ${name.padEnd(30)} ${answers[i]}`));
     }
   } finally {
     try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* a child may still hold a file; the OS clears temp */ }

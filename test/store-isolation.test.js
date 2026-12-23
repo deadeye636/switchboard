@@ -84,6 +84,9 @@ const EXEMPT = new Map([
   ['src/backends/claude/usage.js',
     'reads the account limits the CLI cached, which are a property of the ACCOUNT rather than of the store, '
     + 'and follows CLAUDE_CONFIG_DIR when the CLI was pointed elsewhere'],
+  ['src/backends/claude/global-instructions.js',
+    '#938: brings the REAL global instructions into an isolated store, so it has to name both homes; it runs only with '
+    + 'the override set and writes nothing under the real one'],
   ['src/backends/agy/usage.js',
     'has an override of its own, SWITCHBOARD_AGY_CREDS — the credentials file is not under the sessions store'],
 ]);

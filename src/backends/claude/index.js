@@ -42,6 +42,7 @@ const AGENT_TOOL_WORDS = Object.freeze({
   Bash: 'shell',
 });
 const plugins = require('./plugins');
+const globalInstructions = require('./global-instructions');
 // Who is holding a session right now (#172) — the CLI is the only one that knows.
 const liveAgents = require('./live-agents');
 const { findOnPath, readFileTailAsync, MAX_TAIL_BYTES } = require('../file-store');
@@ -727,6 +728,8 @@ module.exports = {
   // backend, and a backend without a public changelog simply declares nothing.
   changelogSource,
   cliHomeEnv,
+  // #938: which of the user's global instructions a session of an ISOLATED instance sees; its setting is below.
+  prepareIsolatedHome: globalInstructions.prepareIsolatedHome,
   // #927: a session of another account stops the CLI at a dialog nobody sees; the app asks first (`./session-owner.js`).
   resumeAccount: require('./session-owner').resumeAccount,
   // #935: an untrusted --add-dir stops terminal Claude at a question no hook reports; the app says it waits.
@@ -1349,6 +1352,23 @@ description:
         description: 'More reliable attention detection than the terminal check alone.',
         // Plain text: `integrationsHtml` writes `description` raw and `more` escaped, so no markup in either.
         more: 'Catches permission and tool prompts the terminal heuristic can miss. Adds a reversible hook to ~/.claude/settings.json; turning this off removes it again.',
+      },
+      {
+        // #938. Global and not a launch option: it shapes the one store every session of this instance shares.
+        id: globalInstructions.SETTING,
+        domId: 'sv-isolated-global-instructions',
+        type: 'select',
+        isolatedOnly: true,
+        choices: globalInstructions.LEVELS,
+        choiceLabels: {
+          off: 'Off: only this instance\'s own',
+          read: 'Read: Claude sees them, its edits are refused',
+          shared: 'Shared: Claude can change your real files',
+        },
+        default: 'off',
+        label: 'Your global Claude instructions',
+        description: 'What sessions of this isolated instance see of your ~/.claude/CLAUDE.md and rules.',
+        more: 'Applies from the next session start. Read refuses Claude\'s edit tools anywhere under ~/.claude, but not a shell command, and Restricted mode ignores the refusal. Shared links your real rules folder into this instance: a test here can then change the instructions every Claude session on this machine reads.',
       },
     ],
   },

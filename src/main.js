@@ -1897,7 +1897,7 @@ ipcMain.handle('backends-list', () => {
       // own settings.json, so it belongs to Claude and not to a generic app section. The DECLARATION
       // crosses IPC, exactly like `usage` above: the settings panel renders what is declared and names
       // no backend. A backend without integrations sends null and gets no section.
-      integrations: b.integrations || null,
+      integrations: backends.integrationsOf(b),
       // Which env-var family this CLI reads its endpoint from (#212), or null. The profile editor shows
       // its Endpoint fields only for a base that declares one — it used to ask whether the id was
       // `claude`. A TEMPLATE always sends null: `profileToDescriptor` builds an explicit field list and

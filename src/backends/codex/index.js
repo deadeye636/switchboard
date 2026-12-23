@@ -257,6 +257,7 @@ module.exports = {
   // backend, and a backend without a public changelog simply declares nothing.
   changelogSource,
   cliHomeEnv,
+  prepareIsolatedHome: null,   // #938: declined, only Claude has the setting
   label: 'Codex',
   description: "OpenAI's terminal coding agent.",   // shown in the Backends settings list (#212)
   tier: 1,
