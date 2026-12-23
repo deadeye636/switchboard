@@ -113,6 +113,8 @@ window.__sessionDragId = null;
     // side only asks. Hence no `hostId`, no home to park at, and a tab id that carries the `ref`.
     preview: { instanced: true, title: 'Preview', watched: false },
     diff: { instanced: true, title: 'Diff', watched: false },
+    // A session's built-in browser (#952): the ref is the session id, the owner browser-pane.js.
+    browser: { instanced: true, title: 'Browser', watched: false },
     jsonl: { hostId: 'jsonl-viewer', title: 'Messages', watched: true },
     plan: { hostId: 'plan-viewer', title: 'Plan', watched: true, load: 'loadPlans' },
     stats: { hostId: 'stats-viewer', title: 'Activity', watched: true, close: 'admin', load: 'loadStats' },
@@ -152,8 +154,20 @@ window.__sessionDragId = null;
   const canLeaveWindow = (tab) => !!(isViewTab(tab)
     && !isInstancedKind(tab.kind)
     && VIEW_KINDS[tab.kind].load);
+  // Who owns the element of an instanced tab: file-panel.js, or browser-pane.js for a browser.
+  const instanceOwner = (kind) => (kind === 'browser' ? {
+    host: (ref) => window.browserPane?.hostFor(ref) || null,
+    label: (ref) => window.browserPane?.labelFor(ref),
+    session: (ref) => window.browserPane?.sessionFor(ref) || null,
+    close: (ref) => window.browserPane?.closeInstance(ref),
+  } : {
+    host: (ref) => (typeof window.filePanelHostFor === 'function' ? window.filePanelHostFor(kind, ref) : null),
+    label: (ref) => (typeof window.filePanelTabLabel === 'function' ? window.filePanelTabLabel(kind, ref) : ''),
+    session: (ref) => window.filePanelSessionFor?.(kind, ref) || null,
+    close: (ref) => window.filePanelCloseInstance?.(kind, ref),
+  });
   const hostElementFor = (kind, ref) => (isInstancedKind(kind)
-    ? (typeof window.filePanelHostFor === 'function' ? window.filePanelHostFor(kind, ref) : null)
+    ? instanceOwner(kind).host(ref)
     : document.getElementById(VIEW_KINDS[kind].hostId));
 
   // Where each view element came from, remembered the first time it is adopted.
@@ -1310,9 +1324,7 @@ window.__sessionDragId = null;
   // session whose transcript it is); the kind's own title is the fallback.
   function viewTabLabel(tab) {
     const spec = VIEW_KINDS[tab.kind];
-    if (isInstancedKind(tab.kind) && typeof window.filePanelTabLabel === 'function') {
-      return window.filePanelTabLabel(tab.kind, tab.ref) || spec.title;
-    }
+    if (isInstancedKind(tab.kind)) return instanceOwner(tab.kind).label(tab.ref) || spec.title;
     return spec.title;
   }
 
@@ -1453,9 +1465,9 @@ window.__sessionDragId = null;
     // A caller that already knows wins over the lookup, because the caller may be the reason the lookup
     // can no longer answer: the file panel's own close removes its entry before telling us (#421).
     const returnTo = cameFrom
-      || (isInstancedKind(kind) ? (window.filePanelSessionFor?.(kind, ref) || null) : null);
+      || (isInstancedKind(kind) ? instanceOwner(kind).session(ref) : null);
     // An instanced view is destroyed, not hidden — its owner answers an unresolved diff on the way out.
-    if (closeTheView && isInstancedKind(kind)) window.filePanelCloseInstance?.(kind, ref);
+    if (closeTheView && isInstancedKind(kind)) instanceOwner(kind).close(ref);
     else if (closeTheView) hideViewElement(kind);
     tree = PaneTree.closeTab(tree, leaf.id, tabId);
     // …and only if that session is still a tab in the SAME pane. Reaching into another pane would move
@@ -1660,6 +1672,16 @@ window.__sessionDragId = null;
       sidebarBtn.dataset.sidebarSession = sessionId;
       if (typeof sessionSidebarIsOpen === 'function') sidebarBtn.classList.toggle('active', sessionSidebarIsOpen(sessionId));
       tools.appendChild(sidebarBtn);
+    }
+
+    // The session's built-in browser (#952), offered only while one runs.
+    if (window.browserPane) {
+      const browserBtn = btn('Browser', window.browserPane.icon('globe'), () => window.browserPane.toggle(sessionId));
+      browserBtn.dataset.browserSession = sessionId;
+      browserBtn.hidden = !window.browserPane.isActive(sessionId);
+      browserBtn.classList.toggle('active', window.browserPane.isOpen(sessionId));
+      tools.appendChild(browserBtn);
+      window.browserPane.offer(sessionId);
     }
 
     tools.appendChild(btn('Tasks for this session',
@@ -2122,7 +2144,7 @@ window.__sessionDragId = null;
       if (isViewTab(tab)) {
         // An instanced view is destroyed with its tab (#311); a singleton is hidden, so it goes home
         // invisible instead of covering the workspace with nothing left to dismiss it.
-        if (isInstancedKind(tab.kind)) window.filePanelCloseInstance?.(tab.kind, tab.ref);
+        if (isInstancedKind(tab.kind)) instanceOwner(tab.kind).close(tab.ref);
         else hideViewElement(tab.kind);
         continue;
       }
@@ -3605,6 +3627,7 @@ window.__sessionDragId = null;
     // thing at a time, so everything past the one it will show is closed here — answering its diff
     // instead of leaving the entry unreachable and the CLI waiting (#311).
     window.filePanelCollapseToOne?.();
+    window.browserPane?.collapse(); // #952: the browsers run on, unseen
     releaseAllViewElements();
     // Hand every container back to #terminals before the panes go, or they would
     // be removed with their pane and the session would lose its terminal.

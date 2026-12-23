@@ -26,6 +26,8 @@ const {
   MAX_STEPS, MAX_LINE_BYTES, MAX_SNAPSHOT_BYTES, LABEL_CHARS, DETAIL_CHARS, STEP_OVERHEAD,
   trunc, firstLine, isObject, readLines, detailSize, evidence, flagSize,
 } = require('../flow-lines');
+const { appToolStep } = require('../flow-app-tools');
+const { readObjectLiteral } = require('./shell-calls');
 const cflags = require('./flow-flags');
 const { LIMITATIONS, CAPABILITIES } = require('./flow-capabilities');
 
@@ -288,6 +290,30 @@ function makeBuilder(laneId, sourceId, limits, shared, opts) {
     }
   }
 
+  // An MCP call arrives as script source, `tools.mcp__switchboard__browserType({ … })`, one or several in a script; a function call carries
+  // the server as part of its name or as a `namespace`. A script that names one but cannot be read keeps the general wording, and its
+  // source is dropped either way: it holds what was typed.
+  function appCallsOf(p, name) {
+    if (p.type !== 'custom_tool_call') {
+      const full = typeof p.namespace === 'string' && p.namespace ? `${p.namespace.replace(/_+$/, '')}__${name}` : name;
+      return appToolStep(full, argsOf(p.arguments));
+    }
+    const source = typeof p.input === 'string' ? p.input.slice(0, 64 * 1024) : '';
+    if (!source.includes('mcp__switchboard__browser')) return null;
+    const found = [];
+    const re = /mcp__switchboard__browser\w+/g;
+    let m;
+    while (found.length < 8 && (m = re.exec(source))) {
+      const open = /^\s*(?:["'`]\s*\])?\s*\(\s*\{/.exec(source.slice(re.lastIndex, re.lastIndex + 40));
+      const lit = open ? readObjectLiteral(source, re.lastIndex + open[0].length - 1) : null;
+      const step = appToolStep(m[0], lit ? lit.props : null);
+      if (step) found.push(step);
+      if (lit) re.lastIndex = lit.end;
+    }
+    if (!found.length) return null;
+    return { label: found[0].label + (found.length > 1 ? ` (+${found.length - 1} more)` : ''), tool: found[0].tool, input: found.map((f) => f.input).join('\n') };
+  }
+
   function onToolCall(p, brief, ctx) {
     const name = typeof p.name === 'string' && p.name ? p.name : 'tool';
     let kind = 'tool';
@@ -299,7 +325,9 @@ function makeBuilder(laneId, sourceId, limits, shared, opts) {
       const to = args && typeof args.target === 'string' ? lastSegment(args.target) : '';
       label = `Message to ${to || 'an agent'}${brief ? ': ' + firstLine(brief) : ''}`;
     }
-    const step = addStep(ctx, kind, label, { tool: trunc(name, 100), input: trunc(brief, DETAIL_CHARS) });
+    const own = appCallsOf(p, name); // the app's browser tools word themselves (#952)
+    const step = own ? addStep(ctx, kind, own.label, { tool: own.tool, input: own.input })
+      : addStep(ctx, kind, label, { tool: trunc(name, 100), input: trunc(brief, DETAIL_CHARS) });
     if (step) noteShellCalls(step, p, name);
     if (step && name === 'spawn_agent' && args && typeof args.task_name === 'string' && args.task_name && shared.spawns.length < MAX_AGENT_LANES * 4) {
       shared.spawns.push({ laneId, ownPath, taskName: args.task_name, step, used: false });

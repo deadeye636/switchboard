@@ -645,26 +645,26 @@
     return `
         <section class="settings-cat" data-cat="mcp">
         <div class="settings-cat-head"><h2>MCP servers</h2><p>External MCP servers every session of this project gets, whatever CLI is running.</p></div>
-        <div class="settings-section">
-          <div class="settings-section-title">MCP servers</div>
+        <div class="settings-section sv-block">
+          <div class="settings-field-info sv-block-head">
+            <div class="settings-field-header"><span class="settings-label">Servers</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+            <div class="settings-description">The switch turns a server off for this project without deleting it; changes are stored on Save.</div>
+            <div class="settings-more">Add or edit a server with the form; the JSON view below holds the same list, and a change in either shows in the other. Leave Backends empty to give a server to every backend, or pick the ones that should get it. A server marked as not used at launch blocks Save until you fix or remove it.</div>
+          </div>
           <div id="${CARDS_ID}" class="sv-mcp-cards"></div>
           <div class="sv-mcp-add"><button type="button" class="settings-action-btn" id="${ADD_ID}" disabled>Add server</button> <button type="button" class="settings-action-btn" id="${CHECK_ID}">Check again</button> <span id="${CHECK_NOTE_ID}" class="settings-hint" style="padding-left:8px;"></span></div>
           <div id="${FORM_ID}"></div>
-          <div class="settings-field-info">
-            <div class="settings-field-header"><div class="settings-hint" style="padding-left:0;">The switch turns a server off for this project without deleting it; changes are stored on Save.</div><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
-            <div class="settings-more">Add or edit a server with the form; the JSON view below holds the same list, and a change in either shows in the other. Leave Backends empty to give a server to every backend, or pick the ones that should get it. A server marked as not used at launch blocks Save until you fix or remove it.</div>
-          </div>
         </div>
-        <div class="settings-section">
-          <div class="settings-section-title">Other projects' access</div>
-          <div class="settings-field settings-field-wide" id="sv-mcp-access-info">
-            <div class="settings-field-info">
-              <div class="settings-field-header"><span class="settings-description">Choose which other projects' sessions may reach this one.</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+        <div class="settings-section sv-block">
+          <div id="sv-mcp-access-info">
+            <div class="settings-field-info sv-block-head">
+              <div class="settings-field-header"><span class="settings-label">Other projects' access</span><button type="button" class="settings-help" aria-expanded="false" aria-label="More info">?</button></div>
+              <div class="settings-description">Choose which other projects' sessions may reach this one.</div>
               <div class="settings-more" id="sv-mcp-access-more">Sessions reach this project through Switchboard's own MCP server. <b>Read</b> lets their sessions list and read this project's sessions and handoffs. <b>Start</b> lets their sessions start a review or task here, and that review or task can read this project; it does not let their sessions list or read this project's sessions, that is Read. What a session reads here goes to the vendor of that session's agent; for a review or task, files of this project go to that review's vendor. A change applies at once and is not part of Save.</div>
             </div>
           </div>
-          <div id="sv-mcp-access"></div>
-        </div>
+          <div id="sv-mcp-access" class="sv-block-card"></div>
+        </div>${window.settingsBrowserAccess ? window.settingsBrowserAccess.sectionHtml(true) : ''}
         <div class="settings-section">
           <div class="settings-field">
             <div class="settings-field-info">
@@ -767,6 +767,7 @@
     cliByBackend = new Map();
     // Other projects' access (#918): its own doors, not part of the project blob this panel stores.
     if (window.settingsMcpAccess) window.settingsMcpAccess.bindProject(body, signal, checkProjectPath);
+    if (window.settingsBrowserAccess) window.settingsBrowserAccess.bind(body, signal, checkProjectPath);
     run();
     loadChoices(body, signal).then(() => runCheck(body, signal));
   }

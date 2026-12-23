@@ -403,6 +403,7 @@ if (isOwnWindow) document.body.classList.add('detached-window');
     if (!isOwnWindow) detachedSessions.add(sessionId); // the main window is the one that tracks this
     // Also cancels a mount that has not finished yet — see `cancelledMounts`.
     cancelledMounts.add(sessionId);
+    window.browserPane?.release(sessionId); // #952: its browser's pane opens again where the session goes
     // Let go of the terminal WITHOUT touching the process: close-terminal only clears
     // `rendererAttached` in main, so the PTY runs on and the receiving window attaches to it.
     if (openSessions.has(sessionId) && typeof destroySession === 'function') destroySession(sessionId);

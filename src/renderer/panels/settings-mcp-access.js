@@ -123,7 +123,7 @@
     const api = root.api;
     if (!host || !api || typeof api.mcpAccessGet !== 'function' || !projectPath) return;
     const list = el('div', 'sv-mcp-access-list');
-    const addLine = el('div', 'sv-mcp-row sv-mcp-access-add');
+    const addLine = el('div', 'sv-mcp-row sv-block-add sv-mcp-access-add');
     const picker = el('select', 'settings-select');
     picker.id = 'sv-mcp-access-picker';
     picker.setAttribute('aria-label', 'Project to give access to');
@@ -131,7 +131,7 @@
     addBtn.type = 'button';
     addBtn.id = 'sv-mcp-access-add';
     addLine.append(picker, addBtn);
-    const msg = el('div', 'settings-hint sv-mcp-form-msg', '');
+    const msg = el('div', 'settings-hint sv-mcp-form-msg sv-block-msg', '');
     msg.id = 'sv-mcp-access-msg';
     msg.setAttribute('aria-live', 'polite');
     host.replaceChildren(list, addLine, msg);
@@ -159,7 +159,7 @@
 
     const draw = () => {
       list.textContent = '';
-      if (!rows.length) list.appendChild(el('div', 'settings-hint sv-mcp-access-empty', 'No other project has access to this one.'));
+      if (!rows.length) list.appendChild(el('div', 'sv-block-empty sv-mcp-access-empty', 'No other project has access to this one.'));
       for (const r of rows) list.appendChild(rowEl(r, onToggle, onRemove, signal));
     };
 
@@ -173,7 +173,7 @@
       if (!got || got.ok !== true) {
         rows = [];
         list.textContent = '';
-        list.appendChild(el('div', 'settings-hint', (got && typeof got.error === 'string' && got.error) || NOT_READ));
+        list.appendChild(el('div', 'sv-block-empty', (got && typeof got.error === 'string' && got.error) || NOT_READ));
         fillPicker(null);
         return;
       }

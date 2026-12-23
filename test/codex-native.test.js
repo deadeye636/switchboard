@@ -36,13 +36,13 @@ test('it drives Codex\' rows: the store and the trust file are Codex\', the disc
 
 test('its options are Codex\' own declarations, so both modes store them once', () => {
   const { sharedIdsOfGroup, cliGroups } = require('../src/shared/backend-modes');
-  assert.deepEqual(native().configFields.map(f => f.id), ['model', 'effort', 'approvalMode', 'sandbox', 'diffTool', 'discoveryTools', 'reviewTools', 'taskTools', 'runEndMessages', 'callerModels', 'callerEfforts']);
+  assert.deepEqual(native().configFields.map(f => f.id), ['model', 'effort', 'approvalMode', 'sandbox', 'diffTool', 'discoveryTools', 'reviewTools', 'taskTools', 'browserTools', 'runEndMessages', 'callerModels', 'callerEfforts']);
   // #941: `runEndMessages` is the pipe's own field (only a pipe has a queue for the app's message), so it is not shared. Nor are
   // the two release fields (#946): only this backend is a target of a review or task.
   const OWN = ['runEndMessages', 'callerModels', 'callerEfforts'];
   for (const f of native().configFields.filter((x) => !OWN.includes(x.id))) assert.strictEqual(f, codex.configFields.find(c => c.id === f.id));
   const group = cliGroups([codex, native()]).find(g => g.owner.id === 'codex');
-  assert.deepEqual([...sharedIdsOfGroup(group)].sort(), ['approvalMode', 'diffTool', 'discoveryTools', 'effort', 'model', 'reviewTools', 'sandbox', 'taskTools']);
+  assert.deepEqual([...sharedIdsOfGroup(group)].sort(), ['approvalMode', 'browserTools', 'diffTool', 'discoveryTools', 'effort', 'model', 'reviewTools', 'sandbox', 'taskTools']);
 });
 
 test('a marked row opens here, an unmarked one in the terminal, and a stored choice wins', (t) => {

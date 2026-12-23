@@ -26,6 +26,7 @@ const {
   MAX_STEPS, MAX_LINE_BYTES, MAX_SNAPSHOT_BYTES, LABEL_CHARS, DETAIL_CHARS, STEP_OVERHEAD,
   instructionLabel, trunc, firstLine, isObject, readLines, detailSize, evidence, flagSize,
 } = require('../flow-lines');
+const { appToolStep } = require('../flow-app-tools');
 const { LIMITATIONS, CAPABILITIES } = require('./flow-capabilities');
 const { resolveClaudeVariant, windowFor, parseSpec, specNamesModel } = require('./model-windows');
 const { modelCommandSpec } = require('./session-reader');
@@ -419,7 +420,9 @@ function makeBuilder(laneId, sourceId, limits, shared, opts) {
       } else if (b.type === 'tool_use') {
         const brief = briefOf(b.input);
         const name = typeof b.name === 'string' && b.name ? b.name : 'tool';
-        step = addStep(ctx, 'tool', brief ? `${name}: ${firstLine(brief)}` : name, { tool: trunc(name, 100), input: trunc(brief, DETAIL_CHARS) });
+        const own = appToolStep(name, b.input); // the app's browser tools word themselves (#952)
+        step = own ? addStep(ctx, 'tool', own.label, { tool: own.tool, input: own.input })
+          : addStep(ctx, 'tool', brief ? `${name}: ${firstLine(brief)}` : name, { tool: trunc(name, 100), input: trunc(brief, DETAIL_CHARS) });
         if (step) for (const f of commandFlags(name, b.input)) addFlag(step, f);
         if (step && typeof b.id === 'string') {
           if (SPAWN_TOOLS.has(name) && shared.spawns.size < MAX_AGENT_REFS) shared.spawns.set(b.id, step);

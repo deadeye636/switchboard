@@ -1,6 +1,6 @@
 // scripts/measure-browser-view.js — can a page live inside the app and be driven by an agent (#952)?
 //
-//   node_modules/.bin/electron scripts/measure-browser-view.js [--case=layers|background|ask|cookies|all] [--keep=<dir>]
+//   node_modules/.bin/electron scripts/measure-browser-view.js [--case=layers|background|ask|worker|cookies|all] [--keep=<dir>]
 //
 // It asks Electron, not the app: windows of its own, a user data folder of its own that is removed afterwards, and a web
 // server on 127.0.0.1. "Another address" is that same server under its other name, so nothing leaves the machine.
@@ -10,7 +10,10 @@
 //   background  where a page has to be so that an agent can click, type, read the console and take a picture while nobody
 //               sees it; what the page can reach; whether it survives a move to another window.
 //   ask         whether a navigation to another address waits for an answer, and what is left on screen after a refusal.
-//               `request` holds the request (webRequest); `event` refuses at once and loads the address after the answer.
+//               `request` holds the request (webRequest); `stop` does too and stops the navigation on a no instead of
+//               cancelling the request; `event` refuses at once and loads the address after the answer.
+//   worker      whether a page that a service worker answers still passes the hook (an address allowed earlier could leave one),
+//               with and without `Network.setBypassServiceWorker`.
 //   cookies     which cookies are left after a restart.
 //
 // Each line starts with the case. A TIMEOUT is an answer too: the call never came back.
@@ -30,7 +33,7 @@ const KEEP = arg('keep');
 // process is gone, so only the first can remove them, and `cookies` needs a restart anyway.
 const DATA = arg('data');
 const AFTER_RESTART = process.argv.includes('--after-restart');
-const CASES = ['layers', 'background', 'ask', 'cookies'];
+const CASES = ['layers', 'background', 'ask', 'worker', 'cookies'];
 
 if (!DATA) {
   const run = CASE === 'all' ? CASES : [CASE];
@@ -80,6 +83,7 @@ function serve() {
       hits.push({ host: String(req.headers.host).split(':')[0], what: `${req.method} ${req.url}${body ? ` ${body}` : ''}` });
       res.setHeader('content-type', 'text/html; charset=utf-8');
       if (req.url === '/app') return res.end(APP_PAGE);
+      if (req.url === '/sw.js') { res.setHeader('content-type', 'text/javascript'); return res.end(`self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(clients.claim()));self.addEventListener('fetch',e=>{if(e.request.mode==='navigate')e.respondWith(new Response('<p>from the worker</p>',{headers:{'content-type':'text/html'}}))})`); }
       if (req.url === '/redirect') { res.writeHead(302, { location: `${OTHER()}/target` }); return res.end(); }
       if (req.url === '/login') res.setHeader('set-cookie', ['dated=1; Max-Age=86400', 'session-only=1']);
       return res.end(`<!doctype html><title>page</title><body style="margin:0;background:rgb(0,200,0)"><p>${req.url}</p>
@@ -223,9 +227,9 @@ async function ask() {
   let allow = true;
   let asked = [];
   page.wc.session.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (d, done) => {
-    if (way !== 'request' || d.resourceType !== 'mainFrame' || isLocal(d.url)) return done({});
+    if (way === 'event' || d.resourceType !== 'mainFrame' || isLocal(d.url)) return done({});
     asked.push(new URL(d.url).pathname);
-    setTimeout(() => done({ cancel: !allow }), ANSWER_MS);
+    setTimeout(() => { if (!allow && way === 'stop') page.wc.stop(); done({ cancel: !allow }); }, ANSWER_MS);
   });
   const refuseThenAsk = (e) => {
     if (way !== 'event' || !e.isMainFrame || isLocal(e.url)) return;
@@ -237,7 +241,7 @@ async function ask() {
   page.wc.on('will-frame-navigate', refuseThenAsk);
   page.wc.on('will-redirect', refuseThenAsk);
   const others = () => hits.filter((h) => h.host === '127.0.0.1').map((h) => h.what);
-  for (way of ['request', 'event']) for (const start of ['link', 'redirect', 'form', 'Page.navigate']) for (allow of [true, false]) {
+  for (way of ['request', 'stop', 'event']) for (const start of ['link', 'redirect', 'form', 'Page.navigate']) for (allow of [true, false]) {
     await limit(page.wc.loadURL(`${LOCAL()}/start`));
     hits.length = 0;
     asked = [];
@@ -248,6 +252,30 @@ async function ask() {
     await sleep(ANSWER_MS + 300);
     const left = await page.js('(document.querySelector("p") || {}).textContent || "(empty)"');
     say('ask', way, start, allow ? 'allow' : 'deny', `asked ${asked.join() || 'nothing'}`, `requests before the answer ${early}`, `then ${others().join() || 'none'}`, `on screen ${left}`);
+  }
+  page.wc.close(); host.destroy();
+}
+
+async function worker() {
+  const host = await appWindow({ show: false });
+  const page = await makePage('worker', `${OTHER()}/start`, inside(host));
+  say('worker', 'registered', String(await page.js("navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).then(() => 'yes')")));
+  await sleep(500);
+  await limit(page.wc.loadURL(`${LOCAL()}/start`));
+  const seen = [];
+  page.wc.session.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (d, done) => {
+    const other = d.resourceType === 'mainFrame' && new URL(d.url).hostname === '127.0.0.1';
+    if (other) { seen.push(new URL(d.url).pathname); page.wc.stop(); }
+    done({ cancel: other });
+  });
+  for (const bypass of [false, true]) {
+    await page.cdp('Network.enable');
+    await page.cdp('Network.setBypassServiceWorker', { bypass });
+    await limit(page.wc.loadURL(`${LOCAL()}/start`));
+    seen.length = 0;
+    await page.click('link');
+    await sleep(1200);
+    say('worker', `a link to it, every other address refused, bypass ${bypass}`, `the hook saw ${seen.join() || 'nothing'}`, `on screen ${await page.js('(document.querySelector("p") || {}).textContent || "(empty)"')}`);
   }
   page.wc.close(); host.destroy();
 }
@@ -266,5 +294,5 @@ async function cookies() {
 app.whenReady().then(async () => {
   if (AFTER_RESTART) { say('cookies', 'after the restart', await cookieNames('persist:cookies')); return; }
   await serve();
-  await { layers, background, ask, cookies }[CASE]();
+  await { layers, background, ask, worker, cookies }[CASE]();
 }).then(() => app.exit(0), (e) => { console.log(`${CASE} | ${e.message}`); app.exit(1); });

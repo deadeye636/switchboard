@@ -194,6 +194,7 @@ window.rekeySessionState = function (oldId, newId) {
 
   // Re-key file panel state for the new session ID
   if (typeof rekeyFilePanelState === 'function') rekeyFilePanelState(oldId, newId);
+  window.browserPane?.rekey(oldId, newId); // #952
 
   // …and the staged prompts (#614). They are keyed by session id like everything else here, and a queue
   // left on the retired id is unreachable in both directions: no row prints its count, and no status edge

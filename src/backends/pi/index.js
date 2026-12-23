@@ -193,6 +193,8 @@ const configFields = [
     ...appToolTexts.reviewTools({ requires: 'It needs Pi 1.1 or newer (Pi\'s own MCP client).', approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
   { id: 'taskTools', label: 'Offer the task tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.taskTools({ approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
+  { id: 'browserTools', label: 'Offer the browser tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.browserTools({ approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
 ];
 
 /** Is pi actually installed? */

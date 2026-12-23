@@ -181,6 +181,8 @@ const configFields = [
     ...appToolTexts.reviewTools({ approval: 'its own permission rules still apply' }) },
   { id: 'taskTools', label: 'Offer the task tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.taskTools({ approval: 'its own permission rules still apply' }) },
+  { id: 'browserTools', label: 'Offer the browser tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.browserTools({ approval: 'its own permission rules still apply' }) },
   // Named for what it does NOW (#559). The CLI stopped auto-continuing a question by default and grew a
   // setting of its own for it, so this field no longer switches that behaviour off — it switches it on,
   // for one session, which is the thing the CLI can only do globally. `0` and empty are NOT the same

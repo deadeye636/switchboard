@@ -95,7 +95,7 @@
               </div>
               <div class="settings-field-control"><div class="sv-mcp-row" id="sv-mcp-access-ask"></div></div>
             </div>
-          </div>`);
+          </div>${window.settingsBrowserAccess ? window.settingsBrowserAccess.sectionHtml(false) : ''}`);
     }
     return html;
   }
@@ -265,6 +265,7 @@
 
     if (scope !== 'project') {
       if (window.settingsMcpAccess) window.settingsMcpAccess.bindAsk(body, signal);
+      if (window.settingsBrowserAccess) window.settingsBrowserAccess.bind(body, signal);
       const loadProjects = bindGlobalMcps(body, signal, () => ctl.leave());
       const sectionEl = body.querySelector(`.settings-cat[data-cat="${CATS.globalMcps}"]`);
       if (sectionEl && loadProjects && window.pluginsViews) window.pluginsViews.bindLazy(sectionEl, loadProjects);

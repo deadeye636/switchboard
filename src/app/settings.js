@@ -633,18 +633,23 @@ function persistProjectBlob(ownerPath, value) {
  * renderer asks for gets the STORED grant put back over whatever it sent (none stored: the key is removed), and a Save
  * that sends its own cannot change it (P8). Not in `persistSettingsBlob`: the grant door writes through that.
  * A value that is no object is left to the ordinary write. `current` is the stored blob (read here when not given).
+ * `browserAccess` (#952, the built-in browser's address lists) is the same case, in the global blob too: "Always allow" writes it
+ * while a settings window may be open over an older copy.
  */
 function reattachProjectGrant(key, value, current) {
-  if (typeof key !== 'string' || !key.startsWith('project:')) return value;
+  const owned = key === 'global' ? ['browserAccess'] : typeof key === 'string' && key.startsWith('project:') ? ['mcpAccess', 'browserAccess'] : [];
+  if (!owned.length) return value;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   let stored = current;
   if (stored === undefined) {
     try { stored = ctx.db.getSetting(key); } catch { stored = null; }
   }
   const out = { ...value };
-  const had = stored && typeof stored === 'object' && !Array.isArray(stored) && stored.mcpAccess !== undefined;
-  if (had) out.mcpAccess = stored.mcpAccess;
-  else delete out.mcpAccess;
+  const base = stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  for (const name of owned) {
+    if (base[name] !== undefined) out[name] = base[name];
+    else delete out[name];
+  }
   return out;
 }
 
@@ -792,7 +797,7 @@ function registerIpc(ipc) {
     // blob already went through it, and this handler fires on every drag frame.
     const touchesDefaults = !!(partial && Object.prototype.hasOwnProperty.call(partial, 'backendDefaults'));
     // A project's `mcpAccess` grant is not a partial's to change either (spec 51 P8): the base's own stays.
-    const sent = partial && key.startsWith('project:') ? reattachProjectGrant(key, { ...partial }, base) : partial;
+    const sent = partial && typeof partial === 'object' ? reattachProjectGrant(key, { ...partial }, base) : partial;
     const next = scrubBlobForDisk({ ...base, ...(sent || {}) }, { moveShared: touchesDefaults });
     ctx.db.setSetting(key, next);
     // Skipping persistSettingsBlob skipped the project-list push with it (#434). Gate on the CHANGE and

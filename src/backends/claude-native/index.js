@@ -64,7 +64,7 @@ const configFields = [
     more: 'Also ignores your settings files, and refuses the Bypass permission mode: that combination fails to start.' },
   ...['autocompact'].map(id => claude.configFields.find(f => f.id === id)).filter(Boolean),
   // Spec 37: the piped CLI takes the same `--mcp-config` row, so the discovery offer is Claude's own field.
-  ...['discoveryTools', 'reviewTools', 'taskTools'].map(id => claude.configFields.find(f => f.id === id)).filter(Boolean),
+  ...['discoveryTools', 'reviewTools', 'taskTools', 'browserTools'].map(id => claude.configFields.find(f => f.id === id)).filter(Boolean),
   // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
   appToolTexts.runEndMessagesField(),
   ...CALLER_CHOICES.fields,

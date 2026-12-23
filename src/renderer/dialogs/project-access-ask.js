@@ -6,9 +6,12 @@
 // (src/preload.js): `onProjectAccessAsk` ({ id, message, detail, buttons }), `onProjectAccessAskCancel` (id) and
 // `answerProjectAccessAsk` (id, index).
 //
+// Since #952 the browser's question about an address comes the same way (`consent.js`), with a title of its own and four
+// buttons: allow once, always in this project, always everywhere, deny.
+//
 // What it promises:
-//   - the buttons are the ones main sent, in main's order: [0] Allow for this session, [1] Allow always, [2] Deny.
-//     The kit draws them as confirm / secondary / cancel; the answer is main's index again.
+//   - the buttons are the ones main sent, in main's order; the first allows, the last denies.
+//     The kit draws them as confirm / secondary / (tertiary) / cancel; the answer is main's index again.
 //   - Deny is where the caret opens, so a reflexive Enter on it denies; Enter with the focus anywhere else (the page after a
 //     click beside the box) does nothing (`enterConfirms: false`). Escape is Deny. A click beside the box does nothing:
 //     the user answers on purpose.
@@ -27,16 +30,17 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   const TITLE = 'Project access';
 
-  /** The kit's result -> the index main sent the buttons in. Anything but the two affirmative answers is Deny. */
-  function answerIndex(result) {
+  /** The kit's result -> the index main sent the buttons in. Anything but an affirmative answer is Deny, the last one. */
+  function answerIndex(result, count = 3) {
     if (result === true) return 0;
     if (result === 'secondary') return 1;
-    return 2;
+    if (result === 'tertiary' && count === 4) return 2;
+    return count - 1;
   }
 
   /**
    * Listen for asks on `api` and draw each with `show` (the dialog kit). Returns a function that stops listening and
-   * closes what is open. A malformed ask (no id, not three buttons) is ignored; main's deadline settles it.
+   * closes what is open. A malformed ask (no id, not three or four buttons) is ignored; main's deadline settles it.
    */
   function bindProjectAccessAsk(api, show) {
     if (!api || typeof api.onProjectAccessAsk !== 'function' || typeof api.answerProjectAccessAsk !== 'function') return () => {};
@@ -45,17 +49,19 @@
     const offAsk = api.onProjectAccessAsk((ask) => {
       if (!ask || typeof ask.id !== 'string' || !ask.id || open.has(ask.id)) return;
       const buttons = Array.isArray(ask.buttons) ? ask.buttons.map(String) : [];
-      if (buttons.length !== 3) return;
+      const count = buttons.length;
+      if (count !== 3 && count !== 4) return;
       const id = ask.id;
       const control = new AbortController();
       open.set(id, control);
       const message = [ask.message, ask.detail].filter((t) => typeof t === 'string' && t).join(' ');
       const done = show({
-        title: TITLE,
+        title: typeof ask.title === 'string' && ask.title ? ask.title : TITLE,
         message,
         confirmLabel: buttons[0],
         secondaryLabel: buttons[1],
-        cancelLabel: buttons[2],
+        ...(count === 4 ? { tertiaryLabel: buttons[2] } : {}),
+        cancelLabel: buttons[count - 1],
         initialFocus: 'cancel',
         dismissible: false,
         enterConfirms: false,
@@ -70,7 +76,7 @@
         // Withdrawn by main: it has settled the call itself, so there is nothing to answer.
         if (control.signal.aborted || open.get(id) !== control) return;
         open.delete(id);
-        try { Promise.resolve(api.answerProjectAccessAsk(id, answerIndex(result))).catch(() => {}); } catch { /* main settles at the deadline */ }
+        try { Promise.resolve(api.answerProjectAccessAsk(id, answerIndex(result, count))).catch(() => {}); } catch { /* main settles at the deadline */ }
       }, () => { open.delete(id); });
     });
 

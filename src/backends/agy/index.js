@@ -141,6 +141,8 @@ const configFields = [
     ...appToolTexts.reviewTools({ approval: 'agy\'s own approval prompt still runs' }) },
   { id: 'taskTools', label: 'Offer the task tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.taskTools({ approval: 'agy\'s own approval prompt still runs' }) },
+  { id: 'browserTools', label: 'Offer the browser tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.browserTools({ approval: 'agy\'s own approval prompt still runs' }) },
 ];
 
 /** A comma-separated text field -> a list. Empty entries are dropped, not passed as empty flags. */

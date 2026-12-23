@@ -526,6 +526,13 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   the caller in the sidebar with a Review pill and raises no attention. Clicked on the demo with Haiku: the approval
   card, a claude-native review answering, the nesting. A live Pi review was not run. Spec:
   [`specs/39-review-tool.md`](specs/39-review-tool.md).
+- **Built-in browser (#952)** — an opt-in `browserTools` launch option on the callers that have `taskTools` adds a `browser` group to
+  the session's own MCP endpoint, eleven tools from `browserOpen` to `browserClose`. The page is a native Chromium view in the app, one per
+  session, with a profile per project and no access to the app. It waits in a hidden window until its pane is opened, ends with
+  the session, and moves with it into another window. Every navigation of the page passes one guard: local addresses are free, any other asks
+  (allow once, always in this project, always everywhere, deny), and the lists sit on the MCP pages of the global and the project
+  settings. The questions and the steps show in the Flow tab and its exports, without typed text. Clicked on the demo, once
+  with Claude Haiku driving; Codex, Pi and agy have not used it yet. Spec: [`specs/52-built-in-browser.md`](specs/52-built-in-browser.md).
 - **Tasks on another backend (#804)** — an opt-in `taskTools` launch option on the callers that have `reviewTools`
   adds a `tasks` group to the session's own MCP endpoint: `startTask` answers an id and a branch at once, `taskResult`
   answers running, `needs-input` while a question waits, or the result, and since #942 `cancelTask` stops it (worktree

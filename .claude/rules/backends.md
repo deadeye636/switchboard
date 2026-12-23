@@ -754,7 +754,8 @@ group (list a project's sessions and handoffs across backends, read a bounded tr
 agy, Codex, Claude, claude-native, Pi and pi-native through the `discoveryTools` option (spec 35, spec 37; Pi since #808),
 and a `review` group on Claude, claude-native, Codex, agy, Pi and pi-native through `reviewTools` (spec 39, the last
 four since #808; see the `reviewProfile` paragraph below), and a `tasks` group on the same callers through `taskTools`
-(spec 41, #804; see the `taskProfile` paragraph). The Claude family
+(spec 41, #804; see the `taskProfile` paragraph), and a `browser` group on the same callers through `browserTools` (spec 52, #952). How a call to it reads in the
+session flow is `src/backends/flow-app-tools.js`, asked by each flow reader before its own wording. The Claude family
 declares no `diffTool`: its diffs stay on `--ide`. A backend whose running TERMINAL session can be handed a message from
 outside answers `messageRunningSession({ sessionId, text, env, wanted })` → `{ ok, reason? }` (#912, only Codex: `codex queue`); the
 core uses it for a late diff decision, a template forwards it, a pipe-driven backend has the app's own queue instead. A group opens only for a toggle the backend DECLARES in its

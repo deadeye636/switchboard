@@ -689,7 +689,7 @@ function registerIpc(ipc) {
 /**
  * The ask's door to the window (T7b, spec 51 O4, O14, O16). The question is drawn by the renderer of the window that
  * shows the caller's session (`dialogs/project-access-ask.js`), in the app's own dialog style:
- *   main -> renderer  `project-access-ask`         { id, message, detail, buttons }
+ *   main -> renderer  `project-access-ask`         { id, title, message, detail, buttons }
  *   main -> renderer  `project-access-ask-cancel`  id            (closes the open box without answering)
  *   renderer -> main  `project-access-answer`      (id, index)   an `ipc.handle` in `registerIpc`
  * `askUser` flashes the taskbar entry when the window is not focused (no focus steal; the full attention path is
@@ -720,7 +720,7 @@ function electronParts({ log, newId } = {}) {
     } catch { return false; }
   }
 
-  function askUser({ window, message, detail, buttons, cancelId, signal } = {}) {
+  function askUser({ window, title, message, detail, buttons, cancelId, signal } = {}) {
     if (!windowUsable(window)) return Promise.reject(new Error('no window'));
     const wc = contentsOf(window);
     if (!wc || typeof wc.send !== 'function') return Promise.reject(new Error('no renderer'));
@@ -765,7 +765,7 @@ function electronParts({ log, newId } = {}) {
       }
       try { if (!window.isFocused()) { window.flashFrame(true); flashed = true; } } catch { /* a flash is a courtesy */ }
       try {
-        wc.send('project-access-ask', { id, message: String(message || ''), detail: String(detail || ''), buttons: list });
+        wc.send('project-access-ask', { id, ...(title ? { title: String(title) } : {}), message: String(message || ''), detail: String(detail || ''), buttons: list });
       } catch (err) {
         lg.warn(`[project-access] the ask could not be sent: ${err && err.name}`);
         refuse('send failed');
@@ -808,15 +808,16 @@ function wire(ctx) {
     ...shared,
     log,
   });
+  // The door to the window is lent to the other questions an agent can raise (`consent.js`, #952), secret or not.
+  const parts = electronParts({ log });
+  asks = parts;
   let secret;
   try {
     secret = (ctx.handleSecret || handleSecret)(ctx.dataDir);
   } catch (err) {
     log.warn(`[project-access] cross-project access is off: no handle secret (${(err && err.code) || (err && err.name) || 'error'})`);
-    return { forCaller: () => null, shutdown() {} };
+    return { forCaller: () => null, shutdown() {}, door: parts };
   }
-  const parts = electronParts({ log });
-  asks = parts;
   const access = createProjectAccess({
     secret,
     getProjectBlob: ctx.getProjectBlob,
@@ -830,7 +831,7 @@ function wire(ctx) {
     ...shared,
     log,
   });
-  return { forCaller: (opts) => access.forCaller(opts), shutdown: () => access.shutdown() };
+  return { forCaller: (opts) => access.forCaller(opts), shutdown: () => access.shutdown(), door: parts };
 }
 
 module.exports = {

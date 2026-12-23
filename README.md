@@ -204,6 +204,12 @@ chart rather than a row of zeroes.
   Switchboard when one has ended, so it does not have to keep asking (off by default, because that message starts a
   turn).
   → [`docs/specs/41-task-sessions.md`](docs/specs/41-task-sessions.md)
+- **A browser the agent can use** — a third opt-in launch option on the same backends gives the agent a browser inside the app: it opens
+  a page, reads it, clicks, types, takes pictures and reads the console and the network list. It works in the background; a
+  globe button in the session's toolbar shows the page in a pane, where you can use it too. Local addresses open at once,
+  any other one asks you: once, always or not at all. Sign-ins are kept per project, apart from your own browser. What a page says goes to
+  the agent and its vendor, so it is off by default, and it is no barrier for an agent that has a shell.
+  → [`docs/specs/52-built-in-browser.md`](docs/specs/52-built-in-browser.md)
 - **Reach another project from a session** — the app's own MCP tools can list projects, read the sessions and handoffs of
   another project, and start a review or a task there, but only where that project's settings grant the calling project
   (read and start separately). A call without a grant asks you (unless you set the app to refuse such calls without asking), and "Allow always" writes the grant; you manage the

@@ -158,6 +158,7 @@ const ALLOWED_BINDINGS = {
   'src/renderer/panels/settings-external-mcp.js': [],
   // #918 T8 — other projects' access and the global ask setting; names no backend.
   'src/renderer/panels/settings-mcp-access.js': [],
+  'src/renderer/panels/settings-browser-access.js': [],
   // #803 T6 — the Plugins manager's list-to-detail kit; it is handed rows and callbacks and names no backend.
   'src/renderer/panels/plugins-kit.js': [],
   // #803 T9 — the Plugins, Apps and Skills views; every label, state and sentence is served by main.
@@ -219,6 +220,7 @@ const ALLOWED_BINDINGS = {
   'src/renderer/views/grid-snap-popover.js': [],
   'src/renderer/views/pane-tree.js': [],
   'src/renderer/views/panes-view.js': [],
+  'src/renderer/views/browser-pane.js': [],
   'src/renderer/handoff/handoff.js': [],
   'src/renderer/handoff/handoff-extract.js': [],
   'src/renderer/panels/projects-admin.js': [],

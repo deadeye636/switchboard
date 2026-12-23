@@ -52,8 +52,9 @@ async function collectRows(sources, ctx, log, externalRows) {
 // list registers nothing. `discovery` is the project-scoped reader the caller built for the `discovery`
 // group, `review` the review runner for the `review` group (spec 39); each is handed to the registration only when its
 // group is on. `tasks` is the task runner for the `tasks` group (spec 41), handed over and released the same way; `access` is the registration's
-// cross-project check (#918, spec 51, `project-access.js` `forCaller`), released with it.
-function ownServerSource({ backend, groups, discovery, review, tasks, access, notifySession, registerSession, sessionId, projectPath, getWindow, log } = {}) {
+// cross-project check (#918, spec 51, `project-access.js` `forCaller`), released with it. `browser` is the session's browser for the
+// `browser` group (#952, spec 52); releasing it ends the page.
+function ownServerSource({ backend, groups, discovery, review, tasks, browser, access, notifySession, registerSession, sessionId, projectPath, getWindow, log } = {}) {
   const groupList = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
   const lg = { debug: noop, info: noop, warn: noop, ...(log || {}) };
   let registration = null;
@@ -66,6 +67,7 @@ function ownServerSource({ backend, groups, discovery, review, tasks, access, no
     if (groupList.includes('discovery')) reg.discovery = discovery;
     if (groupList.includes('review')) reg.review = review;
     if (groupList.includes('tasks')) reg.tasks = tasks;
+    if (groupList.includes('browser')) reg.browser = browser;
     const got = await registerSession(reg);
     if (!got || got.unavailable || !got.url || !got.token) {
       lg.info(`[mcp-inject] own server unavailable: ${(got && got.reason) || 'no answer'}`);
@@ -90,6 +92,12 @@ function ownServerSource({ backend, groups, discovery, review, tasks, access, no
     tasks = null;
     if (taskRunner && typeof taskRunner.release === 'function') {
       try { taskRunner.release(); } catch (err) { lg.warn(`[mcp-inject] the task runner could not be released: ${err && err.name}`); }
+    }
+    // The session's browser ends with it (#952); once.
+    const page = browser;
+    browser = null;
+    if (page && typeof page.release === 'function') {
+      try { page.release(); } catch (err) { lg.warn(`[mcp-inject] the browser could not be released: ${err && err.name}`); }
     }
     // The registration's cross-project answers (#918, spec 51) go with it; once, on every path like the runners.
     const projectAccess = access;

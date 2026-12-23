@@ -307,6 +307,8 @@ function registerQuitHandlers(ctx) {
     // A cross-project ask (#918) waiting or showing: refused and its box closed, so no dialog holds the quit and no answer
     // reads the settings after `closeDb()`.
     try { ctx.shutdownProjectAccess?.(); } catch { /* best effort */ }
+    // The built-in browser (#952): its question is closed the same way, and its hidden window would hold the app open.
+    try { ctx.shutdownBrowser?.(); } catch { /* best effort */ }
     // The issues refresh timers (#882): a tick starts a CLI and reads the settings, so it ends before `will-quit` closes the database.
     try { ctx.stopForgeIssues?.(); } catch { /* best effort */ }
 

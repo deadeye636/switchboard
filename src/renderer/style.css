@@ -2983,6 +2983,7 @@ body.restoring-sessions #restore-progress { display: flex; }
 #terminal-timeline-btn,
 #terminal-messages-btn,
 #terminal-sidebar-btn,
+#terminal-browser-btn,
 #terminal-tasks-btn,
 #terminal-variables-btn,
 #terminal-stop-btn {
@@ -3001,6 +3002,7 @@ body.restoring-sessions #restore-progress { display: flex; }
 #terminal-timeline-btn,
 #terminal-messages-btn,
 #terminal-sidebar-btn,
+#terminal-browser-btn,
 #terminal-tasks-btn,
 #terminal-variables-btn {
   color: #8a8aa0;
@@ -3013,6 +3015,7 @@ body.restoring-sessions #restore-progress { display: flex; }
 #terminal-timeline-btn:hover,
 #terminal-messages-btn:hover,
 #terminal-sidebar-btn:hover,
+#terminal-browser-btn:hover,
 #terminal-tasks-btn:hover,
 #terminal-variables-btn:hover {
   color: #c0c0d0;
@@ -3261,6 +3264,17 @@ body.restoring-sessions #restore-progress { display: flex; }
 .ssb-sublist[open] > summary::before { content: '▾'; }
 .ssb-sublist > summary:hover { background: rgba(255, 255, 255, 0.06); border-radius: 3px; }
 .pane-tool-btn.active { color: #e0e0ec; background: rgba(255, 255, 255, 0.1); }
+#terminal-browser-btn.active { color: #e0e0ec; background: rgba(255, 255, 255, 0.1); }
+#terminal-browser-btn[hidden], .pane-tool-btn[hidden] { display: none; }
+/* The built-in browser's pane (#952): a bar, and the place the native view is laid over. Its picture stands there while a menu is open. */
+.browser-pane { flex-direction: column; background: #111118; }
+.browser-pane-bar { display: flex; align-items: center; gap: 4px; flex: none; padding: 4px 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.browser-pane-bar .pane-tool-btn:disabled { opacity: 0.35; cursor: default; }
+.browser-pane-address { flex: 1; min-width: 0; height: 22px; padding: 0 8px; background: #23232c; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 4px; color: #d0d0e0; font-size: 12px; }
+.browser-pane-address:focus { outline: none; border-color: rgba(120, 160, 230, 0.6); }
+.browser-pane-loading .browser-pane-address { border-color: rgba(120, 160, 230, 0.35); }
+.browser-pane-bar .browser-pane-end { width: auto; padding: 2px 8px; font-size: 11px; white-space: nowrap; }
+.browser-pane-page { flex: 1; min-height: 0; background: #fff 0 0 / 100% 100% no-repeat; }
 /* What is anchored to the container's right edge moves out from under it, and both popovers (the Background list on
    the right, the idle one on the left) fit the room beside the sidebar. */
 .terminal-container.sidebar-open:not(.grid-mode) .conversation-bg-pop {
@@ -12764,6 +12778,18 @@ details.settings-adv.backend-env-adv #lc-env-add { margin: 4px 16px 14px; }
 /* MCP servers category (#789 slice B): one card per configured server. Not a .settings-field on purpose, so the
    category count stays the panel's to set. Switch, buttons and the disclosure reuse .settings-toggle,
    .settings-action-btn and details.settings-adv. */
+/* A block of a settings page that is a list of its own: a head, one card with a row per entry, and the line that adds one (#952). */
+.settings-section.sv-block { margin: 0 0 32px; }
+.sv-block-head { margin-bottom: 12px; }
+.sv-block-head .settings-label { font-size: 15px; }
+.sv-block-card { overflow: hidden; border: 1px solid rgba(255,255,255,0.06); border-radius: 10px; background: rgba(255,255,255,0.02); }
+.sv-block-card .settings-field { background: none; border-radius: 0; margin: 0; }
+.sv-block-empty { padding: 16px 18px; font-size: 13px; color: #7a7a90; border-bottom: 1px solid rgba(255,255,255,0.035); }
+.sv-block-add { gap: 8px; padding: 12px 18px; background: rgba(255,255,255,0.02); }
+.sv-block-add .settings-input, .sv-block-add .settings-select { flex: 1; min-width: 0; max-width: none; }
+.sv-block-add .settings-action-btn { flex: none; white-space: nowrap; }
+.sv-block-msg:empty { display: none; }
+.sv-block-msg { padding: 0 18px 12px; color: #e08a8a; }
 .sv-mcp-cards { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
 .sv-mcp-card {
   display: flex;

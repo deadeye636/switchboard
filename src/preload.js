@@ -277,6 +277,25 @@ contextBridge.exposeInMainWorld('api', {
   setSetting: (key, value) => ipcRenderer.invoke('set-setting', key, value),
   mergeSetting: (key, partial) => ipcRenderer.invoke('merge-setting', key, partial),
   // Cross-project MCP access (#918, spec 51): a project's grants, set one source at a time, and the picker's project list.
+  // The built-in browser (#952, spec 52): the pane's place and what lies over it, its controls, and the address lists.
+  browserList: () => ipcRenderer.invoke('browser-list'),
+  browserPicture: (sessionId) => ipcRenderer.invoke('browser-picture', sessionId),
+  browserControl: (sessionId, action, url) => ipcRenderer.invoke('browser-control', sessionId, action, url),
+  browserPlace: (sessionId, rect) => ipcRenderer.send('browser-place', sessionId, rect),
+  browserPaneOpen: (sessionId, open) => ipcRenderer.send('browser-pane-open', sessionId, open),
+  browserCover: (sessionId, covered) => ipcRenderer.send('browser-cover', sessionId, covered),
+  browserAccessGet: (args) => ipcRenderer.invoke('browser-access-get', args),
+  browserAccessSet: (args) => ipcRenderer.invoke('browser-access-set', args),
+  onBrowserChanged: (cb) => {
+    const handler = (_e, state) => cb(state);
+    ipcRenderer.on('browser-changed', handler);
+    return () => ipcRenderer.removeListener('browser-changed', handler);
+  },
+  onBrowserAccessChanged: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('browser-access-changed', handler);
+    return () => ipcRenderer.removeListener('browser-access-changed', handler);
+  },
   mcpAccessGet: (args) => ipcRenderer.invoke('mcp-access-get', args),
   mcpAccessSet: (args) => ipcRenderer.invoke('mcp-access-set', args),
   mcpAccessProjects: (args) => ipcRenderer.invoke('mcp-access-projects', args),

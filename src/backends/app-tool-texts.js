@@ -1,6 +1,6 @@
 'use strict';
 
-// The words of the toggles that offer the app's OWN MCP tool groups (diff, discovery, review, tasks) to an
+// The words of the toggles that offer the app's OWN MCP tool groups (diff, discovery, review, tasks, browser) to an
 // agent. The text is the same for every backend but a few clauses (how the tools reach the CLI, whose
 // approval still applies), so it is written ONCE here and each backend folder passes its own clauses in.
 // This module branches on no backend id: a difference a backend needs is an argument (CLAUDE.md reflex 5).
@@ -48,6 +48,14 @@ function taskTools({ approval }) {
   };
 }
 
+/** browserTools (#952, spec 52). `approval`: the CLI's own approval step, as a clause. */
+function browserTools({ approval }) {
+  return {
+    description: 'Gives the agent a browser inside Switchboard that you can watch.',
+    more: `The agent can open web pages, read them, click, type, take pictures, read the console and the network list, and run JavaScript in the page. A globe button in the session's toolbar shows that a browser is open and shows the page. Local addresses open at once. For any other address Switchboard asks you first: once, always or not at all. What a page says goes to the agent and with it to the agent's vendor, and a page can contain text that tries to steer the agent. A page you allowed can contact other addresses itself. Sign-ins are kept for this project, apart from your own browser. This is not a barrier for an agent that has a shell: it can reach the network without this browser. ${OFFER}, and ${approval}.`,
+  };
+}
+
 /**
  * The whole `runEndMessages` field (#941), for the backends driven over a pipe: only such a session has a queue the app's
  * message can wait in, so a terminal backend does not declare it. Its value is read by `src/app/terminal/spawn.js`.
@@ -78,4 +86,4 @@ function callerChoiceFields({ effortOption, effortWord, modelNote = '', fixed = 
   return { fields, childChoices: { model: { option: 'model', releasedBy: 'callerModels' }, effort: { option: effortOption, releasedBy: 'callerEfforts' } } };
 }
 
-module.exports = { diffTool, discoveryTools, reviewTools, taskTools, runEndMessagesField, callerChoiceFields };
+module.exports = { diffTool, discoveryTools, reviewTools, taskTools, browserTools, runEndMessagesField, callerChoiceFields };

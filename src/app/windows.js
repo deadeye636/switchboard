@@ -458,6 +458,8 @@ function createWindow() {
     if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.destroy();
     // #277/#287: take down any open changes and diff windows too, or `window-all-closed` never fires.
     try { require('./vcs').destroyAllVcsWindows(); } catch { /* module not wired in a test build */ }
+    // #952: and the hidden window the built-in browser's pages wait in.
+    try { ctx.endBrowsers?.(); } catch { /* best effort */ }
     // #2: same for detached session windows. They are deliberately not `parent`-ed to the main window
     // (a child is always on top, which defeats a second monitor), so nothing else takes them down.
     // Said out loud when it fails. A silent catch here meant a teardown that threw looked exactly

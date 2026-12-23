@@ -28,6 +28,7 @@ const { performance } = require('perf_hooks');
 const backends = require('../backends');
 const { createContextWindowResolver } = require('../index/context-window');
 const { emptyFlowSnapshot } = require('../shared/flow-snapshot');
+const { withAppEvents } = require('./flow-app-events');
 
 const LEGACY_SESSION_BACKEND = 'claude';
 const WORKER_FILE = path.join(__dirname, '..', 'workers', 'flow-worker.js');
@@ -377,7 +378,9 @@ async function getSessionFlow(sessionId, senderId, { remember: keep = true } = {
   if (fingerprint && keep) remember(key, fingerprint);   // an export (`remember: false`) leaves no fingerprint behind for `status`
   debug(`worker start ${Math.round(outcome.onlineMs || 0)} ms, load ${Math.round(outcome.loadMs || 0)} ms, read ${Math.round(outcome.readMs || 0)} ms, `
     + `reply ${outcome.replyBytes || 0} bytes, round trip ${Math.round(outcome.totalMs)} ms, main side before the worker ${mainMs.toFixed(1)} ms`);
-  return snapshot;
+  // The questions the app asked are in no transcript (#952). Guarded like every database read here: not while quitting.
+  if (quitting() || typeof ctx.getTimelineEvents !== 'function') return snapshot;
+  try { return withAppEvents(snapshot, ctx.getTimelineEvents(sessionId)); } catch { return snapshot; }
 }
 
 function cancelSessionFlow(sessionId, senderId) {

@@ -136,6 +136,8 @@ const configFields = [
     ...appToolTexts.reviewTools({ approval: 'Codex\' own approval prompt still runs' }) },
   { id: 'taskTools', label: 'Offer the task tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.taskTools({ approval: 'Codex\' own approval prompt still runs' }) },
+  { id: 'browserTools', label: 'Offer the browser tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.browserTools({ approval: 'Codex\' own approval prompt still runs' }) },
 ];
 
 /**

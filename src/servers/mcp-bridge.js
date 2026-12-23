@@ -16,6 +16,7 @@ const { DIFF_TOOLS, OPEN_WAIT_MS, MAX_WAIT_SECONDS, createDiffReviews } = requir
 const { DISCOVERY_TOOLS, run: runDiscoveryTool } = require('./discovery-tools');
 const { reviewTools, REVIEW_TOOL_NAMES, run: runReviewTool } = require('./review-tools');
 const { taskTools, TASK_TOOL_NAMES, run: runTaskTool } = require('./task-tools');
+const { BROWSER_TOOLS, BROWSER_TOOL_NAMES, run: runBrowserTool } = require('./browser-tools');
 
 // Where Claude looks for IDE lock files. Follows the isolated home (#241): SWITCHBOARD_STORE_CLAUDE
 // names the projects dir, the home is its parent. Resolved per call — the bridge is required at load,
@@ -130,6 +131,7 @@ const TOOL_GROUPS = {
   ide: MCP_TOOLS,
   diff: DIFF_TOOLS,
   discovery: DISCOVERY_TOOLS,
+  browser: BROWSER_TOOLS,
   // Built per registration: `startReview`'s `backend` enum is the runner's targets when the list is asked (spec 39).
   review: (entry) => {
     let targets = [];
@@ -147,7 +149,7 @@ const TOOL_GROUPS = {
 // A group whose tools need a per-registration object is offered only when the registration carries it.
 function groupOff(entry, group) {
   return (group === 'discovery' && !entry.discovery) || (group === 'review' && !entry.review)
-    || (group === 'tasks' && !entry.tasks);
+    || (group === 'tasks' && !entry.tasks) || (group === 'browser' && !entry.browser);
 }
 
 // The tools an entry exposes, assembled from the groups its transport was opened with. A `ws` entry
@@ -476,11 +478,19 @@ function taskHandler(toolName) {
   };
 }
 
+// And the browser handlers (#952): the pure `run` (browser-tools.js) works the registration's own browser.
+function browserHandler(toolName) {
+  return async (entry, rpcId, args, log) => {
+    sendResult(entry, rpcId, await runBrowserTool(toolName, args, { browser: entry.browser, log }));
+  };
+}
+
 const TOOL_HANDLERS = {
   diff: { openDiff: handleAgentOpenDiff, diffResult: handleDiffResult },
   discovery: Object.fromEntries(DISCOVERY_TOOLS.map((t) => [t.name, discoveryHandler(t.name)])),
   review: Object.fromEntries(REVIEW_TOOL_NAMES.map((name) => [name, reviewHandler(name)])),
   tasks: Object.fromEntries(TASK_TOOL_NAMES.map((name) => [name, taskHandler(name)])),
+  browser: Object.fromEntries(BROWSER_TOOL_NAMES.map((name) => [name, browserHandler(name)])),
 };
 
 async function handleOpenFile(entry, rpcId, args, log) {
@@ -699,13 +709,14 @@ async function startMcpServer(sessionId, workspaceFolders, getWindow, log) {
  * to the response that carried its request id. `getWindow` and `groups` work exactly as for a `ws` entry,
  * so `targetWindow`, the pending-diff lifecycle and `toolsFor` need no transport-specific branch.
  */
-function createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeoutMs, diffWaitMs, diffNoticeGraceMs, notifySession, discovery, review, tasks }) {
+function createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeoutMs, diffWaitMs, diffNoticeGraceMs, notifySession, discovery, review, tasks, browser }) {
   const entry = {
     sessionId,
     kind: 'http',
     discovery: discovery || null,
     review: review || null,
     tasks: tasks || null,
+    browser: browser || null,
     projectPath: projectPath || null,
     diffTimeoutMs: diffTimeoutMs > 0 ? diffTimeoutMs : 0,
     diffWaitMs: diffWaitMs > 0 ? diffWaitMs : 0,

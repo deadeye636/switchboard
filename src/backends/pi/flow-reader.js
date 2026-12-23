@@ -29,6 +29,7 @@ const {
   MAX_STEPS, MAX_LINE_BYTES, MAX_SNAPSHOT_BYTES, LABEL_CHARS, DETAIL_CHARS, STEP_OVERHEAD,
   instructionLabel, trunc, firstLine, isObject, readLines, detailSize, evidence, flagSize,
 } = require('../flow-lines');
+const { appToolStep } = require('../flow-app-tools');
 const { LIMITATIONS, CAPABILITIES } = require('./flow-capabilities');
 const pflags = require('./flow-flags');
 const { transportFromEntry } = require('./transport-marker');
@@ -220,7 +221,9 @@ function makeBuilder(sourceId, limits, shared) {
       detail.kind = 'agent';
       if (typeof args.agent === 'string' && args.agent) detail.agent = trunc(args.agent, 100);
     }
-    const step = addStep(ctx, 'tool', brief ? `${name}: ${firstLine(brief)}` : name, detail);
+    const own = appToolStep(name, args); // the app's browser tools word themselves (#952)
+    if (own) { detail.tool = own.tool; detail.input = own.input; }
+    const step = addStep(ctx, 'tool', own ? own.label : brief ? `${name}: ${firstLine(brief)}` : name, detail);
     if (step) for (const f of pflags.commandFlags(name, args)) addFlag(step, f);
     if (step && typeof block.id === 'string' && block.id) {
       pendingTools.set(block.id, step);

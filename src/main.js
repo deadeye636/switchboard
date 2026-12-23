@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, screen, session, shell } = require('electron');
+const { app, BaseWindow, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, powerMonitor, safeStorage, screen, session, shell, WebContentsView } = require('electron');
 const { Worker } = require('worker_threads');
 const { execFile } = require('child_process');
 const path = require('path');
@@ -334,6 +334,7 @@ windows.init({
   getSetting,
   setSetting,
   log, // so a teardown that fails on the close path can say so, instead of looking like one that ran
+  endBrowsers: () => browserService.endAll(), // #952: their hidden window would keep `window-all-closed` from firing
 
   activeSessions,
   subagentWatchers,
@@ -1401,6 +1402,33 @@ const projectAccessWiring = projectAccess.wire({
 });
 projectAccess.registerIpc(ipcMain);
 
+// The built-in browser (#952, spec 52): the address lists, the question and the pages. The door to the window is the
+// cross-project question's. The spawn path builds one browser per registration through `createBrowser`.
+const browserAccess = require('./app/browser-access').createBrowserAccess({
+  getProjectBlob: settings.getProjectBlob,
+  persistProjectBlob: settings.persistProjectBlob,
+  getGlobalSettings: () => getSetting('global'),
+  // Not `persistSettingsBlob`: that re-arms the watchers and reconciles every backend for a line in a list.
+  mergeGlobalSettings: (partial) => setSetting('global', { ...(getSetting('global') || {}), ...partial }),
+  notifyChanged: () => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      try { if (!w.isDestroyed()) w.webContents.send('browser-access-changed'); } catch { /* a closing window */ }
+    }
+  },
+  log,
+});
+browserAccess.registerIpc(ipcMain);
+const browserService = require('./app/browser-view').createBrowserService({
+  electron: { WebContentsView, BaseWindow, BrowserWindow, session },
+  access: browserAccess,
+  consent: require('./app/consent').createConsent({ ...projectAccessWiring.door, isQuitting: () => appQuitting, log }),
+  windows: () => BrowserWindow.getAllWindows(),
+  record: (sessionId, label, entry) => timeline.recordLifecycle(sessionId, 'browser-permission', label, entry, true),
+  hash: (owner) => require('crypto').createHash('sha256').update(require('./app/path-containment').pathKey(owner)).digest('hex').slice(0, 16),
+  log,
+});
+browserService.registerIpc(ipcMain);
+
 // Where a handoff packet lives (#468). Files in the project rather than rows in the database, so this
 // module owns the directories, the file format, and getting the old rows out of the table before it goes.
 //
@@ -2418,7 +2446,7 @@ processUsage.registerIpc(ipcMain);
 
 // The Flow tab of a session (#826, spec 46): a short-lived worker reads the transcript into one snapshot.
 const flowRead = require('./app/session-flow');
-flowRead.init({ getCachedSession, getSetting, liveWindowOf: (id) => agentRpc.liveWindowOf(id), getAppQuitting: () => appQuitting, log });
+flowRead.init({ getCachedSession, getSetting, getTimelineEvents, liveWindowOf: (id) => agentRpc.liveWindowOf(id), getAppQuitting: () => appQuitting, log });
 flowRead.registerIpc(ipcMain);
 
 // What a session changed since the last review (#870, spec 47): the derived rows, the lineage timeline and the version
@@ -2501,6 +2529,8 @@ spawn.init({
   // Spec 41 (#804): the task runner behind the tasks tools, one per registration ({ projectPath, callerTag }). The review's
   // effects plus the worktree service and the targets' own trust (O16: inherited from the caller's project).
   createTaskRunner: (scope) => require('./app/task-runner').createTaskRunner({ ...scope, maxMs: Number(process.env.SWITCHBOARD_TASK_MAX_MS) || undefined, ctx: { listTargets: () => require('./backends/review-targets').taskTargets(backends.list(), backends.launchableIds()), openTerminal: (...args) => spawn.openTerminal(...args), agentRpc, activeSessions, stopSession, timeline, linkSession: (childId, parentId, kind) => setSpawnedBy(childId, parentId, kind), storedModel: (backendId, projectPath) => { const b = backends.get(backendId); return b ? (spawn.spawnOptionsFor(b, projectPath, {}).model || '') : ''; }, storedOptions: (backendId, projectPath) => { const b = backends.get(backendId); return b ? spawn.spawnOptionsFor(b, projectPath, {}) : {}; }, listModels: (backendId) => backendModels.listModels(backendId, ''), notifyProjectsChanged: () => notifyRendererProjectsChanged(), getAppQuitting: () => appQuitting, log, checkouts: taskWorktrees, projectTrust: (backendId) => { const b = backends.get(backendId); return b && b.projectTrust ? b.projectTrust : null; }, trustRequired: (backendId) => { const b = backends.get(backendId); return !!(b && b.trustBeforeStart === true); } } }),
+  // #952: the session's browser behind the browser tools, one per registration.
+  createBrowser: (scope) => browserService.forSession(scope),
   // #223 live re-binding: where a backend may put its per-spawn binding file (userData — never the
   // user's own CLI config), the URL its hook posts to, and the way to forget a dead terminal's claim.
   bindingDir: path.join(app.getPath('userData'), 'clear-bindings'),
@@ -2681,6 +2711,7 @@ const lifecycleCtx = {
   stopIdleMaintenance: () => idleMaintenance.stop(),
   stopMcpReload: () => mcpReload.stop(),
   shutdownProjectAccess: () => projectAccessWiring.shutdown(),
+  shutdownBrowser: () => browserService.shutdown(),
   stopForgeIssues: () => forgeIssues.stop(),
   stopProjectsWatcher,
   stopBackendWatchers,

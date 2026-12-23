@@ -1969,6 +1969,7 @@ terminalHeaderName.addEventListener('dblclick', (e) => { e.stopPropagation(); st
 // Re-derived rather than written once, because all three inputs change under a running session — a fork
 // re-keys the id, the CLI rewrites its title, and dedup fills in an AI title minutes later.
 function refreshSessionHeaderChrome() {
+  window.browserPane?.headerChanged(activeSessionId); // #952
   const session = activeSessionId
     ? ((openSessions.get(activeSessionId) || {}).session || sessionMap.get(activeSessionId))
     : null;
@@ -2594,6 +2595,10 @@ async function reapplyGlobalSettings() {
       if (s && typeof showTimelineViewer === 'function') showTimelineViewer(s);
     });
   }
+  document.getElementById('terminal-browser-btn')?.addEventListener('click', () => {
+    const s = activeSessionObject();
+    if (s) window.browserPane?.toggle(s.sessionId);
+  });
   const messagesBtn = document.getElementById('terminal-messages-btn');
   if (messagesBtn) {
     messagesBtn.addEventListener('click', () => {
