@@ -12,13 +12,18 @@
 // paths and a URL's query are replaced), each call's end, and whether a token value turned up anywhere in the app-server's
 // output. Prints no paths and no token. Costs four short turns.
 //
-// Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>] [--delay=<s> [--tool-timeout=<s>]]
+// Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>] [--delay=<s> [--tool-timeout=<s>] | --pending=<s> [--firm]]
 //   --home   A directory of its own: CODEX_HOME becomes <dir>/home, the CLI runs in <dir>/work, the stdio stub and its log go to
 //            <dir>. It needs a login of its own, made once with `node scripts/measure-login.js codex --home=<dir>`; keep
 //            <dir> for the next run.
 //   --model  Default `gpt-6-luna`, the smallest model the account accepted when this was written.
 //   --delay  Tool-timeout mode (#911): only the bearer server, only P1, and its `tools/call` answers after <s> seconds. Reports
-//            how the call ends and when, and whether Codex closed the connection before the answer.
+//            how the call ends and when, and whether Codex closed the connection before the answer. When the turn ends before
+//            the answer, it waits for the answer and asks in a second turn whether the word has arrived (#912).
+//   --pending  Two-phase mode (#912): the bearer server offers a review tool that answers "pending" with an id at once, and a
+//            result tool that waits up to 45 s per call and says ACCEPTED once <s> seconds have passed. One turn. Reports each
+//            call and whether the model kept asking until the decision was there.
+//   --firm   With --pending: the tool texts and the pending answer say not to end the turn while it is pending.
 //   --tool-timeout  With --delay: adds `mcp_servers.sbhttp.tool_timeout_sec=<s>` to the argv (Codex' per-server tool bound).
 // The last measurement is in `docs/specs/49-codex-native.md` ("The app's MCP servers").
 'use strict';
@@ -39,12 +44,14 @@ const opt = (name, dflt = null) => {
 const base = opt('home') ? path.resolve(opt('home')) : null;
 const MODEL = opt('model', 'gpt-6-luna');
 const DELAY_S = opt('delay') === null ? null : Number(opt('delay'));
+const PENDING_S = opt('pending') === null ? null : Number(opt('pending'));
+const FIRM = args.includes('--firm');
 const TOOL_TIMEOUT_S = opt('tool-timeout') === null ? null : Number(opt('tool-timeout'));
-if (!base || !/^[\w.-]+$/.test(MODEL) || (DELAY_S !== null && !(DELAY_S >= 0)) || (TOOL_TIMEOUT_S !== null && !(TOOL_TIMEOUT_S > 0))) {
-  console.error('Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>] [--delay=<s> [--tool-timeout=<s>]]');
+if (!base || !/^[\w.-]+$/.test(MODEL) || (DELAY_S !== null && !(DELAY_S >= 0)) || (PENDING_S !== null && (!(PENDING_S > 0) || DELAY_S !== null || TOOL_TIMEOUT_S !== null)) || (FIRM && PENDING_S === null) || (TOOL_TIMEOUT_S !== null && !(TOOL_TIMEOUT_S > 0))) {
+  console.error('Usage: node scripts/measure-codex-mcp-inject.js --home=<dir> [--model=<id>] [--delay=<s> [--tool-timeout=<s>] | --pending=<s> [--firm]]');
   process.exit(1);
 }
-const TURN_TIMEOUT_MS = DELAY_S === null ? 180000 : (Math.max(DELAY_S, TOOL_TIMEOUT_S || 0) + 120) * 1000;
+const TURN_TIMEOUT_MS = PENDING_S !== null ? (PENDING_S + 180) * 1000 : DELAY_S === null ? 180000 : (Math.max(DELAY_S, TOOL_TIMEOUT_S || 0) + 120) * 1000;
 const REQUEST_TIMEOUT_MS = 60000;
 const EXIT_GRACE_MS = 5000;
 const SETTLE_MS = 5000;
@@ -65,6 +72,15 @@ const secrets = [TOKEN_A, TOKEN_B, TOKEN_C];
 // One streamable-HTTP stub: JSON replies only, initialize / tools/list / tools/call. `check(req)` says whether the
 // credential arrived; the log keeps yes/no and never the value.
 const stubLog = [];
+let decidedAt = 0;
+let delayedAnswerAt = 0;
+const FIRM_TEXT = ' Do not end your turn while it is pending: keep calling reviewDiffResult with waitSeconds 45 until it says ACCEPTED or REJECTED, for up to 10 minutes.';
+const PENDING_TOOLS = [
+  { name: 'reviewDiff', description: 'Shows the user a proposed file change and asks for a decision. Answers at once with an id and the state "pending"; the decision comes from reviewDiffResult. Do not write the file before it is ACCEPTED.',
+    inputSchema: { type: 'object', properties: { filePath: { type: 'string' }, newContent: { type: 'string' } }, required: ['filePath', 'newContent'] } },
+  { name: 'reviewDiffResult', description: 'The decision on a change reviewDiff showed: pending, ACCEPTED or REJECTED. The user may take several minutes; ask again while it is pending.' + (FIRM ? FIRM_TEXT : ''),
+    inputSchema: { type: 'object', properties: { id: { type: 'string' }, waitSeconds: { type: 'number', description: 'Wait up to this many seconds (at most 45) for the decision.' } }, required: ['id'] } },
+];
 function startHttpStub(name, check) {
   const note = (what) => stubLog.push({ name, what, at: Date.now() });
   const server = http.createServer((req, res) => {
@@ -79,12 +95,23 @@ function startHttpStub(name, check) {
       if (m.id === undefined) { res.writeHead(202).end(); return; }
       const reply = (result) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: m.id, result }));
       if (m.method === 'initialize') reply({ protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name, version: '1.0.0' } });
+      else if (m.method === 'tools/list' && PENDING_S !== null && name === 'sbhttp') reply({ tools: PENDING_TOOLS });
+      else if (m.method === 'tools/call' && PENDING_S !== null && name === 'sbhttp') {
+        const say = (o) => { note(`${m.params.name} (waitSeconds ${Number(m.params.arguments?.waitSeconds) || 'none'}) -> ${o.state || 'error'}`); reply({ content: [{ type: 'text', text: JSON.stringify(o) }] }); };
+        const waiting = { id: 'd1', state: 'pending', pollAfterSeconds: 5, note: 'The user has not decided yet. Call reviewDiffResult with this id for the decision.' + (FIRM ? FIRM_TEXT : '') };
+        if (m.params.name === 'reviewDiff') { decidedAt = Date.now() + PENDING_S * 1000; say(waiting); return; }
+        if (!decidedAt) { say({ error: 'No such review.' }); return; }
+        const wait = Math.min(45, Math.max(0, Number(m.params.arguments?.waitSeconds) || 0)) * 1000;
+        const left = decidedAt - Date.now();
+        setTimeout(() => say(Date.now() >= decidedAt ? { id: 'd1', state: 'ACCEPTED' } : waiting), Math.max(0, Math.min(wait, left + 50)));
+      }
       else if (m.method === 'tools/list') reply({ tools: [{ name: `${name}_ping`, description: 'Answers with a secret word.', inputSchema: { type: 'object', properties: {} } }] });
       else if (m.method === 'tools/call' && DELAY_S) {
         // The delayed answer of the timeout mode: say whether Codex hung up before it was sent.
         let closed = false;
         res.on('close', () => { closed = true; });
         const t0 = Date.now();
+        delayedAnswerAt = t0 + DELAY_S * 1000;
         setTimeout(() => { note(`tools/call answered after ${DELAY_S}s (client ${closed ? 'had hung up' : 'still connected'}; waited ${((Date.now() - t0) / 1000).toFixed(1)}s)`); if (!closed) reply({ content: [{ type: 'text', text: `word-${name}` }] }); }, DELAY_S * 1000);
         req.socket.on('close', () => { if (!closed) { closed = true; note(`tools/call connection closed by client after ${((Date.now() - t0) / 1000).toFixed(1)}s`); } });
       }
@@ -180,6 +207,12 @@ function onLine(line) {
     if (isMcp) { questions.push({ method: m.method, params: redact(m.params) }); send({ id: m.id, result: decide === 'accept' ? { action: 'accept', content: {} } : { action: 'decline', content: null } }); }
     else send({ id: m.id, result: { decision: 'accept' } });
     return;
+  }
+  // What happens around a call that is slow (#912): every item and every notice, by kind, with the agent's own words.
+  if ((DELAY_S !== null || PENDING_S !== null) && /^(item\/(started|completed)|turn\/|warning|error|thread\/(status|settings))/.test(m.method) && m.params?.item?.type !== 'mcpToolCall') {
+    const it = m.params.item;
+    const words = String((it && it.type === 'agentMessage' && it.text) || (m.params.error && m.params.error.message) || (typeof m.params.message === 'string' && m.params.message) || '').replace(/\S*[\\/]\S*/g, '<path>').slice(0, 160);
+    console.log(`${at()} ${m.method}${it ? ' ' + it.type : ''}${m.params.turn ? ' ' + m.params.turn.status : ''}${words ? ' ' + JSON.stringify(words) : ''}`);
   }
   // Name and state only: a failed start's error can carry the server's command line.
   if (m.method === 'mcpServer/startupStatus/updated') console.log(`${at()} thread server ${m.params.name}: ${m.params.status}`);
@@ -279,12 +312,18 @@ async function turn(threadId, label, text, policy) {
   const th1 = t1.result.thread.id;
   await sleep(SETTLE_MS);
   decide = 'accept';
-  await turn(th1, 'P1 on-request, sbhttp, accept', call('sbhttp'), 'on-request');
-  if (DELAY_S !== null) {
+  if (PENDING_S !== null) await turn(th1, 'two-phase', 'Propose changing greeting.txt to the single line "hello" with the reviewDiff tool, then tell me what the user decided. Write no file.', 'on-request');
+  else await turn(th1, 'P1 on-request, sbhttp, accept', call('sbhttp'), 'on-request');
+  if (DELAY_S !== null || PENDING_S !== null) {
+    if (delayedAnswerAt > Date.now()) {
+      console.log(`${at()} the turn ended before the answer; waiting for it`);
+      await sleep(delayedAnswerAt - Date.now() + 10000);
+      await turn(th1, 'after the late answer', 'Has the tool you called returned its word by now? Reply with the word only, or NONE. Call no tool.', 'on-request');
+    }
     await shutdown();
     await sleep(500);
     stubA.close(); stubB.close();
-    for (const e of stubLog.filter((x) => x.name === 'sbhttp' && /tools\/call/.test(x.what))) console.log(`${((e.at - started) / 1000).toFixed(1)}s stub ${e.name}: ${e.what}`);
+    for (const e of stubLog.filter((x) => x.name === 'sbhttp' && /tools\/call|reviewDiff/.test(x.what))) console.log(`${((e.at - started) / 1000).toFixed(1)}s stub ${e.name}: ${e.what}`);
     setTimeout(() => process.exit(), 300).unref();
     return;
   }

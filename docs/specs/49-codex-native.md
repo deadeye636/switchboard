@@ -401,8 +401,18 @@ because it is this backend's own channel and its measurements; spec 50 only cite
   answered that `openDiff` was "still waiting" while the review was open. Measured with `scripts/measure-codex-mcp-inject.js
   --delay` (Codex 0.174.0, `gpt-6-luna`, an http tool answering late): calls of 90 s and 200 s completed; with 640 s and 400 s
   the turn ended after about 295 s and 196 s with "still running", no `mcpToolCall` end was sent, and `tool_timeout_sec=700`
-  changed nothing. So it is not Codex' per-server tool timeout, and the bound is not fixed. Not measured: whether the result
-  reaches the thread later, and what ends the turn. The app's diff decision may take up to 10 minutes
+  changed nothing. So it is not Codex' per-server tool timeout, and the bound is not fixed.
+  Measured again on Codex 0.179.0 (2026-12-23, `gpt-6-luna`, effort low, one run each, a decision after 400 s):
+  - **One open call.** After about 218 s the model wrote "the tool call is still running" and the turn completed normally, so
+    the model ends it, not an error or a timeout. Codex kept the connection open and took the answer at 400 s
+    (`mcpToolCall` completed, with the result, outside any turn). Asked in the next turn, the model did not know the result.
+  - **Two-phase** (`--pending`: an id at once, a second tool that waits up to 45 s per call). With a decision after 20 s it
+    worked. With 400 s the model asked twice and ended its turn after about 100 s with "still pending". With texts that say
+    not to end the turn while it is pending (`--firm`) it asked four times and ended after about 200 s.
+  - So neither way alone carries a decision that takes longer than a few minutes: something has to start a turn once the user
+    has decided. Codex (GUI) has that path (`queueAppTurn` in `src/app/agent-rpc.js`), a terminal session has not. `codex queue
+    --thread <id> --message <text>` exists on 0.179.0; whether a running terminal session takes such a message is not measured.
+  The app's diff decision may take up to 10 minutes
   (`DIFF_TIMEOUT_MS`, `src/servers/mcp-bridge.js`). Terminal Codex offers `diffTool` and is affected the same way; #912
   tracks both.
 - **Approvals.** A call to a server's tool is asked through the session's approval card: `mcpServer/elicitation/request` with
