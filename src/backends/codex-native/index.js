@@ -205,6 +205,7 @@ module.exports = {
   // What another CLI may take over from Codex is offered once, by the terminal backend: the files are the same.
   sharedResources: null,
   reportsChanges: codex.reportsChanges,
+  reportsTurns: codex.reportsTurns,
   cacheAccounting: codex.cacheAccounting,
   costSettled: codex.costSettled,
   // It declares no usage of its own; the owner's reading carries the windows (#885).

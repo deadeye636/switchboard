@@ -380,6 +380,8 @@ description:
   // Spec 47 (#870): `limited`, read from the rollout by the parser (`./change-events.js`): edits from apply-patch text only,
   // commits and pushes from one-command scripts only.
   reportsChanges: true,
+  // The parser reports the session's text per turn into `row.searchTurns` (#951, `../turn-text.js`).
+  reportsTurns: true,
   // Spec 48 (#877): measured (T1) `cached_input_tokens` is a subset of `input_tokens`. The parser writes no `costStatus`.
   cacheAccounting: 'included',
   costSettled: () => false,

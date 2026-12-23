@@ -426,6 +426,17 @@ test('every backend answers reportsChanges, and the sessionChanges row agrees', 
   }
 });
 
+// #951: every backend answers `reportsTurns` with a boolean: does its parser put the session's text per turn into
+// `row.searchTurns`? A driver gives its owner's answer, a template its base's.
+test('every backend answers reportsTurns, pinned per backend, and a template gives its base\'s answer', () => {
+  const expected = { claude: true, 'claude-native': true, codex: true, 'codex-native': true, pi: false, 'pi-native': false, hermes: false, agy: false };
+  assert.deepEqual(Object.fromEntries(READY.map(b => [b.id, b.reportsTurns])), expected);
+  for (const b of READY) {
+    const template = backends.profileToDescriptor({ id: `tpl-${b.id}`, name: 'A template', backendId: b.id });
+    assert.equal(template.reportsTurns, b.reportsTurns, `a template on ${b.id}`);
+  }
+});
+
 // Spec 48 (#877): every backend states what its stored input means next to its cache counts (`cacheAccounting`: additive,
 // included, none, or null for a decline) and which cost statuses are settled (`costSettled`). Pinned per backend from the T1
 // measurement; a driver gives its owner's answer. Not a blanket assertion, so moving one backend fails by name.

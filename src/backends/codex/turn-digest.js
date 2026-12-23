@@ -15,6 +15,24 @@
 const fileStore = require('../file-store');
 const { messageText, looksLikeInjectedContext } = require('./parser');
 
+// The user's own `!` line: `<user_shell_command>` around a `<command>` and a `<result>`. Only the command is the user's text; what
+// it printed is tool output. Text behind the block is kept; the LAST closing tag ends it, so that output which holds one cannot
+// leak. UNMEASURED: no such line in the store this was written against, the shape is the flow reader's.
+// Asked of a part's start, so a prompt that mentions the tag stays whole.
+const SHELL_LINE = /^\s*<user_shell_command>\s*<command>([\s\S]*?)<\/command>\s*(?:<result>|<\/user_shell_command>)/;
+const SHELL_END = '</user_shell_command>';
+function shellLineText(text) {
+  const m = SHELL_LINE.exec(text);
+  if (!m) return text;
+  const end = text.lastIndexOf(SHELL_END);
+  return [m[1].trim(), end < 0 ? '' : text.slice(end + SHELL_END.length).trim()].filter(Boolean).join(' ');
+}
+
+function userText(payload) {
+  if (typeof payload.content === 'string') return shellLineText(payload.content);
+  return messageText({ content: Array.isArray(payload.content) ? payload.content.map(c => (c && typeof c.text === 'string' ? { text: shellLineText(c.text) } : c)) : [] });
+}
+
 function messageOf(entry) {
   if (!entry || typeof entry !== 'object') return null;
   const p = entry.payload;
@@ -27,7 +45,11 @@ function messageOf(entry) {
   if (p.type !== 'message') return null;
   const text = messageText(p).trim();
   if (!text) return null;
-  if (p.role === 'user') return looksLikeInjectedContext(text) ? null : { role: 'user', text, at: entry.timestamp };
+  if (p.role === 'user') {
+    if (looksLikeInjectedContext(text)) return null;
+    const said = userText(p).trim();
+    return said ? { role: 'user', text: said, at: entry.timestamp } : null;
+  }
   if (p.role === 'assistant') return { role: 'assistant', text, at: entry.timestamp };
   return null;
 }

@@ -14,6 +14,7 @@
 const fs = require('fs');
 const { resolveWorktreePath } = require('../session/derive-project-path');
 const { encodeProjectPath } = require('../session/encode-project-path');
+const { createFullReadGate } = require('./turn-text');
 
 // The same retained-parse-state memo, for the Axis-B file backends (#194). Their generic scan/watcher
 // flush used to full-parse every CHANGED file. Keyed by file path → the backend's opaque `parseState`;
@@ -21,6 +22,7 @@ const { encodeProjectPath } = require('../session/encode-project-path');
 // Worker-owned once step 5.2b lands.
 const _axisBReadState = new Map();
 const FILE_READ_STATE_MAX = 512;
+const fullReadGate = createFullReadGate();
 
 // The generic Axis-B parse-loop as a PURE function (#199 step 5.1b — the exact analogue of 5.1a's
 // parseClaudeFolder). Snapshot-in, reply-out: it COMPUTES and RETURNS everything main must PERSIST, and
@@ -121,10 +123,11 @@ function parseBackendSessions(b, { handles, cachedByFile, cachedById, force = fa
     if (isFile && typeof b.parseSessionIncremental === 'function') {
       const prev = _axisBReadState.get(h.path) || null;
       let res;
-      // `forceChanges`: no stored row for this file, or one an older parser wrote. The retained memo's "already sent" says
+      // `forceChanges`: no stored row for this file, one an older parser wrote, or a rebuild (#951). The retained memo's "already sent" says
       // nothing about the database, so the reader emits the cumulative `changes` whether or not it moved (#870).
-      const forceChanges = !hit || !parserCurrent(hit);
-      try { res = b.parseSessionIncremental(h, { forceChanges }, prev); } catch { res = null; }
+      const forceChanges = force || !hit || !parserCurrent(hit);
+      const turnsAsDelta = fullReadGate.asDelta(h.path, !!hit) && !force;
+      try { res = b.parseSessionIncremental(h, { forceChanges, turnsAsDelta }, prev); } catch { res = null; }
       row = res ? res.row : null;
       if (res && res.parseState) {
         _axisBReadState.set(h.path, res.parseState);

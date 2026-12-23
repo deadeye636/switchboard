@@ -28,6 +28,11 @@ const { isTurnEvent } = require('./state');
 const { transportFromHeader } = require('./transport-marker');
 const { createCodexChangeExtractor } = require('./change-events');
 const { createLineCursor } = require('../change-events');
+const { createTurnText } = require('../turn-text');
+
+// The one reading of a line as a neutral message is the digest's (#951). Required on first use: it requires this file.
+let _messageOf = null;
+const messageOf = (entry) => (_messageOf ||= require('./turn-digest').messageOf)(entry);
 
 // Bump on ANY behavioural change to this parser — persisted parse-state keyed on it is then dropped,
 // and (since #152) every session this parser already wrote is re-read, so a change like v3 below
@@ -111,6 +116,11 @@ function createParseState() {
     // the revision the last emitted row carried (-1: none yet).
     changes: createCodexChangeExtractor(),
     changesSent: -1,
+
+    // The session's text per turn, for the search index (#951, ../turn-text.js). An incremental read works on a copy. `readTo`
+    // is the byte offset behind the last complete line read, null while no file was read.
+    turns: createTurnText(),
+    readTo: null,
   };
 }
 
@@ -309,7 +319,12 @@ function applyLine(st, line, cursor) {
   try { entry = JSON.parse(s); } catch { return; }
   applyEntry(st, entry);
   // With a `cursor` (the byte offsets of the lines being read) the line also feeds the change extractor (#870).
-  if (cursor && entry && typeof entry === 'object') st.changes.feed(entry, cursor);
+  if (cursor && entry && typeof entry === 'object') {
+    st.changes.feed(entry, cursor);
+    // An internal rollout never becomes a row (below), so its text would only pile up here.
+    const message = st.internal ? null : messageOf(entry);
+    if (message) st.turns.add(message, cursor.offset());
+  }
 }
 
 function fingerprintAt(fd, offset) {
@@ -339,6 +354,7 @@ function readFrom(filePath, st, startOffset) {
     const consumed = buf.subarray(0, consumedBytes);
     const lines = consumed.toString('utf8').split('\n').filter(Boolean);
     const cursor = createLineCursor(consumed, startOffset);
+    st.readTo = startOffset + consumedBytes;
     for (let i = 0; i < lines.length; i++) { cursor.index = i; applyLine(st, lines[i], cursor); }
 
     const offset = startOffset + consumedBytes;
@@ -371,6 +387,7 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
   // replaced), on an incremental one when something new was found, or when the caller has no stored row (`forceChanges`).
   const changes = fullParse || opts.forceChanges === true || st.changes.revision !== st.changesSent ? st.changes.toRow() : undefined;
   if (changes) st.changesSent = st.changes.revision;
+  const searchTurns = st.readTo === null ? undefined : st.turns.report(st.readTo);
   const activeMinutes = st.startedAt && st.lastEntryAt
     ? Math.max(0, Math.round((new Date(st.lastEntryAt) - new Date(st.startedAt)) / 60000))
     : 0;
@@ -408,6 +425,7 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
     // Feeds session_metrics -> the Stats heatmap / daily bars / per-model tokens (#154).
     dailyMetrics: Object.values(st.dailyMetrics),
     ...(changes ? { changes } : {}),
+    ...(searchTurns ? { searchTurns } : {}),
   };
 }
 
@@ -422,7 +440,8 @@ function parseSession(handle, opts = {}) {
 /**
  * Incremental re-entry (§5.10). `prev` = { offset, fingerprint, state, version } from a previous call.
  * A version/fingerprint mismatch, or a file that SHRANK, forces a full re-read (a wrong cached row is
- * worse than a slow scan). Returns { row, parseState } where parseState is serializable.
+ * worse than a slow scan). So does `opts.forceChanges` once turns were reported: the state holds no closed turn (#951), and the
+ * caller has no stored row; `opts.turnsAsDelta` is its word that it was told before (`createFullReadGate`). Returns { row, parseState } where parseState is serializable.
  */
 function parseSessionIncremental(handle, opts = {}, prev = null) {
   if (!handle || handle.kind !== 'file' || !handle.path) return { row: null, parseState: null };
@@ -434,7 +453,8 @@ function parseSessionIncremental(handle, opts = {}, prev = null) {
     && prev.version === PARSER_SCHEMA_VERSION
     && prev.state
     && typeof prev.offset === 'number'
-    && prev.offset > 0;
+    && prev.offset > 0
+    && !(opts.forceChanges === true && opts.turnsAsDelta !== true && prev.state.turns.reported);
 
   if (canResume) {
     let ok = false;
@@ -450,6 +470,7 @@ function parseSessionIncremental(handle, opts = {}, prev = null) {
       st = { ...prev.state };
       st.usageTotals = { ...prev.state.usageTotals };
       st.textParts = prev.state.textParts.slice();
+      st.turns = prev.state.turns.clone();
       // `changes` stays the accumulator the previous state held: it is this file's retained state.
       startOffset = prev.offset;
     }

@@ -410,6 +410,7 @@ module.exports = {
   sharedResources: null,
   // Spec 47 (#870): the transcript is Claude's and its parser reads the changes, through the owner.
   reportsChanges: claude.reportsChanges,
+  reportsTurns: claude.reportsTurns,
   // Spec 48 (#877): the transcript and its figures are Claude's.
   cacheAccounting: claude.cacheAccounting,
   costSettled: claude.costSettled,

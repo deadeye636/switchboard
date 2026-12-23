@@ -37,8 +37,8 @@ const Database = require('better-sqlite3');
 const { isAtOrInside, realPathish } = require('../src/app/path-containment');
 const { buildFtsMatch, excerptAround, FTS_QUERY_MAX_CHARS } = require('../src/db/search-query-util');
 const claudeView = require('../src/backends/claude/transcript-view');
-const { isUsersPrompt } = require('../src/backends/claude/session-reader');
 const { opensTurn } = require('../src/session/turn-view');
+const claudeReader = require('../src/backends/claude/session-reader');
 const codexParser = require('../src/backends/codex/parser');
 const { hermesHome } = require('../src/backends/hermes/reader');
 
@@ -153,7 +153,7 @@ const MESSAGE_OF = {
     const shown = claudeView.displayedLine(line);
     if (!shown) return null;
     const text = textOf(shown.message && shown.message.content);
-    const written = isUsersPrompt(sub ? { ...line, isSidechain: false } : line) && !/^(\[Request interrupted by user|<bash-(stdout|stderr)>)/.test(text);
+    const written = claudeReader.isUsersPrompt(sub ? { ...line, isSidechain: false } : line) && !/^(\[Request interrupted by user|<bash-(stdout|stderr)>)/.test(text);
     return { role: 'user', text, tools: [], opens: written };
   },
   codex(line) {
@@ -162,7 +162,11 @@ const MESSAGE_OF = {
     if (p.type === 'function_call' || p.type === 'custom_tool_call') return { role: 'assistant', text: '', tools: p.name ? [p.name] : [] };
     if (p.type !== 'message') return null;
     const text = codexParser.messageText(p).trim();
-    if (p.role === 'user') return codexParser.looksLikeInjectedContext(text) ? null : { role: 'user', text, tools: [] };
+    if (p.role === 'user') {
+      if (codexParser.looksLikeInjectedContext(text)) return null;
+      const shell = text.startsWith('<user_shell_command>') && text.includes('</command>');
+      return { role: 'user', text: shell ? `${text.slice(text.indexOf('<command>') + 9, text.indexOf('</command>')).trim()} ${text.split('</user_shell_command>').slice(1).pop() || ''}`.trim() : text, tools: [] };
+    }
     return p.role === 'assistant' ? { role: 'assistant', text, tools: [] } : null;
   },
   pi(line) {
@@ -175,7 +179,8 @@ const MESSAGE_OF = {
 /**
  * Messages as turns, uncut: { n, user, assistant, tools, messages }. The rule of `src/session/turn-view.js`, which cuts
  * what it returns and so cannot be asked: a user message with text opens a turn, turn 0 is what comes before the first.
- * A message with `opens: false` joins the open turn on the assistant's side.
+ * A message with `opens: false` joins the open turn on the assistant's side. A turn 0 that holds tool calls and no text is left
+ * out, as the index does.
  */
 function groupTurns(messages) {
   const turns = [];
@@ -192,7 +197,7 @@ function groupTurns(messages) {
     if (m.text) { cur[opens ? 'user' : 'assistant'].push(m.text); cur.messages++; }
     for (const t of tools) cur.tools[t] = (cur.tools[t] || 0) + 1;
   }
-  return turns.map((t) => ({ ...t, user: t.user.join('\n\n'), assistant: t.assistant.join('\n\n') }));
+  return turns.filter((t) => t.n || t.messages).map((t) => ({ ...t, user: t.user.join('\n\n'), assistant: t.assistant.join('\n\n') }));
 }
 
 /** One transcript as this script reads it. `kind` is corrected for a Codex subagent. */
@@ -209,8 +214,8 @@ function readTurns({ backend, kind }, buffer) {
 }
 
 // What `check` can compare. A source answers `turnsOf(transcript, buffer)` with [{ n, user, assistant, tools }], `tools`
-// being name to count, or null for a transcript it does not cover. That is the shape the parsers are to report as
-// `searchTurns.turns` (#951), so the parser becomes a third entry here: a full read of `transcript.file`, its turns.
+// being name to count, or null for a transcript it does not cover. That is the shape the parsers report as
+// `searchTurns.turns` (#951).
 const TURN_SOURCES = {
   digest: {
     turnsOf({ backend, kind }, buffer) {
@@ -219,6 +224,15 @@ const TURN_SOURCES = {
     },
   },
   script: { turnsOf: (transcript, buffer) => readTurns(transcript, buffer).turns },
+  // The app's parsers. They read the file themselves, so a transcript that grew since `buffer` was read is not compared, and
+  // neither is one that makes no row (a Codex internal rollout, a transcript without a prompt).
+  parser: {
+    turnsOf({ backend, kind, file }, buffer) {
+      const row = backend === 'claude' ? claudeReader.readSessionFile(file, 'folder', REPO, kind === 'sub' ? { parentSessionId: 'parent' } : {})
+        : backend === 'codex' ? codexParser.parseSession({ kind: 'file', path: file }) : null;
+      return row && row.searchTurns && row.searchTurns.through === buffer.lastIndexOf(10) + 1 ? row.searchTurns.turns : null;
+    },
+  },
 };
 
 // --- the output folder ---------------------------------------------------------------------------------------------------

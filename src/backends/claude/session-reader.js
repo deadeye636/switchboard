@@ -5,6 +5,12 @@ const { sessionProjectPath } = require('../../session/derive-project-path');
 const { specNamesModel } = require('./model-windows');
 const { transportFromEntry } = require('./transport-marker');
 const { createClaudeChangeExtractor, createLineCursor } = require('./change-events');
+const { createTurnText } = require('../turn-text');
+
+// The one reading of a line as a neutral message is the digest's (#951). Required on first use, because `./turn-digest`
+// requires `./transcript-view` and that requires this file.
+let _messageOf = null;
+const messageOf = (entry, opts) => (_messageOf ||= require('./turn-digest').messageOf)(entry, opts);
 
 // Bump on ANY change to what this parser writes into a session row or its metrics. The scan compares
 // this to the version recorded on the cached row (#152) and re-reads the session when they differ —
@@ -469,6 +475,11 @@ function createParseState() {
     // the state; `changesSent` is the revision the last emitted row carried (-1: none yet).
     changes: createClaudeChangeExtractor(),
     changesSent: -1,
+    // The session's text per turn, for the search index (#951, ../turn-text.js). `readTo` is the byte offset behind the last
+    // complete line read, null where no file is read by offsets (`readModelFromTail`) and no turns are collected.
+    turns: createTurnText(),
+    readTo: null,
+    subagent: false,
   };
 }
 
@@ -520,7 +531,12 @@ function startsTurn(entry, text) {
 function applyEntryLine(st, line, cursor) {
   let entry;
   try { entry = JSON.parse(line); } catch { return; }
-  if (cursor) st.changes.feed(entry, cursor);
+  if (cursor) {
+    st.changes.feed(entry, cursor);
+    const message = messageOf(entry, { subagent: st.subagent });
+    // A last line without its line feed may still be growing: `readSessionFile` parses it, the turns wait for the rest.
+    if (message && cursor.offset() < st.readTo) st.turns.add(message, cursor.offset());
+  }
   if (entry.timestamp) {
     const timestamp = new Date(entry.timestamp);
     if (!Number.isNaN(timestamp.getTime())) {
@@ -678,6 +694,7 @@ function buildSessionRow(st, stat, filePath, folder, projectPath, opts, dailyMet
     const subagentType = meta.agentType || null;
     const description = meta.description || null;
     if (changes) st.changesSent = st.changes.revision;
+    const searchTurns = st.turns.report(st.readTo);
     return {
       sessionId: subagentSessionId(opts.parentSessionId, agentId),
       folder, projectPath: rowProjectPath,
@@ -694,10 +711,12 @@ function buildSessionRow(st, stat, filePath, folder, projectPath, opts, dailyMet
       description,
       dailyMetrics,
       ...(changes ? { changes } : {}),
+      searchTurns,
     };
   }
 
   if (changes) st.changesSent = st.changes.revision;
+  const searchTurns = st.turns.report(st.readTo);
   return {
     sessionId: fileBase, folder, projectPath: rowProjectPath,
     summary, firstPrompt: summary,
@@ -723,6 +742,7 @@ function buildSessionRow(st, stat, filePath, folder, projectPath, opts, dailyMet
     transport: st.transport || null,
     dailyMetrics,
     ...(changes ? { changes } : {}),
+    searchTurns,
   };
 }
 
@@ -736,6 +756,8 @@ function readSessionFile(filePath, folder, projectPath, opts = {}) {
     const buf = fs.readFileSync(filePath);
     const lines = buf.toString('utf8').split('\n').filter(Boolean);
     const st = createParseState();
+    st.subagent = Boolean(opts.parentSessionId);
+    st.readTo = buf.lastIndexOf(0x0A) + 1;
     const cursor = createLineCursor(buf, 0);
     for (let i = 0; i < lines.length; i++) { cursor.index = i; applyEntryLine(st, lines[i], cursor); }
     // Same fallback as buildSessionRow's guard: a just-cleared session is only its command so far.
@@ -844,6 +866,8 @@ const INCREMENTAL_TAIL_CHECK = 32;
  *
  *  `opts.forceChanges` puts the cumulative `changes` into the row even when nothing moved: the caller has no stored
  *  row for this file (it was dropped while this memo lived), and the memo's "already sent" says nothing about the DB (#870).
+ *  The memo cannot give `searchTurns` again (#951: it holds no closed turn), so the file is read in full then, unless the
+ *  caller says `turnsAsDelta`: it was told so before and still has no row (`createFullReadGate` in ../turn-text.js).
  *  Returns { session, next } or null when the file isn't (yet) a valid session.
  */
 function readSessionFileIncremental(filePath, folder, projectPath, opts = {}, prev = null) {
@@ -851,7 +875,8 @@ function readSessionFileIncremental(filePath, folder, projectPath, opts = {}, pr
     const stat = fs.statSync(filePath);
     const fallbackDate = stat.mtime.toISOString().slice(0, 10);
 
-    if (prev && prev.offset > 0 && stat.size >= prev.offset) {
+    const readAgain = opts.forceChanges === true && opts.turnsAsDelta !== true && prev && prev.state.turns.reported;
+    if (prev && !readAgain && prev.offset > 0 && stat.size >= prev.offset) {
       const fd = fs.openSync(filePath, 'r');
       let tailOk = false;
       let buf = null;
@@ -881,6 +906,7 @@ function readSessionFileIncremental(filePath, folder, projectPath, opts = {}, pr
         const consumed = buf.subarray(0, lastNl + 1);
         const lines = consumed.toString('utf8').split('\n').filter(Boolean);
         const cursor = createLineCursor(consumed, prev.offset);
+        prev.state.readTo = prev.offset + lastNl + 1;
         for (let i = 0; i < lines.length; i++) { cursor.index = i; applyEntryLine(prev.state, lines[i], cursor); }
         mergeDailyMetrics(prev.metrics, extractDailyMetrics(lines, fallbackDate));
         const next = {
@@ -895,11 +921,13 @@ function readSessionFileIncremental(filePath, folder, projectPath, opts = {}, pr
       // Fingerprint mismatch: fall through to the full read below.
     }
 
-    // Full (re)read: no prior state, file shrank, or in-place rewrite detected.
+    // Full (re)read: no prior state, file shrank, in-place rewrite detected, or a caller that lost the row.
     const fbuf = fs.readFileSync(filePath);
     const consumed = fbuf.lastIndexOf(0x0A) + 1; // 0 when no complete line exists yet
     const lines = fbuf.toString('utf8', 0, consumed).split('\n').filter(Boolean);
     const st = createParseState();
+    st.subagent = Boolean(opts.parentSessionId);
+    st.readTo = consumed;
     const cursor = createLineCursor(fbuf, 0);
     for (let i = 0; i < lines.length; i++) { cursor.index = i; applyEntryLine(st, lines[i], cursor); }
     const metrics = new Map();

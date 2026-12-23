@@ -303,7 +303,7 @@ function parseSessionIncremental(handle, opts = {}, prev = null) {
   if (!handle || handle.kind !== 'file') return { row: null, parseState: null };
   const { projectPath, folder } = opts;
   const parentSessionId = opts.parentSessionId != null ? opts.parentSessionId : handle.parentSessionId;
-  const res = readSessionFileIncremental(handle.path, folder != null ? folder : handle.folder, projectPath, { parentSessionId }, prev);
+  const res = readSessionFileIncremental(handle.path, folder != null ? folder : handle.folder, projectPath, { parentSessionId, forceChanges: opts.forceChanges, turnsAsDelta: opts.turnsAsDelta }, prev);
   if (!res) return { row: null, parseState: null };
   return { row: res.session, parseState: res.next };
 }
@@ -1253,6 +1253,8 @@ description:
   // note explaining which half is missing; `src/backends/capabilities.js` holds the catalog.
   // Spec 47 (#870): the parser reads the session's edits, commits and pushes into `row.changes` (`./change-events.js`).
   reportsChanges: true,
+  // The parser reports the session's text per turn into `row.searchTurns` (#951, `../turn-text.js`).
+  reportsTurns: true,
   // Spec 48 (#877): measured (T1) input 4 against cache read 39 289, so the cache is reported apart. Claude's parser writes no
   // `costStatus`, so no status is settled and a cost is an estimate.
   cacheAccounting: 'additive',

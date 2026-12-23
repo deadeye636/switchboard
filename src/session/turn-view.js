@@ -73,7 +73,8 @@ function group(messages) {
   return groups;
 }
 
-function join(parts) {
+/** The messages of one side of a turn as one text. */
+function joinTexts(parts) {
   return parts.filter((p) => typeof p === 'string' && p).join('\n\n');
 }
 
@@ -95,8 +96,8 @@ function buildTurnView(messages, opts = {}) {
   const all = group(messages).map((g) => ({
     n: g.n,
     at: g.at,
-    user: cutText(join(g.user), cap),
-    assistant: userOnly ? '' : cutText(join(g.assistant), cap),
+    user: cutText(joinTexts(g.user), cap),
+    assistant: userOnly ? '' : cutText(joinTexts(g.assistant), cap),
     tools: g.tools,
   }));
 
@@ -110,5 +111,6 @@ function buildTurnView(messages, opts = {}) {
   return view;
 }
 
+// `opensTurn`, `addTools` and `joinTexts` are the grouping, shared with the search accumulator (`src/backends/turn-text.js`).
 // `cutText` is also the review runner's cap on an answer (spec 39, O21).
-module.exports = { buildTurnView, opensTurn, cutText, DEFAULTS, MAXIMA };
+module.exports = { buildTurnView, opensTurn, addTools, joinTexts, cutText, DEFAULTS, MAXIMA };

@@ -76,3 +76,13 @@ test('a missing file, no row and an aborted signal answer null', async () => {
   ac.abort();
   assert.equal(await codex.readTurnDigest({ filePath: write([msg('user', 'x')]) }, { signal: ac.signal }), null);
 });
+
+test('of the user\'s own shell line only the command is the user\'s text; a prompt that mentions the tag stays whole (#951)', async () => {
+  const shell = '<user_shell_command>\n<command>\nls -la\n</command>\n<result>\nExit code: 0\nSECRET-OUTPUT\n</result>\n</user_shell_command>';
+  const file = write([msg('user', shell), msg('user', `what is ${shell}`), msg('user', '<user_shell_command> of an unknown shape'),
+    msg('user', `${shell}\nand now explain it`), msg('user', shell.replace('SECRET-OUTPUT', 'a </result>\n</user_shell_command> SECRET-OUTPUT') + ' tail'),
+    msg('user', '<user_shell_command><command>pwd</command></user_shell_command> why?'), msg('user', '<user_shell_command><command>pwd</command><result>SECRET-OUTPUT')]);
+  const res = await codex.readTurnDigest({ filePath: file }, {});
+  assert.deepEqual(res.messages.map(m => m.text), ['ls -la', `what is ${shell}`, '<user_shell_command> of an unknown shape',
+    'ls -la and now explain it', 'ls -la tail', 'pwd why?', 'pwd']);
+});

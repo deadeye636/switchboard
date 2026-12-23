@@ -269,7 +269,9 @@ Read from existing transcripts, structure only (2026-11-07). The session flow di
   (content blocks `input_text` / `output_text`); tool calls are separate `function_call` /
   `custom_tool_call` items (`payload.name`) between them. Everything else (`reasoning`, `*_output`,
   `event_msg`, `turn_context`, `world_state`, `token_usage_record`) is skipped. The developer role and the
-  injected user context are not the user's words. The reader is `codex/turn-digest.js`.
+  injected user context are not the user's words. The reader is `codex/turn-digest.js`. Of the user's own `!` line
+  (`<user_shell_command>` around `<command>` and `<result>`) only the command and what follows the block count as the user's text; that shape is
+  **unmeasured**, no such line was in the store (#951).
 - Identity + cwd come from the `session_meta` entry (`payload.id`, `payload.cwd`) — never from the
   filename or the folder.
 - Model: the **last** `turn_context` wins.

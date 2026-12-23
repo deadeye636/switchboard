@@ -853,6 +853,22 @@ driver and a template forward their owner's / base's answer. The core never call
   `Buffer.byteLength`.
 - **A parser that starts or changes what it emits is bumped with the other reporting parsers** (`.claude/rules/db.md`).
 
+## The session's text per turn: `reportsTurns` and `row.searchTurns` (#951)
+
+A descriptor declares `reportsTurns` (`true`, or `false` with a comment naming why; pinned in `test/backend-parity.test.js`, a
+driver forwards its owner's answer and a template its base's). A reporting parser (Claude, Codex) puts
+`searchTurns: { from, base, through, turns }` on **every** row: **replace every turn numbered `from` or higher with these**. `from: 0,
+base: 0` is a full report and always applies. Any other applies only if `base` is the stored `through`; if not, a report was missed and
+a full read is due. So a row with nothing new carries an EMPTY report (`turns: []`), never no field. Nothing stores it yet.
+
+- **`src/backends/turn-text.js` is the shared accumulator** and knows no format. The parser feeds it each complete line through the
+  `messageOf` of its own `turn-digest.js`, required on first use because the digest requires the parser. Do not read the format a second time.
+- **It keeps the open turn and what closed since the last report, nothing older.** So `forceChanges` reads the file in full once
+  turns were reported. A row the store never takes (removed project, two files of one id) would cost that on every scan:
+  `createFullReadGate` lets it happen once and then passes `turnsAsDelta`. Keep both in a new scan loop, and ask the gate only for a
+  file that is read: asked before the unchanged-file skip, two files of one id are read in full on every scan.
+- **Call `report()` only for a row that is handed on**, it counts as sent.
+
 ## A session whose folder is gone: `resumeCwd` (#862)
 
 A CLI that asks its own question about it (Pi 1.5.2: Continue, Fork or Cancel) cannot be answered by a terminal that is not looking or a pipe. The descriptor

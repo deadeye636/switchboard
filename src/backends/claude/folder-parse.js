@@ -22,6 +22,7 @@ const { getFolderIndexMtimeMs } = require('../../index/folder-index-state');
 // through the `claude` descriptor, which was the mock seam; the leaf goes direct-to-reader (F1), so the
 // seam is the reader module itself. PARSER_SCHEMA_VERSION is a constant, captured once.
 const sessionReader = require('./session-reader');
+const { createFullReadGate } = require('../turn-text');
 const CLAUDE_PARSER_VERSION = sessionReader.PARSER_SCHEMA_VERSION;
 
 // Per-file incremental read state (perf #74): filePath -> { offset, state, metrics } as returned by
@@ -31,6 +32,7 @@ const CLAUDE_PARSER_VERSION = sessionReader.PARSER_SCHEMA_VERSION;
 // reconcile sweep's refreshFolder (via parseClaudeFolder). Worker-owned once step 5.2b lands.
 const _fileReadState = new Map();
 const FILE_READ_STATE_MAX = 512;
+const fullReadGate = createFullReadGate();
 
 // Store the retained parse state for a file, evicting the oldest entry when the memo is full (an evicted
 // entry just costs one full re-read).
@@ -179,7 +181,8 @@ function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, c
     // A file with no cached row (dropped by a delete-diff, a wipe or a removal) or one written by an older parser has
     // nothing stored for its changes either, whatever the memo says it already sent (#870).
     const forceChanges = !cachedEntry || cachedEntry.parserVersion !== CLAUDE_PARSER_VERSION;
-    const res = sessionReader.readSessionFileIncremental(filePath, folder, projectPath, { parentSessionId, forceChanges }, prev);
+    const turnsAsDelta = fullReadGate.asDelta(filePath, !!cachedEntry);
+    const res = sessionReader.readSessionFileIncremental(filePath, folder, projectPath, { parentSessionId, forceChanges, turnsAsDelta }, prev);
     if (res) {
       rememberFileReadState(filePath, res.next);
       // full-vs-incremental is classified by whether a memo existed (the dominant signal); a rare
