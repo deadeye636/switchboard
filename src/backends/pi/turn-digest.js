@@ -27,6 +27,11 @@ function messageOf(entry) {
   return { role, text, at: entry.timestamp, ...(tools.length ? { tools } : {}) };
 }
 
+/** The neutral messages of parsed entries, on the branch their last one stands on. */
+function messagesOfEntries(entries) {
+  return normalizeTranscriptEntries(entries).map(messageOf).filter(Boolean);
+}
+
 /** The neutral messages of a tail window, oldest first. Lines that are not JSON are skipped. */
 function messagesFromTail(text) {
   const entries = [];
@@ -34,12 +39,7 @@ function messagesFromTail(text) {
     if (!raw.trim()) continue;
     try { entries.push(JSON.parse(raw)); } catch { /* a cut or live-written line */ }
   }
-  const out = [];
-  for (const e of normalizeTranscriptEntries(entries)) {
-    const m = messageOf(e);
-    if (m) out.push(m);
-  }
-  return out;
+  return messagesOfEntries(entries);
 }
 
 /**
@@ -63,4 +63,4 @@ async function readTurnDigest(file, opts = {}) {
   return { messages, partial };
 }
 
-module.exports = { readTurnDigest, messagesFromTail, messageOf };
+module.exports = { readTurnDigest, messagesFromTail, messagesOfEntries, messageOf };

@@ -738,7 +738,8 @@ The only backend whose history is **not** in files — the reason the discovery 
   - **`active = 0, compacted = 0`** is a rewind / undo: the row is kept and soft-deleted.
   - **`active = 0, compacted = 1`** is a row an in-place compaction archived; the summary that replaced it is an
     active row. Hermes' own search keeps these discoverable, and so does this reader's search body: they are real
-    history. Every other read (first prompt, user count, viewer, digest, busy/idle) takes live rows only.
+    history. The session's turns (the digest and the search index, #951) keep them too, see "A compaction and the turns"
+    below. Every other read (first prompt, user count, viewer, busy/idle) takes live rows only.
   - **`display_kind`** types rows that are neither a prompt nor an answer. User rows: `hidden` (a goal-control
     send, a handoff), `internal_notification` (a self-injected machinery turn), `process_complete` and
     `async_delegation_complete` (result cards; Hermes draws them as events from `display_metadata.display_text`),
@@ -748,12 +749,42 @@ The only backend whose history is **not** in files — the reason the discovery 
     are not shown in the viewer: it has only user/assistant messages and no neutral event shape.
   - The reader asks `PRAGMA table_info(messages)` per connection and filters on the columns that exist, so an
     older store keeps the old queries (`active` is read through `COALESCE(active, 1)`: it is nullable in older
-    tables). First prompt, user count, `readMessages` and the turn digest drop soft-deleted AND
-    scaffolding rows; the search body drops rewound and scaffolding rows but keeps compaction-archived ones. Busy/idle and the last-activity stamp drop soft-deleted rows and the two no-turn markers
+    tables). First prompt, user count and the viewer's `readMessages` drop soft-deleted AND
+    scaffolding rows; the search body and the turns drop rewound and scaffolding rows but keep compaction-archived ones. Busy/idle and the last-activity stamp drop soft-deleted rows and the two no-turn markers
     (`model_switch`, `personality_switch`); every other kind starts a turn (a hidden prompt, a notification, a result
     card, an auto-continue) and stays, and a `failed_turn` notice is reported as a finished turn although it has no
     `finish_reason`. The per-bucket message counts take live rows. `PARSER_SCHEMA_VERSION` is 5 for this.
     `test/hermes-store-v33.test.js` pins each query.
+  - **A compaction and the turns (#951).** Read in the source of Hermes 0.23 (`hermes_state_messages.py`
+    `archive_and_compact`, `agent/context_compressor.py`) and pinned on synthetic stores. **Unproven on real data: the
+    local store holds no compacted session.** An in-place compaction archives the live rows, takes the originals of the
+    tail it carries over out (`active = 0, compacted = 0`), and inserts new live rows: copies of the protected head, the
+    summary, copies of the tail. So:
+    - The head is there twice, archived and live. Hermes gives the copies of one message the same `display_order` (the
+      place of the first) and shows one. The reader keeps the first, so numbers and positions before the summary stay.
+      Where the column is missing (stores from 2026-06 to 2026-09) or empty, the same role, content and timestamp as an
+      earlier archived row is a copy, which is Hermes' own identity.
+    - The summary is a live row in whichever role alternates, often `user`, with `_compressed_summary = 1` (a store
+      without the column: known by its head, `[CONTEXT COMPACTION` or `[CONTEXT SUMMARY]:`). It joins the turn it stands in.
+    - Without a free role it is merged into the next message: in front, up to a line that begins `--- END OF CONTEXT
+      SUMMARY`, or behind, from `[END OF PRIOR CONTEXT` on. In the user's role that opens a turn with the user's words
+      only; in the assistant's role the text is kept whole.
+    - `[STILL IN PROGRESS` heads a prompt Hermes repeats after the summary; it has its turn already, so it joins. A row
+      with `display_metadata.model_only` joins two prompts that both stay in the history; it is left out.
+    - The runtime also writes user rows without a `display_kind`: the open task list after a compaction (`[Your active task
+      list was preserved across context compression]`, also appended to a last prompt or joined with the next one: the
+      list is cut out and the user's words open the turn), notices of background processes, and the lines that make the model go on. `RUNTIME_HEADS` in
+      `hermes/turn-digest.js` lists them after Hermes' own two lists; they join.
+    - An undo clears the live copy of a prompt and leaves the archived original. An archived row whose newest copy is
+      cleared is left out, as in Hermes' own display (`_dedupe_display_generations`). A copy is found by its timestamp, which
+      Hermes carries over, together with the same `message_uid`, `display_identity`, or role and text. If an older version did
+      not carry the timestamp, both the copy and its undo go unnoticed.
+    - Known edges: a prompt that itself begins with one of these markers joins, as in Hermes' own heuristic, and rows of
+      equal role, text and timestamp count as one. A head copy that Hermes stored with its whitespace stripped counts twice.
+      A prompt joined behind another runtime line joins with it, and a task whose text holds an empty line leaves its rest in the
+      prompt. Undoing a `model_only` row takes only the first of the prompts it joins away.
+    - Content with several parts is stored as JSON behind a `\x00json:` prefix. No read here decodes it (known gap, none in the
+      local store).
   - **One writer.** Sessions are written through Hermes' single `SessionDB` / gateway writer, so our read-only
     connection never competes with a second one. The JSON-session "degraded mode" older notes describe (sessions
     written as JSON when the database cannot be opened) no longer applies in 0.23: an unavailable store only
@@ -1001,7 +1032,8 @@ measured, so the hook answers `null`. Measure both before reading it.
   `message.role` `user` | `assistant` (blocks `text`, `thinking`, `toolCall`); `toolResult` and
   `bashExecution` roles and every other entry type are not conversation text. The entries form a tree
   (`id` / `parentId`); the reader runs a tail window through `normalizeTranscriptEntries`, which keeps the
-  active branch inside the window. The reader is `pi/turn-digest.js`.
+  active branch inside the window. The reader is `pi/turn-digest.js`. The search index takes its turns from the same
+  reading over the whole active branch (#951); a branch change can take turns away without adding any.
 - **MCP client (#789, measured 2026-10-21, Pi 1.1.0):** Pi now ships a built-in MCP client (stdio and
   streamable-http; `pi mcp --help`), reading `~/.pi` globally and `<project>/.pi/mcp.json` for trusted
   projects. The pre-1.1.0 versions had none, which is why `pi/mcp-section.js` builds one as a per-spawn
@@ -1395,6 +1427,11 @@ cost of agy exposing no stable quota command or local quota file for machine con
 
 ### Conversation digest (#507)
 Measured 2026-10-21 over the local conversations: `readTurnDigest` reuses `parser.readMessages` (user and model steps, types 14 and 15; tool and lifecycle steps are skipped, so no tool names and no times). That walk is synchronous and always covers every step: 8.5 MB took 49 ms, 13.4 MB 70 ms, 17.2 MB 123 ms and 19.1 MB (the largest local file) 248 ms. The hook therefore declines above 32 MiB (`MAX_EXPORT_BYTES` in `agy/turn-digest.js`, provisional until G2), and the capability reads `limited`.
+
+### Turns for the search index (#951)
+The parser reads the same messages (`agy/turn-digest.js`), position = `steps.idx`, no time. agy fills its last step in place, so
+the open turn is decoded again on every change; steps before it are compared by count and length and decoded only if those
+differ. Measured 2026-12-23: 60 conversations (11 of them subagents), 140 MB, hold 242 turns and 1.2 million characters.
 
 ### The last model of a session, for a resume (#754)
 Declined. The store holds only a display string found by a text hunt in the `gen_metadata` protobuf

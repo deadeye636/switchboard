@@ -12,6 +12,10 @@
 //
 // What is kept: the open turn, and the turns that closed since the last report. A reported turn that closed is gone, so a caller
 // whose store lost the session needs a new accumulator and a full read (`reported` says when that is so).
+//
+// That is for a file that only grows. Where the PAST can change (Pi's tree, a rewind in Hermes, a step agy rewrites) the turns are
+// built again and compared with what was sent: `turnsOf`, `diffTurns` and, for a store asked by position, `readStoreTurns`.
+const crypto = require('crypto');
 const { opensTurn, addTools, joinTexts } = require('../session/turn-view');
 
 // A guard against a pasted dump, not a cap anyone should meet. Such a turn keeps its beginning and says `truncated`.
@@ -90,6 +94,83 @@ function createTurnText(from = null) {
   };
 }
 
+const shortHash = (text) => crypto.createHash('sha1').update(text).digest('base64url').slice(0, 16);
+
+/** `[{ message, position }]` as the turns of a report. `next` is the number of the first turn that opens. */
+function turnsOf(messages, next = 1) {
+  const acc = createTurnText({ open: null, next, closed: [], sent: null, dirty: false });
+  for (const { message, position } of messages) acc.add(message, position);
+  return acc.report(0).turns;
+}
+
+/**
+ * The report that turns what was sent into `turns`. `prev` is the `sent` of the last call, null for a full report. `keep` is how many
+ * of the turns sent then still stand, unread, in front of `turns`. Answers `{ report, sent }` and changes nothing it was given.
+ *
+ * `through` is a hash over every turn, not a place: after a rewind the same place can hold other turns, and an answer rewritten in
+ * place does not move it. Equal means the same turns, so a delta applies exactly where it fits, also on another process's report.
+ *
+ * Turns can go without new ones coming (a branch change, a rewind): then `turns` is empty and `through` is not `base`.
+ */
+function diffTurns(prev, turns, keep = 0) {
+  const marks = [...(prev ? prev.marks.slice(0, keep) : []), ...turns.map((t) => ({ n: t.n, hash: shortHash(JSON.stringify(t)) }))];
+  const sent = { marks, through: shortHash(marks.map((m) => m.hash).join()) };
+  if (prev && sent.through === prev.through) {
+    return { sent: prev, report: { from: marks.length ? marks.at(-1).n + 1 : 1, base: prev.through, through: prev.through, turns: [] } };
+  }
+  let same = 0;
+  while (prev && same < marks.length && same < prev.marks.length && marks[same].hash === prev.marks[same].hash) same++;
+  // Nothing in common: `turns` is the whole session, so the report is a full one.
+  const report = same === 0 ? { from: 0, base: 0, through: sent.through, turns }
+    : { from: marks[same - 1].n + 1, base: prev.through, through: sent.through, turns: turns.slice(same - keep) };
+  return { sent, report };
+}
+
+// A read that failed must not pass for an empty session, nor for one with nothing new: its `base` is no `through` anyone stored.
+const UNREAD = Object.freeze({ from: 1, base: 'unread', through: 'unread', turns: [] });
+
+/**
+ * The turns of a session in a store without byte offsets, read from the open turn on. `prev` is the `state` of the last call, null
+ * to report in full. The store answers two questions, positions ascending:
+ *   `from(position)`: its lines from there on (null: all), as `[{ position, bytes, message }]`, `message` null for no message;
+ *   `before(position)`: `{ count, last, bytes }` of the lines in front of it, without reading their text.
+ * If the lines before the open turn are not the ones read then (a rewind), or the open turn lost its prompt, all are read.
+ * Answers `{ report, state }`; without a state the next call reads all.
+ */
+function readStoreTurns(prev, store) {
+  try {
+    let open = (prev && prev.open) || null;
+    let lines = null;
+    let turns;
+    if (open) {
+      const now = store.before(open.position);
+      if (now.count === open.before.count && now.last === open.before.last && now.bytes === open.before.bytes) {
+        lines = store.from(open.position);
+        turns = turnsOf(lines, open.n || 1);
+        if (open.keep && turns.length && turns[0].n === 0) lines = null;
+      }
+    }
+    if (!lines) {
+      open = { keep: 0, before: { count: 0, last: null, bytes: 0 } };
+      lines = store.from(null);
+      turns = turnsOf(lines);
+    }
+    const { report, sent } = diffTurns(prev && prev.sent, turns, open.keep);
+    let next = null;
+    if (turns.length) {
+      const { n, position } = turns.at(-1);
+      const before = { ...open.before };
+      for (const l of lines) if (l.position < position) { before.count++; before.last = l.position; before.bytes += l.bytes; }
+      next = { n, position, keep: sent.marks.length - 1, before };
+    }
+    return { report, state: { sent, open: next } };
+  } catch (err) {
+    // A store without the table holds no turns, now and later. Anything else may pass, so it is a gap.
+    if (/no such table/i.test(err && err.message)) return { report: diffTurns(null, []).report, state: null };
+    return { report: { ...UNREAD, turns: [] }, state: null };
+  }
+}
+
 // A file whose row the store never takes (its project was removed, another file answers to the same id) comes back without a
 // stored row on every scan. The first time it is read in full; after that the reader is told `turnsAsDelta` and reads only what is
 // new. Whoever stores such a row finds its `base` missing and asks again.
@@ -109,4 +190,4 @@ function createFullReadGate() {
   };
 }
 
-module.exports = { createTurnText, createFullReadGate, MAX_TURN_CHARS, GATE_MAX };
+module.exports = { createTurnText, turnsOf, diffTurns, readStoreTurns, createFullReadGate, MAX_TURN_CHARS, GATE_MAX };

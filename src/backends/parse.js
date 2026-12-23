@@ -23,6 +23,10 @@ const { createFullReadGate } = require('./turn-text');
 const _axisBReadState = new Map();
 const FILE_READ_STATE_MAX = 512;
 const fullReadGate = createFullReadGate();
+// The same two for a DB store that parses incrementally (#951), keyed by store and session id. Of their own, so that a store with
+// many sessions does not push the files out.
+const _dbReadState = new Map();
+const dbFullReadGate = createFullReadGate();
 
 // The generic Axis-B parse-loop as a PURE function (#199 step 5.1b — the exact analogue of 5.1a's
 // parseClaudeFolder). Snapshot-in, reply-out: it COMPUTES and RETURNS everything main must PERSIST, and
@@ -116,26 +120,27 @@ function parseBackendSessions(b, { handles, cachedByFile, cachedById, force = fa
       }
     }
 
-    // Incremental read when the backend offers it AND this is a file handle (#194). A db-store backend
-    // (Hermes) has no per-file state and no incremental parser, so it keeps the full parseSession path.
+    // Incremental read when the backend offers it (#194; a db session as well since #951).
     // Capability-gated — no backend id here.
     let row;
-    if (isFile && typeof b.parseSessionIncremental === 'function') {
-      const prev = _axisBReadState.get(h.path) || null;
+    if (typeof b.parseSessionIncremental === 'function') {
+      const memo = isFile ? _axisBReadState : _dbReadState;
+      const key = isFile ? h.path : `${h.ref || b.id}\0${h.sessionId}`;
+      const prev = memo.get(key) || null;
       let res;
-      // `forceChanges`: no stored row for this file, one an older parser wrote, or a rebuild (#951). The retained memo's "already sent" says
+      // `forceChanges`: no stored row for this session, one an older parser wrote, or a rebuild (#951). The retained memo's "already sent" says
       // nothing about the database, so the reader emits the cumulative `changes` whether or not it moved (#870).
       const forceChanges = force || !hit || !parserCurrent(hit);
-      const turnsAsDelta = fullReadGate.asDelta(h.path, !!hit) && !force;
+      const turnsAsDelta = (isFile ? fullReadGate : dbFullReadGate).asDelta(key, !!hit) && !force;
       try { res = b.parseSessionIncremental(h, { forceChanges, turnsAsDelta }, prev); } catch { res = null; }
       row = res ? res.row : null;
       if (res && res.parseState) {
-        _axisBReadState.set(h.path, res.parseState);
-        if (_axisBReadState.size > FILE_READ_STATE_MAX) {
-          _axisBReadState.delete(_axisBReadState.keys().next().value);   // oldest out (insertion order)
+        memo.set(key, res.parseState);
+        if (memo.size > FILE_READ_STATE_MAX) {
+          memo.delete(memo.keys().next().value);   // oldest out (insertion order)
         }
       } else {
-        _axisBReadState.delete(h.path);
+        memo.delete(key);
       }
       // The backend may declare that a file in its store is NOT a user session at all — a transcript
       // written by one of the CLI's own internal agents (#492). That is a different answer from "no row
@@ -214,5 +219,6 @@ function parseBackendSessions(b, { handles, cachedByFile, cachedById, force = fa
 module.exports = {
   parseBackendSessions,
   _axisBReadState,
+  _dbReadState,
   FILE_READ_STATE_MAX,
 };

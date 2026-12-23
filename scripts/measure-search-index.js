@@ -3,7 +3,7 @@
 
 // How large and how fast is a search index that holds whole sessions, one entry per turn (#951)? Reads the Claude, Codex
 // and Pi transcripts, builds prototype indexes from them and times queries and appends. It also measures the app's own
-// database, on a copy. Hermes and agy are not covered: they keep their sessions in databases.
+// database, on a copy. Hermes and agy keep their sessions in databases and are covered by `check` alone.
 //
 //   node scripts/measure-search-index.js <command> --out=<dir> [options]      (no argument prints the commands)
 //
@@ -40,7 +40,11 @@ const claudeView = require('../src/backends/claude/transcript-view');
 const { opensTurn } = require('../src/session/turn-view');
 const claudeReader = require('../src/backends/claude/session-reader');
 const codexParser = require('../src/backends/codex/parser');
-const { hermesHome } = require('../src/backends/hermes/reader');
+const piParser = require('../src/backends/pi/parser');
+const agyParser = require('../src/backends/agy/parser');
+const agyBackend = require('../src/backends/agy');
+const hermesReader = require('../src/backends/hermes/reader');
+const { hermesHome } = hermesReader;
 
 const REPO = path.join(__dirname, '..');
 const BACKENDS = ['claude', 'codex', 'pi'];
@@ -111,6 +115,14 @@ function listTranscripts() {
   };
   for (const backend of BACKENDS) walk(backend, storeRoot[backend](), storeRoot[backend]());
   return out.sort((a, b) => (a.file < b.file ? -1 : 1));
+}
+
+/** The sessions that lie in databases, for `check`: { backend, kind, file }, `file` being the session id in Hermes' one store. */
+function listStoreSessions() {
+  return [
+    ...agyBackend.discoverSessions().map((h) => ({ backend: 'agy', kind: 'main', file: h.path })),
+    ...hermesReader.discoverSessions().map((h) => ({ backend: 'hermes', kind: 'main', file: h.sessionId })),
+  ];
 }
 
 const hashOf = (text) => crypto.createHash('sha1').update(text).digest('hex');
@@ -218,19 +230,22 @@ function readTurns({ backend, kind }, buffer) {
 // `searchTurns.turns` (#951).
 const TURN_SOURCES = {
   digest: {
-    turnsOf({ backend, kind }, buffer) {
-      const { messagesFromTail } = require(`../src/backends/${backend}/turn-digest`);
+    turnsOf({ backend, kind, file }, buffer) {
+      const { messagesFromTail, messageOf } = require(`../src/backends/${backend}/turn-digest`);
+      if (!buffer) return groupTurns((backend === 'agy' ? agyParser.readMessages(file) : hermesReader.readMessages(file, { limit: 1e6, turns: true })).map(messageOf));
       return groupTurns(messagesFromTail(buffer.toString('utf8'), { subagent: kind === 'sub' }));
     },
   },
-  script: { turnsOf: (transcript, buffer) => readTurns(transcript, buffer).turns },
+  // No reading of its own for the databases.
+  script: { turnsOf: (transcript, buffer) => (buffer ? readTurns(transcript, buffer).turns : null) },
   // The app's parsers. They read the file themselves, so a transcript that grew since `buffer` was read is not compared, and
   // neither is one that makes no row (a Codex internal rollout, a transcript without a prompt).
   parser: {
     turnsOf({ backend, kind, file }, buffer) {
       const row = backend === 'claude' ? claudeReader.readSessionFile(file, 'folder', REPO, kind === 'sub' ? { parentSessionId: 'parent' } : {})
-        : backend === 'codex' ? codexParser.parseSession({ kind: 'file', path: file }) : null;
-      return row && row.searchTurns && row.searchTurns.through === buffer.lastIndexOf(10) + 1 ? row.searchTurns.turns : null;
+        : backend === 'hermes' ? hermesReader.parseSession({ kind: 'db', sessionId: file })
+          : { codex: codexParser, pi: piParser, agy: agyParser }[backend].parseSession({ kind: 'file', path: file });
+      return row && (!buffer || fs.statSync(file).size === buffer.length) ? row.searchTurns.turns : null;
     },
   },
 };
@@ -686,7 +701,7 @@ function check(opts) {
   const every = opts.every === undefined ? 4 : Number(opts.every);
   if (!Number.isInteger(every) || every < 1) throw new Refusal('--every is a whole number from 1.');
   // In the order of a hash: when the time runs out, every store has had its share.
-  const sample = listTranscripts().filter((_, i) => i % every === 0).map((f) => [hashOf(f.file), f]).sort(([x], [y]) => (x < y ? -1 : 1)).map(([, f]) => f);
+  const sample = [...listTranscripts(), ...listStoreSessions()].filter((_, i) => i % every === 0).map((f) => [hashOf(f.file), f]).sort(([x], [y]) => (x < y ? -1 : 1)).map(([, f]) => f);
   const started = Date.now();
   const table = {};
   let done = 0;
@@ -697,8 +712,10 @@ function check(opts) {
     row.files++;
     let buffer;
     // One read for both sources: a live session grows between two.
-    try { buffer = fs.readFileSync(f.file); } catch { row.unreadable++; continue; }
-    if (buffer.length > 500e6) { row.unreadable++; continue; }   // longer than a string may be
+    if (f.size !== undefined) {
+      try { buffer = fs.readFileSync(f.file); } catch { row.unreadable++; continue; }
+    }
+    if (buffer && buffer.length > 500e6) { row.unreadable++; continue; }   // longer than a string may be
     const [a, b] = names.map((n) => TURN_SOURCES[n].turnsOf(f, buffer));
     if (!a || !b) row.notCovered++;
     else row[difference(a, b) || 'same']++;

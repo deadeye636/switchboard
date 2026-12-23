@@ -78,8 +78,9 @@ spec 31), and its CLI home variable (`cliHomeEnv`, #241).
 Hermes 0.23 (schema 33) keeps rewound rows (`active = 0`), archives compacted ones (`active = 0, compacted = 1`) and
 types scaffolding by `display_kind`. `src/backends/hermes/reader.js` (`rowFilters`) filters on whichever of those
 columns the store has, found by `PRAGMA table_info`, never by a version number. **Two filters, deliberately**: content
-reads (first prompt, user count, `readMessages`, the turn digest) drop soft-deleted and scaffolding rows, and the search
-body keeps compaction-archived rows (`active = 0, compacted = 1`, real history, as in Hermes' own search);
+reads (first prompt, user count, `readMessages` for the viewer) drop soft-deleted and scaffolding rows, and the search
+body keeps compaction-archived rows (`active = 0, compacted = 1`, real history, as in Hermes' own search). The turns (`turns`: the
+digest and `searchTurns`, #951) keep them too, each message once: a compaction inserts the archived head again as live rows;
 busy/idle and the last-activity stamp drop soft-deleted rows and the `model_switch` / `personality_switch` markers
 (no turn follows them), keeping the other kinds because a hidden prompt, a notification, a result card or an
 `auto_continue` starts a turn; a `failed_turn` notice has no `finish_reason` and `lastMessage` reports it as a finished
@@ -856,7 +857,7 @@ driver and a template forward their owner's / base's answer. The core never call
 ## The session's text per turn: `reportsTurns` and `row.searchTurns` (#951)
 
 A descriptor declares `reportsTurns` (`true`, or `false` with a comment naming why; pinned in `test/backend-parity.test.js`, a
-driver forwards its owner's answer and a template its base's). A reporting parser (Claude, Codex) puts
+driver forwards its owner's answer and a template its base's). A reporting parser (all five) puts
 `searchTurns: { from, base, through, turns }` on **every** row: **replace every turn numbered `from` or higher with these**. `from: 0,
 base: 0` is a full report and always applies. Any other applies only if `base` is the stored `through`; if not, a report was missed and
 a full read is due. So a row with nothing new carries an EMPTY report (`turns: []`), never no field. Nothing stores it yet.
@@ -868,6 +869,12 @@ a full read is due. So a row with nothing new carries an EMPTY report (`turns: [
   `createFullReadGate` lets it happen once and then passes `turnsAsDelta`. Keep both in a new scan loop, and ask the gate only for a
   file that is read: asked before the unchanged-file skip, two files of one id are read in full on every scan.
 - **Call `report()` only for a row that is handed on**, it counts as sent.
+- **Where the past can change (Pi, Hermes, agy) `diffTurns` compares** the turns with a hash per turn sent before. `through` is then a
+  hash over all turns (a string), not a place: a rewind or an answer rewritten in place can leave the place as it was. Such a report
+  may have no turns and still take some away; "nothing new" is `through === base`, never `turns.length === 0`.
+- **A store without byte offsets goes through `readStoreTurns`**: it reads from the open turn on, if count, last id and size of the
+  lines before it are unchanged. A read that failed answers a gap by itself (`base: 'unread'`), never an empty session.
+- **A db store's memo and gate** are `_dbReadState` and `dbFullReadGate` in `src/backends/parse.js`, bounded like the files' own.
 
 ## A session whose folder is gone: `resumeCwd` (#862)
 

@@ -169,7 +169,7 @@ test('agy parser: parseSessionIncremental returns the { row, parseState } shape 
   withFixture((dbPath) => {
     const out = parser.parseSessionIncremental({ kind: 'file', path: dbPath });
     assert.ok(out && typeof out === 'object' && 'row' in out && 'parseState' in out);
-    assert.equal(out.parseState, null, 'SQLite is not tail-readable — no real incremental state');
+    assert.ok(out.parseState, 'the turns reported so far (#951); the rest of the row is read whole each time');
     assert.equal(out.row.sessionId, 'abcd1234-5678-4abc-8def-111122223333');
   });
 });

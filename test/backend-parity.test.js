@@ -429,7 +429,7 @@ test('every backend answers reportsChanges, and the sessionChanges row agrees', 
 // #951: every backend answers `reportsTurns` with a boolean: does its parser put the session's text per turn into
 // `row.searchTurns`? A driver gives its owner's answer, a template its base's.
 test('every backend answers reportsTurns, pinned per backend, and a template gives its base\'s answer', () => {
-  const expected = { claude: true, 'claude-native': true, codex: true, 'codex-native': true, pi: false, 'pi-native': false, hermes: false, agy: false };
+  const expected = { claude: true, 'claude-native': true, codex: true, 'codex-native': true, pi: true, 'pi-native': true, hermes: true, agy: true };
   assert.deepEqual(Object.fromEntries(READY.map(b => [b.id, b.reportsTurns])), expected);
   for (const b of READY) {
     const template = backends.profileToDescriptor({ id: `tpl-${b.id}`, name: 'A template', backendId: b.id });
@@ -946,8 +946,7 @@ test('every file-mode backend exposes the incremental-parse contract with a sche
     assert.ok(out && typeof out === 'object' && 'row' in out && 'parseState' in out,
       `${id}.parseSessionIncremental must return { row, parseState }, got ${JSON.stringify(out)}`);
   }
-  // Every ready backend versions its parser, file-mode or not — Hermes has no incremental parse (SQLite),
-  // but the scan's staleness gate still keys on the version.
+  // Every ready backend versions its parser, file-mode or not: the scan's staleness gate keys on it.
   for (const b of READY) {
     assert.equal(typeof b.PARSER_SCHEMA_VERSION, 'number', `${b.id} must version its parser`);
   }

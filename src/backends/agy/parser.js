@@ -29,6 +29,11 @@
 const fs = require('fs');
 const path = require('path');
 const { driver } = require('../sqlite-driver');
+const { readStoreTurns } = require('../turn-text');
+
+// The one reading of a step as a neutral message is the digest's (#951). Required on first use: it requires this file.
+let _messageOf = null;
+const messageOf = (entry) => (_messageOf ||= require('./turn-digest').messageOf)(entry);
 
 // Bump on ANY behavioural change here — persisted parse-state keyed on it is dropped (§5.10) and every
 // agy session already in the cache re-reads itself, so a change reaches the UI without a manual Rebuild.
@@ -223,8 +228,9 @@ function extractModel(text) {
   return null;
 }
 
-/** Read all the blobs once and fold them into the facts we report. */
-function readConversation(db) {
+/** Read all the blobs once and fold them into the facts we report. `memo.turns` is what the last read left for `searchTurns`
+ *  (#951), null for a full report; it is replaced. */
+function readConversation(db, memo = { turns: null }) {
   const facts = {
     cwd: null,
     title: null,
@@ -248,6 +254,8 @@ function readConversation(db) {
 
   // steps — counts, roles, title, first prompt, and model hunting text.
   const modelText = [];
+  const said = [];   // the message steps, for the turns below
+  let unread = null;
   try {
     const steps = db.all('SELECT idx, step_type AS stepType, step_payload AS payload, metadata FROM steps ORDER BY idx');
     for (const s of steps) {
@@ -256,6 +264,7 @@ function readConversation(db) {
       const meta = asBuffer(s.metadata);
 
       if (type === 14 || type === 15) {
+        said.push({ position: Number(s.idx), bytes: payload ? payload.length : 0, type, payload });
         facts.messageCount++;
         facts.lastRole = type === 14 ? 'user' : 'assistant';
         if (type === 14) {
@@ -276,7 +285,22 @@ function readConversation(db) {
       if (payload) modelText.push(...printableRuns(payload, 5));
       if (meta) modelText.push(...printableRuns(meta, 5));
     }
-  } catch { /* steps unreadable -> report what we have */ }
+  } catch (err) { unread = err; /* steps unreadable -> report what we have */ }
+
+  // The text per turn (#951). Every step was loaded above, but only those from the open turn on are decoded.
+  const turns = readStoreTurns(memo.turns, {
+    before(position) {
+      const old = said.filter((s) => s.position < position);
+      return { count: old.length, last: old.length ? old.at(-1).position : null, bytes: old.reduce((sum, s) => sum + s.bytes, 0) };
+    },
+    from(position) {
+      if (unread) throw unread;
+      return said.filter((s) => position === null || s.position >= position)
+        .map((s) => ({ position: s.position, bytes: s.bytes, message: messageOf(entryOf(s.type, s.payload)) }));
+    },
+  });
+  memo.turns = turns.state;
+  facts.searchTurns = turns.report;
 
   // gen_metadata also carries the model (the `model_enum` block) — include it in the hunt. Optional
   // table: a fixture without it must not fail.
@@ -363,6 +387,7 @@ function buildRow(facts, dbPath, opts = {}) {
     // No per-day metrics: the store carries no timestamps and no per-turn token counts, so there is
     // nothing honest to book onto a day. An empty list, not invented zeros.
     dailyMetrics: [],
+    searchTurns: facts.searchTurns,
   };
 }
 
@@ -532,6 +557,12 @@ function extractMessageText(payload) {
   return cands[0];
 }
 
+/** One message step as an entry of the viewer's list, or null when it carries no prose (a tool-call turn). */
+function entryOf(type, payload) {
+  const text = extractMessageText(payload);
+  return text ? { type: 'message', timestamp: null, message: { role: type === 14 ? 'user' : 'assistant', content: text } } : null;
+}
+
 /**
  * The conversation's turns, in the shape the transcript viewer and the handoff extractor speak — the
  * SAME shape Hermes returns (backends/hermes/reader.js): one `{ type:'message', timestamp, message }`
@@ -549,13 +580,8 @@ function readMessages(dbPath, opts = {}) {
     for (const s of steps) {
       const type = Number(s.stepType);
       if (type !== 14 && type !== 15) continue;   // skip tool (9/132) and lifecycle (23, 98) steps
-      const text = extractMessageText(asBuffer(s.payload));
-      if (!text) continue;                        // no clean prose (a tool-call turn) -> skip, not empty
-      out.push({
-        type: 'message',
-        timestamp: null,
-        message: { role: type === 14 ? 'user' : 'assistant', content: text },
-      });
+      const entry = entryOf(type, asBuffer(s.payload));
+      if (entry) out.push(entry);
     }
     const limit = Number(opts.limit) || 0;
     return limit > 0 ? out.slice(-limit) : out;
@@ -567,12 +593,12 @@ function readMessages(dbPath, opts = {}) {
 }
 
 /** Full parse of a {kind:'file'} handle (the `.db`) -> normalised row (or null). */
-function parseSession(handle, opts = {}) {
+function parseSession(handle, opts = {}, memo = undefined) {
   if (!handle || handle.kind !== 'file' || !handle.path) return null;
   const db = openDb(handle.path);
   if (!db) return null;
   try {
-    const facts = readConversation(db);
+    const facts = readConversation(db, memo);
     return buildRow(facts, handle.path, opts);
   } catch {
     return null;
@@ -583,14 +609,17 @@ function parseSession(handle, opts = {}) {
 
 /**
  * Incremental re-entry (§5.10). SQLite is NOT tail-readable — there is no byte offset to resume from and
- * no cheap "what changed" — so this does a full `parseSession` and returns a null parse-state. It exists
- * to satisfy the same `{ row, parseState }` shape every file-mode backend exposes (backend-parity), not
- * to be genuinely incremental; the scan's staleness gate (mtime + PARSER_SCHEMA_VERSION) is what keeps a
- * re-read from happening when nothing moved.
+ * no cheap "what changed" — so this walks every step again; the scan's staleness gate (mtime +
+ * PARSER_SCHEMA_VERSION) is what keeps a re-read from happening when nothing moved. What the parse-state
+ * carries is the turns reported so far (#951): only the text from the open turn on is decoded, and the row
+ * says what changed. `opts.forceChanges` (no stored row) reports in full, `opts.turnsAsDelta` takes that back
+ * (`createFullReadGate` in ../turn-text.js).
  */
-function parseSessionIncremental(handle, opts = {}, _prev = null) {
-  if (!handle || handle.kind !== 'file' || !handle.path) return { row: null, parseState: null };
-  return { row: parseSession(handle, opts), parseState: null };
+function parseSessionIncremental(handle, opts = {}, prev = null) {
+  const usable = prev && prev.version === PARSER_SCHEMA_VERSION && !(opts.forceChanges === true && opts.turnsAsDelta !== true);
+  const memo = { version: PARSER_SCHEMA_VERSION, turns: usable ? prev.turns : null };
+  const row = parseSession(handle, opts, memo);
+  return { row, parseState: row ? memo : null };
 }
 
 module.exports = {

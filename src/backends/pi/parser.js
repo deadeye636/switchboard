@@ -27,6 +27,8 @@ const { transportFromEntry } = require('./transport-marker');
 const { activeChain } = require('./active-branch');
 const { createPiChangeExtractor } = require('./change-events');
 const { createLineCursor } = require('../change-events');
+const { turnsOf, diffTurns } = require('../turn-text');
+const { messagesOfEntries } = require('./turn-digest');
 
 //   v2: the parse state carries per-(date, model) metrics (#154)
 //   v3: per-(date, HOUR, model), bucketed in LOCAL time, with cost booked on the turn that spent it (#159)
@@ -97,6 +99,11 @@ function createParseState() {
     // revision the last emitted `changes` held. The extractor itself is made by parseSession / parseSessionIncremental (the two
     // readers that feed it), so the throwaway states `visibleState` builds allocate none.
     changesSent: -1,
+    // The session's text per turn, for the search index (#951, ../turn-text.js). `said` holds what each entry says, as
+    // `[{ message, position }]`, read once; an entry never changes, so the copies of a state share it. `turnsSent` is what the
+    // last row reported: a branch change replaces the turns from the first different one.
+    said: new WeakMap(),
+    turnsSent: null,
 
     // Per-(date, hour, model) metrics -> session_metrics -> the Stats charts (#154, #159). Pi reports
     // usage AND cost per ASSISTANT MESSAGE, with a timestamp on the entry, so its buckets are exact —
@@ -299,7 +306,11 @@ function applyLine(st, line, cursor) {
   try { entry = JSON.parse(s); } catch { return; }   // a half-written live line is skipped, not fatal
   applyEntry(st, entry);
   // With a `cursor` (the byte offsets of the lines being read) the line also feeds the change extractor (#870).
-  if (cursor && entry && typeof entry === 'object') st.changes.feed(entry, cursor);
+  if (cursor && entry && typeof entry === 'object') {
+    st.changes.feed(entry, cursor);
+    const messages = messagesOfEntries([entry]);
+    if (messages.length) st.said.set(entry, messages.map((message) => ({ message, position: cursor.offset() })));
+  }
 }
 
 function fingerprintAt(fd, offset) {
@@ -343,6 +354,7 @@ function visibleState(st) {
   out.lastEntryAt = st.lastEntryAt;
   out.transport = st.transport;
   const pathEntries = activeEntries(st.entries);
+  out.entries = pathEntries;
 
   for (const entry of pathEntries) {
     if (typeof entry.timestamp === 'string' && entry.timestamp) out.lastEntryAt = entry.timestamp;
@@ -453,6 +465,10 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
   // replaced), on an incremental one when something new was found, or when the caller has no stored row (`forceChanges`).
   const changes = fullParse || opts.forceChanges === true || st.changes.revision !== st.changesSent ? st.changes.toRow() : undefined;
   if (changes) st.changesSent = st.changes.revision;
+  // Every turn of the visible branch is at hand, so a caller that lost the row gets a full report without a second read.
+  const turns = diffTurns(opts.forceChanges === true && opts.turnsAsDelta !== true ? null : st.turnsSent,
+    turnsOf(visible.entries.flatMap((entry) => st.said.get(entry) || [])));
+  st.turnsSent = turns.sent;
 
   return {
     sessionId: visible.sessionId,
@@ -500,6 +516,7 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
     // Feeds session_metrics -> the Stats heatmap / daily bars / per-model tokens (#154).
     dailyMetrics: Object.values(visible.dailyMetrics),
     ...(changes ? { changes } : {}),
+    searchTurns: turns.report,
   };
 }
 

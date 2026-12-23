@@ -392,8 +392,8 @@ module.exports = {
   // `src/backends/capabilities.js` for why, and for the catalog these ids come from.
   // Spec 47 (#870): declines, the signal could not be verified in its store (docs/backend-formats.md, File edits, commits and pushes).
   reportsChanges: false,
-  // Not yet (#951): the reader has no memo to append from, and what a compaction archives is still counted differently than in Hermes' own view.
-  reportsTurns: false,
+  // The reader reports the session's text per turn into `row.searchTurns` (#951, `../turn-text.js`), compaction-archived turns included.
+  reportsTurns: true,
   // Spec 48 (#877): measured (T1) Hermes' own normaliser keeps the cache apart from input. `costStatus` is the store's
   // `cost_status` verbatim (reader.js), whose enum is undocumented: only these words count as settled, anything else is an estimate.
   // This is the list that used to sit in the renderer (`SETTLED_COST_STATUS`).
@@ -480,6 +480,7 @@ description:
   // --- the dual-mode seam, db side ---
   discoverSessions: reader.discoverSessions,
   parseSession: reader.parseSession,
+  parseSessionIncremental: reader.parseSessionIncremental,
   watchTargets: reader.watchTargets,
   // A db-store backend has no transcript file, so it supplies its messages directly — this is what
   // makes "View messages" and the handoff pre-fill work for it (#148).

@@ -135,11 +135,11 @@ test('a hidden user row still starts a turn: busy/idle keeps scaffolding rows', 
   });
 });
 
-test('readMessages and the turn digest read only the live conversation', SKIP, async () => {
+test('readMessages reads only the live conversation, the turn digest the archived turns as well (#951)', SKIP, async () => {
   await withStore(makeStore(V33_MESSAGES, MIXED), async () => {
     assert.deepEqual(reader.readMessages('s1').map(m => m.message.content), ['real question', 'real answer']);
     const digest = await readTurnDigest('s1');
-    assert.deepEqual(digest.messages.map(m => m.text), ['real question', 'real answer']);
+    assert.deepEqual(digest.messages.map(m => m.text), ['archived before compaction', 'real question', 'real answer']);
   });
 });
 

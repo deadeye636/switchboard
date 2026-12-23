@@ -27,6 +27,11 @@ const path = require('path');
 const fs = require('fs');
 const { bucketOf, bucketFromEpochSeconds, NO_HOUR } = require('../metrics-bucket');
 const { dbSignature } = require('../livestate-cache');
+const { readStoreTurns } = require('../turn-text');
+
+// The one reading of a row as a neutral message is the digest's (#951). Required on first use: it requires this file.
+let _messageOf = null;
+const messageOf = (entry) => (_messageOf ||= require('./turn-digest').messageOf)(entry);
 
 // Bump on ANY behavioural change here — persisted parse-state keyed on it is then dropped (§5.10), and
 // (since #152) every Hermes session already in the cache is re-read, so a change like v2 reaches the
@@ -340,9 +345,43 @@ function rowFilters(db, prefix = '') {
   const archived = cols.has('active') && cols.has('compacted')
     ? ` AND (COALESCE(${prefix}active, 1) = 1 OR COALESCE(${prefix}compacted, 0) = 1)`
     : live;
+  // The turns of a session (#951: the digest and the search index, whose numbers must agree) are the search rows, each message
+  // once. An in-place compaction archives the head and inserts it again as live rows. Hermes gives the copies of one message one
+  // `display_order` and shows one of them, at the place of the first; the first is kept here, so a compaction moves no turn. A store
+  // without that column, or a row it was never filled in for, goes by what Hermes calls the same message: role, content and
+  // timestamp. `model_only` marks a join of two prompts that both stay in the history.
+  // `+o.id` keeps SQLite off the row id: with it the planner walks every older row of the session for each row, which is quadratic.
+  const own = prefix || 'messages.';
+  const canCopy = cols.has('active') && cols.has('compacted');
+  const sameSlot = canCopy && cols.has('display_order')
+    ? ` AND NOT EXISTS (SELECT 1 FROM messages o WHERE o.session_id = ${own}session_id AND o.display_order = ${own}display_order`
+      + ` AND (o.active = 1 OR o.compacted = 1) AND +o.id < ${own}id)`
+    : '';
+  const sameMessage = canCopy
+    ? ` AND NOT EXISTS (SELECT 1 FROM messages o WHERE o.session_id = ${own}session_id AND o.active = 0 AND o.compacted = 1`
+      + ` AND o.timestamp = ${own}timestamp AND +o.id < ${own}id AND o.role = ${own}role AND o.content = ${own}content)`
+    : '';
+  // An undo clears the live copy only. An archived row whose newest copy is cleared (`active = 0, compacted = 0`) went with it, as in
+  // Hermes' `_dedupe_display_generations(drop_removed)`; a cleared copy with a newer one behind it was only carried on by a compaction.
+  // A copy keeps the timestamp, so both looks go through Hermes' index on (session_id, active, timestamp).
+  const isCopy = (x) => `${x}.session_id = ${own}session_id AND ${x}.timestamp = ${own}timestamp AND (${[
+    ...['message_uid', 'display_identity'].filter((c) => cols.has(c)).map((c) => `${x}.${c} = ${own}${c}`),
+    `(${x}.role = ${own}role AND ${x}.content = ${own}content)`,
+  ].join(' OR ')})`;
+  const undone = canCopy
+    ? ` AND NOT (COALESCE(${own}active, 1) = 0 AND ${own}compacted = 1 AND EXISTS (SELECT 1 FROM messages r WHERE r.active = 0 AND r.compacted = 0`
+      + ` AND +r.id > ${own}id AND ${isCopy('r')} AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.active IN (0, 1)`
+      + ` AND (n.active = 1 OR n.compacted = 1) AND +n.id > r.id AND ${isCopy('n')})))`
+    : '';
+  const modelOnly = cols.has('display_metadata')
+    ? ` AND COALESCE(json_extract((CASE WHEN json_valid(${own}display_metadata) THEN ${own}display_metadata ELSE '{}' END), '$.model_only'), 0) = 0`
+    : '';
   return {
     live,
     turn,
+    turns: archived + scaffold + modelOnly + sameSlot + sameMessage + undone,
+    // 1 for a row Hermes marked as holding a compaction's summary.
+    summaryFlag: cols.has('_compressed_summary') ? `${prefix}_compressed_summary` : '0',
     hasDisplayKind: cols.has('display_kind'),
     content: live + scaffold,
     search: archived + scaffold,
@@ -359,11 +398,27 @@ function toIso(epochSeconds) {
   try { return new Date(ms).toISOString(); } catch { return null; }
 }
 
+// The rows a turn is made of (#951), with the columns `entryOf` reads.
+const turnRowsSql = (f, columns) => `SELECT ${columns} FROM messages WHERE session_id = ? AND content IS NOT NULL AND content <> ''`
+  + ` AND role IN ('user', 'assistant')${f.turns}`;
+const turnColumns = (f) => `role, content, timestamp, ${f.summaryFlag} AS summary`;
+
+/** A session's turns as `readStoreTurns` asks for them. A position is a message id. */
+function turnStore(db, sessionId, f) {
+  return {
+    before: (id) => db.get(turnRowsSql(f, 'COUNT(*) AS count, MAX(id) AS last, COALESCE(SUM(octet_length(content)), 0) AS bytes') + ' AND id < ?', sessionId, id),
+    from: (id) => db.all(turnRowsSql(f, `id, octet_length(content) AS bytes, ${turnColumns(f)}`) + ' AND id >= ? ORDER BY id', sessionId, id === null ? 0 : id)
+      .map((r) => ({ position: r.id, bytes: r.bytes, message: messageOf(entryOf(r)) })),
+  };
+}
+
 /**
  * Read one session row -> our normalised shape. The id is taken from the `id` column verbatim and
  * NEVER parsed (its format is inconsistent across Hermes' own docs).
+ *
+ * `memo.turns` is what the last read left for `searchTurns` (#951), null for a full report; it is replaced.
  */
-function parseSession(handle) {
+function parseSession(handle, _opts, memo = { turns: null }) {
   if (!handle || handle.kind !== 'db' || !handle.sessionId) return null;
   const db = openDb();
   if (!db) return null;
@@ -489,6 +544,9 @@ function parseSession(handle) {
       }
     } catch { /* metrics are a nice-to-have: never fail the session read over them */ }
 
+    const turns = readStoreTurns(memo.turns, turnStore(db, handle.sessionId, filters));
+    memo.turns = turns.state;
+
     const summary = title || firstPrompt || '';
     const startedAt = toIso(s.started_at);
     // A RUNNING session has no `ended_at`. Falling back to `started_at` would freeze its `modified`
@@ -559,12 +617,25 @@ function parseSession(handle) {
       // per day, token totals are booked on the session's last active day.
       dailyMetrics,
       _marker: handle.marker || null,
+      searchTurns: turns.report,
     };
   } catch {
     return null;
   } finally {
     db.close();
   }
+}
+
+/**
+ * The same with a memo (#951): of the message text, only the open turn and what follows it is read again for `searchTurns`. The
+ * rest of the row is queried as before. `forceChanges` (no stored row) reports in full, `turnsAsDelta` takes that back
+ * (`createFullReadGate`).
+ */
+function parseSessionIncremental(handle, opts = {}, prev = null) {
+  const usable = prev && prev.version === PARSER_SCHEMA_VERSION && !(opts.forceChanges === true && opts.turnsAsDelta !== true);
+  const memo = { version: PARSER_SCHEMA_VERSION, turns: usable ? prev.turns : null };
+  const row = parseSession(handle, opts, memo);
+  return { row, parseState: row ? memo : null };
 }
 
 /**
@@ -934,7 +1005,18 @@ function countUserMessages(db, sessionId, filter = '') {
   }
 }
 
-function readMessages(sessionId, { limit = 2000 } = {}) {
+/** One row as an entry of the viewer's list. `summary` is there only for a row the turns query flagged (#951). */
+function entryOf(r) {
+  return {
+    type: 'message',
+    timestamp: r.timestamp ? new Date(Number(r.timestamp) * 1000).toISOString() : null,
+    message: { role: r.role || null, content: typeof r.content === 'string' ? r.content : '' },
+    ...(r.summary ? { summary: true } : {}),
+  };
+}
+
+// `turns`: the rows of the session's turns (`rowFilters().turns`) instead of the live conversation, for the digest (#951).
+function readMessages(sessionId, { limit = 2000, turns = false } = {}) {
   const db = openDb();
   if (!db) return [];
   try {
@@ -945,20 +1027,17 @@ function readMessages(sessionId, { limit = 2000 } = {}) {
     //
     // Only real conversation turns: Hermes also stores tool scaffolding and compacted-away rows, and an
     // assistant row whose "content" is a tool call is not the packet.
+    const f = rowFilters(db);
     const rows = db.all(
-      "SELECT role, content, timestamp FROM messages"
+      (turns ? turnRowsSql(f, turnColumns(f)) : "SELECT role, content, timestamp FROM messages"
       + " WHERE session_id = ? AND content IS NOT NULL AND content <> ''"
       + " AND role IN ('user', 'assistant')"
-      + rowFilters(db).content
+      + f.content)
       + ' ORDER BY id DESC LIMIT ?',
       sessionId, limit
     );
     rows.reverse();   // back into chronological order for the viewer
-    return rows.map(r => ({
-      type: 'message',
-      timestamp: r.timestamp ? new Date(Number(r.timestamp) * 1000).toISOString() : null,
-      message: { role: r.role || null, content: typeof r.content === 'string' ? r.content : '' },
-    }));
+    return rows.map(entryOf);
   } catch {
     return [];
   } finally {
@@ -969,7 +1048,7 @@ function readMessages(sessionId, { limit = 2000 } = {}) {
 module.exports = {
   PARSER_SCHEMA_VERSION,
   hermesHome, setHome, dbPath, dbExists,
-  discoverSessions, parseSession, watchTargets, readMessages, readLiveState, readLiveStateGated,
+  discoverSessions, parseSession, parseSessionIncremental, watchTargets, readMessages, readLiveState, readLiveStateGated,
   listLiveCandidates, sessionExists, followTarget, followNewSession,
   _clearLiveStateCache,
   openDb,

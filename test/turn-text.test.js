@@ -11,6 +11,7 @@ const { createTurnText, createFullReadGate, MAX_TURN_CHARS, GATE_MAX } = require
 const claude = require('../src/backends/claude/session-reader');
 const codex = require('../src/backends/codex/parser');
 const { withMemoryFile } = require('./helpers/memory-file');
+const { GAP, consume, apply } = require('./helpers/turn-reports');
 
 const user = (text, extra) => ({ role: 'user', text, at: 'T', ...extra });
 const agent = (text, tools) => ({ role: 'assistant', text, at: 'T', ...(tools ? { tools } : {}) });
@@ -171,22 +172,6 @@ const PARSERS = {
     },
   },
 };
-
-const GAP = 'gap: a full read is due';
-/** What a store does with a report (plan D3): a full one always applies, any other only on the `through` it builds on. */
-function consume(stored, report) {
-  if (report.from === 0 && report.base === 0) return { through: report.through, turns: report.turns };
-  if (!stored || report.base !== stored.through) return GAP;
-  if (!report.turns.length) assert.ok(report.through === report.base && stored.turns.every((t) => t.n < report.from), 'an empty report changes nothing');
-  else assert.equal(report.turns[0].n, report.from);
-  return { through: report.through, turns: [...stored.turns.filter((t) => t.n < report.from), ...report.turns] };
-}
-
-function apply(stored, report) {
-  const next = consume(stored, report);
-  assert.notEqual(next, GAP);
-  return next;
-}
 
 /** Reads the transcript at each of these lengths and applies what comes. */
 function grow({ read }, set, bytes, cuts) {
