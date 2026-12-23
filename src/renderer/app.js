@@ -2586,7 +2586,7 @@ async function reapplyGlobalSettings() {
   // Terminal-header toolbar: View messages + Tasks scoped to the active session.
   const activeSessionObject = () =>
     (activeSessionId && openSessions.has(activeSessionId)) ? openSessions.get(activeSessionId).session : null;
-  // View timeline sits left of View messages. Opens on the last used tab (Events or Flow, #826).
+  // View timeline sits left of View messages. Opens on Flow, or on the tab picked last (#826, #953).
   const timelineBtn = document.getElementById('terminal-timeline-btn');
   if (timelineBtn) {
     timelineBtn.addEventListener('click', () => {

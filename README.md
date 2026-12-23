@@ -361,7 +361,7 @@ Cards can be resized and dragged, and the layout survives a restart.
 ![Session flow with subagent lanes](docs/images/session-flow.png)
 
 The timeline viewer has two tabs: **Events**, what happened to a session (it needed you, it stopped, it was forked), and
-**Flow**, what the session itself did. Flow reads the transcript and draws it as a lane graph. Time runs down; each
+**Flow**, what the session itself did. It opens on Flow. Flow reads the transcript and draws it as a lane graph. Time runs down; each
 subagent gets a lane of its own that branches off at the call that started it and joins back where it returned, and a
 finished lane folds into one summary row until you open it. Every model request shows how much context it sent, against
 the model's window, and a figure the transcript does not measure is marked as an estimate rather than shown as fact.

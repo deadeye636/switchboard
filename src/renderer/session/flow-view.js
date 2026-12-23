@@ -298,7 +298,7 @@
   // ---------- the view (browser only; every DOM access is at call time) ----------
 
   const cache = new Map(); // sessionId -> entry; insertion order = LRU order
-  let lastTab = 'events';
+  let lastTab = 'flow'; // what the viewer opens on (#953): Flow, until the user picks a tab in this window
   let cur = null; // the session the viewer is showing
   let wired = false;
   let ro = null; // ResizeObserver, only while open
@@ -396,11 +396,16 @@
     }
   }
 
+  /** The user's choice, kept for the next session. A session without a flow falls back to Events and changes nothing. */
+  function pickTab(name) {
+    lastTab = name;
+    setTab(name);
+  }
+
   function setTab(name) {
     if (!cur) return;
     if (name === 'flow' && !(cur.avail.ok && !cur.declined)) name = 'events';
     cur.tab = name;
-    lastTab = name;
     const flow = name === 'flow';
     const body = $('timeline-viewer-body');
     const filters = $('timeline-viewer-filters');
@@ -1008,15 +1013,16 @@
     sc.addEventListener('scroll', onScroll, { passive: true });
     sc.addEventListener('click', onClick);
     sc.addEventListener('keydown', onKey);
-    evBtn.addEventListener('click', () => setTab('events'));
-    flowBtn.addEventListener('click', () => { if (!flowBtn.disabled) setTab('flow'); });
+    evBtn.addEventListener('click', () => pickTab('events'));
+    flowBtn.addEventListener('click', () => { if (!flowBtn.disabled) pickTab('flow'); });
     const tabKeys = (ev) => {
       if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
       ev.preventDefault();
       const target = ev.key === 'ArrowRight' ? 'flow' : 'events';
-      setTab(target);
       const btn = target === 'flow' ? flowBtn : evBtn;
-      if (!btn.disabled) btn.focus();
+      if (btn.disabled) return;
+      pickTab(target);
+      btn.focus();
     };
     evBtn.addEventListener('keydown', tabKeys);
     flowBtn.addEventListener('keydown', tabKeys);
@@ -1069,7 +1075,7 @@
     if (detail) { detail.replaceChildren(); detail.hidden = true; }
   }
 
-  /** Called by showTimelineViewer once the Events list is drawn. Opens on the last used tab. */
+  /** Called by showTimelineViewer once the Events list is drawn. Opens on Flow, or on the tab the user picked last. */
   function attach(session) {
     if (!session || !session.sessionId) return;
     wireOnce();
@@ -1123,7 +1129,7 @@
     renderBanner();
     applyHighlightsButton();
     renderDetail();
-    setTab(lastTab === 'flow' && cur.avail.ok ? 'flow' : 'events');
+    setTab(lastTab);
   }
 
   /** The sidebar's running-state poll calls this: a session that was dormant at attach and starts now re-arms the poll. */

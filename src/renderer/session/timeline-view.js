@@ -115,7 +115,7 @@ async function showTimelineViewer(session) {
   if (timelineKindFilter) timelineKindFilter.value = 'all';
   await ensureTimelineLoaded(session.sessionId);
   renderTimelineViewer(session.sessionId);
-  // Flow tab (#826): opens on the last used tab, and stops its timers when the viewer is hidden.
+  // Flow tab (#826): opens on Flow or the tab picked last (#953), and stops its timers when the viewer is hidden.
   if (typeof FlowView !== 'undefined') FlowView.attach(session);
 }
 

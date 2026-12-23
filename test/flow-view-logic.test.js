@@ -168,6 +168,46 @@ test('smoke: a big snapshot keeps the DOM bounded; close drops everything', asyn
   w.close();
 });
 
+test('the viewer opens on Flow; only a tab the user picked changes that (#953)', async () => {
+  let JSDOM;
+  try { ({ JSDOM } = require('jsdom')); } catch { return; }
+  const dom = new JSDOM(`<!DOCTYPE html><body><div id="timeline-viewer" style="display:flex">
+    <button id="timeline-tab-events"></button><button id="timeline-tab-flow"></button>
+    <div id="timeline-viewer-filters"></div><div id="timeline-viewer-body"></div>
+    <div id="flow-view" style="display:none"><button id="flow-refresh-btn"></button><span id="flow-hint" hidden></span><span id="flow-status"></span>
+      <div id="flow-banner" hidden></div><div id="flow-message" hidden></div>
+      <div id="flow-scroller"><div id="flow-spacer"><div id="flow-rails"></div><div id="flow-slice"></div></div></div></div>
+    </div></body>`, { runScripts: 'outside-only', pretendToBeVisual: true });
+  const w = dom.window;
+  // 'none' declares no flow; 'empty' only turns out to have none when it is read.
+  w.api = { getSessionFlow: async (id) => (id === 'empty' ? null : mkSnap([mkStep(1)])), cancelSessionFlow: async () => {}, getSessionFlowStatus: async () => 'unchanged' };
+  w.sessionBackendId = (s) => s.sessionId;
+  w._backendsById = { none: { capabilities: { sessionFlow: { state: 'no', note: 'No flow here.' } } } };
+  const ctx = dom.getInternalVMContext();
+  for (const f of ['src/shared/flow-snapshot.js', 'src/shared/flow-layout.js', 'src/shared/flow-text.js', 'src/renderer/session/flow-view.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), ctx, { filename: f });
+  }
+  const $ = (id) => w.document.getElementById(id);
+  const open = async (id) => {
+    w.eval(`FlowView.attach({ sessionId: '${id}' })`);
+    await new Promise((r) => setTimeout(r, 20));
+    return w.eval('FlowView.debugStats().tab');
+  };
+  assert.equal(await open('a'), 'flow', 'after a start');
+  assert.equal(await open('none'), 'events');
+  assert.equal($('timeline-tab-flow').disabled, true);
+  assert.equal($('timeline-tab-flow').title, 'No flow here.');
+  $('timeline-tab-events').dispatchEvent(new w.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert.equal(await open('b'), 'flow', 'a session without a flow does not change it');
+  assert.equal(await open('empty'), 'events');
+  assert.equal(await open('b'), 'flow', 'nor does one whose read says so');
+  $('timeline-tab-events').click();
+  assert.equal(await open('c'), 'events', 'the pick is kept');
+  $('timeline-tab-flow').click();
+  assert.equal(await open('a'), 'flow');
+  w.close();
+});
+
 test('instruction card: characters and estimated tokens, worded; unknown shows nothing', () => {
   const step = { checkpoint: null, detail: { characters: 4800 }, tokens: { value: 1200, unit: 'tokens', basis: 'estimated' } };
   const info = FlowView.checkpointInfo(step);

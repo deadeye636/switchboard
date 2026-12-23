@@ -247,7 +247,7 @@ shell, so closing the viewer in one window must not cancel another's read): `get
   kind. Flow is disabled, with the reason, only when `sessionFlow` is `null` for the session's backend; partial evidence shows
   the limitations instead.
 - **Entry points.** The sidebar row button (`showTimelineViewer`, unchanged) and the new toolbar button next to
-  `terminal-messages-btn`. Both open the viewer on the last used tab.
+  `terminal-messages-btn`. Both open the viewer on Flow, or on the tab picked last (#953).
 - **Layout is a pure module** (`src/shared/flow-layout.js`): snapshot plus collapse state in, columns and rows out. It has no DOM,
   so the on-screen view, the SVG export, the PDF pages and the Mermaid text all use the same model.
 - **Drawing.** Virtualised HTML cards with an SVG connector layer; rows and lanes are windowed (req. 7). Spawn and return
@@ -269,9 +269,11 @@ shell, so closing the viewer in one window must not cancel another's read): `get
 
 `session/flow-view.js` (global `FlowView`, loaded after `timeline-view.js`; pure helpers exported and tested in
 `test/flow-view-logic.test.js`). `#timeline-viewer` has two tabs, Events and Flow, in the `.conversation-question-tabs` classes;
-`showTimelineViewer` calls `FlowView.attach`, so the sidebar button and the toolbar button both open on the last used tab (in
-memory). Flow is disabled, with the reason as tooltip, when the backend's `capabilities.sessionFlow` is `no` or `unknown`, when
-`window.api.getSessionFlow` is missing, or when it returns `null`. Nothing is read until the Flow tab is first shown. Single lane:
+`showTimelineViewer` calls `FlowView.attach`, so the sidebar button and the toolbar button both open on Flow (#953; Events until
+then), or on the tab the user picked last in this window (in memory, until the window closes). A session without a flow opens on Events and
+leaves that choice alone. Flow is disabled, with the reason as tooltip, when the backend's `capabilities.sessionFlow` is `no` or `unknown`, when
+`window.api.getSessionFlow` is missing, or when it returns `null`. Nothing is read until the Flow tab is first shown, which since
+#953 is usually the moment the viewer opens. Single lane:
 a card per row with kind badge, label, checkpoint (fill bar against the window, estimated values dashed and worded "estimated"),
 turn marker, flag count; a limitations banner (every limitation, with the capabilities that point at it); groups and lane summaries
 expand by click, Enter/Space or the arrow keys.

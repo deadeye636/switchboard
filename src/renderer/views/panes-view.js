@@ -1643,7 +1643,7 @@ window.__sessionDragId = null;
       return b;
     };
 
-    // T8 (Flow tab) makes this open the last used tab.
+    // T8 (Flow tab) makes this open on Flow, or on the tab picked last (#953).
     tools.appendChild(btn('View timeline',
       '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6v6l4 2"/><circle cx="12" cy="12" r="9"/></svg>',
       () => { if (session && typeof showTimelineViewer === 'function') showTimelineViewer(session); }));
