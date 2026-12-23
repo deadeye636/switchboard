@@ -62,6 +62,7 @@ const LABELS = {
   idle: ['idle', 'Agent idle', 'Claude activity stopped.'],
   ready: ['response-ready', 'Ready for review', 'Agent stopped producing output.'],
   attention: ['needs-attention', 'Needs human attention', ''],
+  interrupted: ['interrupted', 'Interrupted', ''],
   maintenance: ['maintenance', 'Maintenance turn', 'Sent by Switchboard while the session was idle.'],
 };
 
@@ -208,6 +209,14 @@ function recordSignal(sessionId, signal) {
 
   if (kind === 'ready' || kind === 'idle') {
     endTurn(sessionId);
+    return;
+  }
+
+  // Stopped by the user (#937): the turn is over, and it left nothing to review.
+  if (kind === 'interrupted') {
+    busyBySession.delete(sessionId);
+    endedBySession.add(sessionId);
+    write(sessionId, LABELS.interrupted, reason || '');
     return;
   }
 

@@ -18,6 +18,7 @@
     'plan-accepted',
     'id-adopted',
   ]);
+  const INTERRUPT_LAG_MS = 3000;
   // Kinds that mean the agent is blocked on / waiting for the human.
   const WAITING_KINDS = new Set(['needs-attention', 'response-ready']);
 
@@ -90,9 +91,12 @@
       return Number.isFinite(time) && time > thresholdMs;
     };
 
-    const meaningfulEvents = (Array.isArray(events) ? events : []).filter(
-      (event) => event && MEANINGFUL_KINDS.has(event.kind) && isSince(event.at),
-    );
+    const all = (Array.isArray(events) ? events : []).filter(Boolean);
+    // The terminal's own idle signal can be a moment ahead of the CLI saying that the user stopped the turn (#937). The "Ready" it
+    // wrote is about that turn, and nothing is waiting.
+    const stoppedByUser = (event) => event.kind === 'response-ready' && all.some((other) =>
+      other.kind === 'interrupted' && toMs(other.at) >= toMs(event.at) && toMs(other.at) - toMs(event.at) <= INTERRUPT_LAG_MS);
+    const meaningfulEvents = all.filter((event) => MEANINGFUL_KINDS.has(event.kind) && isSince(event.at) && !stoppedByUser(event));
 
     const waitingOnYou = meaningfulEvents.some((event) => WAITING_KINDS.has(event.kind));
 

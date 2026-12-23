@@ -384,20 +384,17 @@ test('turn queue: an unchanged transcript is read once, however often it is aske
   ));
   const file = writeTranscript(dir, [queueOp('enqueue', 'still waiting'), ...noise]);
 
-  const realReadFileSync = fs.readFileSync;
-  let reads = 0;
-  fs.readFileSync = (...args) => {
-    if (String(args[0]).endsWith('.jsonl')) reads++;
-    return realReadFileSync(...args);
-  };
+  const realReadSync = fs.readSync;
+  let bytes = 0;
+  fs.readSync = (fd, buf, off, len, pos) => { bytes += len; return realReadSync(fd, buf, off, len, pos); };
   try {
     assert.equal(readTurnQueue(file).queued, 1);
-    const afterFirst = reads;
-    assert.ok(afterFirst > 0, 'the first ask has to read the file');
+    assert.ok(bytes >= fs.statSync(file).size, 'the first ask has to read the file');
+    bytes = 0;
     for (let i = 0; i < 15; i++) assert.equal(readTurnQueue(file).queued, 1);
-    assert.equal(reads, afterFirst, 'and every ask after it answers from the memo');
+    assert.ok(bytes < 2000, 'and every ask after it answers from the memo, after a look at the place it reached');
   } finally {
-    fs.readFileSync = realReadFileSync;
+    fs.readSync = realReadSync;
   }
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -414,4 +411,80 @@ test('turn queue: the memo is keyed on the content, so an appended transcript is
   assert.equal(after.queued, 0);
   assert.equal(after.turnStarted, true);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('#937: a terminal of node-pty is no pipe session, though it has an `_agent` of its own on Windows', () => {
+  const agentRpc = require('../src/app/agent-rpc');
+  const terminal = { pty: { pid: 1, _agent: { innerPid: 1, exitCode: null } }, exited: false };
+  agentRpc.init({ activeSessions: new Map([['t1', terminal]]), getMainWindow: () => null, windowForSession: () => null, adoptSessionId: () => null, deliverBindSignal() {}, getAppQuitting: () => false, log: { info() {}, warn() {}, debug() {} } });
+  assert.equal(agentRpc.turnQueueOf('t1', Date.now()), null, 'it threw here, and the hold below never saw a queue');
+  assert.equal(agentRpc.liveWindowOf('t1'), null);
+});
+
+test('#937: a queue that cannot be read is said once, and nothing is held', () => {
+  const warned = [];
+  turnHold.init({ log: { info() {}, debug() {}, warn: (m) => warned.push(m) }, readTurnQueue: () => { throw new TypeError('x'); } });
+  assert.equal(turnHold.holdReady(SESSION, () => {}), false);
+  assert.equal(turnHold.holdReady(SESSION, () => {}), false);
+  assert.ok(warned.length <= 1);
+  turnHold._reset();
+});
+
+test('#937: a stop is reported, unless a queued prompt is running once the transcript has caught up', async (t) => {
+  const dir = tmpDir();
+  t.after(() => { turnHold._reset(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now();
+  const iso = (ms) => new Date(now + ms).toISOString();
+  const stop = { type: 'user', timestamp: iso(10), message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } };
+  let stamp = now;
+  const reported = async (later, during = () => {}) => {
+    const first = [userPrompt(iso(-9000), 'first')];
+    let file = writeTranscript(dir, first);
+    const fresh = () => { stamp += 5000; fs.utimesSync(file, new Date(stamp), new Date(stamp)); };   // the reader remembers a file by size and time
+    fresh();
+    turnHold.init({ settleMs: 30, recheckMs: 5000, log: { debug() {}, info() {}, warn() {} }, readTurnQueue: (_id, since) => readTurnQueue(file, since) });
+    let count = 0;
+    turnHold.settleInterrupt(SESSION, () => { count++; });
+    assert.equal(count, 0, 'not before the transcript has caught up');
+    file = writeTranscript(dir, [...first, ...later, stop]);   // on disk only after the hook
+    fresh();
+    during();
+    await new Promise((r) => setTimeout(r, 80));
+    return count;
+  };
+  const queued = { ...queueOp('enqueue', 'next'), timestamp: iso(-500) };
+  assert.equal(await reported([]), 1);
+  assert.equal(await reported([queued, { ...queueOp('dequeue'), timestamp: iso(-40) }]), 0, 'its own turn: the session works on');
+  assert.equal(await reported([queued, { ...queueOp('dequeue'), timestamp: iso(-40) }]), 1, 'a second stop for the same prompt stopped that one');
+  const again = { ...stop, timestamp: iso(900) };
+  assert.equal(await reported([queued, { ...queueOp('dequeue'), timestamp: iso(-40) }, stop, again]), 1, 'the queued prompt was stopped itself');
+  assert.equal(await reported([], () => turnHold.cancelInterrupt(SESSION)), 0, 'a prompt sent right after the stop');
+  assert.equal(await reported([queued, { ...queueOp('remove'), timestamp: iso(-40) }]), 1, 'taken into the stopped turn');
+  assert.equal(await reported([queued]), 0, 'still queued: held');
+  assert.equal(await reported([], () => turnHold.cancel(SESSION)), 0, 'a newer signal');
+  const file = writeTranscript(dir, [userPrompt(iso(-9000), 'first'), stop]);
+  assert.deepEqual(readTurnQueue(file, now - 100), { queued: 0, turnStarted: false }, 'the line an interrupt leaves is no turn');
+});
+
+test('#937: a transcript is read in full once, then from where it had grown to, and again after a rewrite', (t) => {
+  const dir = tmpDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = writeTranscript(dir, [queueOp('enqueue', 'a'), queueOp('enqueue', 'b'), assistantTurn('2026-12-23T10:00:00.000Z')]);
+  const add = (text) => fs.appendFileSync(file, text);
+  const reads = [];
+  const real = fs.readSync;
+  fs.readSync = (fd, buf, off, len, pos) => { reads.push(len); return real(fd, buf, off, len, pos); };
+  t.after(() => { fs.readSync = real; });
+  assert.deepEqual(readTurnQueue(file), { queued: 2, turnStarted: false });
+  add('x'.repeat(200000) + '\n' + JSON.stringify(queueOp('remove')) + '\n');
+  assert.equal(readTurnQueue(file).queued, 1);
+  add(JSON.stringify(queueOp('dequeue')).slice(0, 20));
+  assert.equal(readTurnQueue(file).queued, 1, 'a half-written line waits');
+  reads.length = 0;
+  add(JSON.stringify(queueOp('dequeue')).slice(20) + '\n');
+  assert.equal(readTurnQueue(file).queued, 0);
+  assert.ok(Math.max(...reads) < 1000, 'only what was appended is read');
+  writeTranscript(dir, [queueOp('enqueue', 'c'), { filler: 'y'.repeat(300000) }]);
+  assert.equal(readTurnQueue(file).queued, 1, 'a rewritten file starts over');
+  assert.equal(readTurnQueue(path.join(dir, 'none.jsonl')), null);
 });

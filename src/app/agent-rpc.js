@@ -171,7 +171,9 @@ function exportTarget(rpc, state, sessionLabel, named) {
 
 function stateFor(sessionId) {
   const s = ctx && ctx.activeSessions ? ctx.activeSessions.get(sessionId) : null;
-  return s && s.pty && s.pty._agent && !s.exited ? s.pty._agent : null;
+  // A terminal on Windows has an `_agent` too: node-pty's own. Only a state of this module names a protocol (#937).
+  const agent = s && s.pty && !s.exited ? s.pty._agent : null;
+  return agent && agent.rpc ? agent : null;
 }
 
 /**

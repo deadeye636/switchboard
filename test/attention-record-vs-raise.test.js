@@ -114,6 +114,26 @@ test('an unfocused session finishing is raised', () => {
   } finally { t.destroy(); }
 });
 
+test('a turn the user stopped is not raised, whichever signal comes first, and takes its open question along (#937)', () => {
+  const t = setup({ activeSessionId: 'other' });
+  const settled = [];
+  t.window.settleAttentionState = (id) => { settled.push(id); t.window.responseReadySessions.delete(id); t.window.attentionSessions.delete(id); };
+  const stop = { kind: 'interrupted', reason: 'Interrupted by you', source: 'bind' };
+  try {
+    t.call('setActivity')('s1', true);
+    t.call('applyAttention')('s1', stop);
+    t.call('setActivity')('s1', false);
+    assert.equal(t.ready('s1'), false, 'the hook first, the terminal\'s idle signal after it');
+    t.call('setActivity')('s1', true);
+    t.call('applyAttention')('s1', { kind: 'needs-attention', reason: 'may I?', source: 'hook' });
+    t.call('setActivity')('s1', false);
+    assert.equal(t.ready('s1'), true);
+    t.call('applyAttention')('s1', stop);
+    assert.deepEqual([t.ready('s1'), t.attention('s1'), t.window.sessionBusyState.get('s1')], [false, false, false], 'the other way round');
+    assert.deepEqual(settled, ['s1', 's1']);
+  } finally { t.destroy(); }
+});
+
 // --- The agent asking for something ---
 
 test('a focused session gets no inbox flag from needs-attention', () => {

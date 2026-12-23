@@ -249,3 +249,12 @@ test('#402: per-session capping still applies, and reports what it dropped', () 
   assert.equal(overview.sessions[0].events.length, 8);
   assert.equal(overview.sessions[0].extraEventCount, 4);
 });
+
+test('#937: a "Ready" the terminal wrote a moment before the user\'s own stop is not waiting for them', () => {
+  const at = (s) => new Date(Date.UTC(2026, 11, 23, 12, 0, s)).toISOString();
+  const recap = (events) => buildAwaySummary({ events, lastViewedAt: null, now: at(59) });
+  const stopped = recap([{ kind: 'interrupted', at: at(11) }, { kind: 'response-ready', at: at(10) }, { kind: 'busy', at: at(1) }]);
+  assert.deepEqual([stopped.waitingOnYou, stopped.events.length], [false, 0]);
+  const earlier = recap([{ kind: 'interrupted', at: at(40) }, { kind: 'busy', at: at(30) }, { kind: 'response-ready', at: at(10) }]);
+  assert.equal(earlier.waitingOnYou, true, 'the turn before it did finish');
+});

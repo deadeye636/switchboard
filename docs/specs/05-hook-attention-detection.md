@@ -197,6 +197,11 @@ the numbers are written down in `docs/backend-formats.md` rather than recalled:
 
 ---
 
+**On Windows this did nothing for a terminal from #660 until #937.** `stateFor` in `agent-rpc.js` took node-pty's own `_agent` for the state of a
+pipe session, the question threw, and `turn-hold.js` swallowed it. A failure is logged once now. With the hold back in use, the transcript is
+read in full once per file and then only from where it had grown to. An `enqueue` that was never closed, because the CLI was killed with a
+prompt waiting, still delays each "Ready" of the resumed session by up to 60 s.
+
 ## Two latches, and a turn that ends in only one of them (#549)
 
 An end-of-turn signal is written as `response-ready` only when something saw the turn begin. That guard
@@ -221,6 +226,43 @@ Two things closed the gap, and neither of them weakens the guard:
   be stale (#120), so reading it per report would write a "ready for review" per notification.
 
 A session nothing ever saw working still records nothing. That is the half worth keeping.
+
+## A turn the user stopped (#937)
+
+Esc ends a Claude turn without a `Stop`. With the attention hook on, nothing else ended it either: `9;4` is left to the hooks then, and
+the title no longer opens the busy latch, because Claude Code 2.1.357 spins with `◐ ◑` where `spawn.js` looks for Braille characters. So the
+session stayed on "Working" until the next turn. With the hook off, `9;4;0` ended the turn, and a session the user had just stopped
+went to the inbox as "Ready".
+
+Claude Code 2.1.335 added the hook `Interrupt`, with `source` (`user`, `session` or `system`), `reason` and `via`. It came 0.2 to 1.2 s
+after the key (`scripts/measure-claude-interrupt.js`).
+
+- **It is registered in the terminal's own binding file** (`live-binding.js`), beside `Stop`, so it needs no opt-in and the user's settings are
+  not touched.
+- **Only for a CLI known to have it.** 2.1.330 opens every session with a "Settings Warning" dialog that waits for a key when the file
+  names a hook it does not know (measured). The version is read from the `claude` on PATH, once per installed binary; a launch waits
+  2 s for it at most, and without an answer the hook is left out. A shell that finds another, older `claude` than the app does would still
+  show the dialog.
+- **The backend puts it into the binding's words** (`readBindSignal`): `{ kind: 'interrupted', by }`. `classifyBindEvent` decides the rest.
+- **By the user:** the turn ends, no "Ready", and a flag, a question or a "Ready" the terminal's own idle signal had just set goes away. The
+  timeline gets "Interrupted". Where the terminal's idle signal came first, it also keeps the "Ready for review" that signal wrote; the
+  recap leaves that one out.
+- **A prompt queued behind the stopped turn** starts at once and announces nothing (measured). The session is still working then, so the
+  interrupt is not reported and that turn's own end is. The transcript tells it (`dequeue`), but its lines reach the disk some 80 ms after the
+  hook, an `enqueue` up to 400 ms after it was made. So the signal waits 400 ms before it is judged (`settleInterrupt` in `turn-hold.js`);
+  where the prompt is still queued then, it is held like a `Stop` is ("A turn that announces nothing"). A prompt the running turn had already
+  taken in (`remove`) is stopped with it, and so is a queued prompt that is stopped itself: its interrupt line is more than 300 ms newer than
+  the `dequeue`. With the attention hook off, `9;4;0` ends the turn in the row all the same, as it did before.
+- **By another session or the system:** idle and an inbox entry that says who, because the user may not know. Only `user` was measured.
+
+**The new spinner is left alone on purpose.** Teaching the title check `◐ ◑` was tried and taken back. With the hook off, `9;4` says the same
+at the same moment. With it on, the title's `✳` would be new, and it also shows while a permission question is open in the middle of a turn:
+the session would get a "Ready" beside the question, and its further work would not show.
+
+On Windows an npm install puts a `claude.cmd` on PATH, which cannot be asked without a shell; its package names the version.
+
+A turn ended by a second message sent with Ctrl+Enter fires no `Interrupt`, according to Claude's documentation; the next turn's
+own start covers it.
 
 ## A session driven over a pipe is not announced by the hooks (#659)
 

@@ -105,6 +105,43 @@ test('with a session URL it adds the two turn events that were MEASURED to fire 
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// #937: measured, 2.1.330 opens every session with a blocking "Settings Warning" for a hook event it does not know.
+test('the Interrupt hook is registered only for a CLI known to have it', async () => {
+  const events = (interrupt) => Object.keys(liveBinding.bindingSettings({ url: 'http://x/c', sessionUrl: 'http://x/b', interrupt }).hooks).sort();
+  assert.deepEqual(events(false), ['SessionEnd', 'Stop', 'UserPromptSubmit']);
+  assert.deepEqual(events(true), ['Interrupt', 'SessionEnd', 'Stop', 'UserPromptSubmit']);
+  const { createVersionGate } = require('../src/backends/cli-version');
+  const { olderThan } = createVersionGate([2, 1, 335]);
+  const knows = (installedVersion, find = () => 'claude') => liveBinding.knowsInterrupt({ gate: { olderThan, installedVersion }, find, waitMs: 30 });
+  assert.equal(await knows(async () => [2, 1, 335]), true);
+  assert.equal(await knows(async () => [2, 1, 334]), false);
+  assert.equal(await knows(async () => null), false, 'a version that could not be read');
+  assert.equal(await knows(() => new Promise(() => {})), false, 'an answer that does not come');
+  assert.equal(await knows(async () => [9, 0, 0], () => null), false, 'no CLI on PATH');
+  let asked = 0;
+  const slow = () => new Promise((r) => { asked++; setTimeout(() => r([2, 1, 340]), 5); });
+  assert.deepEqual(await Promise.all([knows(slow, () => 'one'), knows(slow, () => 'one')]), [true, true]);
+  assert.equal(asked, 1, 'two launches at once ask one CLI');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-shim-'));
+  try {
+    const pkg = path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code');
+    fs.mkdirSync(pkg, { recursive: true });
+    const never = async () => { throw new Error('a shim is not started'); };
+    const shim = () => path.join(dir, 'claude.cmd');
+    assert.equal(await knows(never, shim), false, 'no package beside it');
+    fs.writeFileSync(path.join(pkg, 'package.json'), '{"version":"2.1.357"}');
+    assert.equal(await knows(never, shim), true, 'an npm install on Windows');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the Interrupt payload in the binding\'s words, as measured on 2.1.357', () => {
+  const by = (source) => liveBinding.readBindSignal({ hook_event_name: 'Interrupt', source, reason: 'stop', via: 'terminal' });
+  assert.deepEqual(by('user'), { kind: 'interrupted', by: 'user' });
+  assert.deepEqual([by('session').by, by('system').by, by('new word').by, by(undefined).by], ['session', 'system', 'system', 'system']);
+  assert.deepEqual(liveBinding.readBindSignal({ hook_event_name: 'UserPromptSubmit' }), { kind: 'submitted' });
+  for (const other of [null, {}, { hook_event_name: 'Stop', source: 'user' }]) assert.equal(liveBinding.readBindSignal(other), null);
+});
+
 test('a SessionEnd:clear POST becomes a claim that re-keys the RIGHT one of three live terminals', async () => {
   makeCtx();
   await ensureServer();

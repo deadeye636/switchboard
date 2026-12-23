@@ -2,7 +2,7 @@
 //
 // A TUI dialog (e.g. `/mcp`) emits a progress sequence, which used to latch the
 // busy flag with no way to release it: `4;0` was ignored, full-screen (alternate
-// screen) sessions never emit the OSC 0 idle glyph, and no `Stop` hook fires when
+// screen) sessions did not emit the OSC 0 idle glyph (2.1.357 does, #937), and no `Stop` hook fires when
 // no agent turn ran. The session then showed "Working" forever.
 //
 // Free of Electron/DOM so the decision is unit-tested (`test/osc-busy.test.js`).

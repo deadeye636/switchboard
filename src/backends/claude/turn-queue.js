@@ -34,20 +34,12 @@
 
 const fs = require('fs');
 
-const { readFileTail } = require('../file-store');
-
-// How much of the transcript's end to read before giving up on the shortcut. Most transcripts fit in
-// this whole, and then the answer is exact for free.
-//
-// A TAIL ALONE CANNOT ANSWER THIS QUESTION, and the first draft of this file claimed it could. The depth
-// is enqueues minus closures over the WHOLE history, and a window can cut that history in two places
-// that both mislead: an `enqueue` that is still open can be pushed out of view by the very turn that is
-// still running — measured over 1570 real enqueue/closure pairs, 7 of them are more than 128 KB apart
-// and the widest is 985 KB — and, because the queue is FIFO, a closure seen in the window takes the
-// OLDEST queued prompt rather than the one whose enqueue is beside it. Either way a prompt that is
-// genuinely still queued reads as none, no hold is taken, and the bug this file exists to close is back
-// with no safety net behind it. So a partial read is not trusted: the file is counted in full.
-const QUEUE_TAIL_BYTES = 128 * 1024;
+// THE WHOLE HISTORY COUNTS, and a tail alone cannot answer this: the depth is enqueues minus closures, and a window can cut that
+// history in two places that both mislead. An `enqueue` that is still open can be pushed out of view by the very turn that is still
+// running (measured over 1570 real enqueue/closure pairs, 7 are more than 128 KB apart and the widest is 985 KB), and because the queue is
+// FIFO, a closure seen in the window takes the OLDEST queued prompt rather than the one beside it. So the file is read in full ONCE, and
+// after that only what was appended (#937): this runs on the main process at the end of a turn, and a transcript of 70 MB took more than a
+// second to parse.
 
 // Is this entry a TURN, as opposed to the machinery inside one?
 //
@@ -58,6 +50,14 @@ const QUEUE_TAIL_BYTES = 128 * 1024;
 // against, each of which would have counted as a turn starting. That one matters more than it looks: a
 // false `turnStarted` releases a held signal WITHOUT delivering it, betting on a turn that never began,
 // and the timeout that would otherwise have rescued the session is gone with the hold.
+const INTERRUPT_PREFIX = '[Request interrupted by user';
+
+/** The line an interrupt leaves behind: it ends a turn (#937). */
+function isInterruptLine(entry) {
+  const content = entry && entry.type === 'user' && !entry.isSidechain && entry.message && entry.message.content;
+  return Array.isArray(content) && content.some(block => block && block.type === 'text' && String(block.text || '').startsWith(INTERRUPT_PREFIX));
+}
+
 function isTurnEntry(entry) {
   if (!entry || entry.isSidechain || entry.isMeta) return false;
   if (entry.type === 'assistant') return true;
@@ -65,79 +65,106 @@ function isTurnEntry(entry) {
   const content = entry.message && entry.message.content;
   if (typeof content === 'string') return true;
   if (!Array.isArray(content)) return false;
+  if (isInterruptLine(entry)) return false;
   return content.some(block => block && block.type !== 'tool_result');
 }
 
-// What one pass over a transcript establishes, and NEITHER half depends on who is asking. `lastTurnAt`
-// is the newest instant at which a turn began; the caller's own `sinceMs` is compared against it
-// afterwards, which is what makes this answer cacheable at all.
-function scanTranscript(text) {
-  let queued = 0;
-  let lastTurnAt = 0;
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    let entry;
-    try { entry = JSON.parse(line); }
-    catch { continue; }                        // a half-written trailing line — the CLI is mid-append
+const START = Object.freeze({ queued: 0, lastTurnAt: 0, lastDequeueAt: 0, lastInterruptAt: 0 });
 
-    if (entry.type === 'queue-operation') {
-      if (entry.operation === 'enqueue') queued++;
-      else if (entry.operation === 'popAll') queued = 0;
-      // `dequeue` and `remove` each take one. The clamp costs nothing over a full count and keeps a
-      // truncated or rotated file from driving the total negative, which would hide a real enqueue.
-      else queued = Math.max(0, queued - 1);
-      continue;
-    }
-
-    const at = Date.parse(entry.timestamp || '');
-    if (Number.isFinite(at) && at > lastTurnAt && isTurnEntry(entry)) lastTurnAt = at;
-  }
-  return { queued, lastTurnAt };
-}
-
-// Per-file memo, keyed on the identity of the CONTENT (mtime + size) rather than the path alone.
-//
-// It pays for itself on exactly the path that would otherwise hurt. A held signal is re-examined every
-// few seconds for up to a minute, and each of those asks would re-read a transcript that can run to
-// megabytes, synchronously, on the main process. But the loop only REPEATS while nothing is happening —
-// the moment the queued turn starts, the file grows and the first ask releases the hold. So the case
-// that repeats is precisely the case where the file has not changed, and this answers it without
-// touching the disk at all.
-const MAX_MEMO_ENTRIES = 32;
-const memo = new Map();
+const parsed = (line) => { try { return JSON.parse(line); } catch { return null; } };
+const timeOf = (entry) => Date.parse(entry.timestamp || '') || 0;
 
 /**
- * `{ queued, turnStarted }` for one transcript, or null when it cannot be read.
+ * What `text`, whole lines of a transcript, adds to `before`. Nothing in the answer depends on who is asking: `lastTurnAt` is the newest
+ * instant at which a turn began, and the caller's own `sinceMs` is compared against it afterwards.
+ *
+ * Only the lines that can matter are parsed: the queue's, wherever they are, and from the end back to the newest turn.
+ */
+function scanTranscript(text, before = START) {
+  const out = { ...before };
+  const lineAt = (pos) => {
+    const from = text.lastIndexOf('\n', pos) + 1;
+    const to = text.indexOf('\n', pos);
+    return { line: text.slice(from, to === -1 ? text.length : to), next: to === -1 ? text.length : to + 1 };
+  };
+  for (let pos = text.indexOf('"queue-operation"'); pos !== -1;) {
+    const { line, next } = lineAt(pos);
+    const entry = parsed(line);
+    if (entry && entry.type === 'queue-operation') {
+      if (entry.operation === 'enqueue') out.queued++;
+      else if (entry.operation === 'popAll') out.queued = 0;
+      // `dequeue` and `remove` each take one. The clamp keeps a rotated file from driving the total negative, which would hide a
+      // real enqueue. `dequeue` sends the prompt as a turn of its own; `remove` takes it into the running one.
+      else out.queued = Math.max(0, out.queued - 1);
+      if (entry.operation === 'dequeue') out.lastDequeueAt = Math.max(out.lastDequeueAt, timeOf(entry));
+    }
+    pos = text.indexOf('"queue-operation"', next);
+  }
+  for (let end = text.length; end > 0;) {
+    const from = text.lastIndexOf('\n', end - 1) + 1;
+    const entry = from < end ? parsed(text.slice(from, end)) : null;
+    if (entry && isTurnEntry(entry) && timeOf(entry)) { out.lastTurnAt = Math.max(out.lastTurnAt, timeOf(entry)); break; }
+    if (entry && isInterruptLine(entry)) out.lastInterruptAt = Math.max(out.lastInterruptAt, timeOf(entry));
+    end = from - 1;
+  }
+  return out;
+}
+
+// Per file: the counts, and how far they reach. A file that only grew is read from there; one that shrank, or whose bytes before that
+// place are not the ones that were read (a rewrite), is read again in full.
+const MAX_MEMO_ENTRIES = 32;
+const CHECK_BYTES = 64;
+const memo = new Map();
+
+function readBytes(fd, from, to) {
+  const buf = Buffer.allocUnsafe(Math.max(0, to - from));
+  const read = buf.length ? fs.readSync(fd, buf, 0, buf.length, from) : 0;
+  return buf.subarray(0, read);
+}
+
+/** The counts for the file as it is now, or null when it cannot be read. */
+function countsOf(file) {
+  let fd = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const { size } = fs.fstatSync(fd);
+    let known = memo.get(file);
+    if (known && (size < known.offset || !readBytes(fd, Math.max(0, known.offset - CHECK_BYTES), known.offset).equals(known.check))) known = null;
+    if (!known) known = { offset: 0, check: Buffer.alloc(0), counts: START };
+    if (size > known.offset) {
+      const bytes = readBytes(fd, known.offset, size);
+      const whole = bytes.lastIndexOf(10) + 1;   // a half-written last line is read next time: the CLI is mid-append
+      if (whole > 0) {
+        const offset = known.offset + whole;
+        known = { offset, check: readBytes(fd, Math.max(0, offset - CHECK_BYTES), offset), counts: scanTranscript(bytes.toString('utf8', 0, whole), known.counts) };
+      }
+    }
+    memo.delete(file);   // re-insert so eviction is by LAST USE, not by age
+    if (memo.size >= MAX_MEMO_ENTRIES) memo.delete(memo.keys().next().value);
+    memo.set(file, known);
+    return known.counts;
+  } catch { return null; } finally {
+    if (fd !== null) { try { fs.closeSync(fd); } catch { /* nothing to do about it */ } }
+  }
+}
+
+// Claude writes the line of the interrupt that let the queued prompt go 60 to 80 ms AFTER its `dequeue` (measured). One that comes later
+// than this stopped the queued prompt itself.
+const SAME_STOP_MS = 300;
+
+/**
+ * `{ queued, turnStarted }` for one transcript, or null when it cannot be read. `dequeuedAt` beside them: when a queued prompt was sent as
+ * a turn of its own, if that was after `sinceMs` and it was not stopped itself.
  *
  * @param {string} transcriptPath  the session's own .jsonl
  * @param {number} sinceMs         epoch ms; `turnStarted` answers about entries NEWER than this. Zero
  *                                 (the default) asks nothing and always answers false.
  */
 function readTurnQueue(transcriptPath, sinceMs = 0) {
-  if (!transcriptPath) return null;
-  let st;
-  try { st = fs.statSync(transcriptPath); } catch { return null; }
-
-  let scanned = null;
-  const cached = memo.get(transcriptPath);
-  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-    memo.delete(transcriptPath);               // re-insert so eviction is by LAST USE, not by age
-    memo.set(transcriptPath, cached);
-    scanned = cached.value;
-  } else {
-    let text;
-    try {
-      const tail = readFileTail(transcriptPath, st.size, QUEUE_TAIL_BYTES);
-      // A partial view can only under-report the depth (see QUEUE_TAIL_BYTES), and under-reporting is
-      // the one error that costs the whole feature — so a file that does not fit is read in full.
-      text = tail.partial ? fs.readFileSync(transcriptPath, 'utf8') : tail.text;
-    } catch { return null; }
-    scanned = scanTranscript(text);
-    if (memo.size >= MAX_MEMO_ENTRIES) memo.delete(memo.keys().next().value);
-    memo.set(transcriptPath, { mtimeMs: st.mtimeMs, size: st.size, value: scanned });
-  }
-
-  return { queued: scanned.queued, turnStarted: sinceMs > 0 && scanned.lastTurnAt > sinceMs };
+  const c = transcriptPath ? countsOf(transcriptPath) : null;
+  if (!c) return null;
+  const runsOn = sinceMs > 0 && c.lastDequeueAt > sinceMs && c.lastInterruptAt <= c.lastDequeueAt + SAME_STOP_MS;
+  return { queued: c.queued, turnStarted: sinceMs > 0 && c.lastTurnAt > sinceMs, ...(runsOn ? { dequeuedAt: c.lastDequeueAt } : {}) };
 }
 
-module.exports = { readTurnQueue, isTurnEntry, scanTranscript, QUEUE_TAIL_BYTES };
+module.exports = { readTurnQueue, isTurnEntry, scanTranscript };

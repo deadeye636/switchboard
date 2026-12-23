@@ -32,6 +32,7 @@ const RECHECK_MS = 4000;
 const MAX_HOLD_MS = 60 * 1000;
 
 let ctx = null;
+let saidFailure = false;
 const held = new Map();   // sessionId -> { timer, since, at, deliver }
 
 /**
@@ -42,6 +43,7 @@ const held = new Map();   // sessionId -> { timer, since, at, deliver }
  * @param {object} context.log
  * @param {number} [context.recheckMs]  overrides RECHECK_MS — a test cannot wait four seconds per case.
  * @param {number} [context.maxHoldMs]  overrides MAX_HOLD_MS, same reason.
+ * @param {number} [context.settleMs]  overrides INTERRUPT_SETTLE_MS, same reason.
  */
 function init(context) {
   ctx = context;
@@ -55,7 +57,11 @@ const maxHoldMs = () => (ctx && Number.isFinite(ctx.maxHoldMs) ? ctx.maxHoldMs :
 function ask(sessionId, sinceMs) {
   if (!ctx || typeof ctx.readTurnQueue !== 'function') return null;
   try { return ctx.readTurnQueue(sessionId, sinceMs) || null; }
-  catch { return null; }
+  catch (err) {
+    // Said once: this failed on every call on Windows, and nothing showed it (#937).
+    if (!saidFailure && ctx.log && ctx.log.warn) { saidFailure = true; ctx.log.warn(`[turn-hold] the queue could not be read: ${err && err.name}`); }
+    return null;
+  }
 }
 
 function release(sessionId) {
@@ -132,10 +138,47 @@ function holdReady(sessionId, deliver, atMs = Date.now()) {
   return true;
 }
 
+// A stopped turn hands over to a queued prompt at once, and nothing announces that (#937). The transcript says it, but later than the
+// hook: measured, the lines are stamped some 100 ms before the hook arrives and on disk 80 ms after it, an `enqueue` up to 400 ms late.
+const INTERRUPT_SETTLE_MS = 400;
+const JUST_NOW_MS = 2000;
+
+const handedOver = new Map();   // sessionId -> the `dequeuedAt` that has answered a stop already
+const settleMs = () => (ctx && Number.isFinite(ctx.settleMs) ? ctx.settleMs : INTERRUPT_SETTLE_MS);
+
+/**
+ * Deliver "the user stopped the turn" once the transcript has caught up, unless a queued prompt is running by then: the session works on,
+ * and that turn's own end is the one to report. A prompt still queued holds it like a "finished". `cancel` drops it like any held signal.
+ */
+function settleInterrupt(sessionId, deliver) {
+  if (!sessionId || typeof deliver !== 'function') return;
+  release(sessionId);
+  const timer = setTimeout(() => {
+    release(sessionId);
+    const state = ask(sessionId, Date.now() - JUST_NOW_MS);
+    // One hand-over answers one stop: a second one for the same prompt stopped that prompt.
+    if (state && state.dequeuedAt && handedOver.get(sessionId) !== state.dequeuedAt) {
+      handedOver.set(sessionId, state.dequeuedAt);
+      if (ctx.log) ctx.log.info(`[turn-hold] session=${sessionId} stopped, and a queued prompt runs on — not reported`);
+      return;
+    }
+    if (!holdReady(sessionId, deliver)) deliver();
+  }, settleMs());
+  if (typeof timer.unref === 'function') timer.unref();
+  held.set(sessionId, { timer, since: Date.now(), at: Date.now(), deliver, settling: true });
+}
+
+/** A prompt was sent: an interrupt still waiting for the transcript is about the turn before it. Leaves any other held signal alone. */
+function cancelInterrupt(sessionId) {
+  const entry = held.get(sessionId);
+  if (entry && entry.settling) release(sessionId);
+}
+
 /** Test seam: nothing is held across a test, and no timer outlives one. */
 function _reset() {
   for (const entry of held.values()) clearTimeout(entry.timer);
   held.clear();
+  handedOver.clear();
 }
 
-module.exports = { init, holdReady, cancel, _reset, RECHECK_MS, MAX_HOLD_MS };
+module.exports = { init, holdReady, cancel, settleInterrupt, cancelInterrupt, _reset, RECHECK_MS, MAX_HOLD_MS };

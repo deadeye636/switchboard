@@ -21,8 +21,9 @@ Related: [`specs/09-multi-llm.md`](specs/09-multi-llm.md) (the contract), [`mult
 - The folder name encodes the working directory; the app decodes it centrally.
 - Entries: `{type:'user'|'assistant', message:{role, content}}` plus tool/meta lines.
 - Claude accepts `--session-id`, so **we** choose the id — the only backend where that is true.
-- State: the CLI **reports** it in the terminal (OSC 0 title: a braille spinner = working, `✳` = idle;
-  OSC 9;4 progress as a second source).
+- State: the CLI **reports** it in the terminal (OSC 0 title: a spinner = working, `✳` = idle;
+  OSC 9;4 progress as a second source). The spinner was Braille; 2.1.357 turns `◐ ◑`. `✳` also shows while a permission question is
+  open in the middle of a turn, as `9;4;0` does, and at the end of a turn in full-screen mode too (measured, #937).
 - Resource discovery is read-only through Claude's `listResources()` hook. It surfaces settings,
   instructions, commands, agents, plugins, hooks, skills and customization directories, including project
   `.claude/` resources when a project is in scope. It deliberately excludes credentials, logs, history,
@@ -1596,6 +1597,11 @@ is `docs/specs/28-session-health.md`.
 - The status-line input carries `context_window.{context_window_size, used_percentage}`; the app does not read it.
 - The hooks `PreToolUse`, `PostToolUse` and `Stop` carry `model` and `context_window.context_window_size` (measured on CLI 2.1.357,
   #931), `UserPromptSubmit` neither. The size is the model's full window, also under `--autocompact`. The app reads it from `Stop`.
+- The hook `Interrupt` fires when a turn is interrupted, and `Stop` does not (measured on CLI 2.1.357 with Haiku in a PTY, Esc while the
+  model wrote and Esc while a shell command ran, #937). It came 0.2 to 1.2 s after the key and carries `source: "user"`, `reason: "stop"`
+  and `via: "terminal"`, beside `model` and `context_window`. Claude's documentation
+  also names `session` and `system` as `source`. The title's idle glyph and `OSC 9;4;0` came as well. A CLI that does not know the event
+  (2.1.330) shows a blocking "Settings Warning" at every start. How the app uses it: spec 05, "A turn the user stopped".
 - **The window is not in the store**; the table the app uses is in `src/backends/claude/model-windows.js`,
   with how it was measured.
 

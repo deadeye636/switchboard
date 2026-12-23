@@ -944,7 +944,9 @@ async function confirmAndStopSession(sessionId) {
   const label = cleanDisplayName(session?.name || session?.aiTitle || session?.summary) || sessionId;
   const confirmed = await showControlDialog({
     title: 'Stop Session',
-    message: 'This will terminate the running process. The session history stays available in the sidebar.',
+    // Said whether or not the sidebar shows the count (`showBackgroundTasks`): this is a loss, not a decoration.
+    // The counts go to the main window only; a session's own window asks the conversation it draws.
+    message: ['This will terminate the running process. The session history stays available in the sidebar.', stopEndsBackground(backgroundTaskCounts.get(sessionId) || countBackgroundTasks(openSessions.get(sessionId)?.conversation?.tasks?.()))].filter(Boolean).join(' '),
     confirmLabel: 'Stop Session',
     tone: 'danger',
     details: {

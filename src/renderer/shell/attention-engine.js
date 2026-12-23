@@ -41,6 +41,7 @@
 //   app.js   attentionSessions, responseReadySessions (mutate), refreshSessionStatusViews,
 //            getAllKnownSessionsForStatus, appLiveRegion, sessionBusyState,
 //            activeSessionId, appGlobalSettings, finishedAt, attentionReason,
+//            settleAttentionState (an interrupted turn, #937),
 //            window.sessionRuntimeState (the one snapshot builder, #260 — announceAttentionSummary
 //            reads the status maps through it now, not by naming activePtyIds/openSessions/lastActivityTime)
 //   session/session-status.js   getStatusCounts (UMD → window/global)
@@ -236,7 +237,7 @@ function recordAttentionSignal(sessionId, signal) {
     // stopped working. Without this the window that RENDERS the session kept the spinner turning behind
     // an inbox flag it cannot see, which is the exact state the waiting signal exists to remove.
     if (typeof signal.busy === 'boolean') recordActivityEdge(sessionId, signal.busy);
-  } else if (kind === 'ready' || kind === 'idle') {
+  } else if (kind === 'ready' || kind === 'idle' || kind === 'interrupted') {
     recordActivityEdge(sessionId, false);
   } else if (kind === 'busy') {
     recordActivityEdge(sessionId, true);
@@ -291,6 +292,13 @@ function applyAttention(sessionId, signal) {
   } else if (kind === 'ready' || kind === 'idle') {
     // Agent finished / went idle → response-ready when unfocused (handled by setActivity).
     setActivity(sessionId, false);
+  } else if (kind === 'interrupted') {
+    // The user stopped the turn (#937): it ends without a "ready", and takes back one the terminal's own idle signal set a moment
+    // before, with a question that was open in it.
+    recordActivityEdge(sessionId, false);
+    settleAttentionState(sessionId);
+    for (const item of sessionRowEls(sessionId)) item.classList.remove('cli-busy');
+    refreshSessionStatusViews();
   } else if (kind === 'busy') {
     // A new turn started → clear any stale "ready" so the session flips to Working
     // even if it was left ready-but-unfocused (setActivity ignores busy while

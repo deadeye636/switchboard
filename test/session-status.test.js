@@ -9,6 +9,8 @@ const {
   getStatusCounts,
   getFilteredSessionsByStatus,
   getGridAutoOpenSessionIds,
+  stopEndsBackground,
+  countBackgroundTasks,
 } = require('../src/renderer/session/session-status');
 
 function state(overrides = {}) {
@@ -316,4 +318,15 @@ test('grid auto-open opens all running sessions when none are mounted yet', () =
 test('grid auto-open tolerates a missing runtime', () => {
   assert.deepEqual(getGridAutoOpenSessionIds(), []);
   assert.deepEqual(getGridAutoOpenSessionIds({}), []);
+});
+
+test('tasks are counted by kind, as main counts them', () => {
+  assert.deepEqual(countBackgroundTasks([{ kind: 'shell' }, { kind: 'agent' }, { kind: 'shell' }, { kind: 'x' }, null]), { shells: 2, agents: 1, other: 2 });
+  assert.deepEqual(countBackgroundTasks(undefined), { shells: 0, agents: 0, other: 0 });
+});
+
+test('the Stop question names what ends with the session, and says nothing when nothing does (#937)', () => {
+  for (const none of [undefined, null, {}, { shells: 0, agents: 0, other: 0 }]) assert.equal(stopEndsBackground(none), '');
+  assert.equal(stopEndsBackground({ shells: 2, agents: 1, other: 0 }), 'What still runs beside the conversation ends as well: 2 shells, 1 agent.');
+  assert.equal(stopEndsBackground({ shells: 0, agents: 0, other: 1 }), 'What still runs beside the conversation ends as well: 1 other task.');
 });

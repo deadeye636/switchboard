@@ -1611,12 +1611,13 @@ turnHold.init({
   },
 });
 
+// The backend of a session a hook names. One the index has not seen yet is known by its running entry.
+const backendOfSession = (sessionId) => {
+  const id = (activeSessions.get(sessionId) || {}).backendId || (getCachedSession(sessionId) || {}).backendId;
+  return id ? backends.get(id) : null;
+};
 const contextReport = require('./app/context-report').createContextReport({
-  // A session the index has not seen yet is known by its running entry.
-  backendOf: (sessionId) => {
-    const id = (activeSessions.get(sessionId) || {}).backendId || (getCachedSession(sessionId) || {}).backendId;
-    return id ? backends.get(id) : null;
-  },
+  backendOf: backendOfSession,
   load: getReportedWindow, save: setReportedWindow, notifyChanged: () => notifyRendererProjectsChanged(), log,
 });
 hooks.init({
@@ -1637,6 +1638,8 @@ hooks.init({
   // drops a held one the moment any other signal for that session arrives.
   holdReady: (sessionId, deliver) => turnHold.holdReady(sessionId, deliver),
   cancelHeldReady: (sessionId) => turnHold.cancel(sessionId),
+  settleInterrupt: (sessionId, deliver) => turnHold.settleInterrupt(sessionId, deliver),
+  cancelInterrupt: (sessionId) => turnHold.cancelInterrupt(sessionId),
   // #530: a binding that also reports whether a prompt is still waiting. The backend that owns the
   // session keeps it, because how long such an answer stays true is its own format's business; a backend
   // that declares no `noteTurnQueue` simply never hears about it.
@@ -1652,6 +1655,11 @@ hooks.init({
   },
   // #931: the context window the CLI reports at the end of a turn.
   noteContextReport: (sessionId, payload) => contextReport.note(sessionId, payload),
+  // #937: what a CLI's own hook says, in the binding's words.
+  readBindSignal: (sessionId, payload) => {
+    const backend = backendOfSession(sessionId);
+    return backend && typeof backend.readBindSignal === 'function' ? backend.readBindSignal(payload) : null;
+  },
 });
 hooks.registerIpc(ipcMain);
 const { startAttentionHookServer, removeClaudeAttentionHook, attentionHooksEnabled } = hooks;

@@ -436,3 +436,14 @@ test('#423: the note carries the declaration across IPC, and only a real one', (
   assert.deepStrictEqual(written.map((e) => [e.kind, e.detailIsSubject]),
     [['file-touched', true], ['viewed', false]]);
 });
+
+test('#937: a turn the user stopped is one event, with no "ready" after it', () => {
+  const written = harness();
+  timeline.recordSignal('s1', { kind: 'busy' });
+  timeline.recordSignal('s1', { kind: 'interrupted', reason: 'Interrupted by you' });
+  timeline.recordSignal('s1', { kind: 'idle' });
+  assert.deepStrictEqual(kinds(written), ['busy', 'interrupted']);
+  timeline.recordSignal('s1', { kind: 'busy' });
+  timeline.recordSignal('s1', { kind: 'ready' });
+  assert.deepStrictEqual(kinds(written).slice(2), ['busy', 'idle', 'response-ready'], 'the next turn counts again');
+});

@@ -105,6 +105,12 @@
         ? { kind: 'subagent-live-start', reason: 'Subagent started', agentId }
         : { kind: 'subagent-live-stop', reason: 'Subagent finished', agentId };
     }
+    // The turn was stopped before its end (#937). By the user: nothing waits for them. By anybody else: they may not know, so it is
+    // attention and the end of being busy, like a question below.
+    if (kind === 'interrupted') {
+      if (payload.by === 'user') return { kind: 'interrupted', reason: 'Interrupted by you' };
+      return { kind: 'needs-attention', reason: payload.by === 'session' ? 'Interrupted by another session' : 'Interrupted by the system', busy: false };
+    }
     if (kind === 'waiting') {
       const promptKind = String(payload.prompt_kind || payload.promptKind || '').toLowerCase();
       // `hasOwnProperty`, not a plain lookup: `constructor` and `__proto__` are keys on every object

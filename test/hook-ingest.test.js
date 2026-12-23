@@ -452,6 +452,28 @@ test('the busy edge of a waiting binding is FALSE, not the kind (#529)', async (
   assert.ok(ctx);
 });
 
+test('a turn the user stopped is told as such: no busy edge and no ready (#937)', async () => {
+  const routed = [];
+  const ctx = makeCtx({ adoptSessionId: () => null, sendTimelineSignal: (id, s) => routed.push(s.kind),
+    readBindSignal: (_id, p) => (p.hook_event_name === 'Interrupt' ? { kind: 'interrupted', by: p.source } : null), log: { info() {}, warn() {}, debug() {}, error() {} } });
+  await post(BIND_URL, { session_id: 'sess-9', hook_event_name: 'Interrupt', source: 'user' }, TOKEN);
+  assert.deepEqual(ctx.sent.map(s => [s.channel, s.payload.kind, s.payload.reason]), [['attention-signal', 'interrupted', 'Interrupted by you']]);
+  assert.deepEqual(routed, ['interrupted']);
+  ctx.sent.length = 0;
+  let late = null;
+  const settling = makeCtx({ adoptSessionId: () => null, settleInterrupt: (_id, deliver) => { late = deliver; }, readBindSignal: () => ({ kind: 'interrupted', by: 'user' }), log: { info() {}, warn() {}, debug() {}, error() {} } });
+  await post(BIND_URL, { session_id: 'sess-9', hook_event_name: 'Interrupt', source: 'user' }, TOKEN);
+  assert.deepEqual(settling.sent, [], 'a queued prompt may run on: `turn-hold.js` decides');
+  late();
+  assert.equal(settling.sent[0].payload.kind, 'interrupted');
+  const again = makeCtx({ adoptSessionId: () => null, readBindSignal: (_id, p) => (p.hook_event_name === 'Interrupt' ? { kind: 'interrupted', by: p.source } : null), log: { info() {}, warn() {}, debug() {}, error() {} } });
+  await post(BIND_URL, { session_id: 'sess-9', hook_event_name: 'Interrupt', source: 'session' }, TOKEN);
+  assert.deepEqual(again.sent.map(s => s.channel), ['cli-busy-state', 'attention-signal'], 'stopped by somebody else: idle, and attention');
+  again.sent.length = 0;
+  await post(BIND_URL, { session_id: 'sess-9', hook_event_name: 'Stop' }, TOKEN);
+  assert.deepEqual(again.sent, [], 'a payload the backend does not translate says nothing here, as before');
+});
+
 test('a binding hands its payload on, for what the CLI says about its context window (#931)', async () => {
   const seen = [];
   makeCtx({ adoptSessionId: () => null, noteContextReport: (id, p) => seen.push([id, p.context_window]), log: { info() {}, warn() {}, debug() {}, error() {} } });

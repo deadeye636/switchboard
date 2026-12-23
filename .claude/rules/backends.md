@@ -718,6 +718,9 @@ answers instead of the core learning its format:
   (spec 32, "Shell lines"). Either way `backends-list` says `shellLines: true`, and the composer shows its shell
   mode only there.
 
+**A CLI's own hook payload on the binding route is translated by its backend** (`readBindSignal`, #937): it answers the binding's neutral shape or
+null. `buildLiveBinding` may answer a promise (Claude asks its CLI's version first, because an unknown hook name blocks an older one).
+
 **The per-spawn hooks that exist, and the order they were added in.** `supportsLiveRebinding` +
 `buildLiveBinding` / `releaseLiveBinding` (the terminal backends' busy/idle binding); `providesPromptTemplates`
 + `buildPromptTemplates` / `releasePromptTemplates` (#569 — the app's `/handoff` and `/plan` as Pi prompt

@@ -199,7 +199,30 @@
     return ids;
   }
 
+  /** What a session runs in the background (#691), as words: `['2 shells', '1 agent']`. */
+  function backgroundTaskWords(counts) {
+    const c = counts || {};
+    return [['shells', 'shell'], ['agents', 'agent'], ['other', 'other task']]
+      .filter(([key]) => c[key] > 0).map(([key, word]) => `${c[key]} ${word}${c[key] === 1 ? '' : 's'}`);
+  }
+
+  /** The counts of a list of tasks (`{ kind }`), as main counts them for the sidebar. */
+  function countBackgroundTasks(tasks) {
+    const out = { shells: 0, agents: 0, other: 0 };
+    for (const t of tasks || []) out[t && t.kind === 'shell' ? 'shells' : t && t.kind === 'agent' ? 'agents' : 'other']++;
+    return out;
+  }
+
+  /** The sentence the Stop question adds when something runs beside the conversation (#937; a foreground agent counts too, #768); '' when it does not. */
+  function stopEndsBackground(counts) {
+    const words = backgroundTaskWords(counts);
+    return words.length ? `What still runs beside the conversation ends as well: ${words.join(', ')}.` : '';
+  }
+
   return {
+    backgroundTaskWords,
+    countBackgroundTasks,
+    stopEndsBackground,
     RUNNING_INBOX_DEFAULT_MODE,
     RUNNING_INBOX_DEFAULT_MINUTES,
     getSessionStatus,

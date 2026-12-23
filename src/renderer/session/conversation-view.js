@@ -3528,6 +3528,7 @@ function createConversationView(getSession, container) {
     apply, attach, markExited, insertText,
     // What the session sidebar reads (#817, spec 43).
     context: () => view.context,
+    tasks: () => (view.exited ? [] : view.tasks),
     exited: () => !!view.exited,
     // Called from outside `apply` too (a launch error, `writeEntryError`), so it follows the end the same way.
     notice: (...args) => { notice(...args); follow(); renderJump(); },

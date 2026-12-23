@@ -201,6 +201,7 @@ function profileToDescriptor(p) {
     // no longer has.
     supportsLiveRebinding: base ? base.supportsLiveRebinding === true : false,
     ...(base && typeof base.buildLiveBinding === 'function' ? { buildLiveBinding: base.buildLiveBinding } : {}),
+    ...(base && typeof base.readBindSignal === 'function' ? { readBindSignal: base.readBindSignal } : {}),
     ...(base && typeof base.releaseLiveBinding === 'function' ? { releaseLiveBinding: base.releaseLiveBinding } : {}),
     ...(base && typeof base.readTurnQueue === 'function' ? { readTurnQueue: base.readTurnQueue } : {}),
     // The document conventions offered inside the session (#569), forwarded for the same reason as the

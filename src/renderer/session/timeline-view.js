@@ -85,6 +85,7 @@ function renderTimelineFilters(events) {
     idle: 'Idle',
     'needs-attention': 'Needs attention',
     'response-ready': 'Ready',
+    interrupted: 'Interrupted',
     maintenance: 'Maintenance',
     exited: 'Exited',
     stopped: 'Stopped',

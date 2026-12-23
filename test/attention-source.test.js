@@ -220,6 +220,15 @@ test('a bind signal beats the OSC-9 heuristic, both ways round (#529)', () => {
   assert.deepEqual(reduceAttention(bind, osc9), bind);
 });
 
+// #937: a turn that was stopped, and by whom.
+test('an interrupted turn waits for nobody when the user stopped it, and is attention when somebody else did', () => {
+  const of = (by) => classifyAttentionSignal({ source: 'bind', payload: { kind: 'interrupted', by } });
+  assert.deepEqual(of('user'), { kind: 'interrupted', reason: 'Interrupted by you', source: 'bind' });
+  assert.deepEqual(of('session'), { kind: 'needs-attention', reason: 'Interrupted by another session', busy: false, source: 'bind' });
+  assert.deepEqual(of('system'), { kind: 'needs-attention', reason: 'Interrupted by the system', busy: false, source: 'bind' });
+  assert.equal(of(undefined).kind, 'needs-attention', 'nobody named: not taken for the user');
+});
+
 // #769: a binding's subagent edges, keyed by the agent; without its id it says nothing.
 test('a binding reports a subagent start and stop under the agent\'s id', () => {
   const start = classifyAttentionSignal({ source: 'bind', payload: { kind: 'subagent-start', agent_id: 'a1' } });

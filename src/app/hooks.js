@@ -187,7 +187,11 @@ function handleHookRequest(req, res, token = attentionHookToken) {
         // What the binding says about the session's lifecycle goes through the same function every other
         // producer of such an edge uses — the runtime-driven backend reads the same facts off its own pipe
         // (#568) and must not get a second, subtly different delivery.
-        deliverBindSignal(sessionId, hook);
+        // A CLI's own hook payload says it in the CLI's words; the backend that owns the session puts them into the binding's (#937).
+        let said = null;
+        try { said = sessionId && typeof ctx.readBindSignal === 'function' ? ctx.readBindSignal(sessionId, hook) : null; } catch { said = null; }
+        if (said && said.kind === 'submitted' && ctx.cancelInterrupt) ctx.cancelInterrupt(sessionId);
+        deliverBindSignal(sessionId, said || hook);
 
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end('{}');
@@ -259,7 +263,9 @@ function handleHookRequest(req, res, token = attentionHookToken) {
         if (signal.kind === 'ready' && ctx.holdReady) {
           if (!ctx.holdReady(sessionId, deliver)) deliver();
         } else {
-          if (ctx.cancelHeldReady) ctx.cancelHeldReady(sessionId);
+          // A subagent's start or end says nothing about the session's own turn, here as on the binding route (#769, #937).
+          const subagent = signal.kind === 'subagent-live-start' || signal.kind === 'subagent-live-stop';
+          if (ctx.cancelHeldReady && !subagent) ctx.cancelHeldReady(sessionId);
           deliver();
         }
       }
@@ -289,7 +295,7 @@ function isReviewSession(sessionId) {
  * classification, then the turn-hold, then the three deliveries. A second copy of this is how the two would
  * start to disagree about when a session counts as finished.
  *
- * `hook` is the binding's own shape: `{ kind: 'busy'|'idle'|'waiting', pending?, turn_start?, prompt_kind? }`.
+ * `hook` is the binding's own shape: `{ kind: 'busy'|'idle'|'waiting'|'interrupted', pending?, turn_start?, prompt_kind?, by? }`.
  */
 function deliverBindSignal(sessionId, hook) {
   if (!sessionId || !hook) return;
@@ -341,6 +347,23 @@ function deliverBindSignal(sessionId, hook) {
     if (ctx.sendTimelineSignal) {
       ctx.sendTimelineSignal(sessionId, { kind: bindSignal.kind, reason: bindSignal.reason, source: bindSignal.source });
     }
+    return;
+  }
+
+  // The user stopped the turn (#937). Nothing is waiting for them, so no "ready".
+  if (bindSignal && bindSignal.kind === 'interrupted') {
+    const deliver = () => {
+      const mainWindow = ctx.getMainWindow();
+      if (mainWindow && !mainWindow.isDestroyed() && !isReviewSession(sessionId)) {
+        mainWindow.webContents.send('attention-signal', { sessionId, kind: bindSignal.kind, reason: bindSignal.reason, source: bindSignal.source, agentId: null, agentType: null });
+      }
+      ctx.log.info(`[attention-bind] session=${sessionId} kind=interrupted`);
+      if (ctx.sendTimelineSignal) ctx.sendTimelineSignal(sessionId, { kind: bindSignal.kind, reason: bindSignal.reason, source: bindSignal.source });
+    };
+    // A prompt queued behind the stopped turn runs at once and announces nothing: whether one does is asked a moment later
+    // (`turn-hold.js`). This also takes the place of a "finished" held for the stopped turn.
+    if (ctx.settleInterrupt) ctx.settleInterrupt(sessionId, deliver);
+    else deliver();
     return;
   }
 

@@ -865,11 +865,17 @@ module.exports = {
   // run — and the turn it then starts announces nothing, because its event was already spent. The queue
   // is in the transcript; `turn-queue.js` is what reads it, and the core holds the signal on the answer.
   readTurnQueue: (transcriptPath, sinceMs) => require('./turn-queue').readTurnQueue(transcriptPath, sinceMs),
-  buildLiveBinding: ({ dir, tag, url, sessionUrl, log } = {}) => {
-    const file = liveBinding.writeBindingSettings({ dir, tag, url, sessionUrl, log });
-    if (!file) return null;
-    return { args: ['--settings', file], cleanup: file };
+  // Which hooks the file may name depends on the installed CLI (#937), so the answer is a promise. `probe: false` asks no CLI and
+  // answers at once, for the flag audit (`scripts/managed-flags.js`).
+  buildLiveBinding: ({ dir, tag, url, sessionUrl, log, probe = true } = {}) => {
+    if (!dir || !tag || !url) return null;
+    const bind = (interrupt) => {
+      const file = liveBinding.writeBindingSettings({ dir, tag, url, sessionUrl, interrupt, log });
+      return file ? { args: ['--settings', file], cleanup: file } : null;
+    };
+    return probe === false ? bind(false) : liveBinding.knowsInterrupt().catch(() => false).then(bind);
   },
+  readBindSignal: liveBinding.readBindSignal,
   releaseLiveBinding: (cleanup, log) => liveBinding.removeBindingSettings(cleanup, log),
   // --- Is a live process already holding this session? (#172) -----------------------------------
   //

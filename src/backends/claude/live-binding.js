@@ -36,6 +36,8 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { createVersionGate, parseVersion } = require('../cli-version');
+const { findOnPath } = require('../file-store');
 
 /** A tag identifies the TERMINAL, and must outlive every re-key: the session id changes on each clear. */
 function newTerminalTag() {
@@ -57,10 +59,14 @@ function newTerminalTag() {
  *     resumed and answers without a new prompt would otherwise not report until the user typed, and a
  *     session that is still mid-turn would not report until it stopped.
  *
+ *   - `Interrupt` → "the turn was stopped, and by whom" (#937). An interrupted turn fires no `Stop`. Only with
+ *     `interrupt: true`: a CLI older than 2.1.335 does not know the event and opens every session with a "Settings
+ *     Warning" dialog that waits for a key (measured on 2.1.330).
+ *
  * `sessionUrl` is optional so a caller that only wants the clear binding (an older wiring, a test) keeps
  * exactly the previous file.
  */
-function bindingSettings({ url, sessionUrl }) {
+function bindingSettings({ url, sessionUrl, interrupt = false }) {
   const hooks = {
     SessionEnd: [
       { matcher: 'clear', hooks: [{ type: 'http', url, timeout: 3 }] },
@@ -75,6 +81,7 @@ function bindingSettings({ url, sessionUrl }) {
     const post = [{ hooks: [{ type: 'http', url: sessionUrl, timeout: 1 }] }];
     hooks.UserPromptSubmit = post;
     hooks.Stop = post;
+    if (interrupt) hooks.Interrupt = post;
   }
   return { hooks };
 }
@@ -85,17 +92,56 @@ function bindingSettings({ url, sessionUrl }) {
  *
  * `dir` is the caller's (userData), so this module needs no Electron.
  */
-function writeBindingSettings({ dir, tag, url, sessionUrl, log } = {}) {
+function writeBindingSettings({ dir, tag, url, sessionUrl, interrupt, log } = {}) {
   if (!dir || !tag || !url) return null;
   try {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `claude-binding-${tag}.json`);
-    fs.writeFileSync(file, JSON.stringify(bindingSettings({ url, sessionUrl }), null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.writeFileSync(file, JSON.stringify(bindingSettings({ url, sessionUrl, interrupt }), null, 2), { encoding: 'utf8', mode: 0o600 });
     return file;
   } catch (err) {
     if (log) log.warn(`[clear-binding] could not write settings for tag=${tag}: ${err.message}`);
     return null;
   }
+}
+
+// The first CLI that knows the `Interrupt` hook, read from the `claude` on PATH, once per installed binary.
+const interruptGate = createVersionGate([2, 1, 335]);
+const VERSION_WAIT_MS = 2000;
+
+
+// An npm install on Windows puts a `claude.cmd` on PATH, which does not start without a shell. Its package says the version.
+function shimVersion(file) {
+  try { return parseVersion(JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'node_modules', '@anthropic-ai', 'claude-code', 'package.json'), 'utf8')).version); } catch { return null; }
+}
+
+// Sessions restored together ask at the same moment: one child process answers them all.
+const asking = new Map(); // file -> the promise of its version
+function versionOf(gate, file) {
+  if (/\.(cmd|bat|ps1)$/i.test(file)) return Promise.resolve(shimVersion(file));
+  if (!asking.has(file)) asking.set(file, gate.installedVersion(file).finally(() => asking.delete(file)));
+  return asking.get(file);
+}
+
+/** Does the installed CLI know the event? Only a version that was read says yes, and a launch waits for it no longer than this. */
+async function knowsInterrupt({ gate = interruptGate, find = findOnPath, waitMs = VERSION_WAIT_MS } = {}) {
+  const file = find('claude');
+  if (!file) return false;
+  let timer;
+  const version = await Promise.race([versionOf(gate, file), new Promise((r) => { timer = setTimeout(() => r(null), waitMs); })]);
+  clearTimeout(timer);
+  return !!version && !gate.olderThan(version);
+}
+
+/**
+ * What a hook payload says in the binding's neutral words, or null for one that says nothing there (#937). `source` is `user`,
+ * `session` or `system` (Claude's documentation; only `user` was measured); a word not known counts as the system.
+ */
+function readBindSignal(payload) {
+  // The user sent a prompt: an interrupt still waiting to be judged is about the turn before it.
+  if (payload && payload.hook_event_name === 'UserPromptSubmit') return { kind: 'submitted' };
+  if (!payload || payload.hook_event_name !== 'Interrupt') return null;
+  return { kind: 'interrupted', by: payload.source === 'user' || payload.source === 'session' ? payload.source : 'system' };
 }
 
 /** Best-effort removal when the terminal is gone. A leftover file is harmless but pointless. */
@@ -106,4 +152,4 @@ function removeBindingSettings(file, log) {
   }
 }
 
-module.exports = { newTerminalTag, bindingSettings, writeBindingSettings, removeBindingSettings };
+module.exports = { knowsInterrupt, readBindSignal, newTerminalTag, bindingSettings, writeBindingSettings, removeBindingSettings };

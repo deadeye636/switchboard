@@ -105,6 +105,7 @@ function bindingFlags(backend) {
       tag: 'FLAG-AUDIT',
       url: 'http://127.0.0.1:1/clear',
       sessionUrl: 'http://127.0.0.1:1/session',
+      probe: false,   // the answer has to be there now, and an audit of flags starts no CLI (#937)
     });
     if (!binding) return [];
     if (binding.cleanup && typeof backend.releaseLiveBinding === 'function') {

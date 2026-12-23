@@ -1101,7 +1101,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           // #303: the second URL — "this terminal is on that session, now". Optional on purpose: the
           // binding still works without it, it just goes back to only knowing about clears.
           const sessionUrl = ctx.sessionBindUrl ? ctx.sessionBindUrl(terminalTag) : null;
-          const binding = url ? backend.buildLiveBinding({ dir: ctx.bindingDir, tag: terminalTag, url, sessionUrl, log: ctx.log }) : null;
+          const binding = url ? await backend.buildLiveBinding({ dir: ctx.bindingDir, tag: terminalTag, url, sessionUrl, log: ctx.log }) : null;
           if (binding && Array.isArray(binding.args) && binding.args.length) {
             launch.args = [...launch.args, ...binding.args];
             // Keep the RELEASE, not the descriptor: the exit handler runs far from here, where `backend`
@@ -1954,6 +1954,8 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // `liveState`; this heuristic exists precisely because Claude does not.
         if (code === '0' && session._oscTitleState) {
           const firstChar = payload.charAt(0);
+          // Claude Code 2.1.357 spins with half circles (U+25D0, U+25D1), so for it this latch stays shut, on purpose (#937, spec 05):
+          // 9;4 and the hooks say the same, and its \u2733 also shows while a question is open in the middle of a turn.
           const isBusy = firstChar.charCodeAt(0) >= 0x2800 && firstChar.charCodeAt(0) <= 0x28FF;
           const isIdle = firstChar === '\u2733'; // ✳
           // One line per title change — the CLI retitles on every spinner frame.

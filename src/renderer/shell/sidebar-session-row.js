@@ -18,7 +18,7 @@
 //
 // What it reaches back into sidebar.js for: `getSessionRuntimeState`, and nothing else. Everything else
 // it needs comes from app.js's maps (activePtyIds, attentionSessions, responseReadySessions,
-// sessionBusyState, subagentActiveSessions, lastActivityTime) and its `backgroundTaskCountFor` (#691), the UMD helpers (getSessionStatus,
+// sessionBusyState, subagentActiveSessions, lastActivityTime) and its `backgroundTaskCountFor` (#691), the UMD helpers (getSessionStatus, backgroundTaskWords,
 // getSessionHealth, getQuietDetailParts, contextFillNote, getWorktreeLabel, ariaButton), `ICONS`, the backend
 // registry, and `sessionViewOf` / `sessionIsDormant` from dialogs/dialogs.js (#670, the view of an
 // owner/driver pair; both rest on `viewPairFor`, which the Resume dialog asks too) — all at call time, from a render. (The row's click/keyboard activation is delegated to a
@@ -172,10 +172,7 @@ function buildSessionItem(session, opts = {}) {
     const bgChip = document.createElement('span');
     bgChip.className = 'session-detail-pill session-bg-chip';
     bgChip.textContent = `◉ ${background.total}`;
-    const words = [];
-    if (background.shells) words.push(`${background.shells} shell${background.shells === 1 ? '' : 's'}`);
-    if (background.agents) words.push(`${background.agents} agent${background.agents === 1 ? '' : 's'}`);
-    if (background.other) words.push(`${background.other} other task${background.other === 1 ? '' : 's'}`);
+    const words = backgroundTaskWords(background);
     // A foreground agent is counted too (#768), so "background" would be too narrow.
     bgChip.title = `Running beside the conversation: ${words.join(', ')}`;
     detailEl.appendChild(bgChip);
