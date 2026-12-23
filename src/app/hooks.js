@@ -161,7 +161,7 @@ function handleHookRequest(req, res, token = attentionHookToken) {
       // correlation, no window, no folder heuristic: this is the signal whose absence forced all of those.
       //
       // WHY IT IS POSTED ON ORDINARY TURN EVENTS AND NOT ON SessionStart: measured, SessionStart does not
-      // fire from a `--settings` file at all (see backends/claude/live-binding.js). UserPromptSubmit and
+      // fire as an `http` hook (see backends/claude/live-binding.js). UserPromptSubmit and
       // Stop do, and both carry session_id — so the binding is re-stated at every turn boundary instead of
       // once at birth. Costs one loopback POST per turn; buys a self-healing identity.
       if (isSessionBind) {

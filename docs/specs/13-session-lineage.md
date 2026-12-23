@@ -133,10 +133,15 @@ a footnote rather than a status. Two things the code has to keep straight, and a
   Measured against the real CLI (v2.1.215), three PTY runs, because each detail decided the design:
   `--settings` does install hooks and survives repeated clears in one process; `SessionEnd` fires with
   `reason: "clear"` carrying the **old** id (reports that it does not fire on `/clear` are stale for this
-  version); `SessionStart` did **not** fire from a `--settings` file in any run — not as `http`, not as
-  `command`, matcher `clear` or empty — though it does from a project-level `settings.json`. So the CHILD
-  id is not available this way, and the core pairs the claim with the new transcript instead. An empty
-  matcher means "every reason".
+  version); `SessionStart` did **not** fire from a `--settings` file in any run, as `http` or as `command`,
+  though it did from a project-level `settings.json`.
+  An empty matcher means "every reason".
+
+  **Corrected on v2.1.355** (`scripts/measure-claude-session-start.js`): from the same file a `command` hook does
+  get `SessionStart`, with source `startup`, `resume` and `clear`, and on `/clear` it carries the new id. An
+  `http` hook still gets none. The binding file uses `http` only, because a `command` hook's output goes into the
+  session's context. So the CHILD id is not available this way, and the core pairs the claim with the new
+  transcript instead.
 
   What that leaves ambiguous, on purpose: two terminals in ONE folder clearing inside the same window. The
   claim lookup returns nothing then and the old bail stands. Nothing is ever guessed.

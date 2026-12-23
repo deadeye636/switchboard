@@ -15,14 +15,16 @@
 //   - `--settings <file>` DOES install hooks, and the file survives repeated clears in one process.
 //   - `SessionEnd` fires with `reason: "clear"` carrying the OLD session id. (Reports that it does not
 //     fire on /clear are stale for this version.)
-//   - `SessionStart` did NOT fire from a `--settings` file in any run — not as `http`, not as `command`,
-//     with matcher `clear` or empty. It does fire from a project-level settings.json. So the child id is
-//     NOT available at BIRTH this way — see the second hook below for what is.
+//   - `SessionStart` does not fire as an `http` hook. Measured again on v2.1.355
+//     (`scripts/measure-claude-session-start.js`): from the same `--settings` file a `command` hook DOES get it, with
+//     source `startup`, `resume` and `clear`, the last one carrying the NEW id. (The v2.1.215 runs saw neither kind
+//     fire.) This file registers `http` only, for the reason at `bindingSettings`, so the child id is NOT available at
+//     BIRTH this way — see the second hook below for what is.
 //   - An empty matcher means "every reason"; `clear` scopes to the one we want.
 //
 // WHAT WAS MEASURED THE SECOND TIME (#303, one run against the real CLI in `-p` mode, all six events
 // registered from a `--settings` file): `UserPromptSubmit`, `Stop` and `SessionEnd` all fired and all
-// carried `session_id`; `SessionStart` again did not. So the id IS reachable from this file — one turn
+// carried `session_id`; `SessionStart` did not. So the id IS reachable from this file — one turn
 // late rather than at birth, which is early enough to follow a terminal that moved for a reason nobody
 // enumerated. That is the whole of #303: a `/clear` announces itself, an in-place restart does not, and
 // the core had no signal for anything outside the list it knew.

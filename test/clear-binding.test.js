@@ -80,7 +80,7 @@ test('without a session URL the settings file registers exactly the clear hook, 
 });
 
 test('with a session URL it adds the two turn events that were MEASURED to fire (#303)', () => {
-  // SessionStart does not fire from a --settings file (measured twice). UserPromptSubmit, Stop and
+  // SessionStart does not fire as an http hook, the only kind this file uses. UserPromptSubmit, Stop and
   // SessionEnd do, and carry session_id. The first two are registered; SessionEnd stays scoped to clear,
   // because an ending is not a "this terminal is now on X" report.
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-bind2-'));
@@ -93,7 +93,7 @@ test('with a session URL it adds the two turn events that were MEASURED to fire 
     const blob = JSON.parse(fs.readFileSync(file, 'utf8'));
 
     assert.deepEqual(Object.keys(blob.hooks).sort(), ['SessionEnd', 'Stop', 'UserPromptSubmit']);
-    assert.equal(blob.hooks.SessionStart, undefined, 'it does not fire from this file — do not register it');
+    assert.equal(blob.hooks.SessionStart, undefined, 'it does not fire as an http hook — do not register it');
     for (const ev of ['UserPromptSubmit', 'Stop']) {
       const h = blob.hooks[ev][0].hooks[0];
       assert.equal(h.type, 'http', 'a command hook would print into the session context');
