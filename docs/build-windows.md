@@ -38,7 +38,7 @@ any more.
 
 An older node-gyp does not recognise VS 2026 (toolset major 18) and aborts the native compilation.
 
-**Durable fix** — in `package.json`:
+**Durable fix** — in `package.json`, beside the pins that [`development.md`](development.md) explains:
 ```json
 "overrides": { "node-gyp": "13.2.0", "tar": "8.0.2" }
 ```

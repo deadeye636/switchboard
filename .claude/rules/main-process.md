@@ -687,6 +687,15 @@ A module exports `init(ctx)` + `registerIpc(ipc)`; `main.js` requires it and cal
 `src/watch/*` is deliberately absent from that table: those modules own watching, not IPC. A
 watch-related handler goes in an `src/app/` module that calls into them.
 
+The small decision modules beside `src/app/terminal/spawn.js` own no handler either:
+
+- `afk-timeout.js` — what the `afkTimeoutSec` option sends to the CLI (`docs/settings-reference.md`).
+- `conpty.js` — the Windows build number reported to xterm for the chosen `conptyBackend` (`docs/settings-reference.md`).
+- `live-record-notice.js` — when to say that a backend has no record of a live session (spec 09).
+- `missing-cwd.js` — a resume whose folder is gone (#862, spec 30).
+- `osc-busy.js` — what an OSC 9;4 progress level does to the busy flag (#120).
+- `resume-options.js` — the launch options a resume carries (#754, spec 09).
+
 If a handler really belongs in `main.js`, add its name to the allow-list in that test **with the
 reason**. Being a deliberate act is the entire point.
 
@@ -774,6 +783,7 @@ add an IPC handler.
   sessions. It owns `liveStoreRef`/`liveBusy` and **exports the Maps themselves**: main's PTY-exit
   handler drops a dead session's claim from them, so a copy would leave the claim standing forever
   and a relaunch would inherit a dead ref.
+- `src/watch/record-claim.js` — which live session may claim a store record when several could (#527, spec 09).
 - `src/watch/trigger-watcher.js` — file-based input injection for harness scripts. Its directory follows
   the DATA directory, not the home directory (#587): a trigger is an instruction to type into a session,
   so it belongs to the instance that owns those sessions. Composed from `os.homedir()` it made the

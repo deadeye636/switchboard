@@ -65,17 +65,19 @@ would leave a CLI which redraws while idle looking busy forever.
 
 ## Cost
 
-Some backends price their own turns. Where they do, **Stats → By backend** shows it:
+Some backends price their own turns. Where they do, the **Stats** page shows it, on the Cost tile, in the Cost column of
+its tables (projects, models, backends, sessions) and as a measure of the chart:
 
 - `~$1.23` in amber — an **estimate** the backend computed from its own price table (Hermes, Pi).
 - `$1.23` in green — an amount the backend states it actually settled.
 - `—` — a token-only backend (Claude, Codex): it reports no cost, and we do not invent one.
 
-An estimate is never displayed as a bill, and a *zero* estimate is shown as "no cost reported" rather
-than `$0.00` — a backend returning zero usually means it had no price for that model, not that the work
-was free.
+An estimate is never displayed as a bill: a sum with any estimated part in it is marked as an estimate. A *zero*
+estimate counts as no cost reported, not as `$0.00` — a backend returning zero usually means it
+had no price for that model, not that the work was free.
 
-The charts above that section (heatmap, daily bars, per-model tokens) cover **every** backend. One
+One filter bar (time range, backend, project, model) scopes the figures, the chart, the tables and the Rhythm block, and
+every backend is in them ([`specs/48-stats-page.md`](specs/48-stats-page.md)). One
 caveat, because it is an honest approximation rather than a measurement: Hermes records no tokens per
 message — only per session — so its message counts are per day while its token totals land on the day
 the session was last active.
@@ -115,8 +117,9 @@ project Codex trusts; without a saved answer it asks you at launch. It has no lo
 already signed in to. Its sessions are ordinary Codex sessions, so switching the backend off opens them in the
 terminal again. A session can be open in one program at a time. Shift+Tab, or a click on the mode below the input, switches Codex'
 plan mode, in which Codex may ask you questions. A click on the model there switches the model and the effort.
-Images you paste or drop go out with your message. Codex' own
-`/` commands and the `!` line are not there yet.
+Images you paste or drop go out with your message. Type `/` for the commands this view handles, skills included
+([`codex-gui-commands.md`](codex-gui-commands.md)); any other command is refused and your text stays. The `!` line is
+not there yet.
 Details: [`specs/49-codex-native.md`](specs/49-codex-native.md).
 
 ## Pi: without a terminal, and with another CLI's setup

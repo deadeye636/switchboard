@@ -210,7 +210,7 @@ finding in spec 34).
 
 ## Open
 
-Numbered; none is settled by this spec. The plan carries the same list.
+Numbered, as asked before the build. "Open points after the build" below says what became of each.
 
 1. **O1 Naming and count.** Four tools named above, or three (one `handoffs` tool with an optional `id`). Fewer
    tools cost less context; four read more clearly to a model. Recommendation: four.
@@ -246,9 +246,9 @@ every cap, D9, D10), the reader behind the tools in `src/app/discovery-reader.js
 ceiling per response, 16 000 characters per handoff slice, and a 32 MiB guard on agy's export. All of these are
 provisional until more real use says otherwise (D13).
 
-**Reach (O3, accepted).** Only agy and Codex can call the tools, because they are the backends on the injection
-seam. Hermes sessions can be read but cannot call. (Claude and claude-native call since spec 37; Pi and pi-native since #808, through Pi's own MCP client, spec 41 P6.) The headline cross-model case needs Claude on
-the seam, a later phase.
+**Reach (O3, accepted).** Phase 1 shipped with agy and Codex as the only callers, because they were the backends on the
+injection seam. Claude and claude-native call since spec 37, Pi and pi-native since #808 (through Pi's own MCP client,
+spec 41 P6), codex-native since #911 (spec 49). Hermes sessions can be read but cannot call.
 
 ### What the real-Codex check (G2) showed, and what it did not
 
@@ -272,7 +272,8 @@ Switchboard tool. Nobody observed Codex calling `listSessions`.
 
 ### Open points after the build
 
-- **O1 settled:** four tools, `listSessions`, `readSession`, `listHandoffs`, `readHandoff`.
+- **O1 settled:** one tool per question, `listSessions`, `readSession`, `listHandoffs`, `readHandoff`; `listProjects`
+  (#918) and `searchSessions` (#923) joined later.
 - **O5 settled:** head and tail per turn, tools collapsed to counts.
 - **O6 settled:** `state` is `running` or `stopped`; no busy flag.
 - **O7 not measured:** `readOnlyHint` is not set in `tools/list`, and whether agy or Codex would then skip their
@@ -284,12 +285,11 @@ Switchboard tool. Nobody observed Codex calling `listSessions`.
   app-owned task worktrees (#805, 2026-11-04):** a task's sessions are not listed for the caller's project either; the
   caller reaches its task through the `tasks` group (#804). Pinned in `test/discovery-reader.test.js`.
 - **O10 accepted:** the cross-vendor data flow is stated in the toggle's help text only, with no confirm dialog.
-- **O2 (timeout) still open:** the per-tool-call timeout of the CLIs against the bridge's blocking cap is not
-  measured. (D7's group-list wiring itself is built as decided.)
-- **Known low, L1:** the reader is built at launch with the launch-time `callerSessionId`. A backend that adopts
-  its own session id later (Codex and agy re-key, the same class as `cc6913c8` on the diff path) can make the
-  `self` flag in `listSessions` mislabel the caller's own row. Cosmetic: project scope is enforced on
-  `projectPath`, not on `callerSessionId`, so no data is exposed.
+- **O2 settled:** D7's group-list wiring is built as decided. The per-tool-call timeouts of Codex, Pi and agy were measured
+  later (spec 41, "Measured: MCP tool-call timeouts"); Claude's were read, not triggered (spec 37, O2).
+- **L1, closed:** the reader held the launch-time `callerSessionId`, so a backend that adopts its own session id later
+  could make the `self` flag in `listSessions` mislabel the caller's own row. It now takes a getter, read on every call
+  (`src/app/terminal/spawn.js`). Project scope was never affected: it is enforced on `projectPath`.
 - **Known low, L2:** if `createDiscoveryReader` were ever absent, the `discovery` group would register but expose
   no tools. Harmless, and it is wired in `src/main.js`.
 - **R2, prompt injection:** transcript text an agent reads is an injection surface. The mitigations are the

@@ -89,7 +89,7 @@ work in progress.
 **It introduces itself once.** The first launch opens a short tour: the CLIs that are switched off, the
 attention hooks nobody finds, the drag that splits a pane, why the sidebar is shorter than the session
 list. Every pane that names a setting also carries it, so a thing you have just had explained is a
-thing you can change without going looking for it, and five of them draw what your choice will look
+thing you can change without going looking for it, and some of them draw what your choice will look
 like. Four ways out of it, plus Done on the last pane, and Settings → Maintenance brings it back.
 
 **Your repository, in the app.** A git glyph on every project header opens a changes window: files
@@ -189,12 +189,12 @@ chart rather than a row of zeroes.
   → [`docs/specs/35-session-discovery-tools.md`](docs/specs/35-session-discovery-tools.md),
   [`docs/specs/37-claude-on-the-seam.md`](docs/specs/37-claude-on-the-seam.md)
 - **A second opinion from another backend** — an opt-in launch option for Claude, Claude (GUI), Codex, agy, Pi and
-  Pi (GUI) gives the agent two tools: start a read-only review on Claude (GUI), Codex (GUI) or Pi (GUI) and poll for its answer.
+  Pi (GUI) gives the agent tools to start a read-only review on Claude (GUI), Codex (GUI) or Pi (GUI) and poll for its answer.
   The review is a real session in the same folder, shown under the caller in the sidebar, in plan mode, in Codex' read-only
   sandbox or behind Pi's approval gate, with every action it asks about refused. One at a time, ten minutes at most, no notifications. The prompt
   and the files the reviewer reads go to that backend's vendor, so it is off by default.
   → [`docs/specs/39-review-tool.md`](docs/specs/39-review-tool.md)
-- **Hand a task to another backend** — a second opt-in launch option on the same backends gives the agent two tools to
+- **Hand a task to another backend** — a second opt-in launch option on the same backends gives the agent tools to
   start a task that may change files on Claude (GUI), Codex (GUI) or Pi (GUI) and poll for its result. The task works in a git
   worktree of its own on a separate branch, and nothing is merged into the project. It starts in a mode that asks
   before edits and commands, and each question waits for you on its row; one left unanswered for ten minutes ends the
@@ -236,7 +236,7 @@ chart rather than a row of zeroes.
   Unverified and are text to copy.
   → [`docs/specs/38-mcp-addon-catalog.md`](docs/specs/38-mcp-addon-catalog.md)
 - **Plugins manager** — a *Plugins* group in both settings windows, also reached from the command palette, with
-  five views: Plugins, Apps, MCPs, Skills and Marketplace. Each is a short list with a filter and a count, and chips
+  the views Plugins, Apps, MCPs, Skills, Agents, Commands, Rules and Marketplace. Each is a short list with a filter and a count, and chips
   that narrow it to one or several CLIs; a row opens its own page. Plugins shows what each CLI has installed and, where the CLI says, whether it is on (read only). Skills lists every skill
   file once, whichever CLI reported it, says what each CLI makes of it, has an editor on its page, creates a new one in a CLI's skills folder and
   deletes a CLI's skill after asking. MCPs and
@@ -353,9 +353,9 @@ splits a pane, why the sidebar is shorter than your session list, what the × on
 stop.
 
 Every pane that names a setting also **carries** it, so something you have just had explained is
-something you can change without going looking for it — and five of the panes draw what your choice
+something you can change without going looking for it — and some of the panes draw what your choice
 will look like and redraw as you change it: the split zones against an equal-cell grid, your sidebar
-with its fold, the review panel against a prompt in the terminal, the directories a plan and a handoff
+with its fold, the directories a plan and a handoff
 will be written to. The pictures are drawn, not photographed, which is why they can answer to a number.
 
 Four ways out of it, plus **Done** on the last pane, and **Settings → Maintenance** brings it back at any time.
@@ -400,8 +400,8 @@ view with syntax highlighting.
 
 ![IDE emulation](docs/images/ide-diff.png)
 
-Switchboard registers itself as an IDE for the Claude CLI, so a proposed edit lands above the terminal of the session that asked for it — in whichever window that session lives in
-next to the terminal instead of being sent to an external editor. Review it inline or side by side,
+Switchboard registers itself as an IDE for the Claude CLI, so a proposed edit opens above the terminal of the session
+that asked for it, in whichever window that session lives in, instead of being sent to an external editor. Review it inline or side by side,
 accept or reject whole files or individual chunks, or edit the result before it is applied. Switch it
 off in the settings and the CLI goes back to discovering your real editor.
 

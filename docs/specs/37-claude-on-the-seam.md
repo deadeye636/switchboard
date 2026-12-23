@@ -106,11 +106,10 @@ its prompt. It is a measurement, not a change to ship.
 - **Cross-vendor flow, now from Claude's side.** A Claude session reading a Codex or agy transcript sends that text
   to Anthropic. The toggle is off by default and the text says so.
 - A transcript is untrusted input to the model that reads it (spec 35, R2). Nothing sanitizes it.
-- Claude re-keys its session id on `/clear` and on a fork (spec 13). The discovery reader is built at launch with the
-  launch-time id (spec 35, L1), so `self` in `listSessions` can mislabel the caller's own row on Claude more often
-  than on Codex or agy. Cosmetic: project scope is enforced on the registration's `projectPath`, not on the id. Open
-  point O6.
-- Pi and Hermes still cannot call the tools.
+- Claude re-keys its session id on `/clear` and on a fork (spec 13). The discovery reader asks for the caller's current
+  id on every call, so `self` in `listSessions` follows the move (O6). Project scope is enforced on the registration's
+  `projectPath`, not on the id.
+- Hermes still cannot call the tools. Pi can since #808 (spec 41, P6).
 
 ## Open
 
@@ -153,7 +152,7 @@ Numbered, stable. The plan carries the same list; an answered point says so.
 5. **O5 D-P6 with the own row.** **Answered (owner): count external names only, fixed in this slice** (see
    "Decided" and "Name coexistence and the prune").
 6. **O6 `self` after a re-key.** Let the reader take the caller's current id, or accept spec 35's L1.
-   **Accepted for 2a** (see "Known limits").
+   **Accepted for 2a, closed since:** the reader takes a getter for the id (`src/app/terminal/spawn.js`).
 7. **O7 Restricted mode.** `claude --restricted` ignores settings files; whether it also changes how a
    `--mcp-config` file is read is unmeasured (it is a Claude option the terminal backend offers). **Still open**: the
    gates did not run a restricted session.

@@ -5,7 +5,8 @@ covers what the app *does*; this page covers working on it.
 
 ## Prerequisites
 
-- **Node.js** 20+
+- **Node.js** 22.22.2 or newer in the 22 line, or 24.15.0 or newer (node-gyp 13, which `package.json` pins, asks for it; CI
+  uses 22)
 - **npm** 10+
 - Platform build tools for the native modules (`node-pty`, `better-sqlite3`):
   - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
@@ -15,6 +16,18 @@ covers what the app *does*; this page covers working on it.
 - The app runs on **macOS 13 (Ventura)** or later: Electron dropped macOS 12 in Electron 44 (Electron's breaking-changes
   document, "Removed: macOS 12 support"), and Switchboard is on 45.
   `package.json` sets no `minimumSystemVersion` of its own; Electron's floor is the one that applies.
+
+## Pinned packages below our own
+
+`overrides` in `package.json` lifts packages that arrive through another one. The advisory pins can go when
+`npm audit` stays clean without them; `node-gyp` stays.
+
+| Pin | Why |
+|---|---|
+| `node-gyp`, `tar` | [`build-windows.md`](build-windows.md), section 1 |
+| `brace-expansion@1`, `brace-expansion@2` | denial-of-service advisories, the last one GHSA-q2hr-2g5m-vwhr; it comes in through `minimatch` under electron-builder, whose packages pin the old lines |
+| `js-yaml@4` | GHSA-2883-xcg3-v3hh; electron-builder uses it as well, and the app parses with the same version. Version 5 is its own question (#609) |
+| `minimatch@9`, `minimatch@10` | GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4, both fixed only in the 11 line; it comes in through electron-builder and eslint |
 
 ## CI traps
 
@@ -198,7 +211,7 @@ src/
   session/         Transcript reading & session identity
   projects/        The project registry
   vcs/             The version-control seam: provider registry, git provider, porcelain parser
-  servers/         MCP IDE bridge
+  servers/         MCP IDE bridge, the app's own HTTP MCP server and its tool groups (*-tools.js)
   backends/        One folder per coding CLI (Claude, Codex, Hermes, Pi, agy), plus claude-native, codex-native and pi-native, which drive Claude, Codex and Pi over a pipe
   workers/         Off-thread scanning, indexing, search
   renderer/        HTML/CSS/JS, in folders (shell/, session/, terminal/, views/, …)

@@ -358,15 +358,15 @@ Everything below is added by **this fork** on top of the HaydnG base. Derived vi
 
 ### Onboarding
 
-- **A welcome tour on the first launch (#146)** — nine panes over one dialog, opened once on a profile
+- **A welcome tour on the first launch (#146)** — a set of panes over one dialog, opened once on a profile
   that has no `welcomeDismissed`, and reachable again from **Settings → Maintenance** (it is a thing you do, not a plate to read). What makes it more than a
   splash screen: **every pane that names a setting also writes it**, through the route that setting is
   actually written by (a flat merge, a read-modify-write for the nested ones, the hook call for the
-  attention hooks) and re-applied in the window on the spot. Five panes draw the effect of their own
-  controls — the arrangement, the sidebar's fold, what the × on a tab does, where a diff lands, which
+  attention hooks) and re-applied in the window on the spot. Some panes draw the effect of their own
+  controls — the arrangement, the sidebar's fold, what the × on a tab does, which
   directories a plan and a handoff go into — and redraw as the controls change. The figures are inline
   SVG rather than screenshots, because a picture that answers to a number cannot be a PNG. It names no
-  backend: the two panes about a CLI's own options ask the registry which backend declares them.
+  backend: a pane about a CLI's own option asks the registry which backend declares them.
 
 ### Multi-LLM backends
 
@@ -502,13 +502,13 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   after 45 seconds the agent gets a "pending" answer and goes on, and once you have decided, Switchboard sends the Codex
   session a short message, so the agent fetches your decision. Spec:
   [`specs/34-switchboard-mcp-server.md`](specs/34-switchboard-mcp-server.md).
-- **Session discovery tools for agy, Codex and Claude (#507, Phase 1 and slice 2a)** — an opt-in `discoveryTools` launch option
+- **Session discovery tools for agy, Codex, Claude and Pi (#507, Phase 1 and slice 2a; Pi in #808)** — an opt-in `discoveryTools` launch option
   adds a second read-only tool group to the per-session MCP endpoint of the diff tool. The agent is offered
   tools to list the other sessions of its project (by backend, time and title), find one by its text (#923; the search
   covers the beginning of each session), read the last turns of one, list the project's handoff packets and read one. Every output is capped, a session or handoff is named by id, and a session of another
   project answers the same as one that does not exist. Switchboard writes nothing and spawns nothing. Sessions
-  of every backend can be read. agy, Codex and, since spec 37, Claude and claude-native can call the tools; Pi
-  and Hermes cannot yet. The scope is the caller's own directory, worktrees not included. What an agent reads is
+  of every backend can be read. agy, Codex, Claude and Pi can call the tools, in the terminal and,
+  where the CLI has one, in the conversation view; Hermes cannot yet. The scope is the caller's own directory, worktrees not included. What an agent reads is
   text from another session, possibly another vendor's, so the option says so and is off by default. Checked on a
   real Codex: the spawn gate and the unchanged user config. A real model choosing a tool was observed on Claude
   (Haiku called `listSessions` in a terminal and in the conversation view). Specs:
@@ -570,8 +570,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   start uses the target's own trust. Every refusal is the same sentence. Spec: [`specs/51-cross-project-mcp.md`](specs/51-cross-project-mcp.md).
 - **External MCP servers per project (#789, slices A and B)** — a project can list MCP servers that exist elsewhere
   (a stdio launch, an HTTP endpoint), and each session started in it gets them for that launch only. Nothing is
-  written to the CLI's own config. It reaches Codex, agy, Claude (terminal) and Pi; Hermes has no per-launch
-  channel yet, and the native drivers are not done. The list lives in the app's settings, edited as a card per
+  written to the CLI's own config. It reaches Codex, agy, Claude and Pi, in the terminal and, where the CLI has
+  one, in the conversation view; Hermes has no per-launch channel yet. The list lives in the app's settings, edited as a card per
   server with an on/off switch and an add/edit form, with an *Edit as JSON* view for the raw list; it is dropped on
   settings import, since a stdio entry is a command that runs. Entries hold `${VAR}` references, and no secret value
   reaches a command line. There is no tabbed marketplace; installing a server is the MCP server catalog below. The injection is confirmed
@@ -595,7 +595,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   [`specs/38-mcp-addon-catalog.md`](specs/38-mcp-addon-catalog.md). Since #803 the category is *Marketplace* in the
   Plugins group, in both settings windows.
 - **Plugins manager (#803)** — a *Plugins* group in the nav of both settings windows (and *Open Plugins* in the
-  command palette) with five views: *Plugins*, *Apps*, *MCPs*, *Skills* and *Marketplace*. Every view is a compact
+  command palette) with the views *Plugins*, *Apps*, *MCPs*, *Skills* and *Marketplace* (#823 added *Agents*, *Commands* and *Rules*, below). Every view is a compact
   list with a filter and a count, and a row opens its own detail page with Back and keyboard navigation. Above the list, a chip per CLI with its count narrows it to one or several CLIs (#824); a CLI driven over a pipe is part of its CLI's chip. *Plugins*
   lists what each CLI has installed: Claude and Codex say whether a plugin is on (shown, never changed), the others
   are listed from their folders as "not reported". *Apps* is empty until a CLI reports apps. *Skills* lists each skill
@@ -777,11 +777,9 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   recorded a reference to it and knows its project, so the Plans list groups by that instead of showing one
   undifferentiated pile. A plan whose session is no longer on disk keeps its place in a group of its own
   that says so, rather than being dropped or labelled as an error.
-- **Work files in the same list** — a project's `.work-files/` directory is one more group under that
-  project, beside its instruction files and its skills, instead of a sidebar tab of its own. Filtering
-  to Work files is what the tab used to be. Deleting stayed with them and with nothing else: a work file
-  opens in the one viewer that has a delete button, which is why no other type could grow one by
-  accident.
+- **Work files beside the instructions** — the files in a project's `.work-files/` directory are a section of that
+  project's Instructions page in Settings (#823), where they can be read and deleted, instead of a sidebar tab of
+  their own.
 
 ### UI / window
 - **The main window comes back as you left it** (#846) — Electron keeps its size, position and display mode

@@ -184,7 +184,7 @@ run, which is where it was found.
 
 `scripts/seed-demo.js` writes valid, minimal transcripts for the **file** backends (Claude, Codex, Pi).
 Each project is a working dir under `<demo>/projects/<name>/` with a `README.md` + `CLAUDE.md` + `AGENTS.md`
-(so the Memory tab has content), plus its sessions in the backend stores. The **standard test projects** —
+(so the project's Instructions page has content), plus its sessions in the backend stores. The **standard test projects** —
 a fixed base so a scenario is always reproducible:
 
 Where the order or the age of sessions is part of the scenario, the seed also stamps each file's

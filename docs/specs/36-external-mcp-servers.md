@@ -137,7 +137,7 @@ transport or `cwd` the backend cannot take, a name collision) is logged at `info
 
 - The agent has to choose the tool, as in spec 34. A server costs model context on every turn and startup time; the
   per-entry `enabled` flag is the control.
-- Hermes gets nothing. Pi and the piped drivers wait on the open points.
+- Hermes gets nothing.
 - Two servers that need the same environment variable name with different values cannot share one Codex launch (the
   variable is one slot in the CLI's environment). The later entry is skipped with a log line (O10).
 - HTTP servers that need an OAuth login are not covered (O8); static headers and bearer tokens are.

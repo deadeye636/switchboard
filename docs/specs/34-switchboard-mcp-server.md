@@ -164,7 +164,7 @@ Settled by T1 on a real agy, recorded in `docs/backend-formats.md`, and this sec
 | Q1 | **(answered, see below)** **Is there a per-launch way to hand agy an MCP config** — a flag, an env variable, a project-scoped file, or only the shared `config/mcp_config.json` and `agy mcp add`? The measured candidates are a workspace plugin bundle carrying its own `mcp_config.json` and a flag in `agy --help` that this repo has not recorded. | D2 needs a channel that is not the shared file. If the only channel is the shared file, D2 cannot be met for agy and the slice stops. | T8, T10 |
 | Q2 | **(answered)** Does agy's client speak **streamable HTTP**, legacy SSE, or both, and what URL path does it expect? #329's measured entry used a path ending in `/mcp/schema`, which may be a server-specific path or a convention. | The transport built in T6. | T6 shape, T8 |
 | Q3 | **(answered)** Does agy send a configured `headers` map on every request, including a Bearer token, and which protocol version does it request? | The auth and `initialize` reply. | T6 |
-| Q4 | **(open)** **How long will agy wait for a tool call?** A review can take minutes (the bridge allows ten). | A blocking `openDiff` that outlives the client's timeout is an error the user sees. If the timeout is short, the tool becomes two-phase (open returns a handle, a second call collects the answer) or uses a streamed response with keep-alives. | T7 |
+| Q4 | **(answered: 180 s, measured on agy 1.5.13, spec 41 "Measured: MCP tool-call timeouts"; `openDiff` is two-phase since #912)** **How long will agy wait for a tool call?** A review can take minutes (the bridge allows ten). | A blocking `openDiff` that outlives the client's timeout is an error the user sees. If the timeout is short, the tool becomes two-phase (open returns a handle, a second call collects the answer) or uses a streamed response with keep-alives. | T7 |
 | Q5 | **(answered)** Does a workspace plugin directory, if it is the channel, merge with the global servers or replace them, and does it show up in agy's plugin listing and in this app's resources panel? | Pollution of the user's project and of the listing built in #547/#611. | T8 |
 | Q6 | **(answered)** Does agy accept an MCP server that is only present in a per-launch file when its trust prompt for servers differs by origin? The handshake has no origin-specific prompt; the tool-level approval friction that remains is an accepted limit — see #791 below. | A second prompt per session would make the offer unusable. | T8 |
 
@@ -438,8 +438,8 @@ Numbered so they can be referred to. Each is its own plan with its own go.
    a policy gate for unattended permission prompts) are that plan's content. Its "universal stdio bridge" is
    to be reconsidered against the HTTP listener built here, and against the existing WebSocket bridge, before any
    executable is added.
-2. **#330, Codex.** Specified in "Codex (#330): launch overrides and an env-var token" above; not built yet.
-   It needs no config writer after all: Codex takes the whole registration as `-c` launch overrides, so the
+2. **#330, Codex.** Built, see "Codex (#330): launch overrides and an env-var token" above.
+   It needed no config writer after all: Codex takes the whole registration as `-c` launch overrides, so the
    first reading here (a TOML config writer) is superseded.
 3. **#789, the per-project management screen.** The per-project source in the core module, prune and override of
    a backend's default servers, the settings surface (tabs, cards, toggles per the design note on the issue, two

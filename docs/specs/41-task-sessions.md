@@ -1,8 +1,10 @@
 # 41 — Task sessions on another backend: what was measured before the design
 
 Issues #804 (start a task session), #805 (worktree isolation), #806 to #810 (the rest of the former #507). Status:
-**draft**. Built so far: the worktree service (#805 T2), the task target declaration (#804 T4) and the task runner with its
-approval policy (#804 T5 + T6), each under "Built" below. The working plan is
+**in progress**. Built: the worktree service (#805), the task target declaration, the task runner with its approval policy,
+the `tasks` tool group and the task's row (#804), each under "Built" below, Codex, agy and Pi as callers (#808) and the
+cost roll-up (#809, spec 48). Open: #806 (resume and the lifecycle of children), #807 (attention and "Open as tab") and
+#810 (messages). The working plan is
 `docs/plans/507-mcp-orchestration/PLAN.md` (local); its step T1 produced the measurements. The design sections are
 written as each build phase starts.
 

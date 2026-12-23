@@ -33,7 +33,7 @@ The audit against [Codex 0.174.0's TUI command list](https://github.com/openai/c
 - `/review`: Codex runs a review as a turn of its own kind, which this view does not draw.
 - `/init`: it sends a prompt that ships inside the Codex TUI, and app-server does not offer it.
 - `/diff`: the TUI prints the working tree diff. Switchboard shows a project's changes in its own views.
-- `/export`, `/recap`, `/goal`, `/side`, `/btw`, `/agents`, `/subagents`, `/ps`, `/stop` (`/clean`): no app-server call that this view uses covers them. Codex (GUI) does not show subagents.
+- `/export`, `/recap`, `/goal`, `/side`, `/btw`, `/agents`, `/subagents`, `/ps`, `/stop` (`/clean`): no app-server call that this view uses covers them. Codex (GUI) draws what an agent does as lines in the conversation, and has no list of agents.
 - `/permissions`, `/presets`, `/daybreak`, `/ide`, `/keymap`, `/vim`, `/setup-default-sandbox`, `/experimental`, `/approve`, `/memories`, `/import`, `/hooks`, `/config`, `/voice`, `/daemon`, `/rc` (`/remote`), `/usage`, `/debug-config`, `/title`, `/statusline`, `/theme`, `/pets` (`/pet`): they change Codex' configuration or the terminal's presentation. Approval and sandbox are set in the session's launch options.
 - `/app`, `/raw`, `/tui`, `/warnings`, `/logout`, `/feedback`, `/rollout`, `/test-approval`, `/debug-m-drop`, `/debug-m-update`: terminal and diagnostic commands with no meaning in the GUI.
 

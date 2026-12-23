@@ -33,7 +33,8 @@ blob holds per-project identity, and renaming a worktree must not rename the pro
 **Three things decide what a setting actually is**, and they are not the same thing:
 
 1. `SETTING_DEFAULTS` in `src/app/settings.js` — the only keys that cascade `default → global → project`.
-   Everything else is global-only.
+   Everything else is global-only, and so are the keys in it that are read from the global blob alone: `mcpAccessAsk`,
+   `sessionSidebarDefault`, `sessionSidebarScope` and `sessionSidebarTaskRows`.
 2. `fieldValue(key, fallback)` in `src/renderer/panels/settings-panel.js` — what the UI shows when the key
    has never been written.
 3. The **consumer fallback** in whichever module reads the key (`!== false`, `|| 'x'`) — what actually
@@ -298,6 +299,10 @@ The **order** of the saved variables (#676) is not a setting either: it is store
 | ~~`tabOrder`~~ | *removed in #385* | — | — | *it held the retired tabs strip's order; the strip is gone (#367) and panes keeps its arrangement in its layout tree. A migration takes the stored value out of the global blob* |
 | `windowBounds` | (no UI) — the main window's normal (un-maximized) bounds, written on move/resize and on close. Since #846 it is only the **fallback**: Electron persists the main window itself (size, position, maximized/fullscreen) in `Local State` under userData and that state wins; `windowBounds` is used on the first start after the update and after a hard kill inside Electron's write batch. Either way the window lands on a display that exists: the fallback is checked before it is used, and a window Electron restores off-screen is moved onto the primary display | — | — | global; never exported |
 | `detachedWindows` | (no UI) — what each window of its own held at quit: bounds, session ids, view tabs and its pane arrangement (#371, #372). Written on every change, read once at launch, and gated by `restoreSessionsOnLaunch` | — | `[]` | global; **never exported** — screen coordinates plus session ids from another machine's store |
+| `electronZoomLevel` | (no UI but the zoom keys and the status bar) — the zoom of the whole interface, applied again on every load of the main window (#34) | -3 to 3 | absent = `0` | global |
+
+`searchTitlesOnly` is not a key of that blob but a settings row of its own: whether the sidebar search looks at titles
+only, written by the **Tt** button in the search field. Absent means off, and it is not part of a settings export.
 
 `tabsLiveRender` is retired too (#339): it is read as the fallback for `liveRenderBackground`, so a
 stored preference survives — the setting stopped being about tabs when panes started obeying it.
@@ -826,7 +831,8 @@ no option here that falls back to it: `--reasoning` is audited out because the m
 
 **`SETTING_DEFAULTS` in `src/app/settings.js` is the list** — read it there rather than here, because the
 enumeration that stood in this paragraph named six of its members and had missed the rest for a while
-(everything the plans, skills and handoff conventions added). Plus `displayName`, `customLaunchers`,
+(everything the plans, skills and handoff conventions added). Its global-only keys are named under
+[Where a setting lives](#where-a-setting-lives). Plus `displayName`, `customLaunchers`,
 per-backend option defaults and tags. Everything else is global-only. **A session has no stored overrides** — the Configure dialog's
 choices are one-off launch parameters, not a scope.
 
@@ -849,7 +855,7 @@ and because a second window can corrupt them.
 | `expandedSlugs`, `expandedSubagents`, `expandedLineage`, `collapsedReviews`, `orphanExpanded:<project>` | which sidebar groups are open (`collapsedReviews` holds the callers whose review fold is closed; it defaults open) |
 | `paneActiveLeaf`, `panePresets` | which pane had the focus; the saved panes layouts |
 | `conversationHeldHintShown` | the once-only hint on how to steer has been shown |
-| `markdownPreviewMode`, `workFilesPreviewMode` | how a Markdown file and the work files open: the preview mode last chosen |
+| `markdownPreviewMode` | how a Markdown file opens: the preview mode last chosen |
 | `changedFilesLayout` | `list` or `tree`: how the changes window and a session's Details window draw their file rows (#894). One key for both windows; anything else reads as `list` |
 | `sessionSidebar` | per-session state of the session sidebar: open or closed, width, open groups (#817). A detached window writes its own session's row |
 | `usageStatusLastValue` | the last usage reading, so the status bar is not empty on boot |

@@ -278,7 +278,7 @@ waiting. The order in which parallel calls arrive is assumed, not measured.
 
 A skill the USER types (`/<name>`) streams only its command line. Its text stays in the transcript as an
 `isMeta` line without `sourceToolUseID` and is left out on a reopen too, so the reopened view matches the
-live one. Whether to show it anyway is still open in #710. Protocol point 10 in
+live one. Decided in #710: it stays that way. Protocol point 10 in
 `src/backends/claude-native/rpc-protocol.js` holds the same account.
 
 ## Approvals and questions
