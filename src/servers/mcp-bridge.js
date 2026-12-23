@@ -12,6 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { noteWork } = require('../perf');
+const { DIFF_TOOLS, OPEN_WAIT_MS, MAX_WAIT_SECONDS, createDiffReviews } = require('./diff-tools');
 const { DISCOVERY_TOOLS, run: runDiscoveryTool } = require('./discovery-tools');
 const { reviewTools, REVIEW_TOOL_NAMES, run: runReviewTool } = require('./review-tools');
 const { taskTools, TASK_TOOL_NAMES, run: runTaskTool } = require('./task-tools');
@@ -119,27 +120,6 @@ const MCP_TOOLS = [
   },
 ];
 
-// The agent-facing `diff` group (spec 34, "The diff tool for agy"): one tool, its own schema — NOT
-// Claude's four-field shape. The description is the offer (D4): the server writes nothing.
-const DIFF_TOOLS = [
-  {
-    name: 'openDiff',
-    description: 'Show the user a proposed new version of a file as a diff and wait for their decision. '
-      + 'This tool does NOT write the file: Switchboard never changes it. The user may accept the change, '
-      + 'reject it, or edit it before accepting. The answer is ACCEPTED, REJECTED, or ACCEPTED_WITH_EDITS '
-      + 'followed by the final content. If it is accepted, apply the result yourself with your own edit tool.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        filePath: { type: 'string', description: 'The file to change; relative paths resolve against the project.' },
-        newContent: { type: 'string', description: 'The complete proposed content of the file.' },
-        tabName: { type: 'string', description: 'Optional title for the review; defaults to the file name.' },
-      },
-      required: ['filePath', 'newContent'],
-    },
-  },
-];
-
 // ── Tool groups ──────────────────────────────────────────────────────
 //
 // A group is a named set of tools a transport exposes. Claude's WebSocket path exposes exactly one —
@@ -201,6 +181,9 @@ function handleMessage(entry, raw, log) {
 
   // Notifications (no id) — fire-and-forget
   if (id === undefined || id === null) {
+    // The client gave a request up (the user interrupted the turn): its answer would reach nobody, so a decision made
+    // after this counts as not delivered (#912).
+    if (method === 'notifications/cancelled' && typeof entry.dropRequest === 'function') entry.dropRequest(params && params.requestId);
     if (method === 'notifications/initialized') {
       log.info(`[mcp] session=${entry.sessionId} CLI initialized`);
     }
@@ -231,8 +214,9 @@ function handleMessage(entry, raw, log) {
 // `sendResult`/`sendError` build the JSON-RPC frame and hand it to the entry's reply callback — the
 // one seam between the request handling and the transport that carried the request. Everything above
 // and below here is transport-free; only `entry.reply` knows a WebSocket from an HTTP response.
+// The reply's own answer is handed back: `false` says the client had hung up (an http entry knows that).
 function sendResult(entry, id, result) {
-  entry.reply(rpcResult(id, result));
+  return entry.reply(rpcResult(id, result));
 }
 
 function sendError(entry, id, code, message) {
@@ -357,10 +341,8 @@ async function handleOpenDiff(entry, rpcId, args, log) {
  * ({ action: 'accept' | 'accept-edited' | 'reject', content }). Shared by both openDiff dialects: they
  * differ in how a path is read and how the answer is worded, never in this lifecycle.
  */
-async function awaitDiff(entry, rpcId, log, { oldFilePath, oldContent, newContent, tabName }) {
-  const diffId = crypto.randomUUID();
-  // A registration may set a shorter cap (`entry.diffTimeoutMs`); unset keeps DIFF_TIMEOUT_MS. Whether
-  // agy needs the two-phase variant for its own tool-call timeout (Q4, unmeasured) is deferred to G2.
+async function awaitDiff(entry, rpcId, log, { oldFilePath, oldContent, newContent, tabName, diffId = crypto.randomUUID(), outlivesCall = false }) {
+  // A registration may set a shorter cap (`entry.diffTimeoutMs`); unset keeps DIFF_TIMEOUT_MS.
   const timeoutMs = entry.diffTimeoutMs > 0 ? entry.diffTimeoutMs : DIFF_TIMEOUT_MS;
 
   // Create a promise that resolves when the user acts on the diff — or, if the
@@ -370,7 +352,7 @@ async function awaitDiff(entry, rpcId, log, { oldFilePath, oldContent, newConten
     const timer = setTimeout(() => {
       if (!entry.pendingDiffs.has(diffId)) return;
       entry.pendingDiffs.delete(diffId);
-      log.warn(`[mcp] session=${entry.sessionId} diff ${diffId} timed out — rejecting`);
+      log.warn(`[mcp] session=${entry.sessionId} diff ${diffId} timed out undecided`);
       resolve({ action: 'reject', reason: 'timeout' });
     }, timeoutMs);
     if (timer.unref) timer.unref();
@@ -391,6 +373,8 @@ async function awaitDiff(entry, rpcId, log, { oldFilePath, oldContent, newConten
       oldContent,
       newContent,
       tabName,
+      // The agent goes on while the user decides (#912), so what opens next must not answer this one.
+      ...(outlivesCall ? { outlivesCall: true } : {}),
     });
   }
 
@@ -399,7 +383,8 @@ async function awaitDiff(entry, rpcId, log, { oldFilePath, oldContent, newConten
 }
 
 /**
- * The agent-facing `openDiff` (group `diff`). Same pending-diff lifecycle as Claude's, with the stricter
+ * The agent-facing `openDiff` (group `diff`). Same pending-diff lifecycle as Claude's, but the call answers PENDING when the
+ * user takes longer than a model waits (#912, diff-tools.js), and with the stricter
  * path rules of spec 34: the path is the model's, with no IDE protocol vouching for it. The server
  * writes NOTHING (reflex 11 is about files a CLI reads; the agent applies an accepted result itself).
  */
@@ -430,18 +415,39 @@ async function handleAgentOpenDiff(entry, rpcId, args, log) {
     log.debug('[mcp] openDiff target not readable — treating as new file');
   }
 
-  const result = await awaitDiff(entry, rpcId, log, {
+  const reviews = entry.diffReviews;
+  const review = reviews.open();
+  awaitDiff(entry, rpcId, log, {
+    diffId: review.id,
+    outlivesCall: true,
     oldFilePath: resolved,
     oldContent,
     newContent,
     tabName: typeof tabName === 'string' && tabName ? tabName : path.basename(resolved),
+  }).then((result) => reviews.settle(review, result), (err) => {
+    log.warn(`[mcp] session=${entry.sessionId} the diff could not be shown: ${err && err.name}`);
+    reviews.settle(review, { action: 'reject', reason: 'not shown' });
   });
+  await answerReview(entry, rpcId, review, entry.diffWaitMs > 0 ? entry.diffWaitMs : OPEN_WAIT_MS);
+}
 
-  let text;
-  if (result.action === 'accept-edited') text = `ACCEPTED_WITH_EDITS\n${result.content}`;
-  else if (result.action === 'accept') text = 'ACCEPTED';
-  else text = 'REJECTED';
-  sendResult(entry, rpcId, { content: [{ type: 'text', text }] });
+/** Wait for the review up to `waitMs`, then answer with what it is now. */
+async function answerReview(entry, rpcId, review, waitMs) {
+  await entry.diffReviews.wait(review, waitMs);
+  const text = entry.diffReviews.answer(review);
+  const delivered = sendResult(entry, rpcId, { content: [{ type: 'text', text }] }) !== false;
+  entry.diffReviews.answered(review, text, delivered);
+}
+
+/** The agent-facing `diffResult` (#912): only a review of this very registration, by the id `openDiff` answered. */
+async function handleDiffResult(entry, rpcId, args) {
+  const review = entry.diffReviews.get(args.id);
+  if (!review) {
+    sendResult(entry, rpcId, { isError: true, content: [{ type: 'text', text: 'No such diff review in this session.' }] });
+    return;
+  }
+  const seconds = Number(args.waitSeconds);
+  await answerReview(entry, rpcId, review, Number.isFinite(seconds) ? Math.min(MAX_WAIT_SECONDS, Math.max(0, seconds)) * 1000 : 0);
 }
 
 // Handlers per group, for groups whose tool names may collide with another group's. `ide` is not listed:
@@ -468,7 +474,7 @@ function taskHandler(toolName) {
 }
 
 const TOOL_HANDLERS = {
-  diff: { openDiff: handleAgentOpenDiff },
+  diff: { openDiff: handleAgentOpenDiff, diffResult: handleDiffResult },
   discovery: Object.fromEntries(DISCOVERY_TOOLS.map((t) => [t.name, discoveryHandler(t.name)])),
   review: Object.fromEntries(REVIEW_TOOL_NAMES.map((name) => [name, reviewHandler(name)])),
   tasks: Object.fromEntries(TASK_TOOL_NAMES.map((name) => [name, taskHandler(name)])),
@@ -690,7 +696,7 @@ async function startMcpServer(sessionId, workspaceFolders, getWindow, log) {
  * to the response that carried its request id. `getWindow` and `groups` work exactly as for a `ws` entry,
  * so `targetWindow`, the pending-diff lifecycle and `toolsFor` need no transport-specific branch.
  */
-function createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeoutMs, discovery, review, tasks }) {
+function createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeoutMs, diffWaitMs, diffNoticeGraceMs, notifySession, discovery, review, tasks }) {
   const entry = {
     sessionId,
     kind: 'http',
@@ -699,6 +705,9 @@ function createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeou
     tasks: tasks || null,
     projectPath: projectPath || null,
     diffTimeoutMs: diffTimeoutMs > 0 ? diffTimeoutMs : 0,
+    diffWaitMs: diffWaitMs > 0 ? diffWaitMs : 0,
+    // What `openDiff` answered PENDING for, and the way to tell the session of a late decision (#912).
+    diffReviews: createDiffReviews({ notify: notifySession || null, ...(diffNoticeGraceMs >= 0 ? { graceMs: diffNoticeGraceMs } : {}) }),
     groups: Array.isArray(groups) ? groups : [],
     getWindow,
     ws: null,
@@ -744,6 +753,7 @@ function shutdownMcpServer(sessionId, log) {
   const entry = servers.get(sessionId);
   if (!entry) return;
 
+  if (entry.diffReviews) entry.diffReviews.close();
   // Resolve all pending diffs — rejected, and collect the windows showing them.
   const showing = new Set();
   let answered = 0;

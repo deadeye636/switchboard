@@ -31,6 +31,7 @@ function setup({ sessions = [], backend = fakeBackend(), echo = null, noticeHook
   const sent = [];
   const activeSessions = new Map(sessions);
   const rekeyed = [];
+  const mcpMoved = [];
   // "This backend has no record of the session" is published as a state now (#460), not sent as a toast.
   // Recorded here as the two calls adopt makes, so a test can see both the saying and the taking back.
   const noticed = [];   // [sessionId, message]
@@ -47,6 +48,7 @@ function setup({ sessions = [], backend = fakeBackend(), echo = null, noticeHook
       get: (id) => ({ backendId: backendOf ? backendOf(id) : 'codex' }),
       rekeySession: (from, to) => rekeyed.push([from, to]),
     },
+    rekeyMcpServer: (from, to) => mcpMoved.push([from, to]),
     log: { info() {}, debug() {}, warn() {}, error() {} },
     // The record-only echo to a window of its own (#395). Absent in the older cases on purpose: a ctx
     // without it must not throw.
@@ -56,13 +58,13 @@ function setup({ sessions = [], backend = fakeBackend(), echo = null, noticeHook
     noteMissingStoreRecord: noticeHooks ? (id, message) => noticed.push([id, message]) : undefined,
     clearMissingStoreRecord: noticeHooks ? (id) => cleared.push(id) : undefined,
   });
-  return { activeSessions, sent, rekeyed, backend, noticed, cleared };
+  return { activeSessions, sent, rekeyed, mcpMoved, backend, noticed, cleared };
 }
 
 const live = (over = {}) => ({ _openedAt: Date.now(), _resumed: false, projectPath: '/p', ...over });
 
 test('a spawned session adopts the id the backend gave itself, and the renderer folds the two rows', () => {
-  const { activeSessions, sent, rekeyed } = setup({
+  const { activeSessions, sent, rekeyed, mcpMoved } = setup({
     sessions: [['temp-1', live()]],
     backend: fakeBackend({ matchLiveSession: () => ({ sessionId: 'codex-real', ref: '/store/rec.jsonl' }) }),
   });
@@ -72,6 +74,7 @@ test('a spawned session adopts the id the backend gave itself, and the renderer 
   assert.equal(activeSessions.has('temp-1'), false, 'the temp id is gone');
   assert.equal(activeSessions.get('codex-real')?.realSessionId, 'codex-real', 're-keyed onto the real one');
   assert.deepEqual(rekeyed, [['temp-1', 'codex-real']], 'the backend overlay moved with it');
+  assert.deepEqual(mcpMoved, [['temp-1', 'codex-real']], 'and the MCP registration, or a diff is shown under an id no session has (#912)');
   assert.deepEqual(sent.find(([ch]) => ch === 'session-forked'), ['session-forked', 'temp-1', 'codex-real', 'store'],
     'without this the pending row never dies');
   assert.equal(adopt.liveStoreRef.get('codex-real'), '/store/rec.jsonl');

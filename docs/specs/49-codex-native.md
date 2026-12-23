@@ -393,10 +393,10 @@ because it is this backend's own channel and its measurements; spec 50 only cite
   `externalMcpTakes` as they are: `-c mcp_servers.<name>.*` overrides appended after `app-server`, secrets in the child's environment
   by name, nothing on disk.
 - **Tool groups.** codex-native declares `discoveryTools`, `reviewTools`, `taskTools` (the owner's field objects, so one stored
-  value per CLI, #761). Not `diffTool`: the owner first chose all four (O10 (b) of the #910 plan, not this spec's O10) and took
-  it back after the measurement below (2026-12-09, O10 now (a)). Whether Codex (GUI) can itself run a review or a task is
-  the next section.
-- **The diff group (measured, not offered).** In the click test the review opened over the GUI session and was answered in its
+  value per CLI, #761), and since #912 `diffTool` as well: it was chosen (O10 (b) of the #910 plan), taken back after the
+  first measurement below (2026-12-09), and returned once a late decision could reach the session. Whether Codex (GUI) can
+  itself run a review or a task is the next section.
+- **The diff group (offered since #912).** In the click test the review opened over the GUI session and was answered in its
   panel (Accept and Reject show on hover over the diff, as for every session). But Codex did not wait for the decision: the model
   answered that `openDiff` was "still waiting" while the review was open. Measured with `scripts/measure-codex-mcp-inject.js
   --delay` (Codex 0.174.0, `gpt-6-luna`, an http tool answering late): calls of 90 s and 200 s completed; with 640 s and 400 s
@@ -413,9 +413,8 @@ because it is this backend's own channel and its measurements; spec 50 only cite
     has decided. Codex (GUI) has that path (`queueAppTurn` in `src/app/agent-rpc.js`), for a terminal session the app has
     none yet, but `codex queue --thread <id> --message <text>` reaches a running one (measured on 0.179.0, see "A message
     queued from outside" in `docs/backend-formats.md`).
-  The app's diff decision may take up to 10 minutes
-  (`DIFF_TIMEOUT_MS`, `src/servers/mcp-bridge.js`). Terminal Codex offers `diffTool` and is affected the same way; #912
-  tracks both.
+  Built that way (#912): `openDiff` answers `PENDING` after 45 s, `diffResult` has the decision, and a late one is announced,
+  here through `queueAppTurn` and in terminal Codex through `codex queue`. Spec 34, "Two phases (#912)", has the contract.
 - **Approvals.** A call to a server's tool is asked through the session's approval card: `mcpServer/elicitation/request` with
   `codex_approval_kind: 'mcp_tool_call'` (`approvals.js`). Under `approvalPolicy: never` the call fails, with the app's servers too.
 - **Fixed for the process.** `-c` servers survive `config/mcpServer/reload` and cannot be changed in a running process (above), so a

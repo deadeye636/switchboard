@@ -13,11 +13,14 @@
 
 const OFFER = 'It is an offer: the agent has to choose the tool';
 
-/** diffTool. `via`: how the tools reach the CLI. `approval`: the CLI's own approval step, as a clause. */
-function diffTool({ via, approval }) {
+/**
+ * diffTool. `via`: how the tools reach the CLI. `approval`: the CLI's own approval step, as a clause. `announced`: whether the
+ * app can tell a running session of this CLI that a decision came late (#912).
+ */
+function diffTool({ via, approval, announced = false }) {
   return {
     description: 'Offers Switchboard\'s diff-review tool to the agent.',
-    more: `The tool reaches the agent through ${via}. It is an offer, not a redirect: the agent has to choose the tool, ${approval}, and Switchboard never edits your files — an accepted change is applied by the agent's own tool.`,
+    more: `The tool reaches the agent through ${via}. It is an offer, not a redirect: the agent has to choose the tool, ${approval}, and Switchboard never edits your files — an accepted change is applied by the agent's own tool. When you take longer than about 45 seconds the agent goes on without your decision and asks for it later. ${announced ? 'Switchboard then sends the agent a short message once you have decided, which starts a turn and costs tokens. An older version of the CLI may not take it; tell the agent yourself then.' : 'Switchboard cannot reach a running session of this CLI, so tell the agent once you have decided.'} A diff left open for 10 minutes counts as not decided.`,
   };
 }
 

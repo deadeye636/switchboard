@@ -201,6 +201,8 @@ function claimLiveRecord(sessionId, session, backend, candidatePaths) {
     ctx.activeSessions.delete(sessionId);
     ctx.activeSessions.set(realId, session);
     ctx.sessionBackends.rekeySession(sessionId, realId);
+    // …and its MCP registration: a diff the agent opens is shown under the id the registration has (#912).
+    if (typeof ctx.rekeyMcpServer === 'function') ctx.rekeyMcpServer(sessionId, realId);
     // …and the view the user chose (#670), which the database holds under the launch id until now.
     if (typeof ctx.copyOpener === 'function') {
       try { ctx.copyOpener(sessionId, realId); } catch { /* the database may be gone during a quit */ }

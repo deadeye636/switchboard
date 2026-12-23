@@ -127,7 +127,7 @@ const configFields = [
       + 'Codex 0.175 and later take only its older configuration keys through -c and will not start on any other; '
       + 'set such a key in config.toml instead. Codex (GUI) does not use this field.' },
   { id: 'diffTool', label: 'Offer the diff tool', type: 'toggle', default: false, appliesAt: 'spawn',
-    ...appToolTexts.diffTool({ via: 'a per-session MCP server passed to Codex with `-c`', approval: 'Codex\' own approval prompt still runs' }) },
+    ...appToolTexts.diffTool({ via: 'a per-session MCP server passed to Codex with `-c`', approval: 'Codex\' own approval prompt still runs', announced: true }) },
   { id: 'discoveryTools', label: 'Offer the session discovery tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.discoveryTools({ via: 'the same per-session MCP server as the diff tool', approval: 'Codex\' own approval prompt still runs' }) },
   // Spec 39 via #808 (E13 b): the `review` group over the same per-session `-c` row. Handle and poll, so Codex'
@@ -342,6 +342,8 @@ description:
   acceptsMcpTransports: ['http', 'stdio'],
   buildMcpInjection: mcpInject.buildMcpInjection,
   releaseMcpInjection: mcpInject.releaseMcpInjection,
+  // #912: a message from the app into a running terminal session. Its driver has a queue of the app's own instead.
+  messageRunningSession: (message) => require('./queue-message').queueMessage(message),
   // Per-spawn MCP prune (spec 36): declines for now; no `buildMcpPrune` until a step wires one.
   providesMcpPrune: false,
   // Live MCP reload (spec 50): null declines; a backend that can answers { manual, auto, when, removes } and fills the rpc hooks.

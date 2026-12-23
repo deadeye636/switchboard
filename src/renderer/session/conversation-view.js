@@ -536,14 +536,14 @@ function createConversationView(getSession, container) {
     const drawn = renderJsonlEntry(entry, conversationEntryResults(view.results, entry), drawContext);
     // A turn the app sent while the session sat idle (spec 45, O5), its prompt and what came back: folded and dim, because
     // nobody wrote or asked for it.
-    // A message from the app (#941: a review or task this session started has ended) is folded the same way, its prompt only:
+    // A message from the app (#941: a review or task this session started has ended; #912: a diff was decided) is folded the same way, its prompt only:
     // the reply is the session's own work and is drawn as usual.
     let el = drawn;
     if (drawn && (entry.maintenance || (entry.appTurn && entry.prompt === true))) {
       el = document.createElement('details');
       el.className = 'conversation-maintenance-entry';
       const summary = document.createElement('summary');
-      summary.textContent = entry.appTurn ? 'Sent by Switchboard: a review or task you started has ended'
+      summary.textContent = entry.appTurn ? 'Message sent by Switchboard'
         : entry.prompt === true ? 'Maintenance: sent by Switchboard while idle' : 'Maintenance: the reply';
       el.append(summary, drawn);
     }
@@ -680,8 +680,8 @@ function createConversationView(getSession, container) {
     free: 'waiting · goes out once the session is free',
   };
   function appWaitRow(app) {
-    const text = app.count === 1 ? 'Switchboard: a review or task you started has ended'
-      : `Switchboard: ${app.count} reviews or tasks you started have ended`;
+    const text = app.count === 1 ? 'A message from Switchboard'
+      : `${app.count} messages from Switchboard`;
     const el = renderJsonlEntry({ type: 'user', message: { role: 'user', content: text } }, new Map());
     if (!el) return null;
     el.classList.add('conversation-pending', 'conversation-held');

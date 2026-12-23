@@ -2265,6 +2265,7 @@ watchAdopt.init({
   // Adoption moves a session onto the id its backend chose; the record's busy latch has to move with it,
   // exactly as adopt.js's own liveBusy does, or the turn spanning the move never ends.
   rekeyTimelineSession: (fromId, toId) => timeline.rekeySession(fromId, toId),
+  rekeyMcpServer: (fromId, toId) => rekeyMcpServer(fromId, toId),
   // A tab whose conversation moved to a child row (a branch, a compression continuation) goes through the
   // same re-key a CLI-announced move does (#864), which already carries the timeline, the view and the window.
   rekeyLiveSession: (fromId, session, toId, origin, reason) => sessionTransitions.rekeyLiveSession(fromId, session, toId, origin, reason),
@@ -2513,6 +2514,8 @@ spawn.init({
   forgetClearClaims: (tag) => clearClaims.forgetTag(tag),
   // #568: the pipe a backend with a `transport` runs on instead of a PTY.
   startAgentProcess: (opts) => agentRpc.start(opts),
+  // #912: the message queue of such a session, for a word from the app itself.
+  agentRpc: { queueAppTurn: (id, msg) => agentRpc.queueAppTurn(id, msg), recheckAppTurns: (id) => agentRpc.recheckAppTurns(id) },
   log,
 });
 spawn.registerIpc(ipcMain);

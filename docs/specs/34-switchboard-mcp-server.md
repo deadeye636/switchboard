@@ -145,7 +145,8 @@ exit, on a failed spawn, and by a sweep at start-up for files whose recorded pro
 - **Tool group `diff`:** one tool, `openDiff`, with an agent-facing schema (`filePath`, `newContent`, optional
   `tabName`) — not Claude's four-field shape. The description says in plain words that the file is **not**
   written, that the user may accept, reject or edit, and that the agent applies an accepted result with its own
-  edit tool. The result is text: `ACCEPTED`, `REJECTED`, or `ACCEPTED_WITH_EDITS` followed by the final content.
+  edit tool. The result is text: `ACCEPTED`, `REJECTED`, or `ACCEPTED_WITH_EDITS` followed by the final content. Since #912
+  the group has a second tool, `diffResult`, and two more answers; see "Two phases (#912)".
   Switchboard never writes the file (reflex 11 is about files a CLI reads; the agent owns its edits).
 - **Paths:** a relative `filePath` resolves against the session's project; a path outside the project (real-path
   containment, `src/app/path-containment.js`, reflex 13) or on a foreign network path (`refusePath`) is answered
@@ -289,8 +290,35 @@ agy's `/mcp`, opened a proposed diff in the file panel, and returned `ACCEPTED` 
 throughout. So the scripted "not reproduced" was a test-setup gap, not an agy limitation.
 
 **Still open.** Q4 (how long agy waits for a tool call, so whether `openDiff` must become two-phase) can only
-be answered against a real agy calling the tool. `openDiff` currently blocks until the user answers or the
-ten-minute cap passes.
+be answered against a real agy calling the tool. Since #912 no call stays open longer than 45 s, so the question is
+moot unless agy's timeout is shorter than that.
+
+### Two phases (#912, 2026-12-23)
+
+A model does not wait as long as a user may take: Codex ended its turn after about 200 s of an open call, never saw the late
+answer, and gave up polling as early (spec 49, "The diff group"). So:
+
+- **`openDiff` waits 45 s** and then answers `PENDING <id>`. **`diffResult` (`id`, `waitSeconds` up to 45)** answers the
+  decision, or `PENDING` again. It carries `readOnlyHint`, because it changes nothing and a CLI may ask before every call.
+  Only a review of the same registration is answered; any other id is "No such diff review in this session."
+- **A late decision is announced** where the session can be reached (`src/app/session-notice.js`): in a session on a pipe
+  through the app's queue (`queueAppTurn`, #941), in a terminal through the descriptor's `messageRunningSession` hook, which only
+  Codex has (`codex queue`). The message names the review and not the decision, because the text is in the process
+  list. It starts a turn, which is its cost. It goes out 5 s after the decision, and not at all when the agent fetched it
+  meanwhile. A decision whose waiting call had hung up or was cancelled (`notifications/cancelled`) counts as not fetched. Never by typing into the terminal: that would
+  land in a draft.
+- **Where no such way exists (agy)** the `PENDING` answer tells the agent to have the user say when they have decided.
+- **Ten minutes without a decision is `NOT_DECIDED`**, no longer `REJECTED`, and is not announced. A closed window and an
+  ended session still reject. The card of a review that ran out of time stays on screen, and a click on it reaches nobody, as before.
+- **An open review is only answered by the user.** The agent goes on, so a second diff is the normal case. The bridge marks such
+  a review `outlivesCall`, and outside panes mode the file panel keeps it (paged to) instead of rejecting it for whatever opens next.
+- Claude's own `openDiff` (the `ide` group) is unchanged, the displacement in the side panel included.
+- **Checked live** (demo, Codex 0.179.0, `gpt-6-luna`): terminal Codex got `PENDING`, ended its turn, was told after an Accept and
+  answered with it; Codex (GUI) had two reviews open at once, one accepted and one rejected after the turn, and reported each.
+  `diffResult` ran without an approval question in both.
+
+The state of a registration's reviews is in `src/servers/diff-tools.js`; the last 20 fetched ones are kept, and up to 200 nobody has
+fetched yet.
 
 **#791, agy's approval friction — accepted limit, 2026-10-21.** G2 measured agy prompting many times before
 it would call `openDiff`. The investigation found no per-plugin or per-project trust that Switchboard could
@@ -376,9 +404,13 @@ A routing bug surfaced in that run and was fixed in `cc6913c8`. A backend that a
 re-key a diff went to a stale window and was never shown. It now honours the bridge's id. The fix is general:
 it covers the diff and `openFile` routing of every adopting backend, not only Codex.
 
+**That claim did not hold for a store-matched adoption until #912.** `src/watch/adopt.js` moved the session and not its MCP
+registration, so a new terminal Codex session's diff arrived under the launch id and was shown nowhere (seen in the demo).
+It moves the registration now.
+
 **Open (see the plan):** O2 the tool-call timeout, O4 a clash with a user's own `switchboard` server entry.
-G2 did not measure O2: Codex' default `tool_timeout_sec` applies (the first slice sets none), and `openDiff`
-blocks until the user answers or the bridge's ten-minute cap passes. O1 and O3 are settled above.
+G2 did not measure O2: Codex' default `tool_timeout_sec` applies (the first slice sets none). Since #912 `openDiff`
+answers within 45 s, so it no longer matters. O1 and O3 are settled above.
 
 ## Known limits to state in the product text
 

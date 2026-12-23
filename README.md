@@ -175,11 +175,11 @@ chart rather than a row of zeroes.
   project's own directories, servers and hooks come along only when Pi trusts the project, and settings
   shows what a session would take over.
   → [`docs/specs/31-resources-from.md`](docs/specs/31-resources-from.md)
-- **A diff-review tool for agy** — an opt-in launch option offers the Antigravity CLI an `openDiff` tool over
+- **A diff-review tool for agy and Codex** — an opt-in launch option offers the agent an `openDiff` tool over
   MCP. A proposed change opens in the file panel and your accept, reject or edit goes back to the agent;
   Switchboard never writes the file. It is an offer, not a redirect: the agent has to choose the tool and
   agy's own approval prompt still runs — in practice agy prompts a lot before it will call the tool.
-  Confirmed working end to end with a real agy; off by default.
+  In Codex, a decision you make later still reaches the agent, as a short message that starts a turn. Off by default.
   → [`docs/specs/34-switchboard-mcp-server.md`](docs/specs/34-switchboard-mcp-server.md)
 - **Session discovery tools for agy, Codex, Claude and Pi** — an opt-in launch option lets the agent list, filter and
   search the other sessions of its project, read the last turns of one, and list and read the project's handoffs.

@@ -498,7 +498,9 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   `-c mcp_servers.switchboard.*` overrides and hands the token over in an environment variable, so it never
   appears in the process list. Same `openDiff` tool, same file-panel review, same accept / reject / edit
   answer. An offer, not a redirect: Codex's own approval prompt still runs. Confirmed end to end in an
-  interactive Codex session; off by default. Spec:
+  interactive Codex session; off by default. Codex (GUI) offers it too. A review can take longer than a model waits (#912):
+  after 45 seconds the agent gets a "pending" answer and goes on, and once you have decided, Switchboard sends the Codex
+  session a short message, so the agent fetches your decision. Spec:
   [`specs/34-switchboard-mcp-server.md`](specs/34-switchboard-mcp-server.md).
 - **Session discovery tools for agy, Codex and Claude (#507, Phase 1 and slice 2a)** — an opt-in `discoveryTools` launch option
   adds a second read-only tool group to the per-session MCP endpoint of the diff tool. The agent is offered

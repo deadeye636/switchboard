@@ -481,6 +481,32 @@ test('outside panes mode a second diff replaces the first — and REJECTS it (#3
   } finally { h.destroy(); }
 });
 
+test('outside panes mode a review that outlives its call stays, is paged to and is only answered by the user (#912)', async () => {
+  const h = setupFilePanelDom();
+  try {
+    h.init();
+    h.switchPanel('s1');
+    h.ipc.openDiff('s1', 'diff-1', diffData({ outlivesCall: true }));
+    await h.settle();
+    h.ipc.openDiff('s1', 'diff-2', diffData({ tabName: 'second change', outlivesCall: true }));
+    await h.settle();
+    assert.deepEqual(h.calls.diffResponses, [], 'nobody decided the first one');
+    assert.equal(h.panel().children.length, 1, 'one entry on screen');
+    assert.equal(h.panel().querySelector('.fp-review-count').textContent, '2 of 2');
+
+    h.window.eval("pageReview(shownEntryFor('s1'), 1)");
+    await h.settle();
+    assert.equal(h.panel().querySelector('.fp-diff .viewer-toolbar-title').textContent, 'proposed change');
+
+    h.files.set('/a.md', 'a');
+    await h.openFileInPanel('s1', '/a.md');
+    await h.settle();
+    h.window.filePanelCollapseToOne();
+    assert.deepEqual(h.calls.diffResponses, [], 'nor does a preview or a change of the layout');
+    assert.equal(h.state('s1').currentTab.filePath, '/a.md');
+  } finally { h.destroy(); }
+});
+
 // --- #405: the session ended, so the bridge clears its reviews --------------------------------------
 //
 // `closeAllDiffs` is the channel a session exit now arrives on, not just a CLI's own `closeAllDiffTabs`.

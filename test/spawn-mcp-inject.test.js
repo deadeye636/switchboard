@@ -215,6 +215,33 @@ test('the own-server source registers only when the backend option is on, with t
   assert.equal(rows[0].transport, 'http');
 });
 
+test('a diff registration carries the way to tell the session: under its id of now, in its own CLI home (#912)', async () => {
+  reset();
+  const told = [];
+  const hook = async (m) => { told.push(m); return { ok: true }; };
+  const over = { acceptsMcpTransports: ['http'], cliHomeEnv: () => ({ PROBE_HOME: 'isolated' }), messageRunningSession: hook };
+  let ctx = setup({ backend: fakeBackend(over) });
+  await spawn.openTerminal('t1', CWD, true, { backendId: 'codex', diffTool: true });
+  await composerCalls.at(-1).sources[0]();
+  ctx.activeSessions.get('t1').realSessionId = 'runtime-id';
+  ctx.registered[0].notifySession.send('hello');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(told[0].sessionId, 'runtime-id');
+  assert.equal(told[0].env.PROBE_HOME, 'isolated');
+
+  ctx = setup({ backend: fakeBackend(over), userEnv: { PROBE_HOME: 'mine' } });
+  await spawn.openTerminal('t2', CWD, true, { backendId: 'codex', diffTool: true });
+  await composerCalls.at(-1).sources[0]();
+  ctx.registered[0].notifySession.send('hello');
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(told[1].env.PROBE_HOME, 'mine', 'the user\'s own variable wins, as at the spawn');
+
+  ctx = setup({ backend: fakeBackend({ acceptsMcpTransports: ['http'] }) });
+  await spawn.openTerminal('t3', CWD, true, { backendId: 'codex', diffTool: true });
+  await composerCalls.at(-1).sources[0]();
+  assert.equal('notifySession' in ctx.registered[0], false, 'no way in: nothing is promised');
+});
+
 test('the groups follow the toggles: diff, discovery, both, neither', async () => {
   reset();
   const backend = fakeBackend({ acceptsMcpTransports: ['http'] });

@@ -54,6 +54,7 @@ const liveOwners = require('../live-owners');
 const conventionDirs = require('../convention-dirs');
 const resourceSources = require('../resource-sources');
 const { composeMcpInjection, ownServerSource, externalServersSource, externalServersFor } = require('../mcp-inject');
+const { createSessionNotice } = require('../session-notice');
 const { composeMcpPrune } = require('../mcp-prune');
 const { readExternalMcpPrune } = require('../external-mcp');
 const { conptyBuildHint } = require('./conpty');
@@ -1284,10 +1285,24 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           }
         }
         if (mcpGroups.includes('tasks') && !tasks) mcpGroups.splice(mcpGroups.indexOf('tasks'), 1);
+        // #912: how the session is told that a diff was decided after its call was answered; null where there is no way in.
+        const notifySession = mcpGroups.includes('diff')
+          ? createSessionNotice({
+            backend, agentRpc: ctx.agentRpc, quitting: () => ctx.getAppQuitting(), log: ctx.log,
+            // The CLI's own home as the session has it: the isolated one, unless the user or the template names another.
+            getEnv: () => {
+              const env = quietSessionEnv();
+              const home = (typeof backend.cliHomeEnv === 'function' && backend.cliHomeEnv()) || {};
+              for (const [k, v] of Object.entries(home)) if (env[k] === process.env[k]) env[k] = v;
+              return env;
+            },
+            getSessionId: () => { try { return (session && session.realSessionId) || sessionId; } catch { return sessionId; } },
+          })
+          : null;
         const injection = await composeMcpInjection({
           backend, ctx, dir: ctx.bindingDir, tag: terminalTag, cwd: projectPath, options: mcpOptions,
           sources: [ownServerSource({
-            backend, groups: mcpGroups, discovery, review, tasks, access, registerSession: ctx.registerMcpHttpSession, sessionId, projectPath,
+            backend, groups: mcpGroups, discovery, review, tasks, access, notifySession, registerSession: ctx.registerMcpHttpSession, sessionId, projectPath,
             // Honour the id the bridge passes (`entry.getWindow(entry.sessionId)`): a backend that adopts
             // its own session id re-keys the registration, and a closure over the launch-time id would then
             // resolve a window that no longer exists — the diff is sent nowhere, silently (#330).

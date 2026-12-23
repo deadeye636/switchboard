@@ -487,11 +487,16 @@ window.filePanelCollapseToOne = () => {
   const keep = new Set();
   for (const state of filePanelState.values()) if (state.shownKey) keep.add(state.shownKey);
   for (const key of [...panelTabs.keys()]) {
-    if (!keep.has(key)) closePanelTab(key, { keepPanel: true });
+    if (!keep.has(key) && !isStandingReview(panelTabs.get(key))) closePanelTab(key, { keepPanel: true });
   }
 };
 
 // ── Tab Operations ──────────────────────────────────────────────────
+
+/** An undecided review that outlives the call that opened it (#912): only the user's own act answers it. */
+function isStandingReview(entry) {
+  return entry.kind === 'diff' && !!entry.tab.outlivesCall && !entry.tab.resolved;
+}
 
 /** Every entry belonging to a session, oldest first. */
 function entriesOf(sessionId) {
@@ -526,7 +531,8 @@ function upsertPanelTab(sessionId, kind, what, tab) {
   // Outside panes mode the side panel shows one thing at a time. Closing the previous entry here is what
   // keeps tabs and grid behaving exactly as before — and it answers the unresolved diff on the way out,
   // instead of leaving a CLI waiting for a call nothing can reach any more.
-  if (!panesActive()) for (const e of entriesOf(sessionId)) closePanelTab(e.key, { keepPanel: true });
+  // A review whose agent goes on without the answer (#912) stays: the user has not decided it, and it can be paged to.
+  if (!panesActive()) for (const e of entriesOf(sessionId)) if (!isStandingReview(e)) closePanelTab(e.key, { keepPanel: true });
 
   const entry = { key, kind, ref, sessionId, tab, instance: null };
   entry.instance = createPanelInstance(null, {
@@ -607,6 +613,7 @@ function pageReview(entry, direction) {
   state.shownKey = next.key;
   state.currentTab = next.tab;
   if (panesActive()) window.panesView?.render?.();
+  else if (currentPanelSessionId === entry.sessionId) showPanel(state);
   next.instance.render(entry.sessionId, next.tab);
   updateReviewPager(entry.sessionId);
 }
@@ -764,6 +771,7 @@ function openDiffTab(sessionId, diffId, data) {
     diffId,
     oldContent: data.oldContent,
     newContent: data.newContent,
+    outlivesCall: !!data.outlivesCall,
     resolved: false,
     editorView: null,
   });
@@ -810,6 +818,7 @@ function revealEntry(state, sessionId, entry) {
     showPanel(state);
     renderPanel(sessionId);
   }
+  updateReviewPager(sessionId);
 }
 
 // The Edit button of a read-only instruction file (#823, spec 44): which listed file this path is, asked of main, and

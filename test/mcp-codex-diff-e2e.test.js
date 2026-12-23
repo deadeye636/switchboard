@@ -164,14 +164,14 @@ test('the injection is exactly two -c pairs and one env variable; the token is n
   assert.deepEqual(treeOf(tmpHome), before, 'release leaves the tree untouched too');
 });
 
-test('initialize and tools/list expose openDiff only', async () => {
+test('initialize and tools/list expose the diff group only', async () => {
   const win = fakeWindow();
   const { injection, client } = await spawnSession('codex-list', win);
   try {
     const init = await rpc(client, { jsonrpc: '2.0', id: 1, method: 'initialize' });
     assert.equal(init.status, 200);
     const list = await rpc(client, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
-    assert.deepEqual(list.json.result.tools.map((t) => t.name), ['openDiff'], 'the diff group, not Claude ide tools');
+    assert.deepEqual(list.json.result.tools.map((t) => t.name), ['openDiff', 'diffResult'], 'the diff group, not Claude ide tools');
   } finally {
     injection.release();
   }

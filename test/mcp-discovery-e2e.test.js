@@ -258,7 +258,7 @@ for (const shape of Object.keys(SHAPES)) {
   // The Claude family declares no `diffTool` (spec 37, E2a: diffs stay on `--ide`), so only the "neither" half applies.
   const offersDiff = backend.configFields.some((f) => f.id === 'diffTool');
 
-  test(`[${shape}] ${offersDiff ? 'both toggles: both tool sets; only diff: openDiff only; neither' : 'no diff toggle; discovery off'}: nothing registers`, async () => {
+  test(`[${shape}] ${offersDiff ? 'both toggles: both tool sets; only diff: the diff group only; neither' : 'no diff toggle; discovery off'}: nothing registers`, async () => {
     const reader = readerFor(projectA, `${shape}-combo`);
     if (!offersDiff) {
       const before = [contentsOf(tmpHome), contentsOf(bindingDir)];
@@ -270,13 +270,13 @@ for (const shape of Object.keys(SHAPES)) {
     }
     const both = await spawn(shape, { sessionId: `${shape}-both`, projectPath: projectA, options: { diffTool: true, discoveryTools: true }, reader });
     try {
-      assert.deepEqual((await listTools(both.client)).sort(), ['openDiff', ...TOOLS].sort());
+      assert.deepEqual((await listTools(both.client)).sort(), ['openDiff', 'diffResult', ...TOOLS].sort());
     } finally {
       both.injection.release();
     }
     const diffOnly = await spawn(shape, { sessionId: `${shape}-diff`, projectPath: projectA, options: { diffTool: true }, reader });
     try {
-      assert.deepEqual(await listTools(diffOnly.client), ['openDiff']);
+      assert.deepEqual(await listTools(diffOnly.client), ['openDiff', 'diffResult']);
     } finally {
       diffOnly.injection.release();
     }

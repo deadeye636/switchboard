@@ -755,7 +755,9 @@ agy, Codex, Claude, claude-native, Pi and pi-native through the `discoveryTools`
 and a `review` group on Claude, claude-native, Codex, agy, Pi and pi-native through `reviewTools` (spec 39, the last
 four since #808; see the `reviewProfile` paragraph below), and a `tasks` group on the same callers through `taskTools`
 (spec 41, #804; see the `taskProfile` paragraph). The Claude family
-declares no `diffTool`: its diffs stay on `--ide`. A group opens only for a toggle the backend DECLARES in its
+declares no `diffTool`: its diffs stay on `--ide`. A backend whose running TERMINAL session can be handed a message from
+outside answers `messageRunningSession({ sessionId, text, env, wanted })` → `{ ok, reason? }` (#912, only Codex: `codex queue`); the
+core uses it for a late diff decision, a template forwards it, a pipe-driven backend has the app's own queue instead. A group opens only for a toggle the backend DECLARES in its
 `configFields` — a stored value it never offers opens nothing (spec 37, O9).
 
 **A first prompt on the command line is ONE hook, `initialPromptArgs(text)` (#888):** an array of strings appended last

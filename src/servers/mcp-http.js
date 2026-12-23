@@ -108,9 +108,10 @@ function openSseResponse(res) {
   });
 }
 
+/** @returns {boolean} false when the client had hung up, so the frame reached nobody (#912) */
 function writeFrame(target, frame) {
   const { res, mode } = target;
-  if (res.writableEnded) return;
+  if (res.writableEnded || res.destroyed) return false;
   if (mode === 'sse') {
     openSseResponse(res);
     res.write(`event: message\ndata: ${frame}\n\n`);
@@ -119,6 +120,7 @@ function writeFrame(target, frame) {
     if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(frame);
   }
+  return true;
 }
 
 // The reply callback an http entry carries. mcp-bridge's sendResult/sendError call it with the finished
@@ -128,11 +130,11 @@ function makeReply(entry) {
   return (frame) => {
     let id;
     try { id = JSON.parse(frame).id; } catch { id = undefined; }
-    if (id === undefined || id === null) return;
+    if (id === undefined || id === null) return false;
     const target = entry.pendingHttp.get(id);
-    if (!target) return;
+    if (!target) return false;
     entry.pendingHttp.delete(id);
-    writeFrame(target, frame);
+    return writeFrame(target, frame);
   };
 }
 
@@ -322,15 +324,22 @@ function ensureListener(log) {
  *   request with it is 401) and rejects every open diff of that session through the shared bridge, exactly
  *   as a ws session's shutdown does. A bind failure is reported as `unavailable`, never thrown.
  */
-async function registerSession({ sessionId, projectPath, getWindow, groups, diffTimeoutMs, discovery, review, tasks, log }) {
+async function registerSession({ sessionId, projectPath, getWindow, groups, diffTimeoutMs, diffWaitMs, diffNoticeGraceMs, notifySession, discovery, review, tasks, log }) {
   const bound = await ensureListener(log);
   if (!bound.ok) return { unavailable: true, reason: bound.reason };
 
   const token = crypto.randomBytes(32).toString('hex');
-  const entry = bridge.createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeoutMs, discovery, review, tasks });
+  const entry = bridge.createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeoutMs, diffWaitMs, diffNoticeGraceMs, notifySession, discovery, review, tasks });
   entry.pendingHttp = new Map();
   entry.sseChannel = null;
   entry.reply = makeReply(entry);
+  // A cancelled request gets no answer; its parked response is ended so the connection does not hang.
+  entry.dropRequest = (id) => {
+    const target = entry.pendingHttp.get(id);
+    if (!target) return;
+    entry.pendingHttp.delete(id);
+    if (target.mode === 'sse') { if (!target.res.writableEnded) target.res.end(); } else sendStatus(target.res, 202, '');
+  };
 
   const reg = { token, entry, projectPath };
   registrations.set(token, reg);

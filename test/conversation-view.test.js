@@ -2260,7 +2260,7 @@ test('a waiting message from Switchboard has a row that says why, with nothing t
   conv.apply({ op: 'held', items: [{ id: 'h1', text: 'mine', images: 0 }], paused: false, app: { count: 2, reason: 'draft' } });
   assert.equal(rows().length, 2);
   assert.equal(rows()[0].dataset.heldId, 'h1', 'the user\'s own first');
-  assert.match(rows()[1].textContent, /2 reviews or tasks.*input is empty/);
+  assert.match(rows()[1].textContent, /2 messages from Switchboard.*input is empty/);
 
   conv.apply({ op: 'held', items: [], paused: false, app: null });
   assert.equal(rows().length, 0);

@@ -79,6 +79,7 @@ test('a Codex template offers CODEX\'s options — not Claude\'s', () => {
     const ids = backends.get('fast').configFields.map(f => f.id);
     assert.ok(ids.includes('sandbox'), 'Codex has a sandbox');
     assert.ok(!ids.includes('permissionMode'), "and it does not have Claude's permission mode");
+    assert.equal(backends.get('fast').messageRunningSession, backends.get('codex').messageRunningSession, 'and the same way into a running session (#912)');
   });
 });
 

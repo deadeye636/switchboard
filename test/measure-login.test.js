@@ -38,7 +38,7 @@ test('no script copies a CLI login', () => {
 test('every script that needs a logged-in home asks measure-login for it', () => {
   const users = fs.readdirSync(SCRIPTS).filter((f) => /^measure-.*\.js$/.test(f) && /measureHomeOrExit\(/.test(read(f)) && f !== 'measure-login.js');
   assert.deepEqual(users.sort(), ['measure-codex-app-server.js', 'measure-codex-cache-bound.js', 'measure-codex-mcp-hot-add.js',
-    'measure-codex-mcp-inject.js', 'measure-codex-profiles.js', 'measure-pi-mcp-hot-add.js']);
+    'measure-codex-mcp-inject.js', 'measure-codex-profiles.js', 'measure-codex-queue.js', 'measure-pi-mcp-hot-add.js']);
   // The login is the user's from then on: a script that removed it would ask for a new one on every run.
   for (const f of users) assert.doesNotMatch(read(f), /(unlink|rm)Sync\([^)]*auth/i, f);
 });

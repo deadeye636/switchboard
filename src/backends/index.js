@@ -268,6 +268,8 @@ function profileToDescriptor(p) {
     providesMcpInjection: base ? base.providesMcpInjection === true : false,
     ...(base && typeof base.buildMcpInjection === 'function' ? { buildMcpInjection: base.buildMcpInjection } : {}),
     ...(base && typeof base.releaseMcpInjection === 'function' ? { releaseMcpInjection: base.releaseMcpInjection } : {}),
+    // #912: a template's session is the same CLI over the same store, so a message gets in the same way.
+    ...(base && typeof base.messageRunningSession === 'function' ? { messageRunningSession: base.messageRunningSession } : {}),
     ...(base && Array.isArray(base.acceptsMcpTransports) ? { acceptsMcpTransports: base.acceptsMcpTransports } : {}),
     // Per-spawn MCP prune (spec 36): the same binary prunes the same way, so the flag and the hook travel together.
     providesMcpPrune: base ? base.providesMcpPrune === true : false,

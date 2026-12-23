@@ -179,7 +179,7 @@ test('review beside diff and discovery: each group lists as before, in the order
   const reader = { listSessions() {}, readSession() {}, listHandoffs() {}, readHandoff() {} };
   const h = open({ groups: ['diff', 'discovery', 'review'], discovery: reader, review: fakeRunner() });
   const names = (await h.send('tools/list')).result.tools.map((t) => t.name);
-  assert.deepEqual(names, ['openDiff', ...DISCOVERY_TOOLS.map((t) => t.name), ...REVIEW_TOOL_NAMES]);
+  assert.deepEqual(names, ['openDiff', 'diffResult', ...DISCOVERY_TOOLS.map((t) => t.name), ...REVIEW_TOOL_NAMES]);
   h.close();
 });
 

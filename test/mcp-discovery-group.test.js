@@ -56,13 +56,13 @@ test('an entry without a reader hides the group and refuses its tools', async ()
   assert.equal(call.error.code, -32602);
   h.close();
   const diffOnly = open({ groups: ['diff'], discovery: fakeReader() });
-  assert.deepEqual((await diffOnly.send('tools/list')).result.tools.map((t) => t.name), ['openDiff']);
+  assert.deepEqual((await diffOnly.send('tools/list')).result.tools.map((t) => t.name), ['openDiff', 'diffResult']);
   diffOnly.close();
 });
 
 test('diff and discovery together list both sets', async () => {
   const h = open({ groups: ['diff', 'discovery'], discovery: fakeReader() });
-  assert.deepEqual((await h.send('tools/list')).result.tools.map((t) => t.name), ['openDiff', ...NAMES]);
+  assert.deepEqual((await h.send('tools/list')).result.tools.map((t) => t.name), ['openDiff', 'diffResult', ...NAMES]);
   h.close();
 });
 

@@ -122,7 +122,7 @@ const textOf = (r) => r.json.result.content[0].text;
 
 after(() => { mcpHttp.shutdownListener(); });
 
-test('the spawn path hands the CLI a url and token; initialize and tools/list expose openDiff only', async () => {
+test('the spawn path hands the CLI a url and token; initialize and tools/list expose the diff group only', async () => {
   const win = fakeWindow();
   const injection = await spawnSession('e2e-list', win);
   try {
@@ -131,7 +131,7 @@ test('the spawn path hands the CLI a url and token; initialize and tools/list ex
     assert.equal(init.status, 200);
     const list = await rpc(injection.env, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const names = list.json.result.tools.map((t) => t.name);
-    assert.deepEqual(names, ['openDiff'], 'the diff group, not Claude ide tools');
+    assert.deepEqual(names, ['openDiff', 'diffResult'], 'the diff group, not Claude ide tools');
   } finally {
     injection.release();
   }

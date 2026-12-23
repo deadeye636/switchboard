@@ -53,7 +53,7 @@ async function collectRows(sources, ctx, log, externalRows) {
 // group, `review` the review runner for the `review` group (spec 39); each is handed to the registration only when its
 // group is on. `tasks` is the task runner for the `tasks` group (spec 41), handed over and released the same way; `access` is the registration's
 // cross-project check (#918, spec 51, `project-access.js` `forCaller`), released with it.
-function ownServerSource({ backend, groups, discovery, review, tasks, access, registerSession, sessionId, projectPath, getWindow, log } = {}) {
+function ownServerSource({ backend, groups, discovery, review, tasks, access, notifySession, registerSession, sessionId, projectPath, getWindow, log } = {}) {
   const groupList = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
   const lg = { debug: noop, info: noop, warn: noop, ...(log || {}) };
   let registration = null;
@@ -61,6 +61,8 @@ function ownServerSource({ backend, groups, discovery, review, tasks, access, re
     const accepts = backend && Array.isArray(backend.acceptsMcpTransports) ? backend.acceptsMcpTransports : [];
     if (!accepts.includes('http') || !groupList.length || typeof registerSession !== 'function') return [];
     const reg = { sessionId, projectPath, getWindow, groups: groupList, log };
+    // The way to tell the session of a decision that came late (#912); only the diff group has one.
+    if (groupList.includes('diff') && notifySession) reg.notifySession = notifySession;
     if (groupList.includes('discovery')) reg.discovery = discovery;
     if (groupList.includes('review')) reg.review = review;
     if (groupList.includes('tasks')) reg.tasks = tasks;
