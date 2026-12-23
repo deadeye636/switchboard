@@ -183,6 +183,7 @@ module.exports = {
   // Everything below answers a question about Codex' STORE and FORMAT, which this backend shares.
   resolveLineage: codex.resolveLineage,
   openedWithCommand: codex.openedWithCommand,
+  compactionPoint: () => null,   // #957: no launch option of this CLI fixes a compaction size
   contextWindow: codex.contextWindow,
   resumeLaunchOptions: codex.resumeLaunchOptions,
   readTurnDigest: codex.readTurnDigest,

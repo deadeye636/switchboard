@@ -384,6 +384,7 @@ module.exports = {
   normalizeTranscriptEntries: claude.normalizeTranscriptEntries,
   contextWindow: claude.contextWindow,
   contextWindowAsync: claude.contextWindowAsync,
+  compactionPoint: claude.compactionPoint,
   resumeLaunchOptions: claude.resumeLaunchOptions,
   readTurnDigest: claude.readTurnDigest,
   transcriptPathFor: claude.transcriptPathFor,

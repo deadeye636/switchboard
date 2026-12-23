@@ -548,6 +548,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
   // Whether this spawn actually got the live-binding argument appended (#305). Declared here beside the
   // cleanup because both are decided inside the backend block below and read when the session is built.
   let liveBound = false;
+  let launchOptionsSent = null;   // what `buildLaunch` was handed (#957); null for a plain terminal
   // #935: will the CLI stop at a question before it starts (an untrusted extra directory)? Asked in the backend block
   // with the launch's own options and environment, told once the session exists. A promise of the answer, or null.
   let startupPromptCheck = null;
@@ -1072,6 +1073,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         if (racedOpen && !racedOpen.exited) return openTerminal(sessionId, projectPath, isNew, sessionOptions);
       }
 
+      launchOptionsSent = launchOptions || {};
       const launch = backend.buildLaunch({
         cwd: projectPath,
         resume: !isNew && !resumeUnknown,
@@ -1735,6 +1737,8 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
     // drawn a frame and survived, so resizing underneath its first frame is the opposite of free.
     // The reattach path arms it (see the `existingSession` branch above), which is what it was for.
     projectPath, firstResize: false,
+    // What this process was started with: a setting changed since does not move where it compacts (#957).
+    _launchOptions: launchOptionsSent,
     projectFolder, knownJsonlFiles, sessionSlug,
     isPlainTerminal, forkFrom: sessionOptions?.forkFrom || null,
     // The shell family THIS session resolved to. Recorded here because this is the only place that knows

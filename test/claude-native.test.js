@@ -1194,7 +1194,7 @@ test('an agent\'s notice from the transcript carries its kind and cost, and stop
 
 // #758: the shape measured on 2.1.318, shortened. Two rows per list, so the order is what is asserted.
 const USAGE = {
-  totalTokens: 1000, maxTokens: 10000, percentage: 10, model: 'claude-haiku-5-5', apiUsage: null,
+  totalTokens: 1000, maxTokens: 10000, percentage: 10, model: 'claude-haiku-5-5', apiUsage: null, autocompactSource: 'model-default',
   messageBreakdown: { userMessageTokens: 0, assistantMessageTokens: 0, attachmentTokens: 20 },
   categories: [
     { id: 'system_tools_deferred', name: 'System tools (deferred)', tokens: 500, color: 'inactive', kind: 'deferred' },

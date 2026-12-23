@@ -313,6 +313,8 @@ function profileToDescriptor(p) {
       : {}),
     // The report about the window comes from the base's binary, in the base's format (#931).
     readContextReport: base ? base.readContextReport : undefined,
+    // The same binary compacts at the same point (#957).
+    compactionPoint: base ? base.compactionPoint : () => null,
     // A template's rows are the base's rows in the base's store, so the transcript path and the
     // per-project config/meta are the base's too (#211) — forward both, exactly like rewriteProjectPath
     // and resolveLineage. Without transcriptPathFor a template's remap/delete could not find its files.

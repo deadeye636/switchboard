@@ -1120,7 +1120,7 @@
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Recommend a handoff at context fill (%)</span>${help}</div>
                     <div class="settings-description">A session shows "Handoff Recommended" once its last turn used this much of the model's context window.</div>
-                    <div class="settings-more">The fill is measured for Claude, Codex and Pi. Hermes and agy record no per-turn context, so their sessions show no health badge at all. Long sessions below the threshold can still show "Marathon Risk" or "Growing".</div>
+                    <div class="settings-more">The fill is measured for Claude, Codex and Pi. Hermes and agy record no per-turn context, so their sessions show no health badge at all. Where the CLI's own compaction point is known, the percentage counts toward that point instead of the whole window, so the recommendation comes before the CLI compacts. Long sessions below the threshold can still show "Marathon Risk" or "Growing".</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-context-fill-handoff" min="1" max="100" value="${contextFillHandoffPercentValue}">

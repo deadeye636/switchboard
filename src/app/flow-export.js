@@ -35,7 +35,8 @@ const FORMATS = {
     filterName: 'JSON',
     build(snapshot, meta) {
       // `sources` are absolute transcript paths; the fingerprint is the size, mtime and head hash of a local file. Neither is part of the neutral shape.
-      const { sources, ...rest } = snapshot;
+      // `compaction` is about the session as it runs now (#957), not about the recorded steps.
+      const { sources, compaction, ...rest } = snapshot;
       const neutral = { ...rest, fingerprint: null };
       return JSON.stringify({
         exportVersion: EXPORT_VERSION,

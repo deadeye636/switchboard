@@ -605,6 +605,7 @@ module.exports = {
   // parser already keeps out of the visible conversation, so no summary here is command markup. Declines.
   openedWithCommand: () => null,
   // The context window of the model the last turn ran on (#620), from Pi's own catalog — see model-windows.js.
+  compactionPoint: () => null,   // #957: no launch option of this CLI fixes a compaction size
   contextWindow: modelWindows.contextWindow,
   // The launch option a resume should carry (#754) — see Claude's `resumeLaunchOptions` for the contract
   // (asked once, on one session's resume only). The last model + provider of the transcript tail, by file order

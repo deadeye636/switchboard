@@ -2,7 +2,7 @@
 
 > Read `docs/specs/README.md` first.
 
-**Status:** Built · **Issue:** #620, #621, #622, #706 · **Independent:** No — the readers of three backends, one migration,
+**Status:** Built · **Issue:** #620, #621, #622, #706, #957 · **Independent:** No — the readers of three backends, one migration,
 a descriptor hook on every backend, the sidebar payload and the renderer's health rule.
 
 ## The problem
@@ -20,7 +20,8 @@ of its window free was flagged Handoff Recommended, and that report is what #620
 
 - **Handoff Recommended comes from the fill alone:** the input tokens of the session's last turn, divided by
   the context window of the model that turn ran on, at or above a global threshold (default 80 %). No
-  minimum number of turns.
+  minimum number of turns. Where the CLI's compaction point is known, the threshold counts toward that point
+  (#957, below).
 - **The old thresholds stay.** On their own they raise Marathon Risk at most; Growing is unchanged.
 - **A session whose backend cannot measure the fill shows no health badge at all**, neither Marathon Risk
   nor Growing. Without the fill, any badge would be the guess #620 complained about.
@@ -230,6 +231,54 @@ passes the stored launch options in the cascade the launch dialog uses: global, 
 `settingsOwnerPath`), a legacy template-id entry, then the template record. Without the variables an
 `ANTHROPIC_MODEL=…[1m]` set in Switchboard read a 1M session against 200k, which would have been a false
 badge again.
+
+## Where the CLI compacts (#957)
+
+Claude Code compacts before the window is full, on 1M models at about 367 000 tokens by default. The fill keeps the model's
+**full window** as its base in every kind of session; the compaction point is an addition beside it, `compactAtTokens` on the
+fill.
+
+Measured on CLI 2.1.357 with `get_context_usage` over the pipe. The last column is what the app derives:
+
+| Model, launch | `maxTokens` | `autoCompactThreshold` | `autocompactSource` | Full window |
+|---|---|---|---|---|
+| Haiku 5.5, `--autocompact 100k` / `150000` / `200` / `200k` | 100 000 / 150 000 / 200 000 / 200 000 | 33 000 less | `settings` | 1 000 000 |
+| Haiku 5.5, nothing or `auto`, before the first turn | 1 000 000, `autoWindowAhead` 400 000 | 967 000 | `model-default` | 1 000 000 |
+| the same after the first turn | 400 000, `autoWindow` 400 000 | 367 000 | `experiment` | 1 000 000 |
+| Haiku 4.5, `--autocompact 500k` | 200 000 | 167 000 | `settings` | 200 000 |
+| Haiku 4.5, nothing | 200 000 | 167 000 | `auto` | 200 000 |
+
+- **`maxTokens` is the auto-compact window, not the model's.** Reading it as the window made one conversation show another
+  percentage over the pipe than in a terminal, and jump when it stopped. The answer names the full window nowhere, so
+  `fullWindow` in `src/backends/claude-native/rpc-protocol.js` takes it from the measured table, except where no size is in force.
+- **The CLI compacts 33 000 tokens before `min(size, window)`.** That is its own figure; a compaction was not triggered to check it.
+- **`autoWindowAhead` announces the smaller size** before the first turn, so the point does not move with that turn.
+
+Where the point comes from:
+
+- **A running session over a pipe:** the CLI's answer, a default size included.
+- **Any other Claude session:** the launch option "Auto-compact window" through the descriptor hook
+  `compactionPoint({ launchOptions, windowTokens })`. A running terminal session is asked with the options it was started
+  with (`_launchOptions` on its entry), a stopped one with the stored ones, which its next start will use.
+- **Without a fixed size there is none.** The app does not assume the CLI's default, because it changes between versions.
+- Codex, Pi, Hermes and agy answer `null`: no launch option of theirs fixes a size.
+
+Where it shows: the tooltip of the row's detail line, the reason of the badge, a line on the meter and a sentence in the
+session sidebar's Context group and in the session line's tooltip, and "Compacts at …" in the Flow tab's toolbar. In the
+breakdown, "Free space" ends at the point and "Past the compaction point" is the rest of the window.
+
+**Handoff Recommended follows it** (owner, 2026-12-23): `contextRoomPercent` measures the way to the point where it is known.
+On the full window the recommendation would come after the CLI has compacted. It therefore comes earlier in these sessions:
+at 80 % and a point of 367 000, from about 292 000 tokens on, a fill of 29 %.
+
+Limits:
+
+- A session over a pipe without a fixed size loses the point when it stops, because only the running CLI names it; its badge
+  is then judged against the window again.
+- A terminal session without a fixed size never has a point, although its CLI compacts at the default.
+- A terminal session with a fixed size has one even where auto-compact is switched off in Claude's own configuration, which
+  the app does not read. Over a pipe the CLI says so and no point is shown.
+- A model of another provider (a template) is in no table, so over a pipe a fixed size still stands in for its window.
 
 ## Around the badge
 

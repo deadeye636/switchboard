@@ -291,6 +291,7 @@ module.exports = {
   // The context window (#620): Codex reports it itself with every token_count, and the reader stores the
   // one reported with the same request as the last input (`contextWindowReported`). The CLI's number wins
   // over any catalog — it read 258 400 for a family a catalog lists at 272 000.
+  compactionPoint: () => null,   // #957: no launch option of this CLI fixes a compaction size
   contextWindow: (row) => {
     const w = row && Number(row.contextWindowReported);
     return w > 0 ? { windowTokens: w, source: 'cli' } : null;

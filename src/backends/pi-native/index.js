@@ -282,6 +282,7 @@ module.exports = {
   // Everything below answers a question about Pi's STORE and FORMAT, which this backend shares.
   resolveLineage: pi.resolveLineage,
   openedWithCommand: pi.openedWithCommand,
+  compactionPoint: () => null,   // #957: no launch option of this CLI fixes a compaction size
   contextWindow: pi.contextWindow,
   resumeLaunchOptions: pi.resumeLaunchOptions,
   resumeCwd: pi.resumeCwd,

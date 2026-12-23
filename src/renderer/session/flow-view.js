@@ -441,7 +441,18 @@
     if (btn) btn.classList.toggle('flow-refresh-pending', !!on);
   }
 
+  // Where the session compacts next (#957), once for the session: the steps keep the window they ran in.
+  function renderCompaction() {
+    const el = $('flow-compaction');
+    if (!el) return;
+    const c = cur && cur.entry && cur.entry.snapshot ? cur.entry.snapshot.compaction : null;
+    el.hidden = !c;
+    el.textContent = c ? `Compacts at ${FlowText.fmtTokens(c.atTokens)} of ${FlowText.fmtTokens(c.windowTokens)}` : '';
+    el.title = c ? 'Where the CLI compacts this session by itself, from its own answer or the auto-compact option it runs with.' : '';
+  }
+
   function renderBanner() {
+    renderCompaction();
     const el = $('flow-banner');
     if (!el) return;
     const items = cur && cur.entry ? bannerItems(cur.entry.snapshot) : [];

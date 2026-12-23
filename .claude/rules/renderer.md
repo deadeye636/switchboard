@@ -732,7 +732,7 @@ what #382 wanted the reload for.
 ## Session health is a field the core measured, and the callers pass the threshold (#620)
 
 `getSessionHealth(session, options)` decides the badge from `session.contextFill`, which
-`src/index/projects-view.js` stamps from each backend's `contextWindow` answer. Three things about it are
+`src/index/projects-view.js` stamps from each backend's `contextWindow` answer. The points below are
 decisions, and each is easy to undo while "tidying":
 
 - **No `contextFill` means no badge at all** — not Growing, not Marathon Risk. The old length thresholds on
@@ -745,6 +745,8 @@ decisions, and each is easy to undo while "tidying":
   as an argument too. `sessionHealthOptions()` and `contextFillShown()` in `app.js` are the one reader each;
   every caller (sidebar row, grid card twice, handoff dialog, the conversation view's session line) passes
   them — grep for `sessionHealthOptions(` rather than trusting this list.
+- **The badge judges by `contextRoomPercent`, the text shows `percent` (#957).** The first counts toward the CLI's compaction
+  point where that is known, the second is always the share of the full window. The conversation line's warm colour uses the first.
 - **A row's metrics text follows the badge OR a shown fill.** The fill text ("62 % context") is one of those
   metrics, so gating them on the badge alone would hide the fill for exactly the sessions that are fine.
 

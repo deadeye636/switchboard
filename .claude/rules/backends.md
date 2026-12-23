@@ -597,7 +597,8 @@ answers instead of the core learning its format:
   not draw the start under turns it no longer belongs to (#754).
 - `contextCommand` + `contextFromResponse` — optional, a pair (#691). The session line's context fill and
   model, answered as `{ percent, tokens, window, model }`; asked at the start and after every settled run. A runtime that
-  announces its fill instead sends it as a `context` op, with no pair (#734). An answer
+  announces its fill instead sends it as a `context` op, with no pair (#734). `window` is the model's full window, never the
+  size the runtime compacts at; that goes into `compactAtTokens` where the runtime names it (#957, spec 28). An answer
   may add `baseline: true` (nothing has been sent yet) and `breakdown: { categories: [{ label, tokens, kind, slot }],
   lists: [{ id, label, rows: [{ name, tokens, title?, deferred? }] }] }` (#758); `kind` is `used`, `buffer`, `free` or
   `deferred`, and `slot` a fixed colour place or null. A list with the id `memory` also feeds the session line's tooltip.

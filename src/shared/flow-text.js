@@ -180,5 +180,5 @@
     return 'agent';
   }
 
-  return Object.freeze({ CAP_LABELS, bannerItems, bannerSummary, checkpointInfo, rowText, laneTagInfo, rowBadge, flagWord, flagLines, flagChips });
+  return Object.freeze({ fmtTokens, CAP_LABELS, bannerItems, bannerSummary, checkpointInfo, rowText, laneTagInfo, rowBadge, flagWord, flagLines, flagChips });
 });

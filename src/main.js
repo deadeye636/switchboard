@@ -317,6 +317,11 @@ setMcpPathGuard((p) => isForeignNetworkFile(p));
 
 // Active PTY sessions
 const activeSessions = new Map();
+// What a RUNNING session was started with (#957): the settings may have changed since. Null when it is not running here.
+function launchedOptionsOf(sessionId) {
+  const s = activeSessions.get(sessionId);
+  return s && !s.exited ? s._launchOptions || null : null;
+}
 let mainWindow = null;
 
 // Subagent live-tail watchers (watchId → { filePath, parentSessionId, agentId })
@@ -490,6 +495,7 @@ sessionCache.init({
   // The window a running pipe-driven session's runtime reported for its model right now (#865); the badge reads it
   // before the stored row. Lazy: agentRpc is required further down.
   liveWindowOf: (sessionId) => agentRpc.liveWindowOf(sessionId),
+  launchedOptionsOf,
   // Worktrees outside the layout, recognised before a payload is built (#757). The module is the one
   // `projects.init` below wires to the database; until then it answers nothing.
   refreshKnownWorktrees: (paths, states) => require('./projects/known-worktree').refresh(paths, states),
@@ -2501,7 +2507,7 @@ processUsage.registerIpc(ipcMain);
 
 // The Flow tab of a session (#826, spec 46): a short-lived worker reads the transcript into one snapshot.
 const flowRead = require('./app/session-flow');
-flowRead.init({ getCachedSession, getSetting, reportedWindowOf: getReportedWindow, getTimelineEvents, liveWindowOf: (id) => agentRpc.liveWindowOf(id), getAppQuitting: () => appQuitting, log });
+flowRead.init({ getCachedSession, getSetting, reportedWindowOf: getReportedWindow, getTimelineEvents, liveWindowOf: (id) => agentRpc.liveWindowOf(id), launchedOptionsOf, getAppQuitting: () => appQuitting, log });
 flowRead.registerIpc(ipcMain);
 
 // What a session changed since the last review (#870, spec 47): the derived rows, the lineage timeline and the version

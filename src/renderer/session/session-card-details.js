@@ -62,11 +62,16 @@
     return fill.compacted ? `${label} before compaction` : label;
   }
 
-  // The longer word for that hint, for the row's tooltip. Empty unless the fill is from before a compaction.
+  // What the text leaves out, for the row's tooltip: that the fill is from before a compaction, and where the CLI will
+  // compact next (#957) where that is known. Empty otherwise.
   function contextFillNote(session = {}) {
     const fill = session.contextFill;
-    if (!fill || !fill.compacted || !(numberValue(fill.windowTokens) > 0)) return '';
-    return 'The session was compacted after its last turn. The fill shown is from before that and updates with the next reply.';
+    if (!fill || !(numberValue(fill.windowTokens) > 0)) return '';
+    const at = numberValue(fill.compactAtTokens);
+    return [
+      fill.compacted ? 'The session was compacted after its last turn. The fill shown is from before that and updates with the next reply.' : '',
+      at > 0 ? `The CLI compacts at about ${formatCompact(at)} tokens, ${Math.round((at / numberValue(fill.windowTokens)) * 100)} % of the window.` : '',
+    ].filter(Boolean).join('\n');
   }
 
   // `showContextFill` is the global setting (default on), passed in by the caller: this file reads no

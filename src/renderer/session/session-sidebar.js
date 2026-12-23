@@ -147,10 +147,10 @@ function openTaskRows(tasks) {
 // what the core read from the transcript. Nothing means nothing was measured, never zero.
 function sidebarContextFigures(conversationContext, contextFill, lastModel) {
   const c = conversationContext;
-  if (c && Number.isFinite(c.percent)) return { percent: c.percent, tokens: c.tokens, window: c.window, model: c.model || '' };
+  if (c && Number.isFinite(c.percent)) return { percent: c.percent, tokens: c.tokens, window: c.window, model: c.model || '', ...(c.compactAtTokens > 0 ? { compactAtTokens: c.compactAtTokens } : {}) };
   const f = contextFill;
   if (f && Number.isFinite(Number(f.percent))) {
-    return { percent: Number(f.percent), tokens: f.tokens ?? f.usedTokens, window: f.windowTokens, model: lastModel || '' };
+    return { percent: Number(f.percent), tokens: f.tokens ?? f.usedTokens, window: f.windowTokens, model: lastModel || '', ...(f.compactAtTokens > 0 ? { compactAtTokens: f.compactAtTokens } : {}) };
   }
   return null;
 }
@@ -180,7 +180,19 @@ function sidebarCategoryShare(category, window) {
   return `${((category.tokens / window) * 100).toFixed(1)} %`;
 }
 
-// What the bar draws: what is used, then the reserved buffer. The rest of the track is the free space.
+// Where the CLI compacts (#957), as a place on a bar that spans the whole window, in percent; null where it is not known.
+function sidebarCompactionPlace(figures) {
+  const at = Number(figures && figures.compactAtTokens);
+  const window = Number(figures && figures.window);
+  return at > 0 && window > at ? (at / window) * 100 : null;
+}
+function sidebarCompactionNote(figures) {
+  const place = sidebarCompactionPlace(figures);
+  return place == null ? '' : `Compacts at about ${Number(figures.compactAtTokens).toLocaleString()} tokens (${Math.round(place)} %)`;
+}
+
+// What the bar draws: what is used, then the space the CLI never fills, which sits at the end of the track (style.css). The
+// track between them is the free space, so the start of that last part is the compaction point.
 function sidebarBarSegments(breakdown, window) {
   if (!(Number(window) > 0)) return [];
   return breakdown.categories.filter((c) => (c.kind === 'used' || c.kind === 'buffer') && c.tokens > 0)
@@ -394,7 +406,9 @@ function contextHeadBarHtml(figures, breakdown) {
     return segments.map((s) => `<i${Number.isInteger(s.slot) ? ` data-slot="${s.slot}"` : ''} data-kind="${escapeHtml(s.kind)}" style="width:${s.width}%"></i>`).join('');
   }
   const width = Math.max(0, Math.min(100, Number(figures.percent)));
-  return `<i class="ssb-head-fill" style="width:${width}%"></i>`;
+  const place = sidebarCompactionPlace(figures);
+  return `<i class="ssb-head-fill" style="width:${width}%"></i>`
+    + (place == null ? '' : `<i data-kind="buffer" style="width:${Math.min(100 - place, 100 - width)}%"></i>`);
 }
 
 // The token figures a backend reports beside the fill (`context.usage`, #921): `[{ id, label, session?, rows: [{ label, tokens | text, part? }] }]`,
@@ -412,7 +426,7 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     sidebarStateOf, sidebarSharedStateOf, sidebarKeepsOwn, sameSidebarState, sidebarToggleAction, clampSidebarWidth, withSidebarState, patchSidebarState, rekeySidebarState, orderSidebarGroups, openTaskRows, sidebarContextFigures, sidebarServerRows, sidebarShownWidth,
     instructionGroups, instructionRow, repositoryRows, repositorySignature, repositoryRowHtml, processRows, sidebarCpu, sidebarBytes, processHeadFigure, contextHeadFigure,
-    contextHeadBarHtml, sidebarUsageHtml, sidebarRowActions, sidebarRowModel, sidebarInsertText, sidebarCopyText, sidebarItemHtml,
+    contextHeadBarHtml, sidebarCompactionPlace, sidebarCompactionNote, sidebarUsageHtml, sidebarRowActions, sidebarRowModel, sidebarInsertText, sidebarCopyText, sidebarItemHtml,
     sidebarTokens, sidebarCategoryShare, sidebarBarSegments, contextLineDetails,
     SESSION_SIDEBAR_KEEP, SESSION_SIDEBAR_WIDTH,
   };
@@ -1424,9 +1438,12 @@ const SESSION_SIDEBAR_GROUPS = [
       const tokens = Number.isFinite(Number(figures.tokens)) && Number.isFinite(Number(figures.window))
         ? `${Number(figures.tokens).toLocaleString()} of ${Number(figures.window).toLocaleString()} tokens` : '';
       const breakdown = fromView && fromView.breakdown;
-      return (breakdown ? '' : `<div class="ssb-meter"><i style="width:${percent}%"></i></div>`)
+      const place = sidebarCompactionPlace(figures);
+      const compacts = sidebarCompactionNote(figures);
+      return (breakdown ? '' : `<div class="ssb-meter"><i style="width:${percent}%"></i>${place == null ? '' : `<b style="left:${place}%"></b>`}</div>`)
         + `<div class="ssb-figure">${Math.round(figures.percent)} % used</div>`
         + (tokens ? `<div class="ssb-note">${escapeHtml(tokens)}</div>` : '')
+        + (compacts ? `<div class="ssb-note" data-compacts>${escapeHtml(compacts)}</div>` : '')
         + (figures.model ? `<div class="ssb-note">${escapeHtml(figures.model)}</div>` : '')
         + (fromView && fromView.baseline ? sidebarNote(CONTEXT_BASELINE_NOTE) : '')
         + (breakdown ? sidebarBreakdownHtml(entry, breakdown, figures.window) : '')

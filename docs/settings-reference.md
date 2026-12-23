@@ -379,7 +379,8 @@ line is on. Worktrees and grid cards are not affected by the line: a worktree ke
 the badge in a row under its header, and a card shows it in its chip, whenever `vcsShowBadge` is on.
 
 `contextFillHandoffPercent` decides "Handoff Recommended" (#620). The badge comes from how full the model's
-context window was on the session's last turn, measured against that model's window; the older
+context window was on the session's last turn, measured against that model's window, or against the point
+where the CLI compacts by itself where that is known (#957, spec 28); the older
 thresholds (turns, entries, active time, cache reads, largest prompt) raise "Marathon Risk" at most. A
 backend that cannot measure the fill (Hermes and agy today) shows no health badge at all. The settings
 screen clamps what is typed to 1–100; a stored value that is not a number in that range reads as `80`.

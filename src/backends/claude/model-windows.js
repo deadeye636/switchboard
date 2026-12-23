@@ -226,10 +226,28 @@ function applyReport(row, v) {
   return { ...v, windowTokens: report.windowTokens, source: 'reported', reportedAt: report.at };
 }
 
+// How far before the auto-compact window the CLI compacts. Measured on 2.1.357 (`get_context_usage`, `autoCompactThreshold`):
+// 33 000 tokens before it for every size from 100k to 1M, and before the model's window where the size is larger than that.
+const COMPACT_BUFFER = 33000;
+
+/**
+ * The token count at which a session launched with these options compacts by itself (#957), or null when the options fix no
+ * size (`auto`, empty): the CLI's own default changes between versions, so it is never assumed.
+ * The option's forms are the CLI's: `500k`, `1m`, `200000`, and `200` as shorthand for 200k.
+ */
+function compactionPoint({ launchOptions, windowTokens } = {}) {
+  const m = /^(\d+(?:\.\d+)?)([km]?)$/i.exec(String((launchOptions && launchOptions.autocompact) || '').trim());
+  if (!m || !(windowTokens > 0)) return null;
+  const n = Number(m[1]);
+  const size = m[2] ? n * (m[2].toLowerCase() === 'm' ? 1000000 : 1000) : n < 1000 ? n * 1000 : n;
+  const at = Math.min(size, windowTokens) - COMPACT_BUFFER;
+  return at > 0 ? Math.round(at) : null;
+}
+
 /** Is there only one window this model can run in, by the measured table? An id the table does not know answers false. */
 function hasSingleWindow(model) {
   const entry = WINDOWS[model];
   return !!entry && (entry.oneM === null || entry.oneM === entry.base);
 }
 
-module.exports = { hasSingleWindow, readContextReport, applyReport, WINDOWS, ALIASES, parseSpec, familyOf, specNamesModel, windowFor, resolveClaudeWindow, resolveClaudeVariant };
+module.exports = { compactionPoint, hasSingleWindow, readContextReport, applyReport, WINDOWS, ALIASES, parseSpec, familyOf, specNamesModel, windowFor, resolveClaudeWindow, resolveClaudeVariant };

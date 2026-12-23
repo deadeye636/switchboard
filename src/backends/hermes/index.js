@@ -308,6 +308,7 @@ module.exports = {
   openedWithCommand: () => null,
   // How full the context window is (#620): Hermes stores token TOTALS per session, and `messages.token_count`
   // was empty in every measured row, so the last turn's input is not in its store. Declines.
+  compactionPoint: () => null,   // #957: no launch option of this CLI fixes a compaction size
   contextWindow: () => null,
   // The launch option a resume should carry (#754): `sessions.model` is readable, but whether it follows a
   // mid-session switch and whether `-r <id> --model` is honoured were not measured. Declines on purpose.

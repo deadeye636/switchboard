@@ -2184,10 +2184,16 @@ function createConversationView(getSession, container) {
       const fill = document.createElement('i');
       fill.style.width = `${Math.max(0, Math.min(100, c.percent))}%`;
       meter.appendChild(fill);
+      // Where the CLI compacts (#957): a line on the meter, and the words in the tooltip.
+      if (c.compactAtTokens > 0 && c.window > c.compactAtTokens) {
+        const mark = document.createElement('b');
+        mark.style.left = `${(c.compactAtTokens / c.window) * 100}%`;
+        meter.appendChild(mark);
+      }
       ctxEl.appendChild(meter);
       ctxEl.appendChild(document.createTextNode(`ctx ${Math.round(c.percent)} %`));
       const threshold = typeof sessionHealthOptions === 'function' ? Number(sessionHealthOptions().handoffPercent) || 80 : 80;
-      ctxEl.classList.toggle('hot', c.percent >= threshold);
+      ctxEl.classList.toggle('hot', (typeof contextRoomPercent === 'function' ? contextRoomPercent(c) : c.percent) >= threshold);
       // Where this figure can differ from the sidebar's, said where the two are compared (#697): the line asks the
       // session, the project list's row reads the last model reply in the transcript.
       const why = 'Asked from the running session. The row in the project list reads the last reply in the transcript, so it shows nothing before the first turn and the size from before a compaction until the next reply.';
@@ -2196,6 +2202,7 @@ function createConversationView(getSession, container) {
       const details = typeof contextLineDetails === 'function' ? contextLineDetails(c) : [];
       ctxEl.title = [
         Number.isFinite(c.tokens) && Number.isFinite(c.window) ? `${c.tokens.toLocaleString()} of ${c.window.toLocaleString()} tokens` : '',
+        typeof sidebarCompactionNote === 'function' ? sidebarCompactionNote(c) : '',
         details.join('\n'),
         why,
       ].filter(Boolean).join('\n\n');

@@ -131,6 +131,7 @@
 // limits; re-exported below, where the descriptor takes it from.
 const crypto = require('crypto');
 const { neutralToConfig } = require('../claude/mcp-inject');
+const { parseSpec, windowFor } = require('../claude/model-windows');
 const { textOf, argsFromText, oneLineDescription, safeError, NOTICES, IMAGE_INPUT } = require('../rpc-shared');
 // Claude's slash-command grammar, from Claude's own reader — one copy of it, beside the transcript format
 // it belongs to (#229, #680).
@@ -1216,14 +1217,25 @@ const CONTEXT_CATEGORY_SLOTS = {
   messages: 1, system_tools: 2, mcp_tools: 3, system_prompt: 4, memory_files: 5, skills: 6, mcp_instructions: 7, custom_agents: 8,
 };
 const CONTEXT_KIND_ORDER = { used: 0, buffer: 1, free: 2, deferred: 3 };
-function contextBreakdown(d) {
+function contextBreakdown(d, window, compactAt) {
   if (!Array.isArray(d.categories) || !d.categories.length) return null;
   const count = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
   const categories = d.categories.filter((c) => c && typeof c.name === 'string').map((c) => {
     const kind = Object.hasOwn(CONTEXT_KIND_ORDER, c.kind) ? c.kind : 'used';
     const slot = Object.hasOwn(CONTEXT_CATEGORY_SLOTS, c.id) ? CONTEXT_CATEGORY_SLOTS[c.id] : null;
     return { label: c.name, tokens: count(c.tokens), kind, slot };
-  }).sort((a, b) => (CONTEXT_KIND_ORDER[a.kind] - CONTEXT_KIND_ORDER[b.kind]) || ((a.slot ?? 99) - (b.slot ?? 99)));
+  });
+  // The CLI's free space and buffer add up to its auto-compact window. Against the model's window (#957) the room up to the
+  // compaction point stays free, and everything behind that point is never used.
+  if (compactAt && window && window !== categories.reduce((n, c) => n + (c.kind === 'deferred' ? 0 : c.tokens), 0)) {
+    const used = categories.reduce((n, c) => n + (c.kind === 'used' ? c.tokens : 0), 0);
+    // A switch to a smaller model can leave more used than the window holds.
+    const past = { label: 'Past the compaction point', tokens: Math.max(0, window - Math.max(compactAt, used)), kind: 'buffer', slot: null };
+    for (const c of categories) if (c.kind === 'free') c.tokens = Math.max(0, compactAt - used);
+    const at = categories.findIndex((c) => c.kind === 'buffer');
+    if (at >= 0) categories[at] = past; else categories.push(past);
+  }
+  categories.sort((a, b) => (CONTEXT_KIND_ORDER[a.kind] - CONTEXT_KIND_ORDER[b.kind]) || ((a.slot ?? 99) - (b.slot ?? 99)));
   const list = (id, label, entries, toRow) => {
     const rows = (Array.isArray(entries) ? entries : []).filter(Boolean).map(toRow).filter((r) => r.name);
     return { id, label, rows: rows.sort((a, b) => (Number(!!a.deferred) - Number(!!b.deferred)) || (b.tokens - a.tokens)) };
@@ -1256,16 +1268,38 @@ function contextIsBaseline(d) {
   return d.apiUsage === null && !!m && typeof m === 'object' && !m.userMessageTokens && !m.assistantMessageTokens;
 }
 
+// `maxTokens` is the auto-compact window, not the model's (#957, measured on 2.1.357): 200 000 under `--autocompact 200k` on
+// a 1M model, and 400 000 from the first turn on with nothing set. The answer names the model's window nowhere, so it comes
+// from the measured table the health badge uses, and never below what the CLI says. Where no size is in force (`auto`,
+// `model-default`), `maxTokens` IS the window.
+function fullWindow(d, maxTokens, modelId) {
+  if ((d.autocompactSource === 'auto' || d.autocompactSource === 'model-default') && !(d.autoWindow > 0)) return maxTokens;
+  const spec = parseSpec(modelId);
+  const known = spec ? windowFor(spec.model, spec.oneM) : null;
+  return known && known > (maxTokens || 0) ? known : maxTokens;
+}
+
+// The token count the CLI compacts at, or null with auto-compact off. Before the first turn of a session with nothing set the
+// answer still names the full window and announces the smaller one (`autoWindowAhead`), which holds from that turn on (measured).
+function compactionOf(d) {
+  const at = Number(d.autoCompactThreshold);
+  if (d.isAutoCompactEnabled === false || !(at > 0)) return null;
+  const ahead = Number(d.autoWindowAhead) - (Number(d.maxTokens) - at);
+  return ahead > 0 ? Math.min(at, ahead) : at;
+}
+
 function contextFromResponse(response) {
   const d = response && response.success !== false && response.data && typeof response.data === 'object' ? response.data : null;
   if (!d) return null;
   const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
   const tokens = num(d.totalTokens);
-  const window = num(d.maxTokens);
-  const percent = num(d.percentage) != null ? num(d.percentage) : (tokens != null && window ? Math.round((tokens / window) * 100) : null);
   const modelId = typeof d.model === 'string' ? d.model : '';
+  const window = fullWindow(d, num(d.maxTokens), modelId);
+  const percent = tokens != null && window ? Math.round((tokens / window) * 100) : num(d.percentage);
   const context = { percent, tokens, window, model: modelId ? modelLabel(modelId) : '', modelId };
-  const breakdown = contextBreakdown(d);
+  const compactAt = compactionOf(d);
+  if (compactAt && window && compactAt < window) context.compactAtTokens = compactAt;
+  const breakdown = contextBreakdown(d, window, context.compactAtTokens);
   if (breakdown) context.breakdown = breakdown;
   if (contextIsBaseline(d)) context.baseline = true;
   return context;

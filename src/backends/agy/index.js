@@ -273,6 +273,7 @@ module.exports = {
   openedWithCommand: () => null,
   // How full the context window is (#620): its per-generation metadata is an unschema'd protobuf blob, so
   // no token count can be read out of it without a measured field map. Declines.
+  compactionPoint: () => null,   // #957: no launch option of this CLI fixes a compaction size
   contextWindow: () => null,
   // The launch option a resume should carry (#754): the store holds only a display string for the model,
   // and the launch flag takes another spelling with no mapping. Declines on purpose.

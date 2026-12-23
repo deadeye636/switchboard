@@ -111,6 +111,23 @@
     return Number.isFinite(n) && n >= 1 && n <= 100 ? n : DEFAULT_CONTEXT_FILL_HANDOFF_PERCENT;
   }
 
+  // How far the session is toward the end of its room, in percent (#957): the point where its CLI compacts by itself where
+  // that is known, else the model's window. The badge and the session line judge by this one; the fill they SHOW stays the
+  // share of the full window.
+  function contextRoomPercent(fill) {
+    const used = numberValue(fill && (fill.usedTokens ?? fill.tokens));
+    const at = numberValue(fill && fill.compactAtTokens);
+    return at > 0 && used > 0 ? Math.round((used / at) * 100) : numberValue(fill && fill.percent);
+  }
+
+  // "compacts at 367K, 37 % of the window": the one wording of that point. Empty where it is not known.
+  function compactionPointText(fill) {
+    const at = numberValue(fill && fill.compactAtTokens);
+    const window = numberValue(fill && (fill.windowTokens ?? fill.window));
+    if (!(at > 0) || !(window > 0)) return '';
+    return `compacts at ${formatCompact(at)}, ${Math.round((at / window) * 100)} % of the window`;
+  }
+
   /**
    * The health badge of a session (#620).
    *
@@ -118,7 +135,8 @@
    *     thresholds alone are exactly what flagged a session with three quarters of its window free.
    *   - Handoff Recommended comes from the fill alone: the last turn's input against the model's window,
    *     at or above the global threshold (E1). No minimum number of turns — the fill measures the thing
-   *     a turn count stood in for. A fill from before a compaction (`fill.compacted`, #698) raises none.
+   *     a turn count stood in for. Where the CLI's compaction point is known, the threshold is a share of the way
+   *     there (#957): a recommendation after the compaction would come too late. A fill from before a compaction (`fill.compacted`, #698) raises none.
    *   - The old thresholds stay, and on their own they raise Marathon Risk at most (E2); Growing is unchanged.
    *
    * `options.handoffPercent` is the global setting, passed in by the caller; absent or invalid means the default.
@@ -136,8 +154,9 @@
     const percent = numberValue(fill.percent);
     // A fill from before a compaction is not a reason to hand off (#698): the compaction has just freed the
     // window, and the figure is only what it held before.
-    if (!fill.compacted && percent >= handoffPercent(options)) {
-      const fillReason = { key: 'context-fill', label: `${Math.round(percent)} % of the context window used` };
+    if (!fill.compacted && contextRoomPercent(fill) >= handoffPercent(options)) {
+      const point = compactionPointText(fill);
+      const fillReason = { key: 'context-fill', label: `${Math.round(percent)} % of the context window used${point ? ` (${point})` : ''}` };
       return { ...HEALTH_STATES.handoffRecommended, reasons: [fillReason, ...reasons] };
     }
     if (reasons.length >= 1) return { ...HEALTH_STATES.marathonRisk, reasons };
@@ -418,6 +437,8 @@ Known local context from Switchboard:
     HEALTH_THRESHOLDS,
     DEFAULT_CONTEXT_FILL_HANDOFF_PERCENT,
     getSessionHealth,
+    contextRoomPercent,
+    compactionPointText,
     buildHandoffTemplate,
     buildHandoffRequestPrompt,
     resolveHandoffPrompt,

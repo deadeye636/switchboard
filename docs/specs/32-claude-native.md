@@ -818,7 +818,9 @@ calls and one background agent. What the stream carries, all as `system` lines t
   running. Sent for a task that has already ended, it also answers success.
 - **The session's figures**: the control request `{ subtype: 'get_context_usage' }` answers `totalTokens`,
   `maxTokens`, `percentage`, `model` and a breakdown by category. Every `result` line also carries
-  `modelUsage.<model>.contextWindow`, and `system/init` names the `model`.
+  `modelUsage.<model>.contextWindow`, and `system/init` names the `model`. Since 2.1.357 at the latest `maxTokens` is the
+  size the session auto-compacts at, not the model's window (#957); the app shows the full window and the compaction point beside it
+  ([spec 28](28-session-health.md#where-the-cli-compacts-957)).
   **Answering it costs no tokens** (measured on Claude Code 2.1.292, Haiku, through a logging proxy in
   front of the API): a fresh session left idle for 60 s sent two `HEAD /api/hello` and a burst of
   `/v1/messages/count_tokens` requests — the breakdown is counted per category — and no `/v1/messages` at
@@ -965,7 +967,7 @@ reads the last assistant line's `usage` from the transcript (`contextWindow`, sp
 the last API call's `input + cache_read + cache_creation`, the sum the transcript reader takes, within 1 to 8
 tokens. The system prompt, tools and memory files in the runtime's breakdown are already inside `cache_read`.
 For `opus`, `opus[1m]`, `sonnet` and `sonnet[1m]` the runtime's `maxTokens` matched the window
-`resolveClaudeWindow` picks.
+`resolveClaudeWindow` picks. That held before the CLI compacted 1M models early; see #957 in spec 28.
 
 What differed was WHEN. The line was asked only when a run settled, while the transcript gains a line with
 every API call. In one turn of five sequential `Read` calls the line stayed at 17 % while the sidebar read

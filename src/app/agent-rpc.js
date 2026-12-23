@@ -581,7 +581,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   function drawContext(context) {
     // The health badge reads the window this fill reports (`liveWindowOf`, #865): the sidebar is redrawn when the model or
     // the window CHANGED (the first fill, a `/model` typed in the composer, a pick), never per fill.
-    const moved = !state.context || state.context.window !== context.window || fillKey(state.context) !== fillKey(context);
+    const moved = !state.context || state.context.window !== context.window || state.context.compactAtTokens !== context.compactAtTokens || fillKey(state.context) !== fillKey(context);
     state.context = context;
     sendOp(state, { op: 'context', context });
     if (moved) notifyWindowMoved();
@@ -2656,7 +2656,8 @@ async function setModel(sessionId, value) {
 function liveWindowOf(sessionId) {
   const state = stateFor(sessionId);
   const c = state && state.context;
-  return c && Number.isFinite(c.window) && c.window > 0 ? { windowTokens: c.window, model: c.modelId || null } : null;
+  if (!c || !Number.isFinite(c.window) || !(c.window > 0)) return null;
+  return { windowTokens: c.window, model: c.modelId || null, ...(c.compactAtTokens > 0 ? { compactAtTokens: c.compactAtTokens } : {}) };
 }
 
 // --- background tasks (#691) ---

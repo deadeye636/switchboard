@@ -3237,6 +3237,10 @@ body.restoring-sessions #restore-progress { display: flex; }
 .ssb-issue-toggle { font-size: 11px; border: 1px solid rgba(255, 255, 255, 0.1); }
 .ssb-issue-toggle[aria-pressed="true"] { background: rgba(97, 175, 239, 0.15); color: #61afef; border-color: rgba(97, 175, 239, 0.35); }
 .ssb-meter { height: 5px; margin: 2px 4px 5px; background: rgba(255, 255, 255, 0.08); border-radius: 3px; overflow: hidden; }
+/* Where the CLI compacts (#957): a line on a plain meter, the start of the last part on a stacked bar. */
+.ssb-meter, .conversation-ctx-meter { position: relative; }
+.ssb-meter > b, .conversation-ctx-meter > b { position: absolute; top: 0; bottom: 0; width: 2px; background: #e0a040; }
+.ssb-stack > i[data-kind="buffer"] { margin-left: auto; }
 .ssb-meter > i { display: block; height: 100%; background: var(--status-running); }
 .ssb-figure { padding: 0 4px; }
 /* The context breakdown (#758). The slots are a validated categorical order, checked against the sidebar's surface. */
@@ -5778,7 +5782,7 @@ mark.jsonl-search-hit-active {
 #flow-export-select:hover:not(:disabled) { border-color: rgba(255,255,255,0.2); color: #e0e0ec; }
 #flow-export-select:disabled { opacity: 0.5; cursor: default; }
 #flow-export-select option { background-color: #1e1e2a; color: #c0c0d0; }
-#flow-status { color: #7a7a90; font-size: 12px; }
+#flow-status, #flow-compaction { color: #7a7a90; font-size: 12px; }
 #flow-banner {
   flex-shrink: 0;
   max-height: 96px;

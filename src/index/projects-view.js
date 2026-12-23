@@ -26,7 +26,7 @@ const LEGACY_SESSION_BACKEND = 'claude';
 // post-reconcile upkeep does, on a floor of its own.
 const worktreeDirs = require('./worktree-dirs');
 
-let PROJECTS_DIR, activeSessions, liveWindowOf = null;
+let PROJECTS_DIR, activeSessions, liveWindowOf = null, launchedOptionsOf = null;
 let getAllMeta, getAllCached, getAllFolderMeta, setFolderMeta;
 // #282: store folders whose head carried no derivable cwd (snapshot-only fork/clear transcripts).
 // buildProjectsAdmin runs on the 10s auto-hide throttle; without this a headless folder was re-derived
@@ -42,6 +42,7 @@ function init(ctx) {
   PROJECTS_DIR = ctx.PROJECTS_DIR;
   activeSessions = ctx.activeSessions;
   liveWindowOf = typeof ctx.liveWindowOf === 'function' ? ctx.liveWindowOf : null;
+  launchedOptionsOf = typeof ctx.launchedOptionsOf === 'function' ? ctx.launchedOptionsOf : null;
   getAllMeta = ctx.db.getAllMeta;
   getAllCached = ctx.db.getAllCached;
   getAllFolderMeta = ctx.db.getAllFolderMeta;
@@ -106,6 +107,8 @@ function contextFillFor(row, windowOf) {
   const windowTokens = answer ? Number(answer.windowTokens) : 0;
   if (!(windowTokens > 0)) return null;
   const fill = { usedTokens, windowTokens, percent: Math.round((usedTokens / windowTokens) * 100) };
+  // Where the CLI will compact (#957): beside the fill, whose base stays the full window.
+  if (Number(answer.compactAtTokens) > 0) fill.compactAtTokens = Number(answer.compactAtTokens);
   if (Number(row.compactedSinceLastTurn) === 1 || row.compactedSinceLastTurn === true) fill.compacted = true;
   return fill;
 }
@@ -191,7 +194,7 @@ function buildProjectsFromCache(showArchived) {
   // the archive filter.
   // The window of each row's last turn, asked with the user's per-backend variables and the stored launch options
   // (#620). Built once per build; the layering is `src/index/context-window.js`, shared with the Flow tab.
-  const resolver = createContextWindowResolver(getSetting, { liveWindowOf: liveWindowOf, reportedWindowOf: (id) => readReportedWindow(metaMap.get(id)?.reportedWindow), listBackends: () => backends.list() });
+  const resolver = createContextWindowResolver(getSetting, { liveWindowOf, launchedOptionsOf, reportedWindowOf: (id) => readReportedWindow(metaMap.get(id)?.reportedWindow), listBackends: () => backends.list() });
 
   // Which backends may launch right now (#670) — ready, enabled and not known to be missing — resolved once
   // per build and only when a row needs it (one with a transport or a stored view), because `list()` asks

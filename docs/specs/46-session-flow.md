@@ -211,6 +211,9 @@ shell, so closing the viewer in one window must not cancel another's read): `get
 - **Worker.** One per request, `resourceLimits` 256 MB old / 32 MB young generation, a 30 s wall-clock timeout (`unref`), a generation counter
   per window and session dropping stale replies, `terminateAll()` in the quit teardown before the database closes. The worker loads the backend registry
   (about 170 ms measured) and then only the one backend's reader.
+- **The compaction point (#957).** Where it is known, the toolbar says "Compacts at 367k of 1.0M". It is about the session as it
+  runs now, so main puts it on the answer (`snapshot.compaction`, `{ atTokens, windowTokens }` or null) and on no step, and the
+  JSON export leaves it out. Spec 28 says where it comes from.
 - **The window hint.** Main resolves the session's context window as the health badge does (`src/index/context-window.js`) and passes it
   to the worker; the reader prefers it (`estimated`, "from the session's settings"), the model name is the fallback. On this request
   path the hint uses only the descriptor's `contextWindowAsync` (Claude: the settings files through `fs.promises`); a backend without

@@ -750,6 +750,8 @@ module.exports = {
   contextWindow,
   // The same answer without a synchronous read, for the Flow tab's request path (#826).
   contextWindowAsync,
+  // Where a session with these launch options compacts by itself (#957), null without a fixed size.
+  compactionPoint: modelWindows.compactionPoint,
   // What a hook payload says about the window, kept by the core and handed back as `row.reportedWindow` (#931).
   readContextReport: modelWindows.readContextReport,
   // The launch option a RESUME of this session should carry (#754), as `{ options: { <key>: value }, label }`

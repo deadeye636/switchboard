@@ -79,11 +79,11 @@ function descriptorFor(row) {
  */
 async function windowHintFor(row, backend) {
   if (typeof ctx.getSetting !== 'function') return null;
-  const answer = await createContextWindowResolver(ctx.getSetting, { liveWindowOf: ctx.liveWindowOf, reportedWindowOf: ctx.reportedWindowOf, listBackends: () => backends.list() }).windowOfAsync(row, backend);
+  const answer = await createContextWindowResolver(ctx.getSetting, { liveWindowOf: ctx.liveWindowOf, reportedWindowOf: ctx.reportedWindowOf, launchedOptionsOf: ctx.launchedOptionsOf, listBackends: () => backends.list() }).windowOfAsync(row, backend);
   const windowTokens = answer ? Number(answer.windowTokens) : 0;
   const model = answer && typeof answer.model === 'string' && answer.model ? answer.model : null;
   // `reportedAt`: the CLI said it itself, at that time (#931); the reader decides which requests that covers.
-  return windowTokens > 0 ? { windowTokens, ...(model ? { model } : {}), ...(Number(answer.reportedAt) > 0 ? { reportedAt: Number(answer.reportedAt) } : {}) } : null;
+  return windowTokens > 0 ? { windowTokens, ...(model ? { model } : {}), ...(Number(answer.reportedAt) > 0 ? { reportedAt: Number(answer.reportedAt) } : {}), ...(Number(answer.compactAtTokens) > 0 ? { compactAtTokens: Number(answer.compactAtTokens) } : {}) } : null;
 }
 
 // --- fingerprints (size, mtime, a hash of the first 4 KB) ---
@@ -372,6 +372,8 @@ async function getSessionFlow(sessionId, senderId, { remember: keep = true } = {
   }
   const snapshot = outcome.snapshot;
   if (generations.get(key) === gen) generations.delete(key);   // the newest read is done: nothing left to supersede
+  // Where the session compacts next (#957): about the session as it is now, so it sits beside the steps and on none of them.
+  snapshot.compaction = windowHint && windowHint.compactAtTokens ? { atTokens: windowHint.compactAtTokens, windowTokens: windowHint.windowTokens } : null;
   snapshot.fingerprint = fingerprint ? { size: fingerprint.size, mtimeMs: fingerprint.mtimeMs, head: fingerprint.head } : null;
   if (fingerprint && Array.isArray(outcome.files) && outcome.files.length) {
     fingerprint.files = new Map(outcome.files.filter(f => f && typeof f.file === 'string' && Number.isFinite(f.size)).slice(0, MAX_SUB_FILES).map(f => [f.file, f.size]));
