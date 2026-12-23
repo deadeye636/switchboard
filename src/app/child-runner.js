@@ -85,7 +85,13 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     return null;
   }
   const callerId = () => idOfTag(callerTag);
-  const sessionIdOf = (rec) => (rec.session ? idOfTag(rec.session._terminalTag) || rec.sessionId : rec.sessionId);
+  // The id is kept on the record: an ended session has left the live map, and the id it was started under names no
+  // transcript once the runtime gave it another.
+  const sessionIdOf = (rec) => {
+    const now = rec.session ? idOfTag(rec.session._terminalTag) : null;
+    if (now) rec.sessionId = now;
+    return rec.sessionId;
+  };
 
   function targets() {
     let list = [];
@@ -200,6 +206,7 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
   function observerFor(rec) {
     const shared = {
       onBusy(busy, outcome) {
+        sessionIdOf(rec);   // the session is live here; a process that ends by itself later cannot be asked
         if (busy) { rec.sawBusy = true; return; }
         // An idle before the turn began is the start settling, not the end of the child's turn.
         if (!rec.sawBusy || rec.state !== 'running') return;

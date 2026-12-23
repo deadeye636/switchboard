@@ -275,6 +275,31 @@ test('a caller re-keyed while the session starts is linked under its new id', as
   assert.equal(w.session()._spawnedBy, 'caller-new');
 });
 
+// The runtime names the session itself (Codex): the review's id changes while it starts, and once it has ended it is gone
+// from the live map. The answer has to keep naming the id its transcript is under, which readSession takes.
+test('an ended review keeps the id its runtime gave it, however it ended', async () => {
+  for (const end of ['turn', 'process']) {
+    const w = world();
+    const observe = w.ctx.agentRpc.observe;
+    let seen = null;
+    w.ctx.agentRpc.observe = (id, obs) => { seen = obs; return observe(id, obs); };
+    const id = await startOk(w);
+    const launchId = w.calls.open[0].id;
+    const session = w.activeSessions.get(launchId);
+    w.activeSessions.delete(launchId);
+    w.activeSessions.set('runtime-id', session);
+    seen.onBusy(true);
+    seen.onEntry({}, 'Done.');
+    if (end === 'turn') seen.onBusy(false);
+    session.exited = true;
+    w.activeSessions.delete('runtime-id');
+    if (end === 'process') seen.onExit();
+    const r = w.runner.result(id).result;
+    assert.equal(r.state, end === 'turn' ? 'done' : 'stopped');
+    assert.equal(r.sessionId, 'runtime-id', end);
+  }
+});
+
 test('a session that cannot be observed, or does not take the prompt, is stopped once and leaves nothing running', async () => {
   const cases = [
     [(w) => { w.ctx.agentRpc.observe = () => false; }, SENTENCES.notStarted, 0],
