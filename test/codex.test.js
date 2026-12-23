@@ -190,7 +190,7 @@ test('descriptor: codex is Axis-B, ready, monogram Cx, with its own configFields
   const ids = codex.configFields.map(f => f.id);
   assert.deepStrictEqual(ids.sort(), [
     'addDirs', 'approvalMode', 'browserTools', 'configOverrides', 'diffTool', 'discoveryTools', 'effort', 'localProvider', 'model', 'oss', 'profile',
-    'reviewTools', 'sandbox', 'search', 'taskTools',
+    'reviewTools', 'sandbox', 'search', 'sshTools', 'taskTools',
   ]);
 });
 

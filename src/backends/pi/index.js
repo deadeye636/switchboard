@@ -195,6 +195,8 @@ const configFields = [
     ...appToolTexts.taskTools({ approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
   { id: 'browserTools', label: 'Offer the browser tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.browserTools({ approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
+  { id: 'sshTools', label: 'Offer the SSH tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.sshTools({ approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
 ];
 
 /** Is pi actually installed? */

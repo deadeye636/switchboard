@@ -1,5 +1,5 @@
 'use strict';
-// How a call to the app's own browser tools reads in the session flow (#952, spec 52 "In the flow"), once for every reader.
+// How a call to the app's own browser and SSH tools reads in the session flow (#952, spec 52 "In the flow"; #954), once for every reader.
 //
 // The app's tools are the app's, so naming them here names no CLI. A reader brings its own format down to `(tool name,
 // arguments)` and asks; `null` means "not one of these, word it yourself". Only the fields named per tool below are ever read:
@@ -28,6 +28,12 @@ const WORDS = {
   browserNetwork: () => ['read the network list'],
   browserEval: () => ['run a script'],
   browserClose: () => ['end'],
+  // The command and the file are what the reader of the flow wants to see (#954), so they are named.
+  sshHosts: () => ['list the hosts'],
+  sshRun: (a) => [`on ${text(a.host, 60) || 'a host'}:`, text(a.command, 300) || 'run a command'],
+  sshUpload: (a) => [`on ${text(a.host, 60) || 'a host'}:`, 'upload', text(a.local), 'to', text(a.remote) || 'the host'],
+  sshDownload: (a) => [`on ${text(a.host, 60) || 'a host'}:`, 'download', text(a.remote), 'to', text(a.local) || 'the project'],
+  sshResult: () => ['ask for the result'],
 };
 
 /** -> { label, tool, input } | null */
@@ -35,10 +41,10 @@ function appToolStep(name, args) {
   if (typeof name !== 'string') return null;
   const at = name.lastIndexOf(PREFIX);
   const tool = at === 0 ? name.slice(PREFIX.length) : '';
-  if (!/^browser[A-Z]\w*$/.test(tool)) return null;
+  if (!/^(browser|ssh)[A-Z]\w*$/.test(tool)) return null;
   const words = Object.prototype.hasOwnProperty.call(WORDS, tool) ? WORDS[tool](args && typeof args === 'object' ? args : {}) : ['use'];
   const said = words.filter(Boolean).join(' ');
-  return { label: `Browser: ${said}`, tool: PREFIX + tool, input: said };
+  return { label: `${tool.startsWith('ssh') ? 'SSH' : 'Browser'}: ${said}`, tool: PREFIX + tool, input: said };
 }
 
 module.exports = { appToolStep, PREFIX };

@@ -46,7 +46,8 @@ const NON_PORTABLE_KEYS = ['windowBounds', 'detachedWindows', 'db_version'];
 // `mcpAccess` is a project's cross-project MCP grant (#918, spec 51 P5): it holds local paths, and a file somebody hands
 // you must not open a project to an agent. The stored grant stays: the merge keeps keys the file does not carry.
 // `browserAccess` (#952) lets an agent's browser open addresses without a question, so a file must not bring entries either.
-const IMPORT_DROPPED_KEYS = ['externalMcpServers', 'externalMcpPrune', 'forgeGhPath', 'forgeGlabPath', 'mcpAccess', 'browserAccess'];
+// `sshHosts`, `sshAccess`, `sshPath` and `sshAgent` (#954): hosts and folders an agent may use, a program that runs, and paths of this machine.
+const IMPORT_DROPPED_KEYS = ['externalMcpServers', 'externalMcpPrune', 'forgeGhPath', 'forgeGlabPath', 'mcpAccess', 'browserAccess', 'sshHosts', 'sshAccess', 'sshPath', 'sshAgent'];
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);

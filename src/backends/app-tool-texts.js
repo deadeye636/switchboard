@@ -1,6 +1,6 @@
 'use strict';
 
-// The words of the toggles that offer the app's OWN MCP tool groups (diff, discovery, review, tasks, browser) to an
+// The words of the toggles that offer the app's OWN MCP tool groups (diff, discovery, review, tasks, browser, ssh) to an
 // agent. The text is the same for every backend but a few clauses (how the tools reach the CLI, whose
 // approval still applies), so it is written ONCE here and each backend folder passes its own clauses in.
 // This module branches on no backend id: a difference a backend needs is an argument (CLAUDE.md reflex 5).
@@ -56,6 +56,14 @@ function browserTools({ approval }) {
   };
 }
 
+/** sshTools (#954, spec 53). `approval`: the CLI's own approval step, as a clause. */
+function sshTools({ approval }) {
+  return {
+    description: 'Lets the agent use the SSH hosts you set up for the project.',
+    more: `The agent sees the hosts by name, runs commands there and copies files. It never sees an address, a user name or a key. You set the hosts up under SSH hosts in the settings. The first use of a host in a project asks you: once, always or not at all; a host marked as production asks before every command and every copy. What a host answers goes to the agent and with it to the agent's vendor. Your keys stay in your password manager or in their files. This does not stop an agent that has a shell from calling ssh itself, and an unlocked password manager answers it. ${OFFER}, and ${approval}.`,
+  };
+}
+
 /**
  * The whole `runEndMessages` field (#941), for the backends driven over a pipe: only such a session has a queue the app's
  * message can wait in, so a terminal backend does not declare it. Its value is read by `src/app/terminal/spawn.js`.
@@ -86,4 +94,4 @@ function callerChoiceFields({ effortOption, effortWord, modelNote = '', fixed = 
   return { fields, childChoices: { model: { option: 'model', releasedBy: 'callerModels' }, effort: { option: effortOption, releasedBy: 'callerEfforts' } } };
 }
 
-module.exports = { diffTool, discoveryTools, reviewTools, taskTools, browserTools, runEndMessagesField, callerChoiceFields };
+module.exports = { diffTool, discoveryTools, reviewTools, taskTools, browserTools, sshTools, runEndMessagesField, callerChoiceFields };

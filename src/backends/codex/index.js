@@ -138,6 +138,8 @@ const configFields = [
     ...appToolTexts.taskTools({ approval: 'Codex\' own approval prompt still runs' }) },
   { id: 'browserTools', label: 'Offer the browser tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.browserTools({ approval: 'Codex\' own approval prompt still runs' }) },
+  { id: 'sshTools', label: 'Offer the SSH tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.sshTools({ approval: 'Codex\' own approval prompt still runs' }) },
 ];
 
 /**

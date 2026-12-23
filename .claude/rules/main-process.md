@@ -263,8 +263,11 @@ one that does not exist give the same sentence. Since #918 T5 a call may name a 
 `browser-view.js` (the built-in browser's pages — #952, spec 52: one native view per session, parked in a hidden `BaseWindow` until a pane shows it, the one navigation guard, the profile per project, the pane's IPC; Electron through ctx. `endAll()` runs when the main window closes and `shutdown()` in the teardown, or the hidden window holds the app open),
 `browser-page.js` (one such page over the DevTools protocol: snapshot, click, type, wait, console, network, script; pure over a `send` function),
 `browser-access.js` (the lists `browserAccess` of the global and a project's settings, their one writer and their IPC; `settings.js` re-attaches the stored ones on every write the renderer asks for),
-`consent.js` (allow once / always / deny for an agent's action: one box at a time, 45 s, answers per session in memory, "always" through the caller's `write`; it draws through `project-access.js`'s door and knows no browser, so #954 can use it),
-`flow-app-events.js` (the browser's recorded questions as steps of a flow snapshot, called by `session-flow.js`),
+`consent.js` (allow once / always / deny for an agent's action: one box at a time, 45 s, answers per session in memory, "always" through the caller's `write`; it draws through `project-access.js`'s door and knows no browser and no host; `every: true` asks about this one action and remembers nothing, #954),
+`ssh-hosts.js` (the SSH hosts agents may use — #954, spec 53: the list, its rules on save and on read, the grants and the added folders; the one writer of `sshHosts`, `sshAccess`, `sshPath`, `sshAgent`, which `settings.js` re-attaches and an import drops. #40 needs the same list),
+`ssh-exec.js` (runs the installed `ssh` / `scp` / `ssh-add`: the config per run, the known keys, cutting, ending the process tree; asks nobody and knows no session),
+`ssh-service.js` (one object per registration over those two and `consent.js`: the questions, the jobs that answer after 45 s with an id, the local path check, the record without the command; and the settings pages' IPC. The question of a page's Test is drawn in the settings window, so `settings.html` loads `project-access-ask.js`),
+`flow-app-events.js` (the browser's and the SSH hosts' recorded questions as steps of a flow snapshot, called by `session-flow.js`),
 `review-runner.js` (one agent asks another backend for a read-only second opinion — #507 slice 2b, spec 39; a factory
 per registration like the discovery reader. It opens the review session through `openTerminal` with the target's
 read-only profile as session options, follows it with `agentRpc.observe` (no view), sends one turn, keeps the last
@@ -673,6 +676,7 @@ line there, in the same commit.
 | What a session changed since the last review: the Changes group, Details, Clear, the timeline, a diff by row id (#870) | `src/app/session-changes.js` |
 | A project's VS Code tasks, read-only, as plain rows for the launch popover (#616) | `src/app/vscode-tasks.js` |
 | The built-in browser: its pages and the pane's place and controls / its address lists (#952) | `src/app/browser-view.js` / `src/app/browser-access.js` |
+| The SSH hosts agents may use: the list, the test, the folders, the program (#954) | `src/app/ssh-service.js` |
 | A task's row: remove the worktree it worked in, named by the session (#804, spec 41) | `src/app/task-actions.js` |
 | **None of the above** | a **new** `src/app/<area>.js` — not `main.js` |
 

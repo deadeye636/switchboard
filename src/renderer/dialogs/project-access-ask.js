@@ -33,14 +33,14 @@
   /** The kit's result -> the index main sent the buttons in. Anything but an affirmative answer is Deny, the last one. */
   function answerIndex(result, count = 3) {
     if (result === true) return 0;
-    if (result === 'secondary') return 1;
+    if (result === 'secondary' && count > 2) return 1;
     if (result === 'tertiary' && count === 4) return 2;
     return count - 1;
   }
 
   /**
    * Listen for asks on `api` and draw each with `show` (the dialog kit). Returns a function that stops listening and
-   * closes what is open. A malformed ask (no id, not three or four buttons) is ignored; main's deadline settles it.
+   * closes what is open. A malformed ask (no id, not two to four buttons) is ignored; main's deadline settles it.
    */
   function bindProjectAccessAsk(api, show) {
     if (!api || typeof api.onProjectAccessAsk !== 'function' || typeof api.answerProjectAccessAsk !== 'function') return () => {};
@@ -50,7 +50,7 @@
       if (!ask || typeof ask.id !== 'string' || !ask.id || open.has(ask.id)) return;
       const buttons = Array.isArray(ask.buttons) ? ask.buttons.map(String) : [];
       const count = buttons.length;
-      if (count !== 3 && count !== 4) return;
+      if (count < 2 || count > 4) return;
       const id = ask.id;
       const control = new AbortController();
       open.set(id, control);
@@ -59,7 +59,7 @@
         title: typeof ask.title === 'string' && ask.title ? ask.title : TITLE,
         message,
         confirmLabel: buttons[0],
-        secondaryLabel: buttons[1],
+        ...(count > 2 ? { secondaryLabel: buttons[1] } : {}),
         ...(count === 4 ? { tertiaryLabel: buttons[2] } : {}),
         cancelLabel: buttons[count - 1],
         initialFocus: 'cancel',

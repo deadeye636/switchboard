@@ -95,6 +95,7 @@
           <button class="settings-nav-item" data-cat="launchers">Custom launchers</button>
           <button class="settings-nav-item" data-cat="tags">Tags</button>
           ${window.settingsInstructions.navHtml()}
+          ${window.settingsSsh ? window.settingsSsh.navHtml() : ''}
           ${window.settingsPlugins.navHtml('global')}
           <div class="settings-nav-sep"></div>
           <div class="settings-nav-head">App</div>
@@ -1283,6 +1284,7 @@
             </section>
 ${window.settingsPlugins.sectionsHtml('global')}
 ${window.settingsInstructions.sectionHtml('global')}
+${window.settingsSsh ? window.settingsSsh.sectionHtml('global') : ''}
 
             <!-- ===== Tags (#138) ===== -->
             <section class="settings-cat" data-cat="tags">

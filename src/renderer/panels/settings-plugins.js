@@ -36,7 +36,7 @@
   // The categories a deep link may land on (`openSettingsWindow(scope, path, { cat })`); main validates the same list.
   // `instructions` is panels/settings-instructions.js (#823 T6): its own nav item, not part of this group.
   // `backends` is the welcome tour's gear on a backend row (#873); the global window's nav holds it.
-  const SEED_CATS = [CATS.plugins, CATS.apps, CATS.skills, CATS.agents, CATS.commands, CATS.rules, CATS.globalMcps, CATS.projectMcps, CATS.marketplace, 'instructions', 'idle-maintenance', 'backends'];
+  const SEED_CATS = [CATS.plugins, CATS.apps, CATS.skills, CATS.agents, CATS.commands, CATS.rules, CATS.globalMcps, CATS.projectMcps, CATS.marketplace, 'instructions', 'ssh', 'idle-maintenance', 'backends'];
 
   function navHtml(scope) {
     const mcps = scope === 'project' ? CATS.projectMcps : CATS.globalMcps;
@@ -180,6 +180,7 @@
     }
 
     // Instructions (#823 T6): its own nav item, mounted over the same kit; its badge is written through `setCount`.
+    if (window.settingsSsh) window.settingsSsh.bind(body, signal, { scope, projectPath, setCount: (cat, n) => setCount(body, cat, n) });
     if (window.settingsInstructions) {
       window.settingsInstructions.bind(body, signal, {
         scope, projectPath, setCount: (cat, n) => setCount(body, cat, n), mayLeave: () => ctl.leave(),

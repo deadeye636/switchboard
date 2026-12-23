@@ -284,6 +284,22 @@ contextBridge.exposeInMainWorld('api', {
   browserPlace: (sessionId, rect) => ipcRenderer.send('browser-place', sessionId, rect),
   browserPaneOpen: (sessionId, open) => ipcRenderer.send('browser-pane-open', sessionId, open),
   browserCover: (sessionId, covered) => ipcRenderer.send('browser-cover', sessionId, covered),
+  // SSH hosts for agents (#954, spec 53): the settings pages' doors.
+  sshHostsGet: (args) => ipcRenderer.invoke('ssh-hosts-get', args),
+  sshHostSave: (host) => ipcRenderer.invoke('ssh-host-save', host),
+  sshHostRemove: (id) => ipcRenderer.invoke('ssh-host-remove', id),
+  sshHostAllow: (args) => ipcRenderer.invoke('ssh-host-allow', args),
+  sshHostTest: (host) => ipcRenderer.invoke('ssh-host-test', host),
+  sshAgentKeys: () => ipcRenderer.invoke('ssh-agent-keys'),
+  sshConfigNames: () => ipcRenderer.invoke('ssh-config-names'),
+  sshProgramSet: (args) => ipcRenderer.invoke('ssh-program-set', args),
+  sshFolderAdd: (args) => ipcRenderer.invoke('ssh-folder-add', args),
+  sshFolderRemove: (args) => ipcRenderer.invoke('ssh-folder-remove', args),
+  onSshHostsChanged: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('ssh-hosts-changed', handler);
+    return () => ipcRenderer.removeListener('ssh-hosts-changed', handler);
+  },
   browserAccessGet: (args) => ipcRenderer.invoke('browser-access-get', args),
   browserAccessSet: (args) => ipcRenderer.invoke('browser-access-set', args),
   onBrowserChanged: (cb) => {

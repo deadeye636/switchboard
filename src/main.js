@@ -599,6 +599,7 @@ projects.init({
   // The backend registry — trust and remap are BACKEND business now (#171): each declares whether it has
   // a project-trust gate and how to move its own transcripts. No backend id is named in projects.js.
   backends,
+  projectMoved: (from, to) => sshHosts.projectMoved(from, to),
   db: {
     getSetting, setSetting, deleteSetting,
     deleteCachedFolder, deleteSearchFolder,
@@ -1418,16 +1419,52 @@ const browserAccess = require('./app/browser-access').createBrowserAccess({
   log,
 });
 browserAccess.registerIpc(ipcMain);
+// One question at a time in the app, whichever feature asks it (#952, #954).
+const agentConsent = require('./app/consent').createConsent({ ...projectAccessWiring.door, isQuitting: () => appQuitting, log });
 const browserService = require('./app/browser-view').createBrowserService({
   electron: { WebContentsView, BaseWindow, BrowserWindow, session },
   access: browserAccess,
-  consent: require('./app/consent').createConsent({ ...projectAccessWiring.door, isQuitting: () => appQuitting, log }),
+  consent: agentConsent,
   windows: () => BrowserWindow.getAllWindows(),
   record: (sessionId, label, entry) => timeline.recordLifecycle(sessionId, 'browser-permission', label, entry, true),
   hash: (owner) => require('crypto').createHash('sha256').update(require('./app/path-containment').pathKey(owner)).digest('hex').slice(0, 16),
   log,
 });
 browserService.registerIpc(ipcMain);
+
+// SSH hosts for agents (#954, spec 53): the list, the installed programs and the per-session half the spawn path builds through `createSsh`.
+const sshHosts = require('./app/ssh-hosts').createSshHosts({
+  getGlobalSettings: () => getSetting('global'),
+  mergeGlobalSettings: (partial) => setSetting('global', { ...(getSetting('global') || {}), ...partial }),
+  getProjectBlob: settings.getProjectBlob,
+  persistProjectBlob: settings.persistProjectBlob,
+  projectOwners: () => [...getProjectStates().keys()],
+  notifyChanged: () => {
+    for (const w of BrowserWindow.getAllWindows()) {
+      try { if (!w.isDestroyed()) w.webContents.send('ssh-hosts-changed'); } catch { /* a closing window */ }
+    }
+  },
+  log,
+});
+const sshExec = require('./app/ssh-exec').createSshExec({
+  dataDir: require('./db/connection').DATA_DIR, home: os.homedir(), platform: process.platform, env: () => process.env,
+  settings: () => getSetting('global') || {}, spawn: require('child_process').spawn, log,
+});
+sshExec.sweep();
+const sshService = require('./app/ssh-service').createSshService({
+  hosts: sshHosts,
+  exec: sshExec,
+  consent: agentConsent,
+  record: (sessionId, kind, label, detail) => timeline.recordLifecycle(sessionId, kind, label, detail, true),
+  isForeignNetworkFile: (p) => isForeignNetworkFile(p),
+  windowOf: (sender) => BrowserWindow.fromWebContents(sender),
+  pickFolder: async (win) => {
+    const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Folder agents may copy files from and to' });
+    return r.canceled ? null : r.filePaths[0] || null;
+  },
+  log,
+});
+sshService.registerIpc(ipcMain);
 
 // Where a handoff packet lives (#468). Files in the project rather than rows in the database, so this
 // module owns the directories, the file format, and getting the old rows out of the table before it goes.
@@ -2531,6 +2568,8 @@ spawn.init({
   createTaskRunner: (scope) => require('./app/task-runner').createTaskRunner({ ...scope, maxMs: Number(process.env.SWITCHBOARD_TASK_MAX_MS) || undefined, ctx: { listTargets: () => require('./backends/review-targets').taskTargets(backends.list(), backends.launchableIds()), openTerminal: (...args) => spawn.openTerminal(...args), agentRpc, activeSessions, stopSession, timeline, linkSession: (childId, parentId, kind) => setSpawnedBy(childId, parentId, kind), storedModel: (backendId, projectPath) => { const b = backends.get(backendId); return b ? (spawn.spawnOptionsFor(b, projectPath, {}).model || '') : ''; }, storedOptions: (backendId, projectPath) => { const b = backends.get(backendId); return b ? spawn.spawnOptionsFor(b, projectPath, {}) : {}; }, listModels: (backendId) => backendModels.listModels(backendId, ''), notifyProjectsChanged: () => notifyRendererProjectsChanged(), getAppQuitting: () => appQuitting, log, checkouts: taskWorktrees, projectTrust: (backendId) => { const b = backends.get(backendId); return b && b.projectTrust ? b.projectTrust : null; }, trustRequired: (backendId) => { const b = backends.get(backendId); return !!(b && b.trustBeforeStart === true); } } }),
   // #952: the session's browser behind the browser tools, one per registration.
   createBrowser: (scope) => browserService.forSession(scope),
+  // #954: and its SSH hosts.
+  createSsh: (scope) => sshService.forSession(scope),
   // #223 live re-binding: where a backend may put its per-spawn binding file (userData — never the
   // user's own CLI config), the URL its hook posts to, and the way to forget a dead terminal's claim.
   bindingDir: path.join(app.getPath('userData'), 'clear-bindings'),

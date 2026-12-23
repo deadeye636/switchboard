@@ -1,10 +1,10 @@
 'use strict';
-// The questions the app asked about the built-in browser, as steps of the session flow (#952, spec 52 E6).
+// The questions the app asked about the built-in browser and the SSH hosts, as steps of the session flow (#952, #954).
 //
 // They are in no transcript: the app asked them and recorded the answer in the session's timeline. Main adds them to the
 // snapshot after the read, so the Flow tab and every export (which all start from the snapshot) show them. Pure.
 
-const KIND = 'browser-permission';
+const KINDS = ['browser-permission', 'ssh-permission'];
 const MAX = 200;
 
 /** Adds one `event` step per recorded question to the main lane, behind the last step that is not later. Mutates and answers `snapshot`. */
@@ -13,8 +13,8 @@ function withAppEvents(snapshot, events) {
   const main = lanes.find((l) => l.kind === 'main') || lanes[0];
   if (!main || !Array.isArray(snapshot.steps) || !snapshot.steps.length || !Array.isArray(events)) return snapshot;
   const picked = events
-    .filter((e) => e && e.kind === KIND)
-    .map((e) => ({ ts: typeof e.at === 'number' ? e.at : Date.parse(e.at), label: String(e.label || 'Browser asked'), entry: String(e.detail || '') }))
+    .filter((e) => e && KINDS.includes(e.kind))
+    .map((e) => ({ ts: typeof e.at === 'number' ? e.at : Date.parse(e.at), label: String(e.label || 'Asked'), entry: String(e.detail || '') }))
     .filter((e) => Number.isFinite(e.ts))
     .sort((a, b) => a.ts - b.ts)
     .slice(-MAX);
@@ -38,4 +38,4 @@ function withAppEvents(snapshot, events) {
   return snapshot;
 }
 
-module.exports = { withAppEvents, KIND };
+module.exports = { withAppEvents, KINDS };

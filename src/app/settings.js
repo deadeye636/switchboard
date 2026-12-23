@@ -634,10 +634,10 @@ function persistProjectBlob(ownerPath, value) {
  * that sends its own cannot change it (P8). Not in `persistSettingsBlob`: the grant door writes through that.
  * A value that is no object is left to the ordinary write. `current` is the stored blob (read here when not given).
  * `browserAccess` (#952, the built-in browser's address lists) is the same case, in the global blob too: "Always allow" writes it
- * while a settings window may be open over an older copy.
+ * while a settings window may be open over an older copy. So are `sshHosts` and `sshAccess` (#954, the SSH hosts and what may use them).
  */
 function reattachProjectGrant(key, value, current) {
-  const owned = key === 'global' ? ['browserAccess'] : typeof key === 'string' && key.startsWith('project:') ? ['mcpAccess', 'browserAccess'] : [];
+  const owned = key === 'global' ? ['browserAccess', 'sshHosts', 'sshAccess', 'sshPath', 'sshAgent'] : typeof key === 'string' && key.startsWith('project:') ? ['mcpAccess', 'browserAccess', 'sshAccess'] : [];
   if (!owned.length) return value;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   let stored = current;

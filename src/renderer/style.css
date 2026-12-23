@@ -152,6 +152,9 @@ input:focus-visible {
   overflow-wrap: anywhere;
 }
 
+/* What an agent wants to run is shown as it will run: runs of spaces stay. */
+[data-project-access-ask] .control-dialog p { white-space: pre-wrap; }
+
 .control-dialog-danger {
   border-color: rgba(224,80,112,0.35);
 }
@@ -12790,6 +12793,15 @@ details.settings-adv.backend-env-adv #lc-env-add { margin: 4px 16px 14px; }
 .sv-block-add .settings-action-btn { flex: none; white-space: nowrap; }
 .sv-block-msg:empty { display: none; }
 .sv-block-msg { padding: 0 18px 12px; color: #e08a8a; }
+.sv-mcp-form .sv-block-msg { padding: 0; }
+.sv-block-msg.sv-ssh-good { color: #4cc38a; }
+.sv-block-card .settings-field-control.sv-mcp-row { align-self: center; }
+.sv-ssh-form .sv-mcp-form { margin-top: 12px; }
+.sv-ssh-form .sv-mcp-form-group:not([hidden]) { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; }
+.sv-ssh-form .sv-mcp-form-group > .settings-hint, .sv-ssh-form .sv-mcp-form-group > .sv-mcp-chips { grid-column: 1 / -1; padding-left: 0; }
+.sv-ssh-form .sv-mcp-form-field[hidden], .sv-ssh-form .sv-mcp-chips[hidden], .sv-ssh-form .settings-hint:empty { display: none; }
+.sv-ssh-switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.sv-ssh-program .settings-input { min-width: 260px; }
 .sv-mcp-cards { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
 .sv-mcp-card {
   display: flex;

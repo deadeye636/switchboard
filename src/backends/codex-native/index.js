@@ -42,7 +42,7 @@ const SKILL_MARKER = new RegExp(`(?:^|\\s)\\$([A-Za-z0-9](?:[\\w.:-]*[\\w-])?)${
 // open a group of the per-spawn MCP server (spec 49, "The app's MCP servers", #911); a group opens only for a toggle declared here.
 // `diffTool` is back since #912: a decision later than Codex waits reaches it as a message (spec 49, "The diff group").
 const configFields = [
-  ...['model', 'effort', 'approvalMode', 'sandbox', 'diffTool', 'discoveryTools', 'reviewTools', 'taskTools', 'browserTools']
+  ...['model', 'effort', 'approvalMode', 'sandbox', 'diffTool', 'discoveryTools', 'reviewTools', 'taskTools', 'browserTools', 'sshTools']
     .map(id => codex.configFields.find(f => f.id === id)).filter(Boolean),
   // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
   appToolTexts.runEndMessagesField(),

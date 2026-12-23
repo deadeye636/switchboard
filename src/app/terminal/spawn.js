@@ -1238,6 +1238,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           if (mcpOptions.reviewTools === true && declares('reviewTools')) mcpGroups.push('review');
           if (mcpOptions.taskTools === true && declares('taskTools')) mcpGroups.push('tasks');
           if (mcpOptions.browserTools === true && declares('browserTools')) mcpGroups.push('browser');
+          if (mcpOptions.sshTools === true && declares('sshTools')) mcpGroups.push('ssh');
         }
         // Cross-project access (#918, spec 51): one check per registration that has a group which uses it, none for a
         // session a review or task started (it has no groups at all), released with the registration. A throw or a
@@ -1287,17 +1288,23 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         }
         if (mcpGroups.includes('tasks') && !tasks) mcpGroups.splice(mcpGroups.indexOf('tasks'), 1);
         // The session's browser (#952, spec 52) the same way. The id is a getter: a re-key must not lose the page.
-        let browser = null;
-        if (mcpGroups.includes('browser') && typeof ctx.createBrowser === 'function' && typeof backend.buildMcpInjection === 'function') {
-          const currentId = () => { try { return (session && session.realSessionId) || sessionId; } catch { return sessionId; } };
-          try {
-            browser = ctx.createBrowser({
-              tag: terminalTag, projectPath, sessionId: currentId,
-              getWindow: () => (ctx.windowForSession ? ctx.windowForSession(currentId()) : ctx.getMainWindow()),
-            });
-          } catch (err) { ctx.log.warn(`[spawn] the browser could not be built: ${err && err.name}`); }
-        }
-        if (mcpGroups.includes('browser') && !browser) mcpGroups.splice(mcpGroups.indexOf('browser'), 1);
+        // So are its SSH hosts (#954, spec 53).
+        const ownPart = (group, factory) => {
+          let part = null;
+          if (mcpGroups.includes(group) && typeof factory === 'function' && typeof backend.buildMcpInjection === 'function') {
+            const currentId = () => { try { return (session && session.realSessionId) || sessionId; } catch { return sessionId; } };
+            try {
+              part = factory({
+                tag: terminalTag, projectPath, sessionId: currentId,
+                getWindow: () => (ctx.windowForSession ? ctx.windowForSession(currentId()) : ctx.getMainWindow()),
+              });
+            } catch (err) { ctx.log.warn(`[spawn] the ${group} tools could not be built: ${err && err.name}`); }
+          }
+          if (mcpGroups.includes(group) && !part) mcpGroups.splice(mcpGroups.indexOf(group), 1);
+          return part;
+        };
+        const browser = ownPart('browser', ctx.createBrowser);
+        const ssh = ownPart('ssh', ctx.createSsh);
         // #912: how the session is told that a diff was decided after its call was answered; null where there is no way in.
         const notifySession = mcpGroups.includes('diff')
           ? createSessionNotice({
@@ -1315,7 +1322,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         const injection = await composeMcpInjection({
           backend, ctx, dir: ctx.bindingDir, tag: terminalTag, cwd: projectPath, options: mcpOptions,
           sources: [ownServerSource({
-            backend, groups: mcpGroups, discovery, review, tasks, browser, access, notifySession, registerSession: ctx.registerMcpHttpSession, sessionId, projectPath,
+            backend, groups: mcpGroups, discovery, review, tasks, browser, ssh, access, notifySession, registerSession: ctx.registerMcpHttpSession, sessionId, projectPath,
             // Honour the id the bridge passes (`entry.getWindow(entry.sessionId)`): a backend that adopts
             // its own session id re-keys the registration, and a closure over the launch-time id would then
             // resolve a window that no longer exists — the diff is sent nowhere, silently (#330).

@@ -94,7 +94,7 @@ test('a malformed ask is ignored, a repeated id opens no second box, unbind clos
   const t = setup();
   try {
     t.handlers.ask(null);
-    t.handlers.ask({ id: 'x', message: 'm', buttons: ['a', 'b'] });
+    t.handlers.ask({ id: 'x', message: 'm', buttons: ['a'] });
     t.handlers.ask({ message: 'm', buttons: ['a', 'b', 'c'] });
     assert.equal(t.doc.querySelectorAll('.control-dialog-overlay').length, 0);
     t.handlers.ask(t.ask);

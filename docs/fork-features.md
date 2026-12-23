@@ -533,6 +533,12 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   (allow once, always in this project, always everywhere, deny), and the lists sit on the MCP pages of the global and the project
   settings. The questions and the steps show in the Flow tab and its exports, without typed text. Clicked on the demo, once
   with Claude Haiku driving; Codex, Pi and agy have not used it yet. Spec: [`specs/52-built-in-browser.md`](specs/52-built-in-browser.md).
+- **SSH hosts for agents (#954)** — an opt-in `sshTools` launch option on the same callers adds an `ssh` group to the session's own MCP
+  endpoint: list the hosts, run a command, upload and download a file, ask for a result that took longer. A host is either set up in
+  Switchboard (one picked key of the SSH agent or a key file, jump hosts from the same list) or a name from the user's SSH config. The
+  installed `ssh` does the work. A host asks on first use (allow once, always in this project, always everywhere, deny), a production host
+  before every action; an unknown host key is confirmed by its fingerprint, a changed one is refused. The questions and calls show in
+  the Flow tab. Spec: [`specs/53-ssh-hosts.md`](specs/53-ssh-hosts.md).
 - **Tasks on another backend (#804)** — an opt-in `taskTools` launch option on the callers that have `reviewTools`
   adds a `tasks` group to the session's own MCP endpoint: `startTask` answers an id and a branch at once, `taskResult`
   answers running, `needs-input` while a question waits, or the result, and since #942 `cancelTask` stops it (worktree

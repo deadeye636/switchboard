@@ -37,6 +37,8 @@
        (tag delete, rebuild cache) and backends-panel.js (delete profile, secret/unresolved-ref
        warnings) need it here too, not just in the main window. -->
   <script src="dialogs/control-dialogs.js"></script>
+  <!-- The question an SSH host's Test asks about an unknown key (#954) is drawn in this window. -->
+  <script src="dialogs/project-access-ask.js"></script>
   <!-- session-health.js exposes window.DEFAULT_HANDOFF_PROMPT, used to prefill the
        Handoff prompt textarea. Must load BEFORE settings-panel.js. -->
   <script src="session/session-health.js"></script>
@@ -71,6 +73,7 @@
   <script src="panels/settings-browser-access.js"></script>
   <script src="panels/settings-external-mcp.js"></script>
   <script src="panels/settings-instructions.js"></script>
+  <script src="panels/settings-ssh.js"></script>
   <script src="panels/settings-plugins.js"></script>
   <!-- #835: the session sidebar's group names, for the Sessions category's list of sections to show. -->
   <script src="lib/sidebar-groups.js"></script>

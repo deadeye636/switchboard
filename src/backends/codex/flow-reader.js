@@ -299,9 +299,9 @@ function makeBuilder(laneId, sourceId, limits, shared, opts) {
       return appToolStep(full, argsOf(p.arguments));
     }
     const source = typeof p.input === 'string' ? p.input.slice(0, 64 * 1024) : '';
-    if (!source.includes('mcp__switchboard__browser')) return null;
+    if (!/mcp__switchboard__(?:browser|ssh)[A-Z]/.test(source)) return null;
     const found = [];
-    const re = /mcp__switchboard__browser\w+/g;
+    const re = /mcp__switchboard__(?:browser|ssh)[A-Z]\w+/g;
     let m;
     while (found.length < 8 && (m = re.exec(source))) {
       const open = /^\s*(?:["'`]\s*\])?\s*\(\s*\{/.exec(source.slice(re.lastIndex, re.lastIndex + 40));

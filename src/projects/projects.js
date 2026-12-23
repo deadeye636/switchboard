@@ -929,6 +929,10 @@ function remapProject(oldPath, newPath) {
     try { ctx.db.renameProjectRefs(oldPath, newPath); } catch (err) {
       ctx.log.warn('[remap] project refs move failed: ' + err.message);
     }
+    // Lists of project paths other modules keep (the SSH hosts, #954).
+    try { if (ctx.projectMoved) ctx.projectMoved(oldPath, newPath); } catch (err) {
+      ctx.log.warn('[remap] project lists move failed: ' + err.message);
+    }
     // The register moves with the project (#167). `renameProjectRefs` above already carries the
     // project_meta row over, hide flag and all — a hide the user made themselves is about the PROJECT,
     // and the project is what just moved. What must not survive is a TOMBSTONE sitting on the new path:

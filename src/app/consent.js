@@ -15,7 +15,7 @@ const TIMEOUT_MS = 45000; // a tool call may end at 60 s (spec 51), so the answe
 const MAX_WAITING = 5;
 
 // Whether the action may go ahead, and the word for what happened (the flow and the log use it).
-const PASS = new Set(['once', 'always', 'earlier', 'granted']);
+const PASS = new Set(['once', 'always', 'earlier', 'granted', 'allowed']);
 
 function createConsent(ctx) {
   const log = ctx.log || { info() {}, warn() {} };
@@ -40,7 +40,7 @@ function createConsent(ctx) {
       const window = getWindow();
       if (!window || !ctx.windowUsable(window)) return { answer: 'no-window' };
       const always = q.always || [];
-      const buttons = ['Allow once', ...always.map((a) => a.label), 'Deny'];
+      const buttons = [q.okLabel || (q.every ? 'Allow' : 'Allow once'), ...always.map((a) => a.label), 'Deny'];
       const deny = buttons.length - 1;
       let picked;
       try {
@@ -52,6 +52,7 @@ function createConsent(ctx) {
       if (down || released) return { answer: 'ended' };
       if (control.expired) return { answer: 'no-answer' };
       const i = picked ? picked.response : deny;
+      if (q.every) return { answer: i === 0 ? 'allowed' : 'deny' };
       if (i === 0) { answers.set(q.subject, 'once'); return { answer: 'once' }; }
       if (i > 0 && i < deny) {
         const wrote = always[i - 1].write();
@@ -63,10 +64,13 @@ function createConsent(ctx) {
       return { answer: 'deny' };
     }
 
-    /** -> { ok, answer, scope? }; answer: once | always | earlier | granted | deny | denied-earlier | no-answer | no-window | busy | ended */
+    /**
+     * `every`: this very action is asked about and nothing is remembered; its `subject` has to be its own.
+     * -> { ok, answer, scope? }; answer: once | always | allowed | earlier | granted | deny | denied-earlier | no-answer | no-window | busy | ended
+     */
     function ask(q) {
       const done = (r) => ({ ok: PASS.has(r.answer), ...r });
-      const before = answers.get(q.subject);
+      const before = q.every ? undefined : answers.get(q.subject);
       if (before) return Promise.resolve(done({ answer: before === 'once' ? 'earlier' : 'denied-earlier' }));
       if (asking.has(q.subject)) return asking.get(q.subject);
       if (down || released) return Promise.resolve(done({ answer: 'ended' }));
