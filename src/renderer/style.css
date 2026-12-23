@@ -7851,13 +7851,14 @@ details.settings-adv .settings-section > .settings-field:last-child { border-rad
 }
 .wt-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding-right: 8px; margin-right: -8px;
+  /* Out to the pane's edge, so the scrollbar runs beside the × and not under it. */
+  padding-right: 26px; margin-right: -26px;
 }
 /* The × sits over the pane's top-right corner, so the title keeps clear of it. */
 .wt-close {
   position: absolute;
   top: 14px;
-  right: 16px;
+  right: 20px;
   z-index: 1;
 }
 .wt-title { font-size: 16px; font-weight: 600; color: #d0d0e8; letter-spacing: -0.01em; padding-right: 28px; }
