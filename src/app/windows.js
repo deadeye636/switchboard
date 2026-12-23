@@ -176,6 +176,7 @@ function openSettingsWindow(scope, projectPath, seed) {
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), nodeIntegration: false, contextIsolation: true },
   });
   settingsWindow.setMenu(null);
+  keepLinksOutside(settingsWindow);
   settingsWindow.__settingsQuery = shownQueryKey(query);
   loadSettings(settingsWindow, query);
   settingsWindow.once('ready-to-show', () => {

@@ -1,6 +1,7 @@
 // A link in an app window opens in the system browser, never in the window itself: the page it leads to would replace
-// the app and run with the window's preload, so with `window.api`. For every window that loads the main shell: the main
-// one (windows.js) and the detached ones (detach.js, #950).
+// the app and run with the window's preload, so with `window.api`. Used by the main window and the settings (windows.js,
+// #955) and by the detached ones (detach.js, #950); the changes windows (vcs.js) do not use it yet. A page the app loads
+// itself (`loadFile`) does not pass through here.
 'use strict';
 
 function openOutside(url) {

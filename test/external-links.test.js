@@ -1,5 +1,5 @@
 'use strict';
-// #950: a link in the main window or a detached one opens in the browser and never replaces the app in that window.
+// #950: a link in the main, a detached or the settings window opens in the browser and never replaces the app in that window.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -18,8 +18,9 @@ test('a navigation is refused and handed out, a reload is let through', () => {
   assert.deepEqual(opened, ['https://example.org/', 'https://example.org/2']);
 });
 
-test('both kinds of window that load the main shell use it', () => {
+test('the main, the settings and the detached windows use it (#950, #955)', () => {
   const src = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', 'app', f), 'utf8');
   assert.match(src('windows.js'), /keepLinksOutside\(mainWindow\);/);
+  assert.match(src('windows.js'), /keepLinksOutside\(settingsWindow\);/);
   assert.match(src('detach.js'), /keepLinksOutside\(win\);/);
 });
