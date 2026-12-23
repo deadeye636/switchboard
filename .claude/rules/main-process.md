@@ -17,7 +17,7 @@ module being added), and the **small IPC handlers** that stayed on purpose (thin
 moving them buys churn).
 `GRANDFATHERED` in `test/main-no-new-ipc.test.js` is the list — count it there rather than here.
 
-`src/app/` holds `lifecycle.js` (boot, ordered teardown), `external-links.js` (a link in the main, a detached or the settings window opens in the browser, never in the window; #950, #955), `windows.js` (its settings-window seed carries `addon`
+`src/app/` holds `lifecycle.js` (boot, ordered teardown), `external-links.js` (a link in any window the app shows opens in the browser, never in the window; a new window calls `keepLinksOutside`; #950, #955, #956), `windows.js` (its settings-window seed carries `addon`
 and, since #803, a `cat` that is passed on only when it is in `SETTINGS_SEED_CATS` — the renderer's list of the
 Plugins group's views plus `instructions`, `idle-maintenance` and `backends` (the welcome tour's gear, #873), compared
 both ways by `test/settings-plugins.test.js`),

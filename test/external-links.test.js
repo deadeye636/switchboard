@@ -18,9 +18,18 @@ test('a navigation is refused and handed out, a reload is let through', () => {
   assert.deepEqual(opened, ['https://example.org/', 'https://example.org/2']);
 });
 
-test('the main, the settings and the detached windows use it (#950, #955)', () => {
-  const src = (f) => fs.readFileSync(path.join(__dirname, '..', 'src', 'app', f), 'utf8');
-  assert.match(src('windows.js'), /keepLinksOutside\(mainWindow\);/);
-  assert.match(src('windows.js'), /keepLinksOutside\(settingsWindow\);/);
-  assert.match(src('detach.js'), /keepLinksOutside\(win\);/);
+// Every `new BrowserWindow` under src/app needs its own call, so a window added later is caught here (#950, #955, #956).
+// flow-pdf.js is the exception: its hidden window has no preload and refuses every navigation itself.
+test('every window the app shows uses it', () => {
+  const dir = path.join(__dirname, '..', 'src', 'app');
+  const files = fs.readdirSync(dir, { recursive: true }).map(String).filter((f) => f.endsWith('.js') && path.basename(f) !== 'flow-pdf.js');
+  const seen = {};
+  for (const f of files) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    const windows = (src.match(/new (?:ctx\.)?BrowserWindow\(\{/g) || []).length;
+    if (!windows) continue;
+    seen[path.basename(f)] = windows;
+    assert.equal((src.match(/^\s*keepLinksOutside\(\w+\);/gm) || []).length, windows, f);
+  }
+  assert.deepEqual(seen, { 'detach.js': 1, 'vcs.js': 4, 'windows.js': 2 });
 });

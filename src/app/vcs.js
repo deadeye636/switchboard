@@ -17,6 +17,7 @@ const fs = require('fs');
 const vcs = require('../vcs');
 const { measured } = require('../perf');
 const { isAtOrInside } = require('./path-containment');
+const { keepLinksOutside } = require('./external-links');
 
 const DIFF_LINE_CAP = 4000;
 const MAX_UNTRACKED_BYTES = 2 * 1024 * 1024;
@@ -459,6 +460,7 @@ function openChangesWindow(cwd, label) {
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), nodeIntegration: false, contextIsolation: true },
   });
   win.setMenu(null);
+  keepLinksOutside(win);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'changed-files.html'), { query: { cwd, label: label || '' } });
   win.once('ready-to-show', () => { if (!win.isDestroyed()) { win.show(); win.focus(); } });
   win.on('closed', () => { changesWindows.delete(cwd); });
@@ -495,6 +497,7 @@ function openDiffWindow(payload) {
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), nodeIntegration: false, contextIsolation: true },
   });
   win.setMenu(null);
+  keepLinksOutside(win);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'diff-window.html'), {
     query: { cwd, path: rel, kind, staged: staged ? '1' : '', label: payload.label || '' },
   });
@@ -538,6 +541,7 @@ function openDetailsWindow(sessionId, opts) {
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), nodeIntegration: false, contextIsolation: true },
   });
   win.setMenu(null);
+  keepLinksOutside(win);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'session-changes.html'), {
     query: { session: sessionId, label, at: JSON.stringify(at) },
   });
@@ -568,6 +572,7 @@ function openSessionDiffWindow(sessionId, rowId, title) {
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), nodeIntegration: false, contextIsolation: true },
   });
   win.setMenu(null);
+  keepLinksOutside(win);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'diff-window.html'), { query: { session: sessionId, row: rowId, label: title || '' } });
   win.once('ready-to-show', () => { if (!win.isDestroyed()) { win.show(); win.focus(); } });
   win.on('closed', () => { if (sessionDiffWindows.get(key) === win) sessionDiffWindows.delete(key); });
