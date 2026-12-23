@@ -366,7 +366,8 @@ Everything below is added by **this fork** on top of the HaydnG base. Derived vi
   controls — the arrangement, the sidebar's fold, what the × on a tab does, which
   directories a plan and a handoff go into — and redraw as the controls change. The figures are inline
   SVG rather than screenshots, because a picture that answers to a number cannot be a PNG. It names no
-  backend: a pane about a CLI's own option asks the registry which backend declares them.
+  backend: a pane about a CLI's own option asks the registry which backend declares it and shows that
+  backend's label.
 
 ### Multi-LLM backends
 

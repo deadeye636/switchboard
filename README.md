@@ -28,7 +28,7 @@ directory, are searchable together, and each carries a provider badge. Resume ke
 own binary and on the model it last ran on. A backend you do not use can be switched off entirely — a Codex-only setup is a
 first-class setup.
 
-**Maintenance while idle.** A session driven over a pipe (Claude and Pi in the conversation view) can keep its prompt cache
+**Maintenance while idle.** A session driven over a pipe (Claude, Codex and Pi in their GUI mode) can keep its prompt cache
 warm, compact its context, or both, while it sits idle. It is off by default, because each action is a real model turn and a
 compaction can lose detail. Every idle period is limited in refreshes and in time, the session line shows the mode and lets you
 change it for that session alone, and a turn the app sent is drawn folded and dim.
@@ -354,7 +354,7 @@ stop.
 
 Every pane that names a setting also **carries** it, so something you have just had explained is
 something you can change without going looking for it — and some of the panes draw what your choice
-will look like and redraw as you change it: the split zones against an equal-cell grid, your sidebar
+will look like and redraw as you change it: the split zones against the grid of cards, your sidebar
 with its fold, the directories a plan and a handoff
 will be written to. The pictures are drawn, not photographed, which is why they can answer to a number.
 

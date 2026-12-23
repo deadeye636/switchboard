@@ -636,3 +636,62 @@ test('the notification and tray switches write one field of their object, the re
   assert.deepStrictEqual(t.writes.at(-1), { route: 'merge', patch: { forgeIssuesEnabled: true } });
   t.window.close();
 });
+
+// #958: the statements an audit found wrong, held where a test can hold them.
+test('the session sidebar figure draws every section, inside its box', async () => {
+  const t = await openTour({ store: { sessionSidebarDefault: 'open' } });
+  t.go('Session sidebar');
+  const { SESSION_SIDEBAR_GROUP_NAMES } = require('../src/renderer/lib/sidebar-groups.js');
+  const side = [...t.doc.querySelectorAll('.wt-figure svg rect')].find((r) => r.getAttribute('x') === '364');
+  assert.ok(side, 'the open sidebar is drawn');
+  const bottom = Number(side.getAttribute('y')) + Number(side.getAttribute('height'));
+  const rows = [...t.doc.querySelectorAll('.wt-figure svg text')].filter((el) => el.getAttribute('x') === '388');
+  assert.deepStrictEqual(rows.map((el) => el.textContent), SESSION_SIDEBAR_GROUP_NAMES.map((g) => g.label));
+  assert.ok(rows.every((el) => Number(el.getAttribute('y')) < bottom), 'no label hangs out of the sidebar');
+  // The sections the prose explains exist under that name.
+  const named = [...t.doc.querySelectorAll('.wt-prose b')].map((el) => el.textContent);
+  assert.ok(named.includes('Changes'));
+  for (const n of named) assert.ok(SESSION_SIDEBAR_GROUP_NAMES.some((g) => g.label === n), `${n} is a section`);
+  t.window.close();
+});
+
+test('the attention pane names the CLI that declares the hook, by its registry label', async () => {
+  const backends = registry();
+  backends['cli-a'].label = 'Renamed <CLI>';
+  const t = await openTour({ backends });
+  t.go('Attention');
+  const prose = t.doc.querySelector('.wt-prose').textContent;
+  assert.ok(prose.includes('Renamed <CLI>'), 'the label is read from the registry, and escaped');
+  assert.ok(!prose.includes('CLI B'), 'and no other CLI is named');
+  t.window.close();
+});
+
+test('the tour writes down no real backend id or label', () => {
+  const tour = read(TOUR);
+  const real = require('../src/backends').list().filter((b) => !b.isProfile);
+  assert.ok(real.length > 1, 'the registry answered');
+  for (const b of real) {
+    assert.ok(!new RegExp(`['"\`]${b.id}['"\`]`).test(tour), `the id ${b.id} is in the tour`);
+    // A word of its own, so "Pi" is not found inside another word.
+    const label = b.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    assert.ok(!new RegExp(`(^|[^A-Za-z])${label}([^A-Za-z]|$)`).test(tour), `the label ${b.label} is in the tour`);
+  }
+});
+
+test('the extra tools the CLIs pane calls off by default are off by default', () => {
+  // The tour says it about every CLI, so every descriptor that offers one of them is read.
+  const ids = ['discoveryTools', 'reviewTools', 'taskTools', 'browserTools', 'sshTools'];
+  const fields = require('../src/backends').list().flatMap((b) => (b.configFields || []).filter((f) => ids.includes(f.id)));
+  assert.deepStrictEqual([...new Set(fields.map((f) => f.id))].sort(), [...ids].sort(), 'each of them is still offered');
+  assert.ok(fields.every((f) => f.default === false));
+});
+
+test('Grid is described as cards that move and resize', async () => {
+  const t = await openTour({ store: { sessionDisplayMode: 'grid' } });
+  t.go('Splitting');
+  const text = t.doc.querySelector('.wt-body').textContent;
+  assert.ok(!/nothing to drag|equal cell/i.test(text));
+  assert.match(t.doc.querySelector('.wt-prose').textContent, /by its header to move it/);
+  assert.match(t.doc.querySelector('.wt-figure').textContent, /resize/);
+  t.window.close();
+});

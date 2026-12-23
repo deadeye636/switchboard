@@ -335,7 +335,7 @@
                     <div class="settings-field-header">
                       <span class="settings-label">Welcome tour</span>
                     </div>
-                    <div class="settings-description">The eight things a new installation does not explain by itself.</div>
+                    <div class="settings-description">What a new installation does not explain by itself.</div>
                   </div>
                   <div class="settings-field-control">
                     <button class="settings-action-btn" id="sv-show-welcome-tour" type="button">Show the tour</button>

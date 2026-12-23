@@ -23,9 +23,9 @@
 //   writes `pickerModeByBackend.<owner>` the same whole-blob way.
 //
 //   IT NAMES NO BACKEND. The attention pane's toggle is resolved by asking the registry which backend
-//   DECLARES an integration field with that id, and the keep-warm pane's by asking which installed, enabled
-//   one answers the `idleMaintenance` capability (the projection of the descriptor hook of that name). Each
-//   pane disappears when no backend declares its own. The ids named here (`attentionHooks`,
+//   DECLARES an integration field with that id, its text shows that backend's label (#958), and the
+//   keep-warm pane's by asking which installed, enabled one answers the `idleMaintenance` capability (the
+//   projection of the descriptor hook of that name). Each pane disappears when no backend declares its own. The ids named here (`attentionHooks`,
 //   `idleMaintenance`) are capability ids, not backend ids — reflex 5. The CLIs pane groups through
 //   `backendModes.cliGroups`. (The review pane and its `backendOption` route went with #871 W9.)
 //
@@ -115,7 +115,7 @@
     </svg>`;
 
   const FIG_GRID = `
-    <svg viewBox="0 0 640 240" role="img" aria-label="Grid mode: four sessions in equal cells, arranged by the app">
+    <svg viewBox="0 0 640 240" role="img" aria-label="Grid mode: four session cards laid out by the app, each with a handle in its corner for resizing">
       <rect x="120" y="20" width="400" height="200" rx="10" fill="#1a1a24" stroke="rgba(255,255,255,0.10)"/>
       <g fill="rgba(255,255,255,0.03)" stroke="rgba(255,255,255,0.10)">
         <rect x="132" y="32" width="184" height="84" rx="6"/>
@@ -135,7 +135,11 @@
         <rect x="144" y="156" width="120" height="6" rx="2"/><rect x="144" y="170" width="146" height="6" rx="2"/>
         <rect x="336" y="156" width="132" height="6" rx="2"/><rect x="336" y="170" width="96" height="6" rx="2"/>
       </g>
-      <text x="320" y="236" font-family="sans-serif" font-size="11" fill="#7a7a90" text-anchor="middle">equal cells, arranged for you — nothing to drag</text>
+      <g stroke="#8088ff" stroke-width="1.4" stroke-linecap="round" fill="none">
+        <path d="M302 111 l9 -9 M307 111 l4 -4"/><path d="M494 111 l9 -9 M499 111 l4 -4"/>
+        <path d="M302 203 l9 -9 M307 203 l4 -4"/><path d="M494 203 l9 -9 M499 203 l4 -4"/>
+      </g>
+      <text x="320" y="236" font-family="sans-serif" font-size="11" fill="#7a7a90" text-anchor="middle">drag a header to move a card, its corner to resize it</text>
     </svg>`;
 
   // The sidebar's real rule, from shell/sidebar.js: a session stays listed when it is running or pinned,
@@ -215,14 +219,16 @@
   function figSessionSidebar(open) {
     const labels = sidebarSectionLabels();
     const termRight = open ? 352 : 524;
+    // Every section is drawn: the row height follows their number, so a longer list still fits the box.
+    const step = Math.min(18, Math.floor(134 / Math.max(1, labels.length)));
     const lines = [150, 210, 120, 186, 96, 230, 140].map((w, i) => {
       const width = Math.min(w, termRight - 128);
       return `<rect x="116" y="${66 + i * 18}" width="${width}" height="6" rx="2" fill="rgba(255,255,255,0.07)"/>`;
     }).join('');
     const side = open
       ? `<rect x="364" y="52" width="164" height="144" rx="6" fill="rgba(128,136,255,0.07)" stroke="rgba(128,136,255,0.30)"/>
-        ${labels.slice(0, 7).map((label, i) => `<path d="M376 ${68 + i * 18} l4 3 -4 3" fill="none" stroke="#8088ff" stroke-width="1.2" stroke-linejoin="round"/>
-          <text x="388" y="${74 + i * 18}" font-family="sans-serif" font-size="10" fill="#c8c8d8">${esc(label)}</text>`).join('')}`
+        ${labels.map((label, i) => `<path d="M376 ${64 + i * step} l4 3 -4 3" fill="none" stroke="#8088ff" stroke-width="1.2" stroke-linejoin="round"/>
+          <text x="388" y="${70 + i * step}" font-family="sans-serif" font-size="10" fill="#c8c8d8">${esc(label)}</text>`).join('')}`
       : '';
     return `<svg viewBox="0 0 640 220" role="img" aria-label="A session with its sidebar ${open ? 'open on the right' : 'closed'}">
         <rect x="100" y="16" width="440" height="188" rx="8" fill="#1a1a24" stroke="rgba(255,255,255,0.10)"/>
@@ -357,19 +363,29 @@
         cannot be launched and is not scanned, so on a new machine its sessions never turn up and nothing
         on screen says why.</p>
         <p>Switch on the ones you work with before you go looking for their sessions. Switching one off
-        later deletes nothing — it stops launching and re-scanning, it does not throw anything away.</p>`,
+        later deletes nothing — it stops launching and re-scanning, it does not throw anything away.</p>
+        <p>Some CLIs let you choose between <b>Terminal</b> and <b>GUI</b>. GUI runs the same installed CLI
+        with the same sessions, but Switchboard draws the conversation instead of showing a terminal.</p>
+        <p>On most CLIs, agents can also be given extra tools (other sessions, reviews, tasks, a browser,
+        SSH). All of them are off by default.</p>`,
       controls: 'backends',   // built from the registry at open time
     },
     {
       rail: 'Attention',
-      title: 'Let your CLI tell you when it needs you',
+      title: 'Know when a session needs you',
       where: 'Settings → Backends → the gear on the backend → Integrations',
-      body: `<p>Switchboard can mark a session as waiting the moment the CLI asks for something. That runs
-        off the CLI's own hooks, and <b>the hooks are off until you turn them on</b>.</p>
-        <p>Without them the inbox falls back to reading the terminal title, which misses a permission
-        prompt. The switch is one level in: the gear beside the backend's row, then Integrations.</p>
+      // A function: the CLI is named by the label of the backend that declares the hook, never written here.
+      body: () => {
+        const owner = backendDeclaringIntegration('attentionHooks');
+        const cli = esc(owner ? owner.label || owner.id : 'the CLI');
+        return `<p>Switchboard can mark a session as waiting the moment <b>${cli}</b> asks for something. That
+        uses ${cli}'s own hooks, and <b>the hooks are off until you turn them on</b>. The switch changes
+        nothing for other CLIs.</p>
+        <p>Without the hooks Switchboard reads what a terminal session prints, which can miss a permission
+        prompt. In Settings the switch is one level in: the gear beside ${cli}, then Integrations.</p>
         <p>Two more switches, both off by default, live in Settings → Usage &amp; notifications: a
-        notification when a session is ready, and a sound with it.</p>`,
+        notification when a session is ready, and a sound with it.</p>`;
+      },
       controls: [
         { kind: 'toggle', label: 'Hooks for attention', setting: { type: 'integration', field: 'attentionHooks' } },
         {
@@ -391,7 +407,7 @@
       rail: 'Keep warm',
       title: 'Idle sessions can be kept warm or compacted',
       where: 'Settings → Session idle maintenance · the Idle button on a session',
-      body: `<p>A session driven over a pipe can be looked after while you are away: its prompt cache kept
+      body: `<p>A session in the GUI can be looked after while you are away: its prompt cache kept
         warm so your next turn costs less, its context compacted, or both.</p>
         <p><b>Every refresh and every compaction is a real model turn</b>, counted against your plan or
         your API bill. A compaction cannot be undone. That is why this is off until you choose it.</p>
@@ -425,17 +441,18 @@
         the dropped session taking the new half. Drop it in the middle and it simply moves there.</p>
         <p>The hint only appears once you are already dragging, which is why it is easy to use Switchboard
         for weeks without finding it.</p>
-        <p>Splitting belongs to <b>Panes</b>. <b>Grid</b> is the other arrangement: every session gets an
-        equal cell, arranged for you, with nothing to drag.</p>`,
+        <p>Splitting belongs to <b>Panes</b>. <b>Grid</b> is the other arrangement: every open session
+        is a card, and the app lays the cards out for you. Drag a card by its header to move it, or by its
+        bottom-right corner to resize it.</p>`,
       controls: [{
         kind: 'select',
         label: 'How sessions are arranged',
-        desc: 'Panes: you split and size them. Grid: equal cells, arranged for you.',
+        desc: 'Panes: you split and size them. Grid: cards laid out for you, which you can move and resize.',
         options: [{ value: 'panes', label: 'Panes' }, { value: 'grid', label: 'Grid' }],
         setting: { type: 'flat', key: 'sessionDisplayMode', fallback: 'panes' },
       }],
       figureOf: (v) => (v[0] === 'grid'
-        ? { svg: FIG_GRID, cap: 'Grid — every session gets an equal cell and the app arranges them.' }
+        ? { svg: FIG_GRID, cap: 'Grid — the app lays out one card per session; you can move and resize them.' }
         : { svg: FIG_PANES, cap: 'Panes — four edges split, the centre moves.' }),
     },
     {
@@ -445,8 +462,8 @@
       body: `<p>Three defaults keep the list short. Sessions older than a few days fold behind “+N older”,
         each project shows only its most recent, and a project nobody has touched for a while starts
         collapsed.</p>
-        <p>Nothing is deleted, and a running session never folds. If a session you expected is missing, it
-        is behind one of those three — and a 0 in either number means no limit at all.</p>`,
+        <p>Nothing is deleted, and a running or pinned session never folds behind “+N older”. If a session
+        you expected is missing, it is behind one of those three — and a 0 in either number means no limit at all.</p>`,
       controls: [
         { kind: 'number', label: 'Fold sessions older than', desc: 'Days. 0 means no age limit.', unit: 'days', max: 365, setting: { type: 'flat', key: 'sessionMaxAgeDays', fallback: 3 } },
         { kind: 'number', label: 'Sessions shown per project', desc: 'The rest sit behind “+N older”. 0 means no limit.', max: 100, setting: { type: 'flat', key: 'visibleSessionCount', fallback: 10 } },
@@ -454,7 +471,7 @@
       ],
       figureOf: (v) => ({
         svg: figSidebar(v[0], v[1]),
-        cap: 'A project with 14 sessions, folded by the two numbers above. A running session never folds.',
+        cap: 'A project with 14 sessions, folded by the two numbers above. A running or pinned session stays listed.',
       }),
     },
     {
@@ -468,18 +485,17 @@
           ? `: ${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
           : '';
         return `<p>Next to every session sits a sidebar with what belongs to it${list}.</p>
-        <p><b>Repository</b> names the branch and what is changed or not yet pushed. <b>Context</b> shows how
-        full the model's window is and what fills it, so you see a handoff coming. <b>Processes</b> shows what
-        the session runs and what it costs the machine in CPU and memory. A section reads only while it is
-        open, so a closed one costs nothing.</p>
-        <p>The sidebar button on the session opens and closes it, and each session keeps its own choice.
-        Drag a section by its grip to change the order, and right-click a section's heading to choose which
-        ones are shown. Both apply to every session.</p>`;
+        <p><b>Repository</b> names the branch and what is changed or not yet pushed. <b>Changes</b> lists the
+        files this session edited and the commits it made, if its CLI reports them. <b>Context</b> shows how
+        full the model's window is. <b>Processes</b> shows what the session runs, with CPU and memory.</p>
+        <p>The sidebar button on the session opens and closes it. Each session keeps its own state, unless you
+        share it in Settings → Sessions. Drag a section by its grip to change the order, and right-click a
+        heading to choose which ones are shown. Both apply to every session.</p>`;
       },
       controls: [{
         kind: 'select',
         label: 'In a new session, the sidebar starts',
-        desc: 'A session you have already opened or closed it in keeps its own state.',
+        desc: 'Applies until you open or close it yourself.',
         options: [{ value: 'closed', label: 'Closed' }, { value: 'open', label: 'Open' }],
         setting: { type: 'flat', key: 'sessionSidebarDefault', fallback: 'closed' },
       }],

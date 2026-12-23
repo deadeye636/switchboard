@@ -40,8 +40,8 @@ Two properties separate it from a splash screen, and both were asked for after t
 **Every pane that names a setting also writes it.** A pane that says "switch this on" and then sends the
 user looking for the switch has explained a problem and left it standing.
 
-**Every pane with a `figureOf` draws what the setting does, and redraws as the controls change** — the split zones against an
-equal-cell grid, the sidebar with its fold, the session sidebar open or closed, the × on a tab against a
+**Every pane with a `figureOf` draws what the setting does, and redraws as the controls change** — the split zones against the
+grid of cards, the sidebar with its fold, the session sidebar open or closed, the × on a tab against a
 still-running agent, the directories a plan and a handoff are
 written to, and the keep-warm timeline. A figure that follows a control is a `figureOf` on the pane; the
 attention pane's figure is fixed.
@@ -99,6 +99,9 @@ The attention pane is about a CLI's own option, and the tour is in `src/renderer
 not appear (CLAUDE.md reflex 5). So the tour names a **capability** id — `attentionHooks` (and, until #871
 dropped the Edits pane, `mcpEmulation`) — and asks the registry which backend declares it. A pane whose
 capability nothing installed declares is skipped rather than rendered empty.
+
+Since #958 the pane also says whose hook it is: its text shows the label of the backend that declares the option, read
+from the registry when the pane is drawn. No CLI name is written in the file.
 
 Two limits, so this is not read as more than it is. The **write** is not generic: `attentionHooks` needs
 `configureAttentionHook`, keyed on that id in the settings screen too, so the tour keys on it as well — a
@@ -183,12 +186,31 @@ installation hides, or a default that surprises?":
 - **Attention** gained the two notification switches, `notifications.notifyOnReady` and `notifications.sound`
   (both off by default), because they answer the same subject: being told when a session needs you.
 - **Session sidebar** says what the useful sections answer: Repository (branch, changed and unpushed), Context (how
-  full the window is and what fills it), Processes (CPU and memory). Once #870 is built it names the Changes group too.
+  full the window is and what fills it), Processes (CPU and memory). It names the Changes group since #958 (D9d).
 - **Edits** was dropped: on by default, the review panel explains itself the first time it opens, and it applies to
   terminal Claude only. **Palette** was merged into the welcome pane as one line.
 - **New:** **Issues** (`forgeIssuesEnabled`, off by default, with a line on `gh` / `glab` and their login) and
   **Usage** (the status-bar segment explained, `usageTray.enabled`, off by default), both after Session sidebar.
 - **Keep warm** was checked against spec 45 and the per-session Idle button and still matches.
+
+### D9d — the audit of 2026-12-23 (#958)
+
+The panes stayed the same; some of their statements were wrong or missing.
+
+- **Splitting:** Grid was described as equal cells with nothing to drag. A card moves by its header and resizes at its
+  corner (`src/renderer/views/grid-gestures.js`), so the text, the option, the caption and the figure say so.
+- **Session sidebar:** the pane names Changes ([spec 47](47-session-changes.md)). "Each session keeps its own state"
+  is true for the default of `sessionSidebarScope` only, so the pane says it can be shared. The figure draws every
+  section of the list instead of the first seven. The claim that a closed section costs nothing is gone: Processes and
+  Changes read a figure for their closed header. The pane is shorter than before.
+- **Attention:** the text names the CLI the hooks belong to (D6), and says the switch changes nothing for others.
+- **Sidebar:** a pinned session does not fold behind "+N older" either. Both can still sit in a collapsed project.
+- **Your CLIs:** one paragraph on what GUI means, because the choice is made there; not a pane of its own. One more says
+  that agents can be given extra tools, off by default, without a control.
+- **Keep warm** says "in the GUI" instead of "driven over a pipe", the word the CLIs pane now explains.
+- **No panes** for the browser, SSH hosts, reviews and tasks, plugins, the session flow or Stats: they are found where
+  they are used.
+- **A dismissed tour stays dismissed.** The changes are named in the release notes, and Settings → Maintenance opens it.
 
 ### D10 — four ways out
 
