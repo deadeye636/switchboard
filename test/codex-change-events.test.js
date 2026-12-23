@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { withMemoryFile } = require('./helpers/memory-file');
 const parser = require('../src/backends/codex/parser');
 const { patchPathsIn } = require('../src/backends/codex/change-events');
 const { parseBackendSessions } = require('../src/backends/parse');
@@ -198,20 +199,19 @@ const ALL = ['apply-patch-add', 'apply-patch-update-delete', 'apply-patch-failed
   'exec-git-push-ok', 'exec-git-push-rejected', 'exec-two-commands', 'function-call-shell-commit'].map(fixture).join('');
 
 function incrementalAggregate(text, cuts) {
-  const dir = tmp();
-  try {
-    const file = path.join(dir, 'rollout.jsonl');
+  const file = path.join(os.tmpdir(), 'in-memory', 'rollout.jsonl');
+  return withMemoryFile(file, (set) => {
     const bytes = Buffer.from(HEAD + text, 'utf8');
     let prev = null;
     let last;
     for (const to of [...cuts, bytes.length]) {
-      fs.writeFileSync(file, bytes.subarray(0, to));
+      set(bytes.subarray(0, to));
       const res = parser.parseSessionIncremental({ kind: 'file', path: file }, {}, prev);
       if (res.parseState) prev = res.parseState;
       if (res.row && res.row.changes) last = res.row.changes;
     }
     return last;
-  } finally { cleanup(dir); }
+  });
 }
 
 test('a partial last line across two incremental reads gives the offsets of one full read', () => {
@@ -271,23 +271,22 @@ test('CRLF line ends, a multi-byte path and an invalid-UTF-8 line before the res
     Buffer.from(result + '\r\n', 'utf8'),
   ]);
   const resultStart = bytes.lastIndexOf(0x0a, bytes.indexOf('custom_tool_call_output')) + 1;
-  const dir = tmp();
-  try {
-    const file = path.join(dir, 'rollout.jsonl');
+  const file = path.join(os.tmpdir(), 'in-memory', 'rollout.jsonl');
+  withMemoryFile(file, (set) => {
     const handle = { kind: 'file', path: file };
-    fs.writeFileSync(file, bytes);
+    set(bytes);
     const full = parser.parseSession(handle, {}).changes;
     assert.equal(full.files.length, 1);
     assert.equal(full.files[0].path, 'src/ünï/文.js');
     assert.equal(full.files[0].last, resultStart);
     for (let cut = 1; cut < bytes.length; cut++) {
-      fs.writeFileSync(file, bytes.subarray(0, cut));
+      set(bytes.subarray(0, cut));
       const a = parser.parseSessionIncremental(handle, {}, null);
-      fs.writeFileSync(file, bytes);
+      set(bytes);
       const b = parser.parseSessionIncremental(handle, {}, a.parseState);
       assert.deepEqual(b.row.changes || (a.row && a.row.changes), full, `cut ${cut}`);
     }
-  } finally { cleanup(dir); }
+  });
 });
 
 // ── A row dropped while the memo lives ───────────────────────────────────────────────────────────────────────────────

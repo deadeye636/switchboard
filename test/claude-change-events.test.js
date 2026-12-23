@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { withMemoryFile } = require('./helpers/memory-file');
 const { readSessionFile, readSessionFileIncremental } = require('../src/backends/claude/session-reader');
 const { createLineCursor } = require('../src/backends/claude/change-events');
 
@@ -142,15 +143,14 @@ const ALL = ['edit-ok', 'write-ok', 'edit-error', 'multiedit-ok', 'bash-git-comm
   .map(fixture).join('');
 
 function incrementalAggregate(text, cuts) {
-  const dir = tmp();
-  try {
-    const file = path.join(dir, 's-1.jsonl');
+  const file = path.join(os.tmpdir(), 'in-memory', 's-1.jsonl');
+  return withMemoryFile(file, (set) => {
     const bytes = Buffer.from(PROMPT + text, 'utf8');
     let prev = null;
     let last;
     let from = 0;
     for (const to of [...cuts, bytes.length]) {
-      fs.writeFileSync(file, bytes.subarray(0, to));
+      set(bytes.subarray(0, to));
       const res = readSessionFileIncremental(file, 'f', '/work/<project>', {}, prev);
       if (res) {
         prev = res.next;
@@ -159,7 +159,7 @@ function incrementalAggregate(text, cuts) {
       from = to;
     }
     return last;
-  } finally { cleanup(dir); }
+  });
 }
 
 test('a partial last line across two incremental reads gives the offsets of one full read', () => {
@@ -222,24 +222,23 @@ test('CRLF line ends, a multi-byte path and an invalid-UTF-8 line before the res
     Buffer.from(result + '\r\n', 'utf8'),
   ]);
   const resultStart = bytes.lastIndexOf(0x0a, bytes.indexOf('r-x1')) + 1;
-  const dir = tmp();
-  try {
-    const file = path.join(dir, 's-1.jsonl');
-    fs.writeFileSync(file, bytes);
+  const file = path.join(os.tmpdir(), 'in-memory', 's-1.jsonl');
+  withMemoryFile(file, (set) => {
+    set(bytes);
     const full = readSessionFile(file, 'f', '/work/<project>', {}).changes;
     assert.equal(full.files.length, 1);
     assert.equal(full.files[0].path, '/work/<project>/src/ünï/文.js');
     assert.equal(full.files[0].last, resultStart);
     // Every split point, including inside a multi-byte character and between the CR and the LF.
     for (let cut = 1; cut < bytes.length; cut++) {
-      fs.writeFileSync(file, bytes.subarray(0, cut));
+      set(bytes.subarray(0, cut));
       const a = readSessionFileIncremental(file, 'f', '/work/<project>', {}, null);
-      fs.writeFileSync(file, bytes);
+      set(bytes);
       const b = a ? readSessionFileIncremental(file, 'f', '/work/<project>', {}, a.next) : readSessionFileIncremental(file, 'f', '/work/<project>', {}, null);
       const last = (b.session.changes || (a && a.session.changes));
       assert.deepEqual(last, full, `cut ${cut}`);
     }
-  } finally { cleanup(dir); }
+  });
 });
 
 // ── A row dropped while the memo lives (#870 G1) ────────────────────────────────────────────────────────────────────
