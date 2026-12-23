@@ -167,4 +167,4 @@ function readTurnQueue(transcriptPath, sinceMs = 0) {
   return { queued: c.queued, turnStarted: sinceMs > 0 && c.lastTurnAt > sinceMs, ...(runsOn ? { dequeuedAt: c.lastDequeueAt } : {}) };
 }
 
-module.exports = { readTurnQueue, isTurnEntry, scanTranscript };
+module.exports = { readTurnQueue, isTurnEntry, scanTranscript, INTERRUPT_PREFIX };

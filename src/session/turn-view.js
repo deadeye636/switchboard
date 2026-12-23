@@ -5,12 +5,15 @@
 // grammar into the neutral shape below; THIS module groups it into turns and applies every cap, so the bounds are
 // identical across backends (plan D9). A summary is deterministic head-and-tail truncation, never a model (D10).
 //
-// Input message: `{ role: 'user' | 'assistant', text: string, at?: string|number, tools?: Array<string | { name }> }`.
+// Input message: `{ role: 'user' | 'assistant', text: string, at?: string|number, tools?: Array<string | { name }>, opens?: boolean }`.
 // Any other role is ignored. `tools` lists the tool calls an assistant message made; they collapse to a
 // name-to-count map and are never expanded (O5).
 //
-// Grouping: a user message opens a turn; the assistant messages after it, up to the next user message, belong to it.
-// Assistant messages before any user message (the read window cut the prompt) form turn 0. User turns count from 1.
+// WHAT A TURN IS (#951, spec 35), once for every backend: a turn opens at a message the user wrote, and everything up to
+// the next one belongs to it. User turns count from 1; what comes before the first (the read window cut the prompt) is
+// turn 0. A line that carries the user's role and was not written by the user (a compaction summary, a command's output,
+// an interruption) comes with `opens: false` from its backend: it joins the turn it stands in, on the assistant's side,
+// because `roles: 'user'` promises the user's own words. `opensTurn` is that rule; nothing else may decide it.
 //
 // Bounds, all clamped to the maxima below. Order: each text is cut per turn first, then the newest `turns` turns
 // are kept, then the oldest turns are dropped until the serialized view fits the ceiling. The NEWEST turns win.
@@ -45,12 +48,17 @@ function addTools(map, tools) {
   }
 }
 
+/** Does this neutral message begin a turn? */
+function opensTurn(message) {
+  return message.role === 'user' && message.opens !== false;
+}
+
 function group(messages) {
   const groups = [];
   let cur = null;
   for (const m of Array.isArray(messages) ? messages : []) {
     if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
-    if (m.role === 'user') {
+    if (opensTurn(m)) {
       cur = { n: groups.filter((g) => g.n > 0).length + 1, at: m.at ?? null, user: [m.text], assistant: [], tools: {} };
       groups.push(cur);
       continue;
@@ -103,4 +111,4 @@ function buildTurnView(messages, opts = {}) {
 }
 
 // `cutText` is also the review runner's cap on an answer (spec 39, O21).
-module.exports = { buildTurnView, cutText, DEFAULTS, MAXIMA };
+module.exports = { buildTurnView, opensTurn, cutText, DEFAULTS, MAXIMA };

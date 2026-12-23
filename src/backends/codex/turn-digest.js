@@ -66,4 +66,4 @@ async function readTurnDigest(file, opts = {}) {
   return { messages, partial };
 }
 
-module.exports = { readTurnDigest, messagesFromTail };
+module.exports = { readTurnDigest, messagesFromTail, messageOf };

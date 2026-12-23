@@ -765,7 +765,7 @@ module.exports = {
   resumeLaunchOptions,
   // The conversation as neutral messages (#507): `{ messages: [{ role, text, at?, tools? }], partial } | null`.
   // Grammar only — the core groups turns and applies every cap. One bounded async tail read, no sync fs.
-  readTurnDigest: (row, opts) => (row ? require('./turn-digest').readTurnDigest(transcriptFileOf(row), opts) : null),
+  readTurnDigest: (row, opts) => (row ? require('./turn-digest').readTurnDigest(transcriptFileOf(row), { ...opts, subagent: !!row.parentSessionId }) : null),
   projectTrust,
   projectMeta,
   rewriteProjectPath,

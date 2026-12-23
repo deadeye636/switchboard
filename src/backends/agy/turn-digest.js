@@ -17,6 +17,14 @@ const parser = require('./parser');
 
 const MAX_EXPORT_BYTES = 32 * 1024 * 1024;
 
+/** One entry of the parser's reader as a neutral message, or null. */
+function messageOf(e) {
+  const m = e && e.message;
+  if (!m || (m.role !== 'user' && m.role !== 'assistant')) return null;
+  const text = typeof m.content === 'string' ? m.content.trim() : '';
+  return text ? { role: m.role, text } : null;
+}
+
 /**
  * @param {string|null} file the conversation's `.db` path
  * @param {{ maxMessages?: number, signal?: AbortSignal, maxBytes?: number }} [opts]
@@ -35,14 +43,8 @@ async function readTurnDigest(file, opts = {}) {
   if (!entries.length) return null;
   const cap = Math.floor(Number(maxMessages));
   const kept = Number.isFinite(cap) && cap > 0 ? entries.slice(-cap) : entries;
-  const messages = [];
-  for (const e of kept) {
-    const m = e && e.message;
-    if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
-    const text = typeof m.content === 'string' ? m.content.trim() : '';
-    if (text) messages.push({ role: m.role, text });
-  }
+  const messages = kept.map(messageOf).filter(Boolean);
   return { messages, partial: kept.length < entries.length };
 }
 
-module.exports = { readTurnDigest, MAX_EXPORT_BYTES };
+module.exports = { readTurnDigest, messageOf, MAX_EXPORT_BYTES };

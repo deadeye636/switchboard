@@ -86,6 +86,10 @@ busy flag where the app can tell is open point O6.
 **`readSession` result:** `{ session: <the list row>, turns: [...], returned, partial, note? }`. A turn is
 `{ n, at?, user, assistant, tools? }`: `n` counts from the start of what was read, `user` and `assistant` are the
 truncated texts, `tools` is a map of tool name to count for that turn (the calls are collapsed, never replayed).
+**What a turn is** (#951, one rule for every backend, `opensTurn` in `src/session/turn-view.js`): it opens at a message the
+user wrote that has text, and holds everything up to the next one. Turn 0 is what comes before the first. A line in the
+user's role that the user did not write (a compaction summary, a command's output, an interruption) joins the turn it stands
+in, on the assistant's side; its backend marks it `opens: false`. In a subagent's transcript the parent's prompt opens the turn.
 `partial: true` means older history exists that this call did not read. It is always present, because a reader
 that looks only at the end of a transcript cannot tell "this is the whole session" from "this is the end of it"
 (the #495 lesson: a window that cuts a history must say so). A backend that cannot read its own transcript

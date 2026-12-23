@@ -3,7 +3,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildTurnView, DEFAULTS, MAXIMA } = require('../src/session/turn-view');
+const { buildTurnView, opensTurn, DEFAULTS, MAXIMA } = require('../src/session/turn-view');
 
 const u = (text, at) => ({ role: 'user', text, at });
 const a = (text, tools, at) => ({ role: 'assistant', text, tools, at });
@@ -119,4 +119,19 @@ test('empty and degenerate input gives an empty view and never mutates its input
   const copy = structuredClone(input);
   buildTurnView(input, { maxCharsPerTurn: 1 });
   assert.deepEqual(input, copy);
+});
+
+// #951: the one rule for where a turn begins.
+test('a line the user did not write joins the turn it stands in, on the assistant side', () => {
+  const summary = { role: 'user', text: 'summary of before', opens: false };
+  const v = buildTurnView([u('q'), a('x'), summary, a('y'), u('next')]);
+  assert.deepEqual(v.turns.map((t) => [t.n, t.user, t.assistant]), [[1, 'q', 'x\n\nsummary of before\n\ny'], [2, 'next', '']]);
+  assert.deepEqual(buildTurnView([summary, a('y'), u('q')]).turns.map((t) => [t.n, t.user]), [[0, ''], [1, 'q']], 'before the first prompt it is turn 0');
+  assert.deepEqual(buildTurnView([u('q'), summary], { roles: 'user' }).turns.map((t) => [t.user, t.assistant]), [['q', '']], 'only the user\'s own words');
+});
+
+test('opensTurn: the user\'s message, unless its backend says otherwise', () => {
+  assert.equal(opensTurn({ role: 'user', text: 'x' }), true);
+  assert.equal(opensTurn({ role: 'user', text: 'x', opens: false }), false);
+  assert.equal(opensTurn({ role: 'assistant', text: 'x' }), false);
 });

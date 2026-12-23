@@ -15,6 +15,15 @@ const reader = require('./reader');
 
 const MAX_READ_MESSAGES = 500;
 
+/** One entry of the reader as a neutral message, or null. */
+function messageOf(e) {
+  const m = e && e.message;
+  if (!m || (m.role !== 'user' && m.role !== 'assistant')) return null;
+  const text = typeof m.content === 'string' ? m.content.trim() : '';
+  if (!text) return null;
+  return e.timestamp ? { role: m.role, text, at: e.timestamp } : { role: m.role, text };
+}
+
 /**
  * @param {string|null} sessionId the Hermes session id (`sessions.id`)
  * @param {{ maxMessages?: number, signal?: AbortSignal }} [opts]
@@ -28,15 +37,8 @@ async function readTurnDigest(sessionId, opts = {}) {
   const entries = reader.readMessages(String(sessionId), { limit: cap + 1 });
   if (!entries.length) return null;
   const partial = entries.length > cap;
-  const messages = [];
-  for (const e of entries.slice(-cap)) {
-    const m = e && e.message;
-    if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
-    const text = typeof m.content === 'string' ? m.content.trim() : '';
-    if (!text) continue;
-    messages.push(e.timestamp ? { role: m.role, text, at: e.timestamp } : { role: m.role, text });
-  }
+  const messages = entries.slice(-cap).map(messageOf).filter(Boolean);
   return { messages, partial };
 }
 
-module.exports = { readTurnDigest, MAX_READ_MESSAGES };
+module.exports = { readTurnDigest, messageOf, MAX_READ_MESSAGES };

@@ -9,6 +9,7 @@ const path = require('node:path');
 const fileStore = require('../src/backends/file-store');
 const backends = require('../src/backends');
 const claude = require('../src/backends/claude');
+const { buildTurnView } = require('../src/session/turn-view');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'turn-digest-'));
 test.after(() => { fs.rmSync(dir, { recursive: true, force: true }); });
@@ -86,4 +87,36 @@ test('a missing file, no row and an aborted signal answer null', async () => {
 
 test('a template on Claude and claude-native forward the hook', () => {
   assert.equal(backends.get('claude-native').readTurnDigest, claude.readTurnDigest);
+});
+
+// #951: a turn opens where the user wrote something, by the row's own rule less the two lines it still takes for a prompt.
+test('a summary, a command\'s output and an interruption keep their text and open no turn', async () => {
+  const file = write([
+    user('first'),
+    assistant([{ type: 'text', text: 'one' }]),
+    user('This session is being continued', { isCompactSummary: true }),
+    user('<local-command-stdout>done</local-command-stdout>'),
+    user([{ type: 'text', text: '[Request interrupted by user]' }]),   // as the CLI writes it: no field names it
+    user([{ type: 'text', text: '[Request interrupted by user for tool use]' }], { interruptedMessageId: 'm1' }),
+    user('<bash-input>ls</bash-input>'),
+    user('<bash-stdout>a.txt</bash-stdout><bash-stderr></bash-stderr>'),
+    user([{ type: 'image', source: {} }]),
+    user('second'),
+  ]);
+  const { messages } = await claude.readTurnDigest({ filePath: file }, {});
+  const { turns } = buildTurnView(messages);
+  assert.deepEqual(turns.map((t) => t.n), [1, 2, 3], 'the prompt, the `!` line the user typed, and the next prompt');
+  assert.deepEqual([turns[0].user, turns[2].user], ['first', 'second']);
+  assert.match(turns[0].assistant, /being continued/, 'the text is not lost');
+  assert.ok(!JSON.stringify(buildTurnView(messages, { roles: 'user' })).includes('interrupted'), 'not handed out as the user\'s words');
+});
+
+test('in a subagent\'s transcript the parent\'s prompt opens the turn', async () => {
+  const file = write([
+    user('look into the tests', { isSidechain: true, agentId: 'a1' }),
+    assistant([{ type: 'text', text: 'found it' }], { isSidechain: true, agentId: 'a1' }),
+  ]);
+  const digest = (row) => claude.readTurnDigest({ filePath: file, ...row }, {});
+  assert.deepEqual(buildTurnView((await digest({ parentSessionId: 'p' })).messages).turns.map((t) => [t.n, t.user, t.assistant]), [[1, 'look into the tests', 'found it']]);
+  assert.deepEqual((await digest({})).messages, [], 'a sidechain line in a main transcript is not its conversation');
 });
