@@ -182,6 +182,11 @@ function createPanelInstance(parent, hooks = {}) {
   const actionsEl = document.createElement('div');
   actionsEl.className = 'fp-actions';
   actionsEl.style.display = 'none';
+  // There from the start and filled later, which is what makes a screen reader say it.
+  const actionsNote = document.createElement('span');
+  actionsNote.className = 'fp-actions-note';
+  actionsNote.setAttribute('role', 'status');
+  actionsEl.appendChild(actionsNote);
   diffContainer.appendChild(actionsEl);
 
   if (parent) parent.appendChild(root);
@@ -197,6 +202,26 @@ function createPanelInstance(parent, hooks = {}) {
     diffContainer.style.display = 'none';
   }
 
+  // Accept / Reject while the review can be answered, the same two switched off once it has expired, nothing after an answer.
+  function showDiffActions(sessionId, tab) {
+    // Switched off under the user's focus, the buttons hand it to the toolbar instead of dropping it.
+    const hadFocus = !!tab.expired && actionsEl.contains(document.activeElement);
+    for (const btn of actionsEl.querySelectorAll('button')) btn.remove();
+    actionsNote.textContent = tab.expired ? 'This review has expired. Your answer no longer reaches the agent.' : '';
+    actionsEl.classList.toggle('expired', !!tab.expired);
+    if (tab.resolved && !tab.expired) { actionsEl.style.display = 'none'; return; }
+    actionsEl.style.display = 'flex';
+    for (const [action, label] of [['accept', 'Accept'], ['reject', 'Reject']]) {
+      const btn = document.createElement('button');
+      btn.className = `file-panel-${action}-btn`;
+      btn.textContent = label;
+      btn.disabled = !!tab.expired;
+      btn.addEventListener('click', () => hooks.onDiffAction?.(sessionId, tab, action));
+      actionsEl.appendChild(btn);
+    }
+    if (hadFocus) closeBtn.focus();
+  }
+
   function renderDiff(sessionId, tab) {
     bodyEl.innerHTML = '';
     titleEl.textContent = tab.label;
@@ -204,25 +229,10 @@ function createPanelInstance(parent, hooks = {}) {
 
     // Accept/reject is rendered synchronously so the UI appears immediately; the diff viewer itself is
     // deferred until the bundle loads.
-    if (!tab.resolved) {
-      actionsEl.style.display = 'flex';
-      actionsEl.innerHTML = '';
-      const acceptBtn = document.createElement('button');
-      acceptBtn.className = 'file-panel-accept-btn';
-      acceptBtn.textContent = 'Accept';
-      acceptBtn.addEventListener('click', () => hooks.onDiffAction?.(sessionId, tab, 'accept'));
-      const rejectBtn = document.createElement('button');
-      rejectBtn.className = 'file-panel-reject-btn';
-      rejectBtn.textContent = 'Reject';
-      rejectBtn.addEventListener('click', () => hooks.onDiffAction?.(sessionId, tab, 'reject'));
-      actionsEl.appendChild(acceptBtn);
-      actionsEl.appendChild(rejectBtn);
-    } else {
-      actionsEl.style.display = 'none';
-    }
+    showDiffActions(sessionId, tab);
 
     window.loadCodeMirrorBundle().then(() => {
-      if (tab.resolved) return; // accepted/rejected before the bundle loaded
+      if (tab.resolved && !tab.expired) return; // accepted/rejected before the bundle loaded
       if (!tab.editorView) {
         const build = diffMode === 'inline' ? window.createUnifiedMergeViewer : window.createMergeViewer;
         tab.editorView = build(bodyEl, tab.oldContent, tab.newContent, tab.filePath);
@@ -271,9 +281,10 @@ function createPanelInstance(parent, hooks = {}) {
       if (!total || total < 2) { pager.style.display = 'none'; return; }
       pager.style.display = '';
       pagerCount.textContent = `${index + 1} of ${total}`;
-      pagerCount.title = `${total} reviews waiting in this session`;
+      pagerCount.title = `${total} reviews open in this session`;
     },
     hideDiffActions() { actionsEl.style.display = 'none'; },
+    showDiffActions,
     applyDiffModeLabel,
     // A tab's editor view lives in this body, so its search / goto-line bars are cached on it. Dropping
     // the tab without forgetting them leaves the next diff reusing a bar attached to a destroyed view.
@@ -386,6 +397,10 @@ function wireIpcListeners() {
 
   window.api.onMcpCloseAllDiffs((sessionId) => {
     closeAllDiffs(sessionId);
+  });
+
+  window.api.onMcpDiffExpired((sessionId, diffId) => {
+    expireDiff(sessionId, diffId);
   });
 
   window.api.onMcpCloseTab((sessionId, diffId) => {
@@ -870,6 +885,20 @@ function closeAllDiffs(sessionId) {
   for (const entry of entriesOf(sessionId)) {
     if (entry.tab.type === 'diff') closePanelTab(entry.key, { answer: false });
   }
+}
+
+/**
+ * The review ran out of time (#912): the bridge has answered for it, so a click here would reach nobody. It stays on screen,
+ * because the user may be reading it, with its buttons off and the reason beside them.
+ */
+function expireDiff(sessionId, diffId) {
+  // The diff id alone finds it too: a window whose session moved away and was re-keyed there holds it under the old id.
+  const entry = panelTabs.get(tabKey('diff', instancedRef(sessionId, diffId)))
+    || [...panelTabs.values()].find((e) => e.kind === 'diff' && e.tab.diffId === diffId);
+  if (!entry || entry.tab.resolved) return;
+  entry.tab.resolved = true;
+  entry.tab.expired = true;
+  entry.instance.showDiffActions(entry.sessionId, entry.tab);
 }
 
 function closeDiffByDiffId(sessionId, diffId) {

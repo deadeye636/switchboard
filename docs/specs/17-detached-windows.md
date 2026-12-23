@@ -28,7 +28,7 @@ detach-session (IPC)  →  new BrowserWindow: index.html?detached=<sessionId>
 | `process-exited` | the owning window **and** main (main writes the sidebar's state, the owner writes the banner into the terminal the user is looking at) |
 | `session-detached` / `session-reattached` | the window that must let go / take over — main by default, a specific detached window since #316 |
 | `timeline-signal` | the owning window, and **never** main (#395) — see below |
-| `mcp-open-diff`, `mcp-open-file`, `mcp-close-tab`, `mcp-close-all-diffs` | the owning window (#393) — a review opens where the user is looking. The close notices go to the window actually SHOWING the diff, which is not the same question once a session moves |
+| `mcp-open-diff`, `mcp-open-file`, `mcp-diff-expired`, `mcp-close-tab`, `mcp-close-all-diffs` | the owning window (#393) — a review opens where the user is looking. The close notices go to the window actually SHOWING the diff, which is not the same question once a session moves |
 | a re-key of a detached session | **both**, as two channels with two audiences: `detached-session-rekeyed` to the owning window so its tab follows the new id, and `session-detach-rekeyed` to main so the register does (#348) |
 | `cli-busy-state`, `terminal-notification`, `session-forked`, everything else | main only |
 

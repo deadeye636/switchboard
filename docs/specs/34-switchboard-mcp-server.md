@@ -309,10 +309,11 @@ answer, and gave up polling as early (spec 49, "The diff group"). So:
   land in a draft.
 - **Where no such way exists (agy)** the `PENDING` answer tells the agent to have the user say when they have decided.
 - **Ten minutes without a decision is `NOT_DECIDED`**, no longer `REJECTED`, and is not announced. A closed window and an
-  ended session still reject. The card of a review that ran out of time stays on screen, and a click on it reaches nobody, as before.
+  ended session still reject. The window is told (`mcp-diff-expired`, for Claude's reviews too): the card stays readable, with Accept and Reject off and a
+  line that says why. Closing a session's tab with an open review still counts as the user's rejection, and is announced.
 - **An open review is only answered by the user.** The agent goes on, so a second diff is the normal case. The bridge marks such
   a review `outlivesCall`, and outside panes mode the file panel keeps it (paged to) instead of rejecting it for whatever opens next.
-- Claude's own `openDiff` (the `ide` group) is unchanged, the displacement in the side panel included.
+- Claude's own `openDiff` (the `ide` group) answers as before, the displacement in the side panel included.
 - **Checked live** (demo, Codex 0.179.0, `gpt-6-luna`): terminal Codex got `PENDING`, ended its turn, was told after an Accept and
   answered with it; Codex (GUI) had two reviews open at once, one accepted and one rejected after the turn, and reported each.
   `diffResult` ran without an approval question in both.

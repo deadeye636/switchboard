@@ -350,8 +350,11 @@ async function awaitDiff(entry, rpcId, log, { oldFilePath, oldContent, newConten
   // tools/call doesn't hang until session end (issue #76).
   const diffPromise = new Promise((resolve) => {
     const timer = setTimeout(() => {
-      if (!entry.pendingDiffs.has(diffId)) return;
+      const expired = entry.pendingDiffs.get(diffId);
+      if (!expired) return;
       entry.pendingDiffs.delete(diffId);
+      // The window showing it is told, or its buttons would go on offering an answer nobody takes.
+      try { if (expired.win && !expired.win.isDestroyed()) expired.win.webContents.send('mcp-diff-expired', entry.sessionId, diffId); } catch { /* the window is going */ }
       log.warn(`[mcp] session=${entry.sessionId} diff ${diffId} timed out undecided`);
       resolve({ action: 'reject', reason: 'timeout' });
     }, timeoutMs);

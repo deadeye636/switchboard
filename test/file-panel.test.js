@@ -507,6 +507,36 @@ test('outside panes mode a review that outlives its call stays, is paged to and 
   } finally { h.destroy(); }
 });
 
+test('an expired review stays readable, with its buttons off and the reason beside them (#912)', async () => {
+  const h = setupFilePanelDom();
+  try {
+    h.init();
+    h.switchPanel('s1');
+    h.ipc.openDiff('s1', 'diff-1', diffData({ outlivesCall: true }));
+    h.ipc.diffExpired('s1', 'diff-1');   // before the viewer's bundle has loaded
+    await h.settle();
+    h.ipc.diffExpired('s1', 'unknown');
+    assert.equal(h.q('.fp-actions-note').getAttribute('role'), 'status');
+    const buttons = () => h.qa('.fp-actions button');
+    assert.deepEqual(buttons().map((b) => [b.textContent, b.disabled]), [['Accept', true], ['Reject', true]]);
+    assert.match(h.q('.fp-actions-note').textContent, /expired/);
+    assert.equal(h.qa('.fp-body .cm-merge-view').length, 1, 'the change is still there to read');
+    h.switchPanel('s2');
+    h.switchPanel('s1');
+    await h.settle();
+    assert.ok(buttons().every((b) => b.disabled), 'a switch away and back does not revive it');
+
+    h.ipc.openDiff('s1', 'diff-2', diffData({ tabName: 'next', outlivesCall: true }));
+    await h.settle();
+    assert.equal(h.state('s1').currentTab.diffId, 'diff-2');
+    assert.ok(buttons().every((b) => !b.disabled), 'the next one can be answered');
+    assert.equal(h.q('.fp-actions-note').textContent, '');
+    h.ipc.diffExpired('an-older-id', 'diff-2');
+    assert.ok(buttons().every((b) => b.disabled), 'found by the diff alone, where this window missed a re-key');
+    assert.deepEqual(h.calls.diffResponses, [], 'the expired one gave way without an answer nobody takes');
+  } finally { h.destroy(); }
+});
+
 // --- #405: the session ended, so the bridge clears its reviews --------------------------------------
 //
 // `closeAllDiffs` is the channel a session exit now arrives on, not just a CLI's own `closeAllDiffTabs`.

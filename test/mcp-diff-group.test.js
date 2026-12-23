@@ -231,10 +231,12 @@ test('(g) the server writes nothing to disk', async () => {
 });
 
 test('(h) running out of time is NOT_DECIDED, not a rejection', async () => {
-  const { reg, call } = await setup({ diffTimeoutMs: 40 });
+  const { win, sessionId, reg, call } = await setup({ diffTimeoutMs: 40 });
   const started = Date.now();
   const r = await call({ filePath: 'a.txt', newContent: 'x' });
   assert.match(textOf(r), /^NOT_DECIDED\n/);
+  const opened = win.sent.find((s) => s.channel === 'mcp-open-diff');
+  assert.deepEqual(win.sent.filter((s) => s.channel === 'mcp-diff-expired').map((s) => s.args), [[sessionId, opened.args[1]]], 'the window that shows it is told');
   assert.ok(Date.now() - started < 2000);
   reg.release();
 });

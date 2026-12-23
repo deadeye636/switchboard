@@ -82,6 +82,7 @@ function setupFilePanelDom(opts = {}) {
     onMcpOpenFile: (cb) => { ipc.openFile = cb; },
     onMcpCloseAllDiffs: (cb) => { ipc.closeAllDiffs = cb; },
     onMcpCloseTab: (cb) => { ipc.closeTab = cb; },
+    onMcpDiffExpired: (cb) => { ipc.diffExpired = cb; },
     mcpDiffResponse: (...args) => { calls.diffResponses.push(args); },
     saveFileForPanel: (filePath, content) => {
       calls.saves.push([filePath, content]);

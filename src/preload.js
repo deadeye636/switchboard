@@ -640,6 +640,9 @@ contextBridge.exposeInMainWorld('api', {
   onMcpCloseAllDiffs: (callback) => {
     ipcRenderer.on('mcp-close-all-diffs', (_event, sessionId) => callback(sessionId));
   },
+  onMcpDiffExpired: (callback) => {
+    ipcRenderer.on('mcp-diff-expired', (_event, sessionId, diffId) => callback(sessionId, diffId));
+  },
   onMcpCloseTab: (callback) => {
     ipcRenderer.on('mcp-close-tab', (_event, sessionId, diffId) => callback(sessionId, diffId));
   },

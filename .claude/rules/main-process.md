@@ -557,7 +557,7 @@ A session can live in a window of its own. `app/detach.js` owns the map and answ
 | Routed to the window that renders the session | Why |
 |---|---|
 | `terminal-data` | the bytes belong to the terminal showing them |
-| `mcp-open-diff` / `mcp-open-file` / `mcp-close-tab` / `mcp-close-all-diffs` (#393) | a review opens where the user is looking and is answered in the terminal underneath it |
+| `mcp-open-diff` / `mcp-open-file` / `mcp-diff-expired` (to the window that shows it, #912) / `mcp-close-tab` / `mcp-close-all-diffs` (#393) | a review opens where the user is looking and is answered in the terminal underneath it |
 | `timeline-signal` (#395) | that window's own timeline and status — **record-only by contract** |
 | `agent-event` (#568) | a runtime-driven session's ops are its conversation — the same bytes-belong-to-the-view reason as `terminal-data` |
 
