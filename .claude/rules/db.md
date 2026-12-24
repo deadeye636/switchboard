@@ -147,7 +147,8 @@ upkeep pass of each launch (a check of a few milliseconds), soon after start whe
 launch after a query failed with `SQLITE_CORRUPT_VTAB`. While rows are missing a search answer says it is partial. A rebuild runs on main in slices of about 30 ms; do not move it into a worker, which would hold the
 write lock all the while. Do not run FTS5's `integrity-check` on a schedule: 2 s on the main thread for a 62 MB index.
 **A second index set holds the sessions by turn (#951)**, in `src/db/search-turn-store.js` (reports, deletes, lookups; the query is
-`createTurnSearch` in `search-query-util.js`). Nothing calls it yet. The two rules above hold there, and three more:
+`createTurnSearch` in `search-query-util.js`). Nothing writes or searches it yet; whether it is filled and the check at each launch are
+`src/app/search-fill.js`, behind its switch. The two rules above hold there, and three more:
 
 - **Nothing but that file writes its four tables, and a row is replaced under a new id, never rewritten.** A large write leaves the
   new rows out of the index and the old ones in it; the filler does both in slices. So text without a `search_turn` row is normal.

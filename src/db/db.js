@@ -159,6 +159,7 @@ module.exports = {
   deleteCachedSession: sessionStore.deleteCachedSession,
   deleteCachedFolder: sessionStore.deleteCachedFolder,
   setSessionLineage: sessionStore.setSessionLineage,
+  forgetParserVersion: sessionStore.forgetParserVersion,
   replaceSessionMetrics: sessionStore.replaceSessionMetrics,
   getFolderMeta: sessionStore.getFolderMeta,
   getAllFolderMeta: sessionStore.getAllFolderMeta,
@@ -172,6 +173,7 @@ module.exports = {
   searchByType: searchStore.searchByType,
   searchSessionsIn: searchStore.searchSessionsIn,
   isSearchIndexPopulated: searchStore.isSearchIndexPopulated,
+  hasSearchSessions: searchStore.hasSearchSessions,
   // --- the sessions' index by turn (search-turn-store.js, #951); nothing writes or asks it yet ---
   applyTurnReports: searchTurnStore.applyTurnReports,
   updateTurnTitle: searchTurnStore.updateTurnTitle,
@@ -181,6 +183,9 @@ module.exports = {
   getTurn: searchTurnStore.getTurn,
   findTurnAt: searchTurnStore.findTurnAt,
   searchTurns: searchTurnStore.searchTurns,
+  cachedWithoutTurns: searchTurnStore.cachedWithoutTurns,
+  deleteUncachedTurns: searchTurnStore.deleteUncachedTurns,
+  markTurnsStale: searchTurnStore.markTurnsStale,
   // The check and the repair of the two index sets (#959, #951); when they run is `src/app/search-repair.js`.
   searchIndexRepair: [searchRepairs.createSearchIndexRepair(db), searchRepairs.createTurnIndexRepair(db)],
   // A snapshot of what THIS run's migrations did — a value, not a getter, exactly as it always was.

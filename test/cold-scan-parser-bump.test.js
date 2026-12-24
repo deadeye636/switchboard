@@ -134,7 +134,7 @@ test('main.js: the parser mark is gone and get-projects only joins or escalates'
   for (const gone of ['claudeParserBumped', 'markClaudeParserRead', 'claudeParserVersion']) {
     assert.ok(!src.includes(gone), `${gone} is retired (#880)`);
   }
-  assert.match(src, /searchEmpty\s*\?\s*populateCacheViaWorker\(\)\s*:\s*\(scanInFlight\(\)\s*\|\|\s*populateCacheViaWorker\(\)\)/,
+  assert.match(src, /scan === 'full'\s*\?\s*populateCacheViaWorker\(\)\s*:\s*\(scanInFlight\(\)\s*\|\|\s*populateCacheViaWorker\(\)\)/,
     'an empty search index asks for the full pass; an empty cache joins the scan in flight, or starts one if it raced whenReady');
 });
 
@@ -156,4 +156,45 @@ test('an empty search index still gets a full pass behind a gated scan', async (
   } finally {
     fs.rmSync(w.root, { recursive: true, force: true });
   }
+});
+
+test('main.js: the index by turn is wired to the parts it means, and both answers ask it (#951)', () => {
+  const src = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8')).replace(/\s+/g, ' ');
+  for (const wired of [
+    'hasOldSessionRows: hasSearchSessions,', 'sessionsToCheck: cachedWithoutTurns,', 'markForReread: forgetParserVersion,', 'deleteUncached: deleteUncachedTurns,',
+    'rereadFolder: (folder, projectPath) => sessionCache.rereadFolder(folder, projectPath),',
+    'indexWaiting: () => searchRepair.run({ merge: false }),',
+    'rowsWaiting: () => searchIndexRepair[1].inspect().notIndexed,',
+    'onScanApplied: (failed) => searchFill.noteScanApplied(failed),',
+    'fullReconcilePosted: () => searchFill.fullReconcilePosted(),',
+    'startSearchFill: () => searchFill.start(),',
+    'searchFill.scanToAwait({ cachePopulated: isCachePopulated(), indexPopulated: isSearchIndexPopulated() })',
+    "partial: searchRepair.isIndexing(type === 'plan' ? searchIndexRepair[0] : null), building: type === 'session' && searchFill.isPending() }",
+    'isSearchBuilding: () => searchFill.isPending(),',
+  ]) assert.ok(src.includes(wired), wired);
+  const facade = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'db', 'db.js'), 'utf8')).replace(/\s+/g, ' ');
+  assert.ok(facade.includes('searchIndexRepair: [searchRepairs.createSearchIndexRepair(db), searchRepairs.createTurnIndexRepair(db)]'), 'plans first, turns second');
+  for (const name of ['hasSearchSessions', 'cachedWithoutTurns', 'deleteUncachedTurns', 'markTurnsStale', 'forgetParserVersion']) {
+    assert.match(facade, new RegExp(`${name}: \\w+\\.${name},`));
+    assert.match(src, new RegExp(`const \\{[^}]*\\b${name}\\b[^}]*\\} = require\\('\\./db/db'\\)`));
+  }
+});
+
+test('the note under the search field: built, repaired, or none (#951)', async () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'shell', 'search-bar.js'), 'utf8');
+  const part = src.slice(src.indexOf('function setSearchNote'), src.indexOf('// Load persisted preference'));
+  let answer;
+  const searchNote = { textContent: '', hidden: true };
+  const searchHits = new Function('searchNote', 'searchInput', 'searchTitlesOnly', 'window', `${part}; return searchHits;`)(
+    searchNote, { value: 'needle' }, false, { api: { search: async () => ({ ok: true, results: [], ...answer }) } });
+  const seen = [];
+  for (answer of [{ building: true, partial: true }, { partial: true }, {}]) {
+    await searchHits('session', 'needle');
+    seen.push([searchNote.textContent, searchNote.hidden]);
+  }
+  assert.deepEqual(seen, [
+    ['The search index is being built. Some matches may be missing.', false],
+    ['The search index is being repaired. Some matches may be missing.', false],
+    ['', true],
+  ]);
 });

@@ -51,6 +51,7 @@ function makeFakeDb(onUpsert) {
     deleteSearchFolder(folder) { for (const [id, e] of [...search]) if (e.folder === folder) search.delete(id); },
     getFolderLineage() { return []; },
     getCachedByFolder(folder) { return [...cache.values()].filter(r => r.folder === folder); },
+    forgetParserVersion(ids) { for (const id of ids) cache.get(id).parserVersion = null; },
     upsertCachedSessions(sessions) {
       for (const s of sessions) cache.set(s.sessionId, { ...s });
       if (onUpsert) onUpsert(sessions);
@@ -75,7 +76,7 @@ function makeFakeDb(onUpsert) {
   };
 }
 
-function setup(folders, { onUpsert, infoLines } = {}) {
+function setup(folders, { onUpsert, infoLines, onScanApplied = () => {} } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-coldgate-'));
   const projectsDir = path.join(root, 'claude-projects');
   fs.mkdirSync(projectsDir, { recursive: true });
@@ -107,6 +108,7 @@ function setup(folders, { onUpsert, infoLines } = {}) {
     getMainWindow: () => null,
     log: { info(msg) { if (infoLines) infoLines.push(String(msg)); }, warn() {}, debug() {}, silly() {} },
     db,
+    onScanApplied,
   });
   sessionBackends._configureForTests({ filePath: path.join(root, 'session-backends.json') });
   return { root, projectsDir, db, made };
@@ -848,6 +850,176 @@ test('a full request chained behind a CANCELLED gated scan does not start a scan
   }
 });
 
+// The store root is not there. Pointed elsewhere, not renamed: Windows refuses that while a scanner holds a fresh file.
+function noStore(w, onScanApplied) {
+  w.projectsDir += '-away';
+  sessionCache.init({ PROJECTS_DIR: w.projectsDir, getMainWindow: () => null, log: { info() {}, debug() {} }, db: w.db, onScanApplied });
+}
+
+test('a scan reports its end with the folders it could not write; a root that cannot be listed has none; a cancel reports nothing (#951)', async () => {
+  const ends = [];
+  let broken = false;
+  const w = setup(2, { onScanApplied: (failed) => { ends.push(failed); }, onUpsert: () => { if (broken) throw new Error('disk full'); } });
+  const realError = console.error;
+  try {
+    await sessionCache.populateCacheViaWorker();
+    await sessionCache.populateCacheViaWorker({ incremental: true });
+    assert.deepEqual(ends.splice(0), [[], []], 'a gated scan counts: what it skips is current or the reconcile\'s');
+
+    const cancelled = sessionCache.populateCacheViaWorker();
+    storeIndexer.terminateScanWorker();
+    await cancelled;
+    assert.deepEqual(ends, []);
+
+    console.error = () => {};
+    broken = true;
+    await sessionCache.populateCacheViaWorker();
+    assert.deepEqual(ends.splice(0).map((f) => f.map((x) => x.folder).sort()), [w.made.map((m) => m.folder).sort()]);
+    broken = false;
+
+    noStore(w, (failed) => { ends.push(failed); });
+    await sessionCache.populateCacheViaWorker();
+    assert.deepEqual(ends.splice(0), [[]], 'no Claude store: nothing to wait for');
+    const late = sessionCache.populateCacheViaWorker();
+    storeIndexer.terminateScanWorker();
+    await late;
+    assert.deepEqual(ends, [], 'cancelled, whatever the worker still sends');
+  } finally {
+    console.error = realError;
+    fs.rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+// One launch over the real scan worker, the real sweep and the real client; only the database is a fake.
+function fillOver(w) {
+  const client = require('../src/index/index-worker-client');
+  const { handleReconcile } = require('../src/workers/index-worker');
+  const { createSearchFill } = require('../src/app/search-fill');
+  const kept = {};
+  const nothing = () => {};
+  const fill = createSearchFill({
+    inUse: true, getSetting: (k) => kept[k], setSetting: (k, v) => { kept[k] = v; }, hasOldSessionRows: () => false, sessionsToCheck: () => [],
+    getBackend: () => null, isRemovedProject: () => false, markForReread: nothing, markTurnsStale: nothing, rereadFolder: storeIndexer.rereadFolder,
+    deleteUncached: () => ({ toRemove: 0 }), indexWaiting: async () => {}, rowsWaiting: () => 0, getAppQuitting: () => false, log: { info: nothing, warn: nothing },
+  });
+  fill.start();
+  require('../src/backends/scan').init({ log: { info: nothing }, db: w.db });
+  client.init({
+    PROJECTS_DIR: w.projectsDir, log: { info: nothing, warn: nothing, debug: nothing }, db: w.db, isAppQuitting: () => false,
+    afterReconcile: nothing, onFileApplied: nothing, fullReconcilePosted: () => fill.fullReconcilePosted(),
+  });
+  // Claude alone: the other stores of this machine are not read.
+  client._setTransport((msg) => setImmediate(() => client._deliverReply(handleReconcile({ ...msg, roster: { ...msg.roster, axisB: [] } }, msg.type))));
+  return { fill, client, sweep: async () => { await client.postReconcile(); await new Promise((r) => setImmediate(r)); } };
+}
+
+test('a folder that failed once in the scan is read again by the next reconcile, and that completes the state (#951)', async () => {
+  let failing = null;
+  let fill;
+  const w = setup(3, { onScanApplied: (failed) => fill && fill.noteScanApplied(failed), onUpsert: (rows) => { if (rows.some((r) => r.folder === failing)) throw new Error('busy'); } });
+  const realError = console.error;
+  let client;
+  try {
+    await sessionCache.populateCacheViaWorker();   // an earlier launch: every folder is stamped, every row current
+    failing = w.made[1].folder;
+    // The write fails before the wipe, so stamp and rows stay as if nothing had happened: the hard case.
+    const wipe = w.db.deleteSearchFolder;
+    w.db.deleteSearchFolder = (folder) => { if (folder === failing) throw new Error('busy'); wipe(folder); };
+    sessionCache.init({ PROJECTS_DIR: w.projectsDir, getMainWindow: () => null, log: { info() {}, debug() {} }, db: w.db, onScanApplied: (failed) => fill.noteScanApplied(failed) });
+    let sweep;
+    ({ fill, client, sweep } = fillOver(w));
+    console.error = () => {};
+    await sessionCache.populateCacheViaWorker();
+    await sweep();
+    assert.equal(fill.isPending(), true, 'it still fails');
+    failing = null;
+    await sweep();
+    assert.equal(fill.isPending(), false);
+    assert.equal(w.db._cache.get(w.made[1].sessionId).parserVersion, CLAUDE_PARSER_VERSION, 'the file was really read again');
+  } finally {
+    console.error = realError;
+    if (client) client._setTransport(null);
+    fs.rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test('a live append after the failed write, and a sweep posted before it, do not hide the folder (#951, #881)', async () => {
+  const w = setup(2);
+  const realError = console.error;
+  let client;
+  try {
+    const bad = w.made[1];
+    const other = path.join(bad.dir, 'cccccccc-0000-4000-8000-000000000001.jsonl');
+    fs.writeFileSync(other, JSON.stringify({ type: 'user', cwd: path.join(w.root, 'proj-1'), message: { role: 'user', content: 'other' } }) + '\n');
+    await sessionCache.populateCacheViaWorker();
+    await sessionCache.populateCacheViaWorker({ incremental: true });   // handed over, so the early sweep would release it
+    let fill;
+    sessionCache.init({ PROJECTS_DIR: w.projectsDir, getMainWindow: () => null, log: { info() {}, debug() {} }, db: w.db, onScanApplied: (failed) => fill.noteScanApplied(failed) });
+    let sweep;
+    ({ fill, client, sweep } = fillOver(w));
+    const { handleReconcile } = require('../src/workers/index-worker');
+    const answer = (msg) => handleReconcile({ ...msg, roster: { ...msg.roster, axisB: [] } }, msg.type);
+
+    touchLater(bad.file);
+    let early;
+    client._setTransport((msg) => { early = answer(msg); });
+    const earlyApplied = client.postReconcile();
+    assert.ok(early.claude.some((c) => c.folder === bad.folder), 'the early sweep read it');
+
+    const wipe = w.db.deleteSearchFolder;
+    w.db.deleteSearchFolder = (folder) => { if (folder === bad.folder) throw new Error('busy'); wipe(folder); };
+    sessionCache.init({ PROJECTS_DIR: w.projectsDir, getMainWindow: () => null, log: { info() {}, debug() {} }, db: w.db, onScanApplied: (failed) => fill.noteScanApplied(failed) });
+    console.error = () => {};
+    await sessionCache.populateCacheViaWorker();
+    const stamp = () => w.db._folderMeta.get(bad.folder).indexMtimeMs;
+    assert.equal(stamp(), 0);
+
+    client._deliverReply(early);
+    await earlyApplied;
+    assert.equal(stamp(), 0, 'its answer is from before the write failed');
+    storeIndexer.refreshFilePrepare(bad.folder, path.join(bad.folder, bad.sessionId + '.jsonl'));
+    assert.equal(stamp(), 0, 'a live append does not stamp it');
+    assert.equal(fill.isPending(), true);
+
+    client._setTransport((msg) => setImmediate(() => client._deliverReply(answer(msg))));
+    await sweep();
+    assert.equal(fill.isPending(), false);
+    const rows = [...w.db._cache.values()].filter((r) => r.folder === bad.folder);
+    assert.deepEqual(rows.map((r) => r.parserVersion), [CLAUDE_PARSER_VERSION, CLAUDE_PARSER_VERSION], 'every session of the folder was read');
+    assert.ok(stamp() > 0);
+    assert.ok(!storeIndexer.handedOverSnapshot().includes(bad.folder), 'and it is released');
+  } finally {
+    console.error = realError;
+    if (client) client._setTransport(null);
+    fs.rmSync(w.root, { recursive: true, force: true });
+  }
+});
+
+test('without a Claude store, and with Claude switched off, the state completes (#951)', async () => {
+  for (const off of [false, true]) {
+    let fill;
+    const w = setup(1, { onScanApplied: (failed) => fill.noteScanApplied(failed) });
+    const realError = console.error;
+    let client;
+    try {
+      if (off) backends.init({ getGlobalSettings: () => ({ backendEnabled: { claude: false } }) });
+      else noStore(w, (failed) => fill.noteScanApplied(failed));
+      let sweep;
+      ({ fill, client, sweep } = fillOver(w));
+      console.error = () => {};
+      await sessionCache.populateCacheViaWorker({ incremental: true });
+      assert.equal(storeIndexer.claudeEnabled(), !off);
+      await sweep();
+      assert.equal(fill.isPending(), false, off ? 'switched off' : 'no store');
+    } finally {
+      console.error = realError;
+      backends.init({ getGlobalSettings: () => ({ backendEnabled: {} }) });
+      if (client) client._setTransport(null);
+      fs.rmSync(w.root, { recursive: true, force: true });
+    }
+  }
+});
+
 test('a full request while a FULL scan is in flight still shares it', async () => {
   const infoLines = [];
   const w = setup(3, { infoLines });
@@ -997,4 +1169,14 @@ test('a file reply lost with the worker un-stamps its folder, so the next gate r
     require('../src/index/index-worker-client')._setTransport(null);
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('lifecycle checks the search index before the cold scan starts, and a check that throws holds nothing up (#951)', async () => {
+  const { start } = require('../src/app/lifecycle');
+  const calls = [];
+  const ctx = lifecycleCtx({ ftsRecreated: false, calls });
+  ctx.startSearchFill = () => { calls.push('check'); throw new Error('no'); };
+  start(ctx);
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual([calls[0], calls.length], ['check', 2]);
 });

@@ -23,6 +23,7 @@ const { buildTurnView, DEFAULTS: TURN_DEFAULTS, MAXIMA: TURN_MAXIMA } = require(
 const NO_SUCH_SESSION = 'No such session in this project.';
 const NO_SUCH_HANDOFF = 'No such handoff in this project.';
 const UNAVAILABLE = 'Session discovery is not available right now.';
+const SEARCH_BUILDING = 'The search index is being built. Try again in a few minutes.';
 const NO_PROJECT = 'This session has no project, so there is nothing to list.';
 
 // Said on every search answer: the index holds the start of a session, readSession the end of one (spec 35).
@@ -72,6 +73,7 @@ function capabilityState(descriptor, id) {
  *   getCachedSessions  () => session_cache rows (all projects; this module filters)
  *   searchSessions     (ids, query, limit) => Promise<{ id, matchIn, snippet }[] | null> — the search index, asked only
  *                      about the ids handed in, best first; null when the search failed
+ *   isSearchBuilding   optional () => boolean — the index is being filled for the first time, so an answer would be incomplete (#951)
  *   getSessionMeta     () => Map<sessionId, { name, archived }> — what the user decided
  *   activeSessions     Map<sessionId, { exited }> — the live-process map
  *   backends           the registry (`get(id)`) — the only source of a backend's label and transcript reader
@@ -182,6 +184,7 @@ function createDiscoveryReader(deps = {}) {
         if (!derived || typeof deps.searchSessions !== 'function') return unavailable('searchSessions: a reader is missing');
         const { rows: matching, error } = filtered(derived, args);
         if (error) return { ok: false, error };
+        if (typeof deps.isSearchBuilding === 'function' && deps.isSearchBuilding()) return { ok: false, error: SEARCH_BUILDING };
         // The caller's own session is left out: it holds the question, so it would match nearly every search. Asked by id
         // and not by `self`, which a call that names its own project does not carry (spec 51).
         const own = ownCallerId();

@@ -164,6 +164,9 @@ much of it — #430; the SQL is `src/db/compact.js`, what needs to know about th
 `search-repair.js` (when the search index is checked, repaired and rebuilt — #959; a factory over the pure
 `src/db/search-index-repair.js`, run by the upkeep timer before its pass and once per launch after a corrupt query. Slices with a
 pause, stopped by a quit, picked up by the next launch; `isIndexing()` marks a search answer as partial. No IPC, db-free, Electron-free),
+`search-fill.js` (whether the sessions' index by turn is filled, and its check at each launch — #951; `TURNS_IN_USE` in it is the switch, off until
+the sessions are searched there. Filled needs the cold scan (`onScanApplied`), a full reconcile posted after it (`fullReconcilePosted`) and an
+empty queue of the filler; a cancelled scan completes nothing, and a folder it could not write holds the state until a reconcile has. It also answers what `get-projects` waits for. No IPC, db-free, Electron-free),
 `dev-reload.js` (a dev run following an edit under `src/` — `src/renderer/**` reloads the windows, the
 rest of `src/` restarts the app through `app.relaunch()` + `app.quit()` so the teardown runs, #665; it
 replaced `electron-reloader`, and the module header has the two measured defects that retired it),

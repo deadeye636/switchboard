@@ -206,6 +206,7 @@ const {
   getFolderMeta, getAllFolderMeta, setFolderMeta,
   upsertSearchEntries, updateSearchTitle, deleteSearchSession, deleteSearchFolder, deleteSearchType,
   searchByType, searchSessionsIn, isSearchIndexPopulated, searchFtsRecreated, searchIndexRepair,
+  hasSearchSessions, cachedWithoutTurns, deleteUncachedTurns, markTurnsStale, forgetParserVersion,
   getSetting, setSetting, deleteSetting, listSettings,
   listSavedVariables, listAllSavedVariables, getSavedVariable, saveSavedVariable, deleteSavedVariable, touchSavedVariable,
   reorderSavedVariables,
@@ -239,6 +240,23 @@ const { createSearchWorkerClient } = require('./index/search-worker-client');
 // The index's own check and repair (#959). `appQuitting` is a `let` further down, so it is asked, never captured.
 const searchRepair = require('./app/search-repair').createSearchRepair({ repair: searchIndexRepair, getAppQuitting: () => appQuitting, log });
 setImmediate(() => searchRepair.resume());   // after this file has run: `appQuitting` is declared below
+
+// Whether the sessions' index by turn is filled (#951). `appQuitting` is asked late, as above.
+const searchFill = require('./app/search-fill').createSearchFill({
+  getSetting, setSetting,
+  hasOldSessionRows: hasSearchSessions,
+  sessionsToCheck: cachedWithoutTurns,
+  getBackend: (id) => backends.get(id),
+  isRemovedProject: (p) => require('./index/index-writes').isRemovedProject(p),
+  markForReread: forgetParserVersion,
+  rereadFolder: (folder, projectPath) => sessionCache.rereadFolder(folder, projectPath),
+  markTurnsStale,
+  deleteUncached: deleteUncachedTurns,
+  indexWaiting: () => searchRepair.run({ merge: false }),
+  rowsWaiting: () => searchIndexRepair[1].inspect().notIndexed,   // the second set is the turns'
+  getAppQuitting: () => appQuitting,
+  log,
+});
 
 const searchClient = createSearchWorkerClient({
   onFailure: (code) => searchRepair.noteFailure(code),
@@ -510,10 +528,11 @@ sessionCache.init({
   notifyViewWindows: (kind, channel, ...args) => detach.notifyViewWindows(kind, channel, ...args),
   // A scan wrote `changes` for these sessions (#870): an open Changes group asks again. Late-bound, the module is wired below.
   onSessionChangesWritten: (ids) => sessionChanges.noteScanWrite(ids),
+  onScanApplied: (failed) => searchFill.noteScanApplied(failed),
   // NOTE: this db object is an explicit allow-list — a function session-cache.js reads via ctx.db.*
   // but that is missing here is `undefined` at runtime (see test/main-ctx-db-wiring.test.js).
   db: {
-    deleteCachedFolder, getCachedByFolder, getFolderLineage, upsertCachedSessions, deleteCachedSession, replaceSessionMetrics, replaceSessionChanges,
+    deleteCachedFolder, getCachedByFolder, getFolderLineage, upsertCachedSessions, deleteCachedSession, replaceSessionMetrics, replaceSessionChanges, forgetParserVersion,
     deleteSearchFolder, deleteSearchSession, upsertSearchEntries,
     setFolderMeta, getFolderMeta, getAllFolderMeta, getAllMeta, getAllCached, getSetting, getMeta, setName,
     getFavoritedProjects, getProjectDisplayNames, getAutoHiddenProjects,
@@ -558,6 +577,7 @@ indexWorker.init({
     } catch (err) { log.warn('[worktree-dirs] refresh failed:', err?.message || err); }
     if (changed || worktreeDirsMoved) notifyRendererProjectsChanged();
   },
+  fullReconcilePosted: () => searchFill.fullReconcilePosted(),
   // A per-file apply (watcher hot path) pushes projects-changed so the sidebar learns of a new/updated
   // session; it rides each file reply (coalesced in the client).
   onFileApplied: () => notifyRendererProjectsChanged(),
@@ -1165,10 +1185,9 @@ ipcMain.handle('get-projects', async (_event, showArchived) => {
     // A bumped parser is NOT a reason to scan here (#880): the cold scan the app already runs on whenReady
     // re-reads every folder with a stale row. With a populated cache and index the response is the cached
     // view at once and the scan refreshes it through `projects-changed`.
-    const searchEmpty = !isSearchIndexPopulated();
-    const needsPopulate = !isCachePopulated() || searchEmpty;
+    const scan = searchFill.scanToAwait({ cachePopulated: isCachePopulated(), indexPopulated: isSearchIndexPopulated() });
 
-    if (needsPopulate) {
+    if (scan) {
       // First call after a migration that clears session_cache (e.g. v4) finds
       // an empty cache. Returning [] immediately makes the renderer paint an
       // empty list and rely on `notifyRendererProjectsChanged` firing later —
@@ -1179,7 +1198,7 @@ ipcMain.handle('get-projects', async (_event, showArchived) => {
       // full one starts and the lifecycle's request shares it. An empty SEARCH index asks for the full
       // pass (it escalates behind a gated scan): a gated pass skips stamped folders and would leave
       // search empty.
-      await (searchEmpty ? populateCacheViaWorker() : (scanInFlight() || populateCacheViaWorker()));
+      await (scan === 'full' ? populateCacheViaWorker() : (scanInFlight() || populateCacheViaWorker()));
     }
 
     // #199 step 3: the response is now a PURE cache read. The repair/upkeep work that used to run on the
@@ -1346,10 +1365,11 @@ ipcMain.handle('get-usage', async () => {
 // Routed through the search-query worker so that slow FTS5 phrase queries
 // (e.g. a 60-char pasted URL) do not block the Electron main event loop.
 // The renderer already awaits window.api.search(...) — this change is transparent.
-// `ok: false` is a search that failed, which is not "nothing found"; `partial` says the index is being filled again (#959).
+// `ok: false` is a search that failed, which is not "nothing found"; `partial` says the index is being filled again (#959), `building`
+// that the sessions' index is being filled for the first time (#951).
 ipcMain.handle('search', async (_event, type, query, titleOnly) => {
   const results = await searchViaWorker(type, query, titleOnly);
-  return { ok: results !== null, results: results || [], partial: searchRepair.isIndexing() };
+  return { ok: results !== null, results: results || [], partial: searchRepair.isIndexing(type === 'plan' ? searchIndexRepair[0] : null), building: type === 'session' && searchFill.isPending() };
 });
 
 // The spell check of a text field (#815): its switch and languages come from the settings blob, and its menu is
@@ -2591,7 +2611,7 @@ spawn.init({
   projectAccessFor: (opts) => projectAccessWiring.forCaller(opts),
   // #507: the project-scoped reader behind the discovery tools, one per registration ({ projectPath, callerSessionId }).
   createDiscoveryReader: (scope) => require('./app/discovery-reader').createDiscoveryReader({ ...scope, getCachedSessions: getAllCached, searchSessions: async (ids, query, limit) => (isSearchIndexPopulated() && !searchRepair.isIndexing() ? searchClient.searchSessionsIn(ids, query, limit) : null), // an index not built yet is a failure, not "no hits"
-    getSessionMeta: getAllMeta, activeSessions, backends, handoffs, isForeignNetworkFile: (p) => isForeignNetworkFile(p), log }),
+    isSearchBuilding: () => searchFill.isPending(), getSessionMeta: getAllMeta, activeSessions, backends, handoffs, isForeignNetworkFile: (p) => isForeignNetworkFile(p), log }),
   // Spec 39: the review runner behind the review tools, one per registration ({ projectPath, callerTag }).
   createReviewRunner: (scope) => require('./app/review-runner').createReviewRunner({ ...scope, maxMs: Number(process.env.SWITCHBOARD_REVIEW_MAX_MS) || undefined, ctx: { listTargets: () => require('./backends/review-targets').reviewTargets(backends.list(), backends.launchableIds()), openTerminal: (...args) => spawn.openTerminal(...args), agentRpc, activeSessions, stopSession, timeline, linkSession: (childId, parentId, kind) => setSpawnedBy(childId, parentId, kind), storedModel: (backendId, projectPath) => { const b = backends.get(backendId); return b ? (spawn.spawnOptionsFor(b, projectPath, {}).model || '') : ''; }, storedOptions: (backendId, projectPath) => { const b = backends.get(backendId); return b ? spawn.spawnOptionsFor(b, projectPath, {}) : {}; }, listModels: (backendId) => backendModels.listModels(backendId, ''), notifyProjectsChanged: () => notifyRendererProjectsChanged(), getAppQuitting: () => appQuitting, log } }),
   // Spec 41 (#804): the task runner behind the tasks tools, one per registration ({ projectPath, callerTag }). The review's
@@ -2754,6 +2774,7 @@ const lifecycleCtx = {
   startDbUpkeep: () => dbUpkeep.start(),
   cleanStaleLockFiles,
   populateCacheViaWorker,
+  startSearchFill: () => searchFill.start(),
   queueIndexSweep,
   applyAutoHide: (onStartup) => projects.applyAutoHide(onStartup),
   startTriggerWatcher: (opts) => require('./watch/trigger-watcher').start(opts),

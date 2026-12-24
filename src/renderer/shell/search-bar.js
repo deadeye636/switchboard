@@ -52,7 +52,9 @@ async function searchHits(type, query) {
   try { answer = await window.api.search(type, query, searchTitlesOnly); } catch { /* said below */ }
   if (!stillAsked(query)) return null;
   if (!answer || !answer.ok) throw new Error('search failed');
-  setSearchNote(answer.partial ? 'The search index is being repaired. Some matches may be missing.' : '');
+  // `building` is the first fill of the session index (#951), `partial` a repair.
+  const why = answer.building ? 'built' : (answer.partial ? 'repaired' : '');
+  setSearchNote(why && `The search index is being ${why}. Some matches may be missing.`);
   return answer.results;
 }
 

@@ -157,7 +157,7 @@ test('the worker reply reconstructs the same rows the synchronous refresh writes
 // --- client guards (driven through the transport seam, no spawned Worker) --------------------------
 
 // Init the client with a fake DB + a controllable appQuitting flag, capturing every posted request.
-function bootClient(client, { quitting = { v: false }, onFileApplied } = {}) {
+function bootClient(client, { quitting = { v: false }, onFileApplied, fullReconcilePosted = () => null } = {}) {
   const upserts = [];
   const deletes = [];
   const sink = require('../src/index/index-writes');
@@ -184,6 +184,7 @@ function bootClient(client, { quitting = { v: false }, onFileApplied } = {}) {
     isAppQuitting: () => quitting.v,
     afterReconcile: () => {},
     onFileApplied: onFileApplied || (() => {}),
+    fullReconcilePosted,
   });
   return { posted, upserts, deletes };
 }
@@ -452,4 +453,51 @@ test('#282 scoped coalescing: an unscoped request while the gate is held widens 
   } finally {
     backendScan.axisBRoster = realRoster;
   }
+});
+
+test('a full sweep says when it is applied; a scoped, failed or dropped one does not (#951)', () => {
+  const client = require('../src/index/index-worker-client');
+  const quitting = { v: false };
+  let posted = 0;
+  let applied = 0;
+  let folders;
+  const rec = bootClient(client, { quitting, fullReconcilePosted: () => { posted += 1; return (f) => { applied += 1; folders = f; }; } });
+  const reply = (over) => client._deliverReply({ type: 'reply', reqId: rec.posted.at(-1).reqId, kind: 'reconcile', claude: [], backends: [], ...over });
+
+  client.postReconcile({ backendIds: ['codex'] });
+  reply();
+  assert.deepEqual([posted, applied], [0, 0], 'scoped');
+  client.postReconcile();
+  assert.deepEqual([posted, applied], [1, 0], 'asked when it is posted');
+  reply();
+  assert.equal(applied, 1);
+  client.postReconcile({ force: true });
+  reply({ kind: 'rebuild', claude: [{ folder: 'proj-z', reply: folderReplyWithSession('s') }] });
+  assert.deepEqual([applied, folders], [2, ['proj-z']], 'a rebuild is a full one, and the answer names what it wrote');
+  client.postReconcile();
+  client._deliverReply({ type: 'error', reqId: rec.posted.at(-1).reqId, error: 'x' });
+  assert.equal(applied, 2, 'the worker failed');
+  client.postReconcile();
+  reply({ claude: [{ folder: 'f', reply: null }] });
+  assert.equal(applied, 2, 'the apply threw');
+  client.postReconcile();
+  quitting.v = true;
+  reply();
+  assert.equal(applied, 2, 'dropped by the quit');
+});
+
+test('a store that could not be read is said once per launch and store (#951)', () => {
+  const client = require('../src/index/index-worker-client');
+  const rec = bootClient(client);
+  const lines = [];
+  const realInfo = console.info;
+  console.info = (l) => lines.push(l);
+  try {
+    const unread = (backendId, over) => ({ ...backendReplyEntry('x', { backendId, ...over }), reply: { sessions: [], seenIds: [], seenFiles: [], skippedIds: [], storeProjects: [], incomplete: !over } });
+    for (let i = 0; i < 2; i++) {
+      client.postReconcile();
+      client._deliverReply({ type: 'reply', reqId: rec.posted.at(-1).reqId, kind: 'reconcile', claude: [], backends: [unread('store-a', { storeMissing: true }), unread('store-b')] });
+    }
+  } finally { console.info = realInfo; }
+  assert.deepEqual(lines.filter((l) => /store-[ab]/.test(l)), ['[scan] store-a: store not found, keeping its cached rows', '[scan] store-b: store not fully readable']);
 });

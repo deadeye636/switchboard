@@ -71,6 +71,8 @@ const SEPARATOR = '\n\n';
 const INLINE_CHARS = 2 * PART_CHARS + 8192;
 // What a parser reports for a read that failed (`turn-text.js`).
 const UNREAD = 'unread';
+// `through` of a session whose last reads all failed. No report builds on it, so only a full one applies.
+const STALE = '';
 
 // --- a turn as parts, and back --------------------------------------------------------------------------------------------
 
@@ -257,6 +259,24 @@ function deleteTurnFolder(folder, scope) {
     [folder, ...c.params]);
 }
 
+// --- the check of each launch (`src/app/search-fill.js`) ---------------------------------------------------------------------
+
+/** Cached sessions without usable turns. One without a parser version is read again anyway. */
+function cachedWithoutTurns() {
+  return sql(`SELECT sc.sessionId, sc.projectPath, COALESCE(sc.backendId, 'claude') AS backendId
+    FROM session_cache sc LEFT JOIN search_session s ON s.sessionId = sc.sessionId
+    WHERE sc.parserVersion IS NOT NULL AND (s.id IS NULL OR s.through = '${STALE}')`).all();
+}
+
+/** The other way: turns of sessions that are not cached. An empty cache says nothing about what exists, so nothing goes then. */
+const deleteUncachedTurns = () => deleteSessions(`SELECT id FROM search_session
+  WHERE sessionId NOT IN (SELECT sessionId FROM session_cache) AND EXISTS (SELECT 1 FROM session_cache)`, []);
+
+/** What is stored of this session stays, and the next launch has it read again. */
+function markTurnsStale(sessionId) {
+  runWithBusyRetry(() => sql('UPDATE search_session SET through = ? WHERE sessionId = ?').run(STALE, sessionId));
+}
+
 // --- reading --------------------------------------------------------------------------------------------------------------
 
 /** What is stored of a session, or null: `turns` is the number of its last turn, `truncated` that of the first one cut, or null. */
@@ -286,6 +306,7 @@ function findTurnAt(sessionId, position) {
 
 module.exports = {
   applyTurnReports, updateTurnTitle, deleteTurnSession, deleteTurnFolder,
+  cachedWithoutTurns, deleteUncachedTurns, markTurnsStale,
   getTurnSession, getTurn, findTurnAt, searchTurns: createTurnSearch(db),
   splitParts, joinParts, PART_CHARS, OVERLAP_CHARS, INLINE_CHARS,
 };

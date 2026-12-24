@@ -104,6 +104,11 @@ probe('deleteCachedFolder(folder, scope)', () => {
   db.deleteCachedFolder('__probe_no_such_folder__', { only: ['claude'] });
   return 'ok';
 });
+probe('the turn index: the check of each launch (#951)', () => {
+  db.forgetParserVersion(['__probe_no_such_session__']);
+  db.markTurnsStale('__probe_no_such_session__');
+  return `old=${db.hasSearchSessions()} without=${db.cachedWithoutTurns().length} gone=${JSON.stringify(db.deleteUncachedTurns())}`;
+});
 probe('the turn index: write, search, rename, look up, delete (#951)', () => {
   const id = '__probe_turns__';
   const turns = [{ n: 1, position: 7, at: null, user: 'probewalrus', assistant: 'probeheron', tools: {} }];

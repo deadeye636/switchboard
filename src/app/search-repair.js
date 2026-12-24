@@ -10,7 +10,7 @@
 // holding the write lock for the ten seconds it takes would block main's own writes instead. Every write to the search
 // tables stays correct while it runs (`search-store.js` asks whether a row is indexed before it takes it out), and a quit in
 // the middle leaves rows without an index entry, which the next launch picks up. As long as rows are missing, whether a pass
-// is running or gave up, a search can miss them, and `isIndexing()` is how its answer says so.
+// is running or gave up, a search can miss them, and `isIndexing()` is how its answer says so, for one set when it is given one.
 //
 // There are two index sets, one repair each (#951): the plans' and the sessions' by turn. A pass takes them one after the other, and
 // damage in one leaves the other alone. The second also has texts of deleted sessions to take out and a merge that runs in
@@ -136,7 +136,7 @@ function createSearchRepair(ctx) {
     run({ rebuild: true });
   }
 
-  return { run, resume, noteFailure, isIndexing: () => missing.size > 0 };
+  return { run, resume, noteFailure, isIndexing: (set) => (set ? missing.has(set) : missing.size > 0) };
 }
 
 module.exports = { createSearchRepair };

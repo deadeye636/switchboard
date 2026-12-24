@@ -381,6 +381,14 @@ test('an answer stays partial until every index set is filled', async () => {
   }
 });
 
+test('an answer is partial for the index set it came from', () => {
+  const waiting = (n) => ({ inspect: () => ({ ...NONE, notIndexed: n }) });
+  const [plans, sessions] = [waiting(0), waiting(2)];
+  const r = createSearchRepair({ repair: [plans, sessions], pause: () => new Promise(() => {}), log: {} });
+  r.resume();
+  assert.deepEqual([r.isIndexing(plans), r.isIndexing(sessions), r.isIndexing()], [false, true, true]);
+});
+
 test('one slice stays one slice, in and out of the index', () => {
   apply('a', full(1, [turn(1, words('w', LONG))]));
   assert.equal(repair.indexNext(60000), 2);

@@ -176,6 +176,8 @@ function start(ctx) {
     // populateCacheViaWorker runs in a Worker thread and is non-blocking; concurrent callers share the
     // same in-flight Promise, so the FTS-recreated call below is free.
     const ftsRecreated = ctx.searchFtsRecreated();
+    // #951: before the scan, which then reads what this marks.
+    try { ctx.startSearchFill?.(); } catch {}
     ctx.populateCacheViaWorker({ incremental: !ftsRecreated }).then(() => {
       // #57: run one auto-hide pass once the cache is populated on startup, so
       // stale projects are hidden before the first sidebar render settles.

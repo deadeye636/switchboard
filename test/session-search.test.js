@@ -174,6 +174,16 @@ test('the hit count is clamped, and more says that hits were left out', async ()
   assert.equal(res.more, true);
 });
 
+test('while the index is being built the search says so and asks nothing', async () => {
+  const mine = tempProject();
+  let building = true;
+  const { reader, asked } = readerWith(mine, [row('a', mine)], { isSearchBuilding: () => building });
+  assert.deepEqual(await reader.searchSessions({ query: 'needle' }), { ok: false, error: 'The search index is being built. Try again in a few minutes.' });
+  assert.equal(asked.length, 0);
+  building = false;
+  assert.equal((await reader.searchSessions({ query: 'needle' })).ok, true);
+});
+
 test('a failed search is an error; a project without sessions is an empty answer and asks nothing', async () => {
   const mine = tempProject();
   assert.deepEqual(await readerWith(mine, [row('a', mine)], { hits: () => null }).reader.searchSessions({ query: 'needle' }), { ok: false, error: UNAVAILABLE });

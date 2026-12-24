@@ -49,7 +49,7 @@
 //                                                        indexMtimeMs, removed: true, storeProject:
 //                                                        {newestAt, startedAt}} — heads only, no rows
 //       {ok:true, folders, skipped}                    — the stream is complete
-//       {ok:false, status}                             — the store root could not be read
+//       {ok:false, status, rootUnreadable}             — the scan failed; `rootUnreadable` when the store root could not be listed (#951)
 const { parentPort, workerData } = require('worker_threads');
 const fs = require('fs');
 const path = require('path');
@@ -104,10 +104,12 @@ function readFolderFromFilesystem(folder) {
 }
 
 // Scan all folders
+let listed = false;
 try {
   const folders = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })
     .filter(d => d.isDirectory() && d.name !== '.git')
     .map(d => d.name);
+  listed = true;
 
   let posted = 0;
   let skipped = 0;
@@ -127,5 +129,5 @@ try {
   // (`store-indexer.js` -> `sendStatus`), and a scandir failure here names the store root — a path under
   // the user's home (#457). The worker has no `log`, so the code rides along and stderr keeps the rest.
   console.error('[scan-projects] scan failed:', err && err.message);
-  parentPort.postMessage({ ok: false, status: `the project store could not be read (${err && err.code ? err.code : 'unknown error'})` });
+  parentPort.postMessage({ ok: false, status: `the project store could not be read (${err && err.code ? err.code : 'unknown error'})`, rootUnreadable: !listed });
 }

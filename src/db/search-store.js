@@ -267,8 +267,12 @@ function isSearchIndexPopulated() {
   return row.cnt > 0;
 }
 
+/** Whether this index holds a session at all (#951: they move to the index by turn). */
+function hasSearchSessions() {
+  return prepScoped("SELECT EXISTS (SELECT 1 FROM search_map WHERE type = 'session')").pluck().get() === 1;
+}
 
 module.exports = {
   upsertSearchEntries, updateSearchTitle, deleteSearchSession, deleteSearchFolder, deleteSearchType,
-  searchByType, searchSessionsIn, isSearchIndexPopulated,
+  searchByType, searchSessionsIn, isSearchIndexPopulated, hasSearchSessions,
 };

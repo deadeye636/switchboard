@@ -44,7 +44,8 @@ const {
 } = require('../../index/index-writes');
 
 let PROJECTS_DIR, log;
-let getFolderMeta, setFolderMeta, getAllFolderMeta, getCachedByFolder, deleteCachedFolder, getMeta;
+let getFolderMeta, setFolderMeta, getAllFolderMeta, getCachedByFolder, deleteCachedFolder, getMeta, forgetParserVersion;
+let onScanApplied = () => {};
 
 function init(ctx) {
   PROJECTS_DIR = ctx.PROJECTS_DIR;
@@ -55,6 +56,8 @@ function init(ctx) {
   getCachedByFolder = ctx.db.getCachedByFolder;
   deleteCachedFolder = ctx.db.deleteCachedFolder;
   getMeta = ctx.db.getMeta;
+  forgetParserVersion = ctx.db.forgetParserVersion;
+  if (typeof ctx.onScanApplied === 'function') onScanApplied = ctx.onScanApplied;
 }
 
 /**
@@ -628,6 +631,7 @@ function populateCacheViaWorker({ incremental = false } = {}) {
   let draining = false;
   let streamEnded = false;
   let folderCount = 0;
+  const failed = [];   // [{ folder, projectPath }]
   let sessionCount = 0;
   let skippedCount = 0;   // #589: folders the gate cleared — reported, or the win is invisible
   let announcedIndexing = false;
@@ -653,6 +657,7 @@ function populateCacheViaWorker({ incremental = false } = {}) {
     sendStatus(`Indexed ${sessionCount} sessions across ${folderCount} projects${unchanged}`, 'done');
     // Clear status after a few seconds
     setTimeout(() => sendStatus(''), 5000);
+    onScanApplied(failed);   // here and for a root that cannot be listed (#951); a cancel or a crash completes nothing
     notifyRendererProjectsChanged();
     settle();
   };
@@ -671,6 +676,7 @@ function populateCacheViaWorker({ incremental = false } = {}) {
         // `console.error` like the two sibling failure paths below, not `log.warn`: this module's ctx is
         // wired with an info/debug/silly log in more than one test, and a reporter that throws inside a
         // catch is worse than the failure it reports.
+        failed.push({ folder: item.folder, projectPath: item.projectPath });
         console.error(`[scan] cold scan: folder ${item.folder} could not be indexed:`, err?.message || err);
       }
       folderCount++;
@@ -711,6 +717,8 @@ function populateCacheViaWorker({ incremental = false } = {}) {
       // `msg.status` and not `msg.error`: the worker words this for a reader, because `sendStatus` paints
       // it into the status bar. The name says which of the two it is (#457).
       sendStatus('Scan failed: ' + msg.status, 'error');
+      // No Claude store, or one that is away: there is nothing to wait for (#951). `sendStatus` has logged it.
+      if (msg.rootUnreadable && !settled) onScanApplied([]);
       settle();
       return;
     }
@@ -746,6 +754,23 @@ function populateCacheViaWorker({ incremental = false } = {}) {
   return populatePromise;
 }
 
+/**
+ * Have the next reconcile read this folder again, every file of it, whatever a failed write left behind (#951). Handed over like a
+ * folder the scan skipped, or a live append would stamp it as current first. A sweep posted before this read the folder as it was
+ * then: `rereadSince` is how the client knows not to take its answer for the new read.
+ */
+let rereads = 0;
+const rereadAt = new Map();   // folder -> which reread
+function rereadFolder(folder, projectPath) {
+  handedOver.add(folder);
+  rereadAt.set(folder, ++rereads);
+  forgetParserVersion(getCachedByFolder(folder, claudeStoreScope()).map((row) => row.sessionId));
+  setFolderMeta(folder, projectPath || null, 0);
+}
+
+const rereadMark = () => rereads;
+const rereadSince = (folder, mark) => (rereadAt.get(folder) || 0) > mark;
+
 // The scan in flight, or null. `get-projects` waits on it instead of requesting another (#880).
 function scanInFlight() {
   return populatePromise;
@@ -775,6 +800,9 @@ module.exports = {
   cancelReindex,
   flushPendingReindex,
   populateCacheViaWorker,
+  rereadFolder,
+  rereadMark,
+  rereadSince,
   scanInFlight,
   terminateScanWorker,
   // #199: the reply-replay entry points — the index worker's reply handler and the synchronous

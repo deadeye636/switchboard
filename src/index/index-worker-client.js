@@ -27,6 +27,7 @@ let PROJECTS_DIR, log;
 let getAllCached, getAllFolderMeta, setFolderMeta, getFolderIndexMtimeMs;
 let isAppQuitting = () => false;
 let afterReconcile = () => {};   // main hook: syncRegistry + applyAutoHide + notify, run after an apply
+let fullReconcilePosted = () => null;   // main hook (#951): asked per unscoped sweep; its answer is called with the Claude folders of that sweep once it is applied
 let onFileApplied = () => {};    // main hook: the rename/notify already runs in applyClaudeFileReply
 
 function init(ctx) {
@@ -38,6 +39,7 @@ function init(ctx) {
   getFolderIndexMtimeMs = require('./folder-index-state').getFolderIndexMtimeMs;
   if (typeof ctx.isAppQuitting === 'function') isAppQuitting = ctx.isAppQuitting;
   if (typeof ctx.afterReconcile === 'function') afterReconcile = ctx.afterReconcile;
+  if (typeof ctx.fullReconcilePosted === 'function') fullReconcilePosted = ctx.fullReconcilePosted;
   if (typeof ctx.onFileApplied === 'function') onFileApplied = ctx.onFileApplied;
 }
 
@@ -316,6 +318,9 @@ function postReconcile({ force = false, backendIds = null } = {}) {
 // gate, so its settle re-holds/releases it (afterGateSettled). Force posts never hold the gate. A scoped
 // `backendIds` (non-force only) narrows the roster to those backends; everything else sweeps the full roster.
 function doPostReconcile({ force = false, gate = false, backendIds = null } = {}) {
+  // Before the snapshot: it can mark a folder for this very sweep to read.
+  const onApplied = force || !backendIds ? fullReconcilePosted() : null;
+  const rereadMark = storeIndexer.rereadMark();
   const r = (!force && backendIds) ? scopedRoster(backendIds) : roster();
   const { post: snapshot, retained } = buildSnapshot(r);
   const { folderMeta, removedSet } = buildFolderContext();
@@ -332,7 +337,7 @@ function doPostReconcile({ force = false, gate = false, backendIds = null } = {}
     // `handedOver`: the folders the cold scan left to the reconcile (#881). A request that sweeps Claude
     // examines every folder, so applying its reply releases them (see storeIndexer.handedOverSnapshot).
     const handedOver = r.claudeEnabled !== false ? storeIndexer.handedOverSnapshot() : [];
-    pending.set(reqId, { resolve, postedSeq, retained, kind: force ? 'rebuild' : 'reconcile', gate, handedOver });
+    pending.set(reqId, { resolve, postedSeq, retained, kind: force ? 'rebuild' : 'reconcile', gate, handedOver, onApplied, rereadMark });
     instrumentedPost({
       type: force ? 'rebuild' : 'reconcile',
       reqId, roster: r, roots: { claude: PROJECTS_DIR },
@@ -397,7 +402,10 @@ function onReply(msg) {
   const applied = noteWork(`index-apply:${msg.kind}`);
   try {
     if (msg.kind === 'file') applyFileReply(msg, p);
-    else if (msg.kind === 'reconcile' || msg.kind === 'rebuild') applyReconcileReply(msg, p);
+    else if (msg.kind === 'reconcile' || msg.kind === 'rebuild') {
+      applyReconcileReply(msg, p);
+      if (p.onApplied) p.onApplied((msg.claude || []).map((c) => c.folder));
+    }
   } catch (err) {
     log.warn(`[index-worker] apply ${msg.kind} failed: ${err?.message || err}`);
   } finally {
@@ -406,6 +414,14 @@ function onReply(msg) {
     p.resolve(msg.kind === 'file' ? undefined : true);
     if (p.gate) afterGateSettled();
   }
+}
+
+// A store that could not be read keeps its rows and is asked again by every sweep: said once per launch and store.
+const unreadStores = new Set();
+function noteUnreadStore(backendId, why) {
+  if (unreadStores.has(backendId)) return;
+  unreadStores.add(backendId);
+  log.info(`[scan] ${backendId}: ${why}`);
 }
 
 function applyReconcileReply(msg, p) {
@@ -420,6 +436,7 @@ function applyReconcileReply(msg, p) {
   let changed = false;
 
   for (const { folder, reply } of msg.claude || []) {
+    if (storeIndexer.rereadSince(folder, p.rereadMark)) continue;   // read before its write failed (#951); the next sweep reads it whole
     const cachedMap = (p.retained && p.retained.claude.get(folder)) || new Map();
     // Removed-race (fix 3): a project removed AFTER the snapshot is NOT in the worker's posted removedSet, so
     // the worker parsed + indexed it. dropIds (the delete-epoch guard) covers deletes, not removes — so
@@ -438,14 +455,18 @@ function applyReconcileReply(msg, p) {
   // a real mtime): it either tripped (a reply above) or was proven current. A store root it could not read
   // or a folder it could not stat was not looked at, and keeps its guard.
   const examined = new Set(msg.examined || []);
-  storeIndexer.releaseHandedOver((p.handedOver || []).filter(f => examined.has(f)));
+  storeIndexer.releaseHandedOver((p.handedOver || []).filter(f => examined.has(f) && !storeIndexer.rereadSince(f, p.rereadMark)));
   if (msg.claude && msg.claude.length) {
     log.debug(`[index-worker] reconcile applied: ${msg.claude.length} folders tripped, full=${stats.filesFull} incr=${stats.filesIncremental} bytes=${stats.bytes}`);
   }
 
   for (const { backendId, reply, storeMissing } of msg.backends || []) {
-    if (storeMissing) continue;   // the store-not-found guard — keep the cached rows, reconcile nothing
+    if (storeMissing) {   // the store-not-found guard — keep the cached rows, reconcile nothing
+      noteUnreadStore(backendId, 'store not found, keeping its cached rows');
+      continue;
+    }
     const cached = (p.retained && p.retained.backends.get(backendId)) || [];
+    if (reply.incomplete && !cached.length) noteUnreadStore(backendId, 'store not fully readable');   // with rows, `applyBackendReply` says it
     const bStats = {};
     backendScan.applyBackendReply(backendId, reply, { cached, stats: bStats, dropIds });
     if (bStats.upserted || bStats.deleted) changed = true;

@@ -142,6 +142,7 @@ const stmts = {
   ),
   cacheGetFolder: db.prepare('SELECT folder FROM session_cache WHERE sessionId = ?'),
   cacheGetSession: db.prepare('SELECT * FROM session_cache WHERE sessionId = ?'),
+  cacheForgetParser: db.prepare('UPDATE session_cache SET parserVersion = NULL WHERE sessionId = ?'),
   cacheDeleteSession: db.prepare('DELETE FROM session_cache WHERE sessionId = ?'),
   cacheDeleteFolder: db.prepare('DELETE FROM session_cache WHERE folder = ?'),
   // Session metrics statements (per-(session,date,model) token/tool/message counts)
@@ -318,6 +319,12 @@ function upsertCachedSessions(sessions) {
   runWithBusyRetry(() => upsertCachedSessionsBatch(sessions));
 }
 
+// These sessions are read again by the next scan (#951): a row without a parser version matches no parser.
+const forgetParserVersionBatch = db.transaction((ids) => { for (const id of ids) stmts.cacheForgetParser.run(id); });
+function forgetParserVersion(sessionIds) {
+  runWithBusyRetry(() => forgetParserVersionBatch(sessionIds));
+}
+
 // Record a Claude /clear child's soft lineage link at re-key time (#193). See cacheSetLineage.
 function setSessionLineage(sessionId, folder, parentId, kind = 'clear') {
   if (!sessionId || !folder || !parentId) return;
@@ -491,7 +498,7 @@ function setFolderMeta(folder, projectPath, indexMtimeMs) {
 }
 
 module.exports = {
-  isCachePopulated, getAllCached, getSessionScopeRows, getCachedByFolder, getFolderLineage, getCachedByParent,
+  isCachePopulated, forgetParserVersion, getAllCached, getSessionScopeRows, getCachedByFolder, getFolderLineage, getCachedByParent,
   getCachedByProjectPath, getPlanRefAttributions,
   getBackendsByProjectPath, getCachedFolder, getCachedSession, upsertCachedSessions,
   deleteCachedSession, deleteCachedFolder, setSessionLineage,
