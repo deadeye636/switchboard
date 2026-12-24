@@ -1919,8 +1919,9 @@ async function saveSessionName(session, typed) {
   const fallback = cleanDisplayName(session.aiTitle || session.summary);
   // The shared rule (#358): empty or "the automatic title again" both store null, which is what puts
   // the session back to following its own summary. The sidebar's copy of this had drifted.
-  const nameToSave = resolveRenameTarget(typed, fallback);
-  try { await window.api.renameSession(session.sessionId, nameToSave); } catch {}
+  let nameToSave = resolveRenameTarget(typed, fallback);
+  // The answer is the name it has now: without one of its own the session takes the CLI's title again (#961).
+  try { nameToSave = (await window.api.renameSession(session.sessionId, nameToSave)).name; } catch {}
   session.name = nameToSave;
   if (typeof refreshSidebar === 'function') refreshSidebar();
   // The name is on screen in three places at once — the sidebar row, the header and every pane's

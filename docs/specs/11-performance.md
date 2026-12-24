@@ -81,8 +81,8 @@ longer prints — see "Observability" below for what does.
   Behaviour-identical (verified: `npm test` green, exports unchanged, no require cycle, dev-app scan identical).
   This is preparation — no perf change — that makes step 5 a lift: the worker parses off-thread and posts raw
   sessions; main runs `prepare()` + the sink. The one harmonized deviation: the cold-scan search entry is now
-  built before `setName` like the other three paths (the DB `name` column is unconditionally the customTitle
-  either way; only the FTS title can be one pass stale in the rare rename+customTitle coexist case, self-healing).
+  built before `setName` like the other three paths (since #961 both ask the same rule, `src/db/session-name.js`, so the title in the
+  search and the name in the list agree).
 - **Step 5.1 (done — pure parse-loops, on-thread).** The Claude walk (`parseClaudeFolder`) and the generic
   Axis-B walk (`parseBackendSessions`) are now PURE snapshot-in / reply-out functions: they compute and return
   everything main must persist and persist none of it. Their return **is** the reply shape the step-5 worker

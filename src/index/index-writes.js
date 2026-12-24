@@ -9,7 +9,7 @@
 //   - the two renderer-push helpers (`notifyRendererProjectsChanged`, `sendStatus`).
 //
 // It requires only `backends` (registry, for the scope), `sessionBackends` (for markPersisted) and pure
-// leaves — `app/path-containment`, `projects/register-lookup`, which requires only the first, `steps` and
+// leaves — `app/path-containment`, `projects/register-lookup`, which requires only the first, `steps`, `db/session-name` and
 // `backends/turn-text`; it requires NONE of the other split modules, so nothing cycles back into it.
 
 const fs = require('fs');
@@ -20,6 +20,7 @@ const sessionBackends = require('../session/session-backends');
 const { pathKey, samePath } = require('../app/path-containment');
 const { resolveRegisterRow } = require('../projects/register-lookup');
 const { splitReport } = require('../backends/turn-text');
+const { nameAfterRead } = require('../db/session-name');
 const { runNow, createBudget, SESSION_CHARS } = require('./steps');
 
 // A session_cache row with no explicit backendId predates the multi-LLM era and is Claude by definition —
@@ -101,11 +102,11 @@ function markPersisted(sessionId) {
   try { sessionBackends.markPersisted(sessionId); } catch {}
 }
 
-// Title precedence: user rename (session_meta.name) > JSONL custom-title (Claude
-// /title) > JSONL ai-title. AI titles must NEVER promote to session_meta.name or
-// they'd overwrite the user's UI rename on the next index pass.
+// Title precedence: the name given in the app or the CLI's own title (Claude `/rename`, a session name in Pi), whichever came last
+// (`db/session-name.js`, #961) > the ai-title. AI titles must NEVER promote to session_meta.name or they'd overwrite the user's rename.
 function sessionName(s) {
-  return getMeta(s.sessionId)?.name || s.customTitle || s.aiTitle || '';
+  const meta = getMeta(s.sessionId);
+  return (nameAfterRead(meta, s.customTitle) || meta || {}).name || s.aiTitle || '';
 }
 
 /** The transcript a row was read from, as the search index knows it (#951). Claude's rows name it apart, their cache row has no path. */
@@ -438,9 +439,9 @@ function* indexResultSteps({ sessions = [], deleteIds = [], metricsMode = 'alway
 const applyIndexResults = (args) => runNow(indexResultSteps(args));
 
 /**
- * The rows themselves. Per session: upsert, markPersisted (#155 — every write path marked after upsert; do NOT drop it), setName when a
- * customTitle is present (COMMON: Axis-B promotes it too — §5.7 / :862), replaceSessionMetrics per metricsMode. The search title was
- * BUILT before setName runs; its precedence (name > customTitle) folds a just-set customTitle back to the same string.
+ * The rows themselves. Per session: upsert, markPersisted (#155 — every write path marked after upsert; do NOT drop it), setName when the
+ * CLI gave a new title (COMMON: Axis-B promotes it too — §5.7 / :862), replaceSessionMetrics per metricsMode. The search title was
+ * BUILT before setName runs; both ask `nameAfterRead`, so they agree.
  */
 function writeRows(sessions, metricsMode) {
   if (!sessions.length) return;
@@ -485,10 +486,11 @@ function writeRows(sessions, metricsMode) {
   if (changesWritten.length && typeof onSessionChangesWritten === 'function') {
     try { onSessionChangesWritten(changesWritten); } catch { /* a notice is never worth a scan */ }
   }
-  // Only JSONL custom-title (a genuine user title) promotes to the DB name column. AI titles must
+  // Only a title the user gave in the CLI promotes to the DB name column, and only when it is a new one (#961). AI titles must
   // not — see sessionName() for the precedence rationale.
   for (const s of sessions) {
-    if (s.customTitle) setName(s.sessionId, s.customTitle);
+    const named = nameAfterRead(getMeta(s.sessionId), s.customTitle);
+    if (named) setName(s.sessionId, named.name, named.cliTitle);
   }
 }
 

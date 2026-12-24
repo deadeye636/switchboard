@@ -713,6 +713,12 @@ const migrations = [
   (db) => {
     try { db.exec('ALTER TABLE session_meta ADD COLUMN reportedWindow TEXT'); } catch {}
   },
+  // The title a session's CLI gave it, as last read from the transcript (#961), beside the `name` it is weighed against
+  // (`session-name.js`). NULL = none was read yet. '' = the session had a name before this column, and nobody knows whose it is: it is kept.
+  (db) => {
+    try { db.exec('ALTER TABLE session_meta ADD COLUMN cliTitle TEXT'); } catch {}
+    try { db.exec("UPDATE session_meta SET cliTitle = '' WHERE name IS NOT NULL AND cliTitle IS NULL"); } catch {}
+  },
 ];
 
 /**

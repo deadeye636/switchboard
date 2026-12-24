@@ -218,6 +218,7 @@ const {
   DB_PATH,
   recordMaintenanceTurn, getMaintenanceTurns, getIdleOverride, setIdleOverride,
 } = require('./db/db');
+const { nameAfterRename } = require('./db/session-name');
 
 // Re-apply the saved log level now that settings are readable (#121).
 try { applyLogLevel(getSetting('global')?.logLevel); } catch { /* first run: defaults stand */ }
@@ -2150,13 +2151,14 @@ ipcMain.handle('tag-def-delete', (_event, kind, name) => {
 
 // --- IPC: rename-session ---
 ipcMain.handle('rename-session', (_event, sessionId, name) => {
-  setName(sessionId, name || null);
+  name = nameAfterRename(getMeta(sessionId), name);
+  setName(sessionId, name);
   // Update search index title to include the new name
   const cached = getCachedSession(sessionId);
   const summary = cached?.summary || '';
   // The name is stored; a title that could not be written now comes with the session's next report.
-  try { updateTurnTitle(sessionId, (name ? name + ' ' : '') + summary); } catch (err) { log.warn(`[search] a new title was not indexed: ${err.code || err.message}`); }
-  return { name: name || null };
+  try { updateTurnTitle(sessionId, (name || cached?.aiTitle ? `${name || cached.aiTitle} ` : '') + summary); } catch (err) { log.warn(`[search] a new title was not indexed: ${err.code || err.message}`); }
+  return { name };
 });
 
 // --- IPC: archive-session ---

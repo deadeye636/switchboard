@@ -403,9 +403,9 @@ separate append-only file next to the store:
   name, and Codex does not backfill the rest. So a session with no entry is the **common case**, and the
   first real user prompt stays the title. A per-session fallback is mandatory, not polish.
 - The parser reads it once, memoised on the file's mtime (`src/backends/codex/thread-names.js`).
-- It does **not** go through `customTitle`: that field is promoted into `session_meta.name` by the scan,
-  which would overwrite a rename the user made in Switchboard, on every rescan. A thread name is a label,
-  not a claim on the name column.
+- It does **not** go through `customTitle`: that field is promoted into `session_meta.name` by the scan, where
+  a new title replaces a rename the user made in Switchboard (#961). A thread name is a label, not a claim on the
+  name column.
 
 ### The last model of a session, for a resume (#754)
 Measured on Codex CLI 0.160.0.
@@ -1053,7 +1053,8 @@ measured, so the hook answers `null`. Measure both before reading it.
   `tool_result`, `bashExecution` → a local command block, and compaction/branch/custom/label/model events
   → generic `transcript-meta` rows. The renderer knows none of Pi's role names.
 - `session_info` carries Pi's display name (`--name`, `/name`, extension `setSessionName()`); Switchboard
-  maps it to the row title overlay and to a Message History title event instead of treating it as chat text.
+  maps it to the row title overlay and to a Message History title event instead of treating it as chat text. The last one
+  in the file counts, whatever branch it is on, as in Pi (`getSessionName()`, read in 1.11.0; #961); an empty one clears the name.
 - The turn payload is nested **one level down**, under `.message`:
   `{type:'message', message:{role, content:[{type:'text',text}], model, provider, stopReason, usage}}`.
 - **Pi is multi-provider *within* one session** — a real session switched from `anthropic/claude-opus-4-7`

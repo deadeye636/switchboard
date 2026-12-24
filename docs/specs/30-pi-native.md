@@ -518,12 +518,18 @@ back as the row's `customTitle` (`src/backends/pi/parser.js`), so the sidebar fo
 keeping a name of its own beside it. The card says so, because the row moves when Pi has written the file
 rather than when the command returns.
 
-**And a name written into the transcript OUTRANKS a later rename in the sidebar** — a session named this
-way cannot be renamed from the app for good. `index-writes.js` promotes a `customTitle` to the row's name
-on every parse, and the row reads `meta.name` first, so the next parse of Pi's file puts the typed name
-back. That is not new and not this feature's: it is how a CLI's own title has always beaten a UI rename,
-for Claude's `/title` as much as for Pi's `/name` in a terminal session. What IS new is that pi-native can
-now reach it, so it is written down here rather than discovered by somebody whose rename kept reverting.
+**A name written into the transcript and a rename in the sidebar: the last one to reach the app wins** (#961), for
+Pi's `/name` as for Claude's `/rename`. The app keeps the title it read last (`session_meta.cliTitle`) and takes one
+from the transcript only when it is another one (`src/db/session-name.js`). So the launch option `name`, which Pi
+writes at every start, does not undo a rename in the app once it has been read. Clearing the name in the app brings
+the CLI's title back. A title carries no time, so some cases stay open:
+
+- The CLI is given the very same title again after a rename in the app: the app's name stays.
+- A title given before a rename in the app is read after it, because the app was closed or had not looked yet: the title wins.
+- A file goes back to an earlier title (a restored backup, a copy that takes over): that title wins.
+- A name from before #961 is kept, and the first title read after the update is only noted, even if it is new.
+
+The name is the last one in the whole file, not the last one on the visible branch, as in Pi's own `getSessionName()`.
 
 **`/export` never writes into the project unless asked to.** Measured on Pi 0.85.1: `export_html` with no
 `outputPath` answers a RELATIVE name and the file lands in the runtime's working directory, which is the

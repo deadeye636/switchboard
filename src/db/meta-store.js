@@ -26,6 +26,11 @@ const stmts = {
     INSERT INTO session_meta (sessionId, name) VALUES (?, ?)
     ON CONFLICT(sessionId) DO UPDATE SET name = excluded.name
   `),
+  // A name together with the CLI's title it was weighed against (#961).
+  upsertTitle: db.prepare(`
+    INSERT INTO session_meta (sessionId, name, cliTitle) VALUES (?, ?, ?)
+    ON CONFLICT(sessionId) DO UPDATE SET name = excluded.name, cliTitle = excluded.cliTitle
+  `),
   upsertStar: db.prepare(`
     INSERT INTO session_meta (sessionId, starred) VALUES (?, 1)
     ON CONFLICT(sessionId) DO UPDATE SET starred = CASE WHEN starred = 1 THEN 0 ELSE 1 END
@@ -102,8 +107,9 @@ function getAllMeta() {
   return map;
 }
 
-function setName(sessionId, name) {
-  runWithBusyRetry(() => stmts.upsertName.run(sessionId, name));
+/** `cliTitle` only from a read of the transcript (`session-name.js`); a rename in the app leaves the stored one alone. */
+function setName(sessionId, name, cliTitle) {
+  runWithBusyRetry(() => (cliTitle === undefined ? stmts.upsertName.run(sessionId, name) : stmts.upsertTitle.run(sessionId, name, cliTitle)));
 }
 
 function toggleStar(sessionId) {

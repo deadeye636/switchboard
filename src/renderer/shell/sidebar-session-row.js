@@ -590,8 +590,8 @@ function startRename(summaryEl, session) {
     // `/clear` while the comparison used `↳ Parent`, so confirming without editing anything stored
     // `/clear` as a manual name and switched the automatic title off for good.
     const fallback = display(session.aiTitle || session.summaryRaw || session.summary);
-    const nameToSave = resolveRenameTarget(input.value, fallback);
-    await window.api.renameSession(session.sessionId, nameToSave);
+    // The answer is the name it has now: without one of its own the session takes the CLI's title again (#961).
+    const { name: nameToSave } = await window.api.renameSession(session.sessionId, resolveRenameTarget(input.value, fallback));
     session.name = nameToSave;
 
     const newSummary = document.createElement('div');

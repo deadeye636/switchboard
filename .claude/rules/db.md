@@ -26,7 +26,8 @@ same exports, so `require('../db/db')` is unchanged and no caller outside `src/d
   Beside them the session's own idle override in `session_meta.idleOverride`, a USER choice read back on resume; its pure
   shape is `idle-override-record.js`),
   and in `meta-store` the context window a CLI reported (`session_meta.reportedWindow`, #931, shape in `reported-window-record.js`):
-  it comes from a hook and no scan can bring it back
+  it comes from a hook and no scan can bring it back; `session_meta.cliTitle` is the title the CLI gave the session, as last read, and
+  `session-name.js` weighs it against the name given in the app: the last one given wins (#961). Never write `name` from a scan without it
 - `legacy-handoffs.js` — the handoff library's old table, and only the two calls that empty it (#468).
   Its statements are prepared INSIDE its functions, unlike every store beside it: after the first
   successful export there is no table to prepare against, and a fresh database never had one

@@ -44,7 +44,8 @@ const { messagesOfEntries } = require('./turn-digest');
 // 11 (#933): `usage` entries (cache warming, `pi.appendUsage()`) count in the session's tokens and cost.
 // 12 (#951): the session's text goes to the search index turn by turn (`searchTurns`): what the user and the agent wrote, no tool
 // output, thinking or summaries.
-const PARSER_SCHEMA_VERSION = 12;
+// 13 (#961): the session's name is the last one in the file, whatever branch it stands on, as in Pi itself.
+const PARSER_SCHEMA_VERSION = 13;
 
 const FINGERPRINT_BYTES = 64;
 
@@ -352,6 +353,9 @@ function visibleState(st) {
   out.startedAt = st.startedAt;
   out.lastEntryAt = st.lastEntryAt;
   out.transport = st.transport;
+  // Of the file, not of the branch: Pi's own `getSessionName()` takes the last one. Read by branch, going back to an earlier point would
+  // bring an earlier name back.
+  out.sessionName = st.sessionName;
   const pathEntries = activeEntries(st.entries);
   out.entries = pathEntries;
 
@@ -360,10 +364,6 @@ function visibleState(st) {
     if (entry.type === 'model_change') {
       if (typeof entry.modelId === 'string' && entry.modelId) out.model = entry.modelId;
       if (typeof entry.provider === 'string' && entry.provider) out.provider = entry.provider;
-      continue;
-    }
-    if (entry.type === 'session_info') {
-      out.sessionName = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : null;
       continue;
     }
     if (entry.type === 'compaction' || entry.type === 'branch_summary') {

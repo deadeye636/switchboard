@@ -374,7 +374,7 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
   // OVERLAY on the prompt, never a replacement for it: no name, no change.
   //
   // It deliberately does NOT go through `customTitle`. That field is promoted into `session_meta.name`
-  // by the scan, which would overwrite a rename the user made in Switchboard, on every rescan. A Codex
+  // by the scan, where a new title replaces a rename the user made in Switchboard (#961). A Codex
   // thread name is a label, not a claim on the name column.
   const prompt = st.summary || st.fallbackSummary || '';
   const summary = threadName(st.sessionId) || prompt;
