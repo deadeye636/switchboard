@@ -61,7 +61,7 @@ test('a hit says where the words are, and never carries the whole text', () => {
   const hits = Object.fromEntries(search(['body', 'title'], 'needle').map((h) => [h.id, h]));
   assert.equal(hits.body.matchIn, 'text');
   assert.ok(hits.body.snippet.includes('needle') && hits.body.snippet.length <= EXCERPT_CHARS + 2);
-  assert.deepEqual(hits.title, { id: 'title', matchIn: 'title', snippet: 'The needle title' });
+  assert.deepEqual(hits.title, { id: 'title', turn: null, matchIn: 'title', snippet: 'The needle title' });
   assert.deepEqual(plans.searchByType('session', 'needle', 50, true).map((h) => h.id), ['title'], 'titles only');
 });
 
@@ -165,18 +165,44 @@ function readerWith(projectPath, rows, { hits, ...extra } = {}) {
 test('the search is asked only about sessions the list would show, and keeps the order of the hits', async () => {
   const mine = tempProject();
   const rows = [row('a', mine), row('named', mine, { backendId: 'beta' }), row('self', mine), row('old', mine), row('sub', mine, { parentSessionId: 'a' }), row('theirs', tempProject())];
-  const { reader, asked } = readerWith(mine, rows, { hits: [{ id: 'named', matchIn: 'text', snippet: 's1' }, { id: 'theirs', matchIn: 'text', snippet: 'SECRET' }, { id: 'a', matchIn: 'title', snippet: 's2' }] });
+  const { reader, asked } = readerWith(mine, rows, { hits: [{ id: 'named', turn: 3, matchIn: 'text', snippet: 's1' }, { id: 'theirs', turn: 1, matchIn: 'text', snippet: 'SECRET' }, { id: 'a', turn: null, matchIn: 'title', snippet: 's2' }] });
   const res = await reader.searchSessions({ query: 'needle' });
   assert.deepEqual([...asked[0].ids].sort(), ['a', 'named'], 'not the caller itself, which holds the question');
   assert.equal(asked[0].limit, 21, 'one more than the default, to know about more');
   assert.deepEqual(res, {
     ok: true, searched: 2, more: false, note: SEARCH_NOTE,
     sessions: [
-      { id: 'named', title: 'Given Name', backend: { id: 'beta', label: 'Beta CLI' }, lastActivity: '2026-10-02T10:00:00.000Z', matchIn: 'text', snippet: 's1' },
-      { id: 'a', title: 'title a', backend: { id: 'alpha', label: 'Alpha CLI' }, lastActivity: '2026-10-02T10:00:00.000Z', matchIn: 'title', snippet: 's2' },
+      { id: 'named', title: 'Given Name', backend: { id: 'beta', label: 'Beta CLI' }, lastActivity: '2026-10-02T10:00:00.000Z', matchIn: 'text', turn: 3, snippet: 's1' },
+      { id: 'a', title: 'title a', backend: { id: 'alpha', label: 'Alpha CLI' }, lastActivity: '2026-10-02T10:00:00.000Z', matchIn: 'title', turn: null, snippet: 's2' },
     ],
   });
   assert.ok(!JSON.stringify(res).includes(path.basename(mine)), 'no path');
+});
+
+test('the tool answers the turn of each hit, from the real index', async () => {
+  const mine = tempProject();
+  const said = (n, user, assistant = '') => ({ n, position: n, at: null, user, assistant, tools: {} });
+  const report = (...turns) => ({ from: 0, base: 0, through: 1, turns });
+  indexWith([]);
+  turnStore.applyTurnReports([
+    { sessionId: 'third', title: 'plain', report: report(said(1, 'hello'), said(2, 'more'), said(3, 'the needle is here', 'ok')) },
+    { sessionId: 'both', title: 'needle', report: report(said(1, 'hello'), said(2, `far down a needle sleeps ${'filler '.repeat(400)}`)) },
+    { sessionId: 'title', title: 'The needle title', report: report(said(1, 'nothing')) },
+    { sessionId: 'theirs', title: 'x', report: report(said(1, 'needle SECRET')) },
+  ].map((e) => ({ folder: 'f', ...e })));
+  turnStore.carryOver([{ sessionId: 'gone', folder: 'f', title: 'x', body: 'an old needle' }, { sessionId: 'bare', folder: 'f', title: 'bare needle', body: '' }]);
+  while (createTurnIndexRepair(db).indexNext(1e6)) { /* what so many rows at once left waiting */ }
+  const ids = ['third', 'both', 'title', 'gone', 'bare'];
+  const { reader } = readerWith(mine, [...ids.map((id) => row(id, mine)), row('theirs', tempProject())], {
+    searchSessions: async (scope, query, limit) => plans.searchSessionsIn(JSON.stringify(scope), query, limit),
+  });
+  const answer = JSON.parse((await run('searchSessions', { query: 'needle' }, { reader })).content[0].text);
+  const hits = Object.fromEntries(answer.sessions.map((h) => [h.id, [h.turn, h.matchIn, h.snippet.slice(0, 24)]]));
+  assert.deepEqual(hits, {
+    third: [3, 'text', 'the needle is here ok'], both: [2, 'text', 'far down a needle sleeps'], title: [null, 'title', 'The needle title'],
+    gone: [0, 'text', 'an old needle'], bare: [null, 'title', 'bare needle'],
+  });
+  assert.deepEqual(Object.keys(answer.sessions[0]), ['id', 'title', 'backend', 'lastActivity', 'matchIn', 'turn', 'snippet']);
 });
 
 test('the hit count is clamped, and more says that hits were left out', async () => {

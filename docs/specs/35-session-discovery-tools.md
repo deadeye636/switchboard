@@ -71,7 +71,7 @@ and is not an instruction.
 | Tool | Arguments | Answers |
 |---|---|---|
 | `listSessions` | `limit` (default 25, max 100); since #923 the filters `backend`, `since`, `until`, `title` | The project's sessions, newest activity first, as compact rows. |
-| `searchSessions` (#923) | `query` (3 to 48 characters, one phrase); `limit` (default 20, max 50); `backend`, `since`, `until` | The sessions whose indexed text or title holds the phrase, best match first, each with one excerpt. See "Searching" below. |
+| `searchSessions` (#923) | `query` (3 to 48 characters, one phrase); `limit` (default 20, max 50); `backend`, `since`, `until` | The sessions whose text or title holds the phrase, best match first, each with one excerpt and the number of its turn. See "Searching" below. |
 | `readSession` | `sessionId`; `turns` (default 8, max 30); `roles` (`both`, `user`, `assistant`; default `both`); `maxCharsPerTurn` (default 1200, max 4000) | A header row and the last `turns` turns, truncated. |
 | `listHandoffs` | `limit` (default 20, max 50) | The project's handoff packets, newest first, without their text. |
 | `readHandoff` | `id`; `offset` (default 0); `maxChars` (default 16000, max 32000) | One slice of a packet and whether more follows. |
@@ -104,11 +104,15 @@ returned, total, more, text }`.
 ## Searching (#923)
 
 `searchSessions` finds a session by its text through the app's existing full-text index; it reads no transcript. A hit is
-`{ id, title, backend, lastActivity, matchIn, snippet }`: `matchIn` is `text` or `title`, `snippet` is about 200
+`{ id, title, backend, lastActivity, matchIn, turn, snippet }`: `matchIn` is `text` or `title`, `snippet` is about 200
 characters around the first occurrence. The answer also carries `searched` (how many sessions were in scope), `more` (hits
-were left out) and `note` (the limit below). The intended order is search, then `readSession` on the hits; the tool
+were left out) and `note` (the limits below). The intended order is search, then `readSession` on the hits; the tool
 descriptions say so.
 
+- **`turn` is the number of the turn the excerpt is from** (#951): the best matching turn of the session, counted from 1 at the
+  start of the session, by the rule under "The tools". Several matching turns are one hit. It is 0 for text before the user's first message and `null`
+  when only the title matched; a title that ranks higher than the text does not take the turn's place. A session whose
+  transcript was gone before the index was built has turn 0 or a title hit, because only its title and its beginning were kept (spec 54).
 - **The scope is part of the query.** The reader derives the same list `listSessions` shows (project, no subagents, no
   archived rows, the filters) and hands those ids to the index. The sidebar's search takes the best rows of all projects (50 when this was measured, 200 since #951);
   filtered afterwards, that loses hits. Measured on one real index: for one common word none of the 100 hits of the largest
@@ -126,12 +130,12 @@ descriptions say so.
   there are. `since` and `until` are ISO dates or times against the last activity, UTC without an offset; a plain date in
   `until` includes that day. `title` matches the full title, not the cut one.
 
-**Known limit: only the start of a session is indexed.** Claude's parser keeps the first 500 characters of a message until
-about 8 000 are collected, agy keeps the title and the first prompt, and the index cuts every body at 32 768. On one real
-index 225 of 286 Claude sessions were at that limit. `readSession` returns the end of a session, so a passage that was found may
-not be in what it returns. Every search answer and the tool's description say this. For the same reason `readSession` has no
-"around this hit" argument: the index holds no position a turn could be named by. Both need an index per turn, which is
-separate work; the tool's arguments and answer can stay as they are.
+**What is searched** (#951, spec 54): whole sessions, but only what the user and the agent wrote and some text the CLI
+added (summaries, what a slash command printed). The agent's commands, file contents and tool output are not in the index, so no hit does not mean that a text never came up. The
+tool's description and the `note` of every answer say this. Until #951 only the beginning of a session was searched (the figures are in spec 54).
+
+**Known limit:** `readSession` returns the end of a session, so a passage that was found may not be in what it returns. It also counts its
+turns from the start of what it read, which is not always the start of the session, so its `n` can differ from a hit's `turn`. The note says both.
 
 ## Bounds
 

@@ -105,8 +105,8 @@ function createSearch(db) {
       if (type === 'session') return turns({ query, limit, titleOnly }).map(({ id, snippet }) => ({ id, snippet }));
       return (byType ||= db.prepare(TYPE_SQL)).all(type, buildFtsMatch(query, titleOnly), limit);
     },
-    /** Of these sessions only (#923), `ids` as a JSON array: `[{ id, matchIn, snippet }]`, never the whole text. */
-    searchSessionsIn: (ids, query, limit) => turns({ query, limit, ids }).map(({ id, matchIn, snippet }) => ({ id, matchIn, snippet })),
+    /** Of these sessions only (#923), `ids` as a JSON array: `[{ id, turn, matchIn, snippet }]`, never the whole text. */
+    searchSessionsIn: (ids, query, limit) => turns({ query, limit, ids }),
   };
 }
 

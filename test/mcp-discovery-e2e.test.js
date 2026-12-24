@@ -85,6 +85,8 @@ function readerFor(projectPath, callerSessionId) {
     projectPath, callerSessionId,
     getCachedSessions: () => rows,
     getSessionMeta: () => new Map(),
+    searchSessions: async (ids) => [{ id: 'a-1', turn: 3, matchIn: 'text', snippet: 's1' }, { id: 'b-1', turn: 1, matchIn: 'text', snippet: 'SECRET-B' }, { id: 'a-2', turn: null, matchIn: 'title', snippet: 's2' }]
+      .filter((h) => ids.includes(h.id) || h.id === 'b-1'),
     activeSessions: new Map([['a-1', { exited: false }]]),
     backends: backendsFake,
     handoffs,
@@ -301,6 +303,15 @@ for (const shape of Object.keys(SHAPES)) {
       assert.deepEqual(listed.sessions.map((x) => x.self), [true, false]);
       assert.deepEqual(listed.sessions.map((x) => x.state), ['running', 'stopped']);
       assert.ok(!JSON.stringify(listed).includes('SECRET-B'));
+
+      const other = await spawn(shape, { sessionId: `${shape}-search`, projectPath: projectA, options: { discoveryTools: true }, reader: readerFor(projectA, `${shape}-search`) });
+      try {
+        const found = await call(other.client, 'searchSessions', { query: 'needle' });
+        assert.deepEqual(dataOf(found).sessions.map((x) => [x.id, x.turn, x.matchIn]), [['a-1', 3, 'text'], ['a-2', null, 'title']]);
+        assert.ok(!JSON.stringify(found.json).includes('SECRET-B'));
+      } finally {
+        other.injection.release();
+      }
 
       const read = await call(s.client, 'readSession', { sessionId: 'a-1', turns: 3, maxCharsPerTurn: 200 });
       assert.equal(read.json.result.isError, undefined);

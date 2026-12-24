@@ -28,8 +28,8 @@ const NO_PROJECT = 'This session has no project, so there is nothing to list.';
 
 // Added while the text of a large write is still on its way into the index (#951).
 const SEARCH_PARTIAL = 'The index is being updated right now, so recent text may be missing; ask again in a minute.';
-// Said on every search answer: the index holds the start of a session, readSession the end of one (spec 35).
-const SEARCH_NOTE = 'Only the beginning of each session is searched, so no hit does not mean a text never came up. readSession returns the end of a session, so the matching passage may not be in it.';
+// Said on every search answer: what the index leaves out, and that readSession returns the end of a session (specs 35 and 54).
+const SEARCH_NOTE = 'Whole sessions are searched, but only what the user and the agent wrote, plus some text added by the CLI. Commands the agent ran, file contents and tool output are not searched, so no hit does not mean a text never came up. Of some old sessions whose transcript is gone, only the title or the beginning (turn 0) can be found. readSession returns the last turns and may number them differently, so the matching passage may not be in what it returns.';
 
 const LIMITS = Object.freeze({
   sessions: { def: 25, max: 100 },
@@ -73,7 +73,7 @@ function capabilityState(descriptor, id) {
  *   projectPath        the caller's project; every answer is bounded to it
  *   callerSessionId    the calling session, marked `self` in the list
  *   getCachedSessions  () => session_cache rows (all projects; this module filters)
- *   searchSessions     (ids, query, limit) => Promise<{ id, matchIn, snippet }[] | null> — the search index, asked only
+ *   searchSessions     (ids, query, limit) => Promise<{ id, turn, matchIn, snippet }[] | null> — the search index, asked only
  *                      about the ids handed in, best first; null when the search failed
  *   isSearchBuilding   optional () => boolean — the index is being filled for the first time, so an answer would be incomplete (#951)
  *   isSearchPartial    optional () => boolean — some text is not in the index at the moment; the answer's note says so
@@ -206,7 +206,7 @@ function createDiscoveryReader(deps = {}) {
           more: found.length > limit,
           sessions: found.slice(0, limit).map((h) => {
             const { id, title, backend, lastActivity } = byId.get(h.id);
-            return { id, title, backend, lastActivity, matchIn: h.matchIn, snippet: h.snippet };
+            return { id, title, backend, lastActivity, matchIn: h.matchIn, turn: h.turn, snippet: h.snippet };
           }),
           note: partial ? `${SEARCH_NOTE} ${SEARCH_PARTIAL}` : SEARCH_NOTE,
         };

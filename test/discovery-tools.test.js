@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { DISCOVERY_TOOLS, run } = require('../src/servers/discovery-tools');
+const { SEARCH_NOTE } = require('../src/app/discovery-reader');
 
 const byName = Object.fromEntries(DISCOVERY_TOOLS.map((t) => [t.name, t]));
 
@@ -21,6 +22,16 @@ test('every reading tool takes an optional string project, and its arguments are
   assert.deepEqual(Object.keys(byName.listHandoffs.inputSchema.properties), ['limit', 'project']);
   assert.deepEqual(Object.keys(byName.readHandoff.inputSchema.properties), ['id', 'offset', 'maxChars', 'project']);
   assert.deepEqual(byName.listProjects.inputSchema, { type: 'object', properties: {} });
+});
+
+test('the search says what it covers and what a turn number is, in the description and in the note (#951)', () => {
+  const { description } = byName.searchSessions;
+  for (const text of [description, SEARCH_NOTE]) {
+    assert.match(text, /Whole sessions are searched, but only what the user and the agent wrote/);
+    assert.match(text, /commands.*file contents.*tool output/i);
+    assert.doesNotMatch(text, /Only the beginning of each/);
+  }
+  assert.match(description, /Turns count from 1 .* 0 is .* null means/);
 });
 
 test('an omitted project reaches the reader with the call object of before', async () => {

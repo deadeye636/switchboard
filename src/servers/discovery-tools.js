@@ -48,7 +48,7 @@ const DISCOVERY_TOOLS = [
   },
   {
     name: 'searchSessions',
-    description: `Find other sessions of this project by text, best match first; your own is left out. Search first, then read only the sessions you need with readSession. The answer holds one short excerpt per session, not its turns. Only the beginning of each session is searched, so no hit does not mean the text never came up. ${DATA_NOTE}`,
+    description: `Find other sessions of this project by text, best match first; your own is left out. Search first, then read only the sessions you need with readSession. The answer holds one short excerpt per session and the number of the turn it is from, not the turns themselves. Turns count from 1 at the start of the session; 0 is text before the first turn, null means that only the title matched. Whole sessions are searched, but only what the user and the agent wrote, plus some text added by the CLI, not the agent's commands, file contents or tool output. ${DATA_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {

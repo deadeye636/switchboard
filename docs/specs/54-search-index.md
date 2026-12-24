@@ -5,7 +5,8 @@ Issue #951, built on the repairs of #959. Status: **built**.
 The search of the sidebar and the `searchSessions` tool (spec 35) find a session by what was said in it. The index holds every session
 as a whole, one entry per turn. Until #951 it held one entry per session with its beginning: Claude's parser kept the first 500
 characters of a message until about 8,000 were collected, agy kept the title and the first prompt, Hermes stopped after 500 rows and the
-index cut everything at 32,768 characters. On one real store 245 of 331 main sessions were longer than 8,000 characters.
+index cut everything at 32,768 characters. On one real store 245 of 331 main sessions were longer than 8,000 characters,
+and on an earlier real index 225 of 286 Claude sessions were at the limit.
 
 The operating rules are in `.claude/rules/db.md` ("The search index", "A scan's writes") and `.claude/rules/backends.md` ("The session's
 text per turn"). This file says why it is built like that, what it costs and what it does not do.
@@ -52,7 +53,8 @@ words, which the search does today). One set of tables for plans and sessions wa
 
 ## The query
 
-One `MATCH`, grouped to one result per session: its best row gives the order, its best turn the hit. `searchSessions` bounds the query to
+One `MATCH`, grouped to one result per session: its best row gives the order, its best turn the hit. `searchSessions` answers that
+turn's number (spec 35), the sidebar does not use it. `searchSessions` bounds the query to
 the sessions it may see. The sidebar asks for up to 200 sessions (it was 50); subagents count towards that. Main and the search worker run
 the same function, `createSearch` in `src/db/search-query-util.js`.
 
@@ -122,11 +124,12 @@ A report older than the stored row is refused. The scan and the live path read i
 two readings have the same file time, the one that read less is the older, unless the file really is that short.
 
 A folder that is handed over asks for a sweep itself, at most one every 30 seconds (`queueLater` in `src/app/index-sweep.js`), so a quiet app does not
-leave it waiting.
+leave it waiting. A sweep that was lost because the index worker crashed is asked for again the same way.
 
 ## Deleting and renaming
 
-A deleted session is out of every result at once. The text of a long one leaves the index in slices. A rename rewrites one row, the title. A scan of a
+A deleted session is out of every result at once. A sweep deletes the text before the row in the list: the row is what the next one finds an unfinished
+delete by. Where the user deletes, the row goes in any case, and text that is left without one is taken out at the next launch. The text of a long one leaves the index in slices. A rename rewrites one row, the title. A scan of a
 folder compares the text and rewrites only what differs, so "Rebuild session cache" is also the repair for a wrong entry. At each launch
 sessions without their turns are read again if there is a transcript to read, and turns of sessions that are not in the list any more are removed.
 
@@ -201,7 +204,7 @@ the same text as before. A second start read 5 sessions again and a third 2, on 
 
 ## Known gaps
 
-- **Of a session whose transcript is gone only the beginning is found**, of a Pi or Hermes session only the title. A session of a deleted template
+- **Of a session whose transcript was gone before the update only the beginning is found**, of a Pi or Hermes session only the title. A session of a deleted template
   without a transcript is not found at all, because nobody can say where its transcript would be.
 - **Sessions of a backend that is off** when the index is built are found again once it is switched on.
 - **A single turn is written in one piece.** One of several hundred thousand characters holds the main thread for longer than a step should.
