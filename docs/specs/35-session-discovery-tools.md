@@ -15,7 +15,7 @@ phases" item 1 points here.
 ## What changes for the user
 
 A coding agent running in a Switchboard session can be offered read-only tools: list the other sessions of
-its project, find one by its text (#923), read a bounded view of one of them, list the project's handoff packets, read one. Typical use: a
+its project, find one by its text (#923), read a bounded view of one of them (its end, or the turns around a hit, #951), list the project's handoff packets, read one. Typical use: a
 Codex session asks "what did the Claude session on this project do last, and is there a handoff for it?" and
 gets an answer without the user copying anything.
 
@@ -92,7 +92,7 @@ user's role that the user did not write (a compaction summary, a command's outpu
 in, on the assistant's side; its backend marks it `opens: false`. What a `!` command printed is tool output and left out, for Claude as for Codex
 (#951); the command stays. In a subagent's transcript the parent's prompt opens the turn.
 On Hermes `readSession` includes the turns a compaction archived, although the message viewer shows the live rows only.
-`partial: true` means older history exists that this call did not read. It is always present, because a reader
+`partial: true` means older history exists that this call did not read; with `aroundTurn` it means that the session has turns outside the window, older or later. It is always present, because a reader
 that looks only at the end of a transcript cannot tell "this is the whole session" from "this is the end of it"
 (the #495 lesson: a window that cuts a history must say so). A backend that cannot read its own transcript
 answers `{ available: false, reason }` rather than an empty list.
@@ -152,7 +152,8 @@ hit's, every backend works the same, and a turn far from the end costs what the 
   next launch or longer (an unreadable transcript, a backend that was off), so there the answer is to leave `aroundTurn` out and read the end.
 - **An answer never sends to where it is refused.** `readable` in the reader decides both whether `aroundTurn` is answered and whether a note or a sentence may
   recommend it. A test follows every sentence in every state.
-- A session whose transcript is gone has at most turn 0, its beginning. The answer says that there is nothing else to read.
+- A session whose transcript was gone before it was indexed has at most turn 0, its beginning. The answer says that there is nothing else to read.
+- A transcript that cannot be read now, of a session the index holds, is no dead end: the answer names the last turn `aroundTurn` can read.
 - The check of the scope runs first and is the same. For a session outside of it the index is not asked, and the sentence is the one for a session that does not exist.
 
 **Without `aroundTurn`** the end of the transcript is read, as before. The digest says how many turns open in front of its first message

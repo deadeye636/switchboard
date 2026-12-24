@@ -1,5 +1,5 @@
 'use strict';
-// #951 T9: a turn has ONE number, whoever says it: the search, `readSession` around a turn (both from the index) and `readSession` at the
+// #951: a turn has ONE number, whoever says it: the search, `readSession` around a turn (both from the index) and `readSession` at the
 // end of a session (from the transcript). Real parsers, real digests, the real store on a database in memory, the real reader. What
 // a full read of the transcript says at that moment is the truth; a number that is not known is null, never another one.
 const test = require('node:test');
@@ -386,6 +386,20 @@ test('whatever the state, doing what the answer says ends in turns, or in a last
     if (left && (!waits || args.aroundTurn !== undefined)) assert.equal(res.turns[0].assistant, body);
     else if (!waits || args.aroundTurn !== undefined) assert.match(refused.at(-1), /Only its title was kept\.$/);
     else assert.equal(refused.at(-1), 'No transcript view is available for this session.');
+  }
+});
+
+test('a transcript that cannot be read, of a session the index holds: the answer names the turn to read instead', async () => {
+  const turns = [1, 2, 3].map((n) => ({ n, position: n, at: `t${n}`, user: `q${n}`, assistant: `a${n}`, tools: {} }));
+  for (const readTurnDigest of [async () => null, async () => { throw new Error('locked'); }]) {
+    let building = false;
+    const reader = indexed(turns, { isSearchBuilding: () => building, backends: { get: () => ({ readTurnDigest }) } });
+    const res = await reader.readSession({ sessionId: 's1' });
+    assert.equal(res.available, false);
+    assert.match(res.reason, / The search index has this session up to turn 3: aroundTurn 3 reads there\.$/);
+    assert.deepEqual((await reader.readSession({ sessionId: 's1', aroundTurn: 3 })).turns.map((t) => t.n), [1, 2, 3]);
+    building = true;
+    assert.doesNotMatch((await reader.readSession({ sessionId: 's1' })).reason, /aroundTurn/, 'it would be refused now');
   }
 });
 

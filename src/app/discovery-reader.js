@@ -256,6 +256,15 @@ function createDiscoveryReader(deps = {}) {
 
     const whatIsLeft = (id) => `${GONE} ${deps.turnIndex.hasTurn(id, 0) ? 'Only its beginning was kept: read it with aroundTurn 0.' : 'Only its title was kept.'}`;
 
+    const readsThere = (last) => `The search index has this session up to turn ${last}: aroundTurn ${last} reads there.`;
+
+    /** The end of a session that could not be read, and what the index can still give of it (#951). */
+    function unread(id, session, reason) {
+      const { stored } = readable(id);
+      if (stored && stored.through === CARRIED) return { ok: true, session, available: false, reason: whatIsLeft(id) };
+      return { ok: true, session, available: false, reason: stored && stored.turns > 0 ? `${reason} ${readsThere(stored.turns)}` : reason };
+    }
+
     /** The turns around one, from the index (#951): the number is the one a search hit names, and the transcript is not opened. */
     function readAround(id, session, { aroundTurn: n, find, turns, roles, maxCharsPerTurn }) {
       const index = deps.turnIndex;
@@ -322,12 +331,10 @@ function createDiscoveryReader(deps = {}) {
           digest = await descriptor.readTurnDigest(hit.row, { maxMessages, signal: AbortSignal.timeout(DIGEST_TIMEOUT_MS) });
         } catch (err) {
           warn(`readTurnDigest failed for a ${hit.row.backendId} session`, err);
-          return { ok: true, session: hit.view, available: false, reason: 'The transcript could not be read.' };
+          return unread(id, hit.view, 'The transcript could not be read.');
         }
         if (!digest || !Array.isArray(digest.messages)) {
-          const { stored } = readable(id);
-          if (stored && stored.through === CARRIED) return { ok: true, session: hit.view, available: false, reason: whatIsLeft(id) };
-          return { ok: true, session: hit.view, available: false, reason: 'No transcript view is available for this session.' };
+          return unread(id, hit.view, 'No transcript view is available for this session.');
         }
         const view = buildTurnView(digest.messages, {
           turns: args.turns,
@@ -350,7 +357,7 @@ function createDiscoveryReader(deps = {}) {
         if (headless || (view.partial && !numbered)) {
           const last = (readable(id).stored || { turns: 0 }).turns;
           if (headless) notes.push(`The beginning of turn ${oldest.n} was not read${oldest.n <= last ? `; aroundTurn ${oldest.n} returns it` : ''}.`);
-          else if (last > 0) notes.push(`The search index has this session up to turn ${last}: aroundTurn ${last} reads there.`);
+          else if (last > 0) notes.push(readsThere(last));
         }
         if (notes.length) result.note = notes.join(' ');
         return result;
