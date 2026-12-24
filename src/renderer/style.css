@@ -2124,6 +2124,46 @@ body.window-hidden .sidebar-tab *,
   line-height: 1.35;
 }
 
+/* The excerpt of a search hit (#960): two lines at most, a button where it opens the transcript. */
+.session-search-hit {
+  display: block;
+  width: 100%;
+  margin-top: 3px;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.4;
+  text-align: left;
+  color: #8a8aa0;
+}
+button.session-search-hit {
+  cursor: pointer;
+}
+button.session-search-hit:hover {
+  color: #c0c0d8;
+}
+.session-search-hit-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.session-search-hit-label {
+  color: #9a9ab0;
+  font-weight: 600;
+}
+button.session-search-hit .session-search-hit-label {
+  color: #8088ff;
+}
+.session-search-hit mark {
+  background: rgba(229,192,123,0.3);
+  color: #e0e0f0;
+  border-radius: 2px;
+}
+
 /* Session lineage / provenance (#193) */
 .session-lineage-thread {
   margin: 2px 0;

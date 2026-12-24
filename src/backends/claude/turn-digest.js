@@ -25,11 +25,16 @@ function textOf(content) {
 // What a `!` command printed is tool output and not the user's words (#951). The terminal writes it as a line of its own, the app puts it in
 // front of the next prompt (`shellPreface`), where the commands stay.
 const PRINTED = /^\s*<bash-(?:stdout|stderr)>[\s\S]*<\/bash-(?:stdout|stderr)>\s*$/;
+// The command itself is a line of its own there as well, inside its tags (#960). Only a line that is nothing but one whole pair with a command
+// in it is taken out of them: anything else is kept as it is, a prompt that mentions the tag included.
+const TYPED = /^\s*<bash-input>([\s\S]*)<\/bash-input>\s*$/;
 function userTextOf(content) {
   const shell = shellPreface(content);
   if (shell) return [...shell.lines.map((l) => l.cmd), textOf(shell.rest)].filter(Boolean).join('\n\n');
   const text = textOf(content);
-  return PRINTED.test(text) ? '' : text;
+  if (PRINTED.test(text)) return '';
+  const typed = TYPED.exec(text);
+  return typed && typed[1].trim() && !/<\/?bash-input>/.test(typed[1]) ? typed[1].trim() : text;
 }
 
 // The same in the search text from before #951, which was the first 500 characters of every message in a row. A block that was cut there has no

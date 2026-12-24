@@ -53,7 +53,7 @@ test('sessions and plans are searched apart, the limit holds, and a query with q
   assert.equal(search(ids, 'exact phrase', 1).length, 1);
   assert.deepEqual(search(ids, '"exact phrase"').map((h) => h.id), ['a']);
   assert.deepEqual(plans.searchByType('plan', 'exact phrase').map((h) => h.id), ['plan']);
-  assert.deepEqual(plans.searchByType('session', 'exact phrase').map((h) => Object.keys(h)), [['id', 'snippet'], ['id', 'snippet']], 'the shape the sidebar knows');
+  assert.deepEqual(plans.searchByType('session', 'exact phrase').map((h) => Object.keys(h)), [['id', 'turn', 'matchIn', 'snippet'], ['id', 'turn', 'matchIn', 'snippet']], 'the sidebar names the turn (#960)');
 });
 
 test('a hit says where the words are, and never carries the whole text', () => {

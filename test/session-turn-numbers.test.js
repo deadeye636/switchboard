@@ -242,6 +242,20 @@ for (const id of Object.keys(SESSIONS)) {
   });
 }
 
+test('claude: a `!` command reads as the command, at the end of the session and around its turn', async () => {
+  wipe();
+  const s = SESSIONS.claude();
+  s.say('user', 'first'); s.say('assistant', 'one');
+  s.say('user', '<bash-input>git walrus</bash-input>'); s.say('user', '<bash-stdout>PRINTED</bash-stdout><bash-stderr></bash-stderr>');
+  s.say('user', 'last');
+  assert.equal(applyReport(s, s.read(null).report), 'applied');
+  const reader = readerOn([rowFor('claude', s)]);
+  for (const args of [{}, { aroundTurn: 2, find: 'git walrus' }]) {
+    const res = await reader.readSession({ sessionId: 's1', ...args });
+    assert.deepEqual([res.turns.map((t) => [t.n, t.user]), res.note], [[[1, 'first'], [2, 'git walrus'], [3, 'last']], undefined]);
+  }
+});
+
 // ── What a cut window can and cannot say ────────────────────────────────────────────────────────────────────────────
 
 /** Forty turns of Claude's, `indexed` of them in the index, and the read of the last bytes. */

@@ -38,6 +38,42 @@ const VIEW_ICON_GUI = viewIconSvg(12, VIEW_ICON_GUI_PATHS);
 const VIEW_ICON_TERMINAL_14 = viewIconSvg(14, VIEW_ICON_TERMINAL_PATHS);
 const VIEW_ICON_GUI_14 = viewIconSvg(14, VIEW_ICON_GUI_PATHS);
 
+// The line under a session the search found (#960): the excerpt of its best hit, which opens the transcript there
+// (`openSearchHit` in shell/search-bar.js, delegated), or why there is nothing to open. Null without a search. Reads
+// app.js's `searchMatchHits` and `searchHitParts` / `searchHitLabel` from lib/search-hit.js.
+function buildSearchHitLine(sessionId) {
+  const search = typeof searchMatchHits === 'undefined' ? null : searchMatchHits;
+  const hit = search && search.hits.get(sessionId);
+  if (!hit) return null;
+  const { label, opens } = searchHitLabel(hit);
+  const line = document.createElement(opens ? 'button' : 'div');
+  line.className = 'session-search-hit';
+  const text = document.createElement('span');
+  text.className = 'session-search-hit-text';
+  const head = document.createElement('span');
+  head.className = 'session-search-hit-label';
+  head.textContent = label;
+  text.appendChild(head);
+  if (hit.matchIn !== 'title') {
+    // Text nodes only: what a transcript says never becomes markup.
+    const { before, match, after } = searchHitParts(hit.snippet, search.query);
+    text.append(' ', before);
+    if (match) {
+      const mark = document.createElement('mark');
+      mark.textContent = match;
+      text.appendChild(mark);
+    }
+    text.append(after);
+  }
+  line.appendChild(text);
+  if (opens) {
+    line.type = 'button';
+    line.title = 'Open the transcript here';
+    line.setAttribute('aria-label', `Open the transcript here: ${text.textContent}`);
+  }
+  return line;
+}
+
 // opts.noLineageThread — do NOT append this row's own folded-ancestors thread. Set when a row is itself
 // being rendered AS an ancestor inside another head's thread, so the flat chain does not recurse (#193).
 // opts.ancestorCopy — this row is one of possibly SEVERAL views of the same session (lineage is a tree, so
@@ -365,6 +401,9 @@ function buildSessionItem(session, opts = {}) {
   }
   info.appendChild(summaryEl);
   if (detailEl.children.length > 0) info.appendChild(detailEl);
+  // Not on a copy inside another session's thread: while searching, the session has a row of its own.
+  const hitLine = opts.ancestorCopy ? null : buildSearchHitLine(session.sessionId);
+  if (hitLine) info.appendChild(hitLine);
 
   // Action buttons container
   const actions = document.createElement('div');

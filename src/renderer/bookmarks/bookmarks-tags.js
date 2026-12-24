@@ -568,7 +568,8 @@
     // Prefer the full session object so the viewer title shows the session name,
     // not a raw UUID; fall back to a minimal object if it isn't known (issue #78).
     const session = (typeof sessionMap !== 'undefined' && sessionMap.get(sessionId)) || { sessionId };
-    await showJsonlViewer(session);
+    // Null: not readable, or a later open has the view, and its scroll position is not ours (#960).
+    if (!await showJsonlViewer(session)) return;
     if (entryIndex >= 0) {
       scrollToJsonlEntry(entryIndex);
     } else {

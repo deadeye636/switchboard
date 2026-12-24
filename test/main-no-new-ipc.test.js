@@ -103,6 +103,7 @@ A NEW IPC handler does not go in src/main.js. Pick the module that owns the area
   src/app/external-mcp-check.js  the static check of a project's external MCP server entries (command, variables, which backends take it)
   src/app/mcp-registry.js        the search in the official MCP Registry (one outbound GET, on the user's click)
   src/app/session-view.js        which view (terminal or GUI) a session opens in, when that is not a spawn
+  src/app/search-place.js        where in its transcript a hit of the sidebar's search is, and whether there is one to open (#960)
   src/app/documents.js           opening a document an agent read (only a path its session's backend reported)
   src/app/spell-check.js         the spell check of a text field: its languages and its right-click menu
   src/app/forge-issues.js        a project's GitHub or GitLab issues, read through their CLIs

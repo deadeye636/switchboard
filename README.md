@@ -108,7 +108,8 @@ chart rather than a row of zeroes.
 <details>
 <summary><b>The full feature list</b></summary>
 
-- **Session browser** — every session, by project, with full-text search over everything you and the agent wrote in it
+- **Session browser** — every session, by project, with full-text search over everything you and the agent wrote in it;
+  a hit shows an excerpt and opens the transcript at that place
   → [`docs/specs/54-search-index.md`](docs/specs/54-search-index.md)
 - **Built-in terminal** — attach to a running session or launch a new one; seven color themes
   (Switchboard, Ghostty, Tokyo Night, Catppuccin Mocha, Dracula, Nord, Solarized Dark)

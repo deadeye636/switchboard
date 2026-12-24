@@ -899,7 +899,9 @@ function mergeLocalCommandEntries(entries) {
         const stderr = stderrMatch ? stderrMatch[1].trim() : '';
         const output = [stdout, stderr].filter(Boolean).join('\n');
         // Create a synthetic entry
-        result.push({ _localCmd: { cmd, output }, type: 'local-command' });
+        // With the time of the command's own line, which is the turn it opens (#960).
+        const input = entries.slice(start, i).find((e) => /<bash-input>/.test(getEntryText(e)));
+        result.push({ _localCmd: { cmd, output }, type: 'local-command', timestamp: input && input.timestamp });
       } else {
         // Couldn't parse, keep original entries
         for (let j = start; j < i; j++) result.push(entries[j]);
@@ -1068,10 +1070,21 @@ function extractResultText(data) {
   return JSON.stringify(data, null, 2);
 }
 
+// Who says what in a drawn entry, by its element: `{ user, text }`, noted by `renderJsonlEntry` while it draws (#960). None for an entry in
+// which neither the user nor the agent says anything (a tool call, a notice, a report).
+const saidByElement = new WeakMap();
+/** The same as the neutral row the search for a place reads: `{ index, user, text, at }`, or null. */
+function drawnMessage(el, entry, index) {
+  const said = saidByElement.get(el);
+  return said ? { index, ...said, at: entry.timestamp ?? null } : null;
+}
+
 function renderJsonlEntry(entry, toolResultMap, ctx) {
   // Synthetic local command entry from mergeLocalCommandEntries
   if (entry._localCmd) {
-    return renderLocalCommand(entry._localCmd);
+    const el = renderLocalCommand(entry._localCmd);
+    saidByElement.set(el, { user: true, text: `${entry._localCmd.cmd}\n${entry._localCmd.output || ''}` });
+    return el;
   }
 
   const ts = entry.timestamp;
@@ -1295,7 +1308,7 @@ function renderJsonlEntry(entry, toolResultMap, ctx) {
 
   const div = document.createElement('div');
   div.className = 'jsonl-entry ' + (visualRole === 'user' ? 'jsonl-user' : 'jsonl-assistant');
-
+  const said = [];
 
   for (const block of contentBlocks) {
     // A text block is one that CARRIES text. Codex calls its blocks `output_text` / `input_text`, so
@@ -1306,6 +1319,7 @@ function renderJsonlEntry(entry, toolResultMap, ctx) {
     if (block.type === 'thinking' && block.thinking) {
       div.appendChild(makeCollapsible('jsonl-thinking', 'Thinking', block.thinking, false));
     } else if (isTextBlock) {
+      said.push(block.text);
       // Render merged local command as a tool block
       if (block._localCmd) {
         div.appendChild(renderLocalCommand(block._localCmd));
@@ -1379,6 +1393,7 @@ function renderJsonlEntry(entry, toolResultMap, ctx) {
   // Skip entries with no visible content
   if (!div.children.length) return null;
 
+  if (said.length) saidByElement.set(div, { user: role === 'user', text: said.join('\n\n') });
   return div;
 }
 
@@ -1401,12 +1416,18 @@ function openAgentFromHistory(btn) {
   setTimeout(() => call.classList.remove('conversation-flash'), 1200);
 }
 let historyOpenWired = false;
+let viewerOpenSeq = 0;
+// The read behind an open. The last open asked for wins, whichever transcript is read first (#960): null for an older one. A read that
+// throws is an error to show like any other, so the open the reader asked for last always says something.
+async function readForViewer(read) {
+  const seq = ++viewerOpenSeq;
+  const result = await read().catch(() => ({ error: 'That transcript could not be read.' }));
+  return seq === viewerOpenSeq ? result : null;
+}
 
+// Answers what was said in what it drew, `[{ index, user, text, at }]` with `index` the entry's `data-entry-index` (#960), or null when it
+// could not read the transcript or a later open replaced it: the view then shows something else, and a caller leaves it alone.
 async function showJsonlViewer(session) {
-  // Drain any watches from the previously-rendered viewer first — the new
-  // render replaces the DOM and we'd otherwise keep polling files for blocks
-  // the user no longer sees.
-  drainViewerWatches();
   if (!historyOpenWired) {
     historyOpenWired = true;
     jsonlViewerBody.addEventListener('click', (e) => {
@@ -1414,7 +1435,12 @@ async function showJsonlViewer(session) {
       if (btn && btn.dataset.subagentId) openAgentFromHistory(btn);
     });
   }
-  const result = await window.api.readSessionJsonl(session.sessionId);
+  const result = await readForViewer(() => window.api.readSessionJsonl(session.sessionId));
+  if (!result) return null;
+  // Drain any watches from the previously-rendered viewer first — the new
+  // render replaces the DOM and we'd otherwise keep polling files for blocks
+  // the user no longer sees. Not before the read: until then that view is still on screen.
+  drainViewerWatches();
   hideAllViewers();
   placeholder.style.display = 'none';
   terminalArea.style.display = 'none';
@@ -1431,7 +1457,7 @@ async function showJsonlViewer(session) {
 
   if (result.error) {
     jsonlViewerBody.innerHTML = '<div class="plans-empty">Error loading messages: ' + escapeHtml(result.error) + '</div>';
-    return;
+    return null;
   }
 
   const rawEntries = result.entries || [];
@@ -1443,6 +1469,7 @@ async function showJsonlViewer(session) {
 
   let rendered = 0;
   let entryIndex = 0;
+  const drawn = [];
   for (const entry of entries) {
     const el = renderJsonlEntry(entry, toolResultMap);
     if (el) {
@@ -1451,6 +1478,8 @@ async function showJsonlViewer(session) {
       el.dataset.entryIndex = entryIndex;
       jsonlViewerBody.appendChild(el);
       window._decorateJsonlEntry?.(el, entry, session.sessionId, entryIndex);
+      const message = drawnMessage(el, entry, entryIndex);
+      if (message) drawn.push(message);
       rendered++;
     }
     entryIndex++;
@@ -1472,6 +1501,7 @@ async function showJsonlViewer(session) {
 
   // Reset the in-viewer search bar for the freshly rendered transcript (#86).
   if (typeof window._jsonlSearchReset === 'function') window._jsonlSearchReset();
+  return drawn;
 }
 
 // --- Subagent transcript view ---
@@ -1481,8 +1511,10 @@ async function showJsonlViewer(session) {
 // function instead of openSession(). Doing the branch at the click-handler
 // layer — where we already have the full session object — avoids an extra
 // IPC round-trip and keeps the IPC layer ignorant of UI routing concerns.
+// Answers what showJsonlViewer answers.
 async function showSubagentTranscript(session) {
-  const result = await window.api.readSubagentJsonl(session.parentSessionId, session.agentId);
+  const result = await readForViewer(() => window.api.readSubagentJsonl(session.parentSessionId, session.agentId));
+  if (!result) return null;
   hideAllViewers();
   placeholder.style.display = 'none';
   terminalArea.style.display = 'none';
@@ -1517,7 +1549,7 @@ async function showSubagentTranscript(session) {
     errEl.className = 'plans-empty';
     errEl.textContent = 'Error loading transcript: ' + result.error;
     jsonlViewerBody.appendChild(errEl);
-    return;
+    return null;
   }
 
   const rawEntries = result.entries || [];
@@ -1527,6 +1559,7 @@ async function showSubagentTranscript(session) {
 
   let rendered = 0;
   let entryIndex = 0;
+  const drawn = [];
   function renderEntries(list, map) {
     for (const entry of list) {
       const el = renderJsonlEntry(entry, map);
@@ -1534,6 +1567,8 @@ async function showSubagentTranscript(session) {
         // Stable anchor for the in-viewer search jump (#86), same as the main viewer.
         el.dataset.entryIndex = entryIndex;
         jsonlViewerBody.appendChild(el);
+        const message = drawnMessage(el, entry, entryIndex);
+        if (message) drawn.push(message);
         rendered++;
       }
       entryIndex++;
@@ -1591,4 +1626,5 @@ async function showSubagentTranscript(session) {
 
   // Reset the in-viewer search bar for the freshly rendered transcript (#86).
   if (typeof window._jsonlSearchReset === 'function') window._jsonlSearchReset();
+  return drawn;
 }

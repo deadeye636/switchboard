@@ -147,6 +147,8 @@ const ALLOWED_BINDINGS = {
   // #229 — it reads `openedWithCommand`, the answer the BACKEND gave and the core stamped onto the row.
   // No backend id, and no transcript grammar either: the derivation never leaves the backend's folder.
   'src/renderer/lib/continuation-title.js': [],
+  // #960 — places a search hit in what the viewer drew; it is handed role, text and time, never an entry.
+  'src/renderer/lib/search-hit.js': [],
   // #779 — reads a paste's HTML; no backend, no format of any CLI.
   'src/renderer/lib/rich-paste.js': [],
   // #878 — the launch form's model list and levels per model; reads the rows main sends and the form's attributes.

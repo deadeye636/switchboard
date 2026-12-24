@@ -296,6 +296,9 @@ function dispatchSidebarActivation(e) {
       return;
     }
 
+    // The excerpt of a search hit opens the transcript at its turn (#960), also where the folder is gone: it only reads.
+    if (t.closest('button.session-search-hit')) { e.stopPropagation(); openSearchHit(session); return; }
+
     // A row under a missing project starts nothing — the path is gone. A worktree whose checkout is gone the same
     // way (#679): it sits inside a PRESENT project's group, so the project's class alone let its rows through to
     // `openSession` in a directory that does not exist. What the session SAID can still be read (#902, owner's

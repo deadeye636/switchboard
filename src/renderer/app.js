@@ -409,6 +409,7 @@ window._applyTerminalRightClick = (mode) => {
 // wheel) | 'off' (strip all mouse-tracking). Resets open terminals immediately.
 window._applyTerminalMouseReporting = (mode) => { if (typeof setTerminalMouseReporting === 'function') setTerminalMouseReporting(mode); };
 let searchMatchIds = null; // null = no search active; Set<string> = matched session IDs
+let searchMatchHits = null; // { query, hits: Map<sessionId, hit> } beside searchMatchIds, for the excerpt on a row (#960)
 let searchMatchProjectPaths = null; // Set<string> of project paths matched by name
 
 // --- Activity tracking ---
@@ -935,7 +936,7 @@ syncTitleToAriaLabel(document);
 
 // The sidebar search bar — debounce, 3-char floor, per-tab dispatch, Enter/refresh reindex — is
 // shell/search-bar.js (#218/#228). It loads AFTER app.js (it reads searchInput/searchBar at parse
-// time) and writes searchMatchIds/searchMatchProjectPaths, which stay declared here for the sidebar
+// time) and writes searchMatchIds/searchMatchHits/searchMatchProjectPaths, which stay declared here for the sidebar
 // render to read.
 
 // --- Stop session helper ---
@@ -2317,9 +2318,12 @@ document.querySelectorAll('.sidebar-tab').forEach(tab => {
     // fire runSearchQuery on the new tab.
     searchInput.value = '';
     searchBar.classList.remove('has-query');
+    const wasFiltered = searchMatchIds !== null;
     searchMatchIds = null;
+    searchMatchHits = null;
     searchMatchProjectPaths = null;
     window._cancelSearchDebounce?.();
+    if (wasFiltered) refreshSidebar({ resort: true });   // the list would keep the hits of a search whose text is gone (#960)
 
     // Hide all sidebar content areas
     sidebarContent.style.display = 'none';

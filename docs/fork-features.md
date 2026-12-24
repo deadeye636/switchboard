@@ -1181,6 +1181,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   hold only the beginning. It holds what you and the agent wrote, not the agent's commands, file contents or tool output. A growing session updates
   only its open turn. The first launch after the update reads every transcript once; the session list does not wait, and the search says that its
   index is being built. Spec: [`specs/54-search-index.md`](specs/54-search-index.md).
+- **From a search hit to its place (#960)** — a found session shows its best hit as an excerpt with the turn's number, and a click on it opens the
+  transcript at that message with the words marked. A hit in the title only, or a session whose transcript is gone, says so instead. Same spec.
 
 ### Infra / hardening / tooling
 - **Build provenance in About** — every build is stamped (`scripts/gen-build-info.js` → bundled `build-info.json`) with its git branch @ short-commit and a `dirty` flag, shown in the About pane so an installation is traceable to its source commit.

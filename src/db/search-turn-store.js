@@ -21,7 +21,7 @@
 const { db } = require('./connection');
 const { runWithBusyRetry } = require('./sqlite-busy-retry');
 const { backendScopeClause, prepScoped: sql } = require('./session-store');
-const { FTS_QUERY_MAX_CHARS, createTurnSearch } = require('./search-query-util');
+const { CARRIED, FTS_QUERY_MAX_CHARS, createTurnSearch } = require('./search-query-util');
 
 // `through`, `position` and `at` have no type on purpose: they are a number or a string, and a typed column would turn '5' into 5.
 // `body` is the FIRST column of the index: FTS5 marks every entry of a later column with two bytes, which for the text came to a
@@ -77,8 +77,7 @@ const UNREAD = 'unread';
 // `through` of a session whose last reads all failed, or whose report is being stored in pieces (`splitReport` in `turn-text.js`). No
 // parser's report builds on it, so only a full one or the next piece applies.
 const STALE = '';
-// `through` of a session whose transcript is gone (`carryOver`). No parser reports it either, so a transcript that comes back is read in full.
-const CARRIED = 'carried';
+// `CARRIED`: `through` of a session whose transcript is gone (`carryOver`). No parser reports it either, so a transcript that comes back is read in full.
 
 // --- a turn as parts, and back --------------------------------------------------------------------------------------------
 

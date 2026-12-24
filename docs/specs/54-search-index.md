@@ -1,6 +1,6 @@
 # 54 — The search index
 
-Issue #951, built on the repairs of #959. Status: **built**.
+Issue #951, built on the repairs of #959; the excerpt and the jump in the sidebar are #960. Status: **built**.
 
 The search of the sidebar and the `searchSessions` tool (spec 35) find a session by what was said in it. The index holds every session
 as a whole, one entry per turn. Until #951 it held one entry per session with its beginning: Claude's parser kept the first 500
@@ -18,7 +18,7 @@ text per turn"). This file says why it is built like that, what it costs and wha
   indexed the same way. Pi keeps its summaries as entries of their own, which are not indexed.
 - **What a slash command of Claude's printed** (`<local-command-stdout>`), with the turn that is open.
 - **Not tool input and output:** commands, file contents and error output that nobody repeats in prose cannot be found (owner's
-  decision). What a `!` command printed counts as tool output, the command itself does not. Tool input alone would bring the index to about 420 MB and make a live update cost up to 1.3 s. Pi used to index tool output,
+  decision). What a `!` command printed counts as tool output, the command itself does not; it is stored without the CLI's tags around it. Tool input alone would bring the index to about 420 MB and make a live update cost up to 1.3 s. Pi used to index tool output,
   thinking and compaction summaries; these hits are gone.
 - **Plans** stay as they were, in the older tables, up to 32,768 characters each.
 
@@ -54,7 +54,7 @@ words, which the search does today). One set of tables for plans and sessions wa
 ## The query
 
 One `MATCH`, grouped to one result per session: its best row gives the order, its best turn the hit. `searchSessions` answers that
-turn's number, and `readSession` hands out the turns around it from `search_turn_text` (spec 35, "Turn numbers"); the sidebar does not use it. `searchSessions` bounds the query to
+turn's number, and `readSession` hands out the turns around it from `search_turn_text` (spec 35, "Turn numbers"); the sidebar shows it and opens the transcript there (next section). `searchSessions` bounds the query to
 the sessions it may see. The sidebar asks for up to 200 sessions (it was 50); subagents count towards that. Main and the search worker run
 the same function, `createSearch` in `src/db/search-query-util.js`.
 
@@ -67,6 +67,43 @@ Measured on 2,665 sessions with 6,985 turns, a laptop at 38 to 47 % load, warm c
 | largest project (197 sessions), best 20 | 2.4 / 5.4 | 4.7 / 6.4 | 10.8 / 18.2 | 4.7 / 9.9 | 5.4 / 10.7 |
 
 With a cold disk cache a search took 29 to 89 ms at the median and 154 at most.
+
+## A hit in the sidebar (#960)
+
+While a search is active, a session it found has one more line on its row, at most two lines of text high: "Turn 12" and the excerpt, with the query marked.
+A click opens the transcript at that place. The other cases:
+
+| Hit | The line | Opens |
+|---|---|---|
+| in a turn | `Turn 12` and the excerpt | the transcript at the hit |
+| in the text before the first prompt | `Beginning` and the excerpt | the transcript at the hit |
+| in the title only | `Found in the title` | nothing of its own, the row opens the session as always |
+| the transcript is gone | `Transcript is gone` and the excerpt | the same |
+| the store has nothing the viewer can show | `No transcript to open` and the excerpt | the same |
+
+A subagent's session is a row of its own in a search, as it was. Its parent shows only if the parent is found too. Its line opens the subagent's transcript.
+
+**Which transcripts can be opened** is asked once per search, for its hits (`markUnreadable` in `src/app/search-place.js`): the index marks a carried-over
+session, the backend names the file, and a file that is said not to exist is gone. The search waits for these file checks for 300 ms at most. A store
+that leaves one unanswered is not asked again until it is back, and a network share no project is on is never touched. Where nobody knows, the line opens,
+and the viewer says what is wrong.
+
+**Finding the place.** The index holds turns and the viewer draws the entries of the backend's normaliser, and neither knows the other's numbers. So
+main answers what both have (`placeOf`): when the turn opened, the first 200 characters of its prompt, up to 120 characters on each side of the hit,
+and the same facts of the next turn. The viewer hands out role, text and time of what it drew, and `pickTurnEntry` (`src/renderer/lib/search-hit.js`) looks for the prompt in it
+by its time alone. The viewer does not always draw every turn, and a short prompt like "go on" stands in many of them, so the text of a prompt whose time is not
+there says nothing. From the prompt on it looks for the passage, up to the next turn's prompt or, if that one was not drawn, the next line in the user's role. Turn 0 has no
+prompt: it is what was drawn in front of turn 1, and not found if turn 1 was not drawn. If the whole passage is in no entry it tries shorter ones, because a passage can
+reach across two messages. Without the passage it goes to the prompt. Without the prompt it stays where the viewer opens, and a short message says that the place was not found.
+agy stores no times, so there main also counts how many earlier prompts begin the same way, and the prompt is found by its text and that number.
+
+The place is asked at the click. If the turn no longer holds the text (a rewritten session), the search is asked again for this one session.
+
+**In the transcript** the viewer's own search takes over: its field holds the query, and the hit inside the found entry is the active one, so next and previous
+go on from there. If the drawn text does not hold the query (it was found in Markdown signs, say), the entry itself is shown.
+
+Rejected: the number of the entry stored in the index (it moves with every change of a normaliser, and each parser would have to know the viewer's
+list), and a search for the query alone (a common word stands in many turns, so the first match is often the wrong one).
 
 ## How a session gets in
 
@@ -204,6 +241,9 @@ the same text as before. A second start read 5 sessions again and a third 2, on 
 
 ## Known gaps
 
+- **The jump goes to the first place in the turn that holds the query.** In a turn of more than 32,768 characters the excerpt can show a later one.
+- **A turn the viewer does not draw is reported as not found:** in Hermes one that was compacted away or is older than the newest 2,000 messages, in Pi
+  one of a branch that was left while the index is a moment behind.
 - **Of a session whose transcript was gone before the update only the beginning is found**, of a Pi or Hermes session only the title. A session of a deleted template
   without a transcript is not found at all, because nobody can say where its transcript would be.
 - **Sessions of a backend that is off** when the index is built are found again once it is switched on.

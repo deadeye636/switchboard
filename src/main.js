@@ -1387,7 +1387,7 @@ ipcMain.handle('get-usage', async () => {
 // that the sessions' index is being filled for the first time (#951).
 ipcMain.handle('search', async (_event, type, query, titleOnly) => {
   const results = await searchViaWorker(type, query, titleOnly);
-  return { ok: results !== null, results: results || [], partial: searchRepair.isIndexing(searchIndexRepair[type === 'session' ? 1 : 0]), building: type === 'session' && searchFill.isPending() };
+  return { ok: results !== null, results: type === 'session' ? await searchPlace.markUnreadable(results || []) : results || [], partial: searchRepair.isIndexing(searchIndexRepair[type === 'session' ? 1 : 0]), building: type === 'session' && searchFill.isPending() };
 });
 
 // The spell check of a text field (#815): its switch and languages come from the settings blob, and its menu is
@@ -2669,6 +2669,11 @@ taskActions.registerIpc(ipcMain);
 const sessionView = require('./app/session-view');
 sessionView.init({ getOpener, setOpener, notifyRendererProjectsChanged, log });
 sessionView.registerIpc(ipcMain);
+
+// #960: where in its transcript a hit of the sidebar's search is, and which hits have no transcript to open.
+const searchPlace = require('./app/search-place');
+searchPlace.init({ getCachedSession, backends, getTurn, searchSessionsIn: searchClient.searchSessionsIn, isForeignNetworkFile, log });
+searchPlace.registerIpc(ipcMain);
 
 // The Stats page's answer (#877, spec 48): the filter, the range, the folds and the payload. The worktree
 // list is refreshed before every query (the sidebar build is not guaranteed to have run first).

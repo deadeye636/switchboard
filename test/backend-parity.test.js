@@ -430,7 +430,7 @@ test('every backend answers reportsChanges, and the sessionChanges row agrees', 
 // moves alone where a shared field changed, shows here.
 test('the version of every parser, pinned', () => {
   const own = READY.filter((b) => !b.transcriptsOf);
-  assert.deepEqual(Object.fromEntries(own.map((b) => [b.id, b.PARSER_SCHEMA_VERSION])), { claude: 16, codex: 13, pi: 13, hermes: 6, agy: 5 });
+  assert.deepEqual(Object.fromEntries(own.map((b) => [b.id, b.PARSER_SCHEMA_VERSION])), { claude: 17, codex: 13, pi: 13, hermes: 6, agy: 5 });
 });
 
 // #951: what every backend keeps of the search text an older version stored, where nothing else is left of the session.

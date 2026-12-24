@@ -51,7 +51,8 @@ const messageOf = (entry, opts) => (_messageOf ||= require('./turn-digest').mess
 //   v15: push events carry the pushed SHA (#870).
 //   v16: the session's text goes to the search index turn by turn (`searchTurns`, #951). The line an interruption leaves and what a
 //        `!` command printed no longer count as the user's.
-const PARSER_SCHEMA_VERSION = 16;
+//   v17: a `!` command is in `searchTurns` without its `<bash-input>` tags (#960).
+const PARSER_SCHEMA_VERSION = 17;
 
 // A `!` LINE THE APP RAN, CARRIED INTO THE NEXT PROMPT (#786). Claude's terminal interface writes a shell escape
 // as user lines of their own — a caveat (`isMeta`), `<bash-input>`, then `<bash-stdout>` + `<bash-stderr>`

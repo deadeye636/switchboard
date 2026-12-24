@@ -4,8 +4,8 @@
 // (sessions / plans), and the Enter/refresh reindex. Came out of app.js.
 //
 // A PLAIN CLASSIC SCRIPT — no IIFE, no UMD factory — that reads app.js's bindings at call time through the
-// shared global scope. Two of them it WRITES: `searchMatchIds` and `searchMatchProjectPaths` (declared at
-// app.js:284-285), the filter state app.js's own sidebar render reads. They stay in app.js because that
+// shared global scope. Three of them it WRITES: `searchMatchIds`, `searchMatchHits` and `searchMatchProjectPaths` (declared in
+// app.js), the filter state app.js's own sidebar render reads. They stay in app.js because that
 // reader is there — the counting-readers rule — and this file assigns them the way sidebar.js assigns
 // `sortedOrder`: same lexical binding, at call time, never wrapped.
 //
@@ -24,8 +24,11 @@
 // not app.js's — they are not listed):
 //   app.js                     searchInput, searchBar (DOM handles), activeTab, cachedAllProjects,
 //                              cachedPlans, refreshSidebar, and it WRITES searchMatchIds /
-//                              searchMatchProjectPaths
+//                              searchMatchHits / searchMatchProjectPaths
 //   views/plans-memory-view.js  renderPlans
+//   openSearchHit (#960, called by shell/sidebar-events.js on a click): lib/search-hit.js pickTurnEntry,
+//   jsonl/jsonl-viewer.js showJsonlViewer / showSubagentTranscript / currentViewerSessionId, jsonl/jsonl-search.js
+//   window._jsonlSearchAt, bookmarks/bookmarks-tags.js scrollToJsonlEntry, dialogs/control-dialogs.js showControlToast
 
 // --- Search (debounced, per-tab FTS) ---
 // Trigram tokenizer makes 1-2 char queries the most expensive (they match
@@ -85,6 +88,7 @@ function clearSearch() {
   if (searchDebounceTimer) { clearTimeout(searchDebounceTimer); searchDebounceTimer = null; }
   if (activeTab === 'sessions') {
     searchMatchIds = null;
+    searchMatchHits = null;
     searchMatchProjectPaths = null;
     // resort: true — sortedOrder was overwritten during the search render to
     // contain only matched projects; resorting from data is required to restore
@@ -103,6 +107,7 @@ function resetSearchFilter() {
   setSearchNote('');
   if (activeTab === 'sessions') {
     searchMatchIds = null;
+    searchMatchHits = null;
     searchMatchProjectPaths = null;
     // resort: true — same reason as clearSearch: sortedOrder may be stale if a
     // prior 3+ char search ran (and overwrote it with the filtered subset).
@@ -138,6 +143,7 @@ async function runSearchQuery() {
       const results = await searchHits('session', query);
       if (!results) return;
       searchMatchIds = new Set(results.map(r => r.id));
+      searchMatchHits = { query, hits: new Map(results.map(r => [r.id, r])) };
       searchMatchProjectPaths = null;
       // Also match projects by name — the custom display name or the path
       // short-name (case-insensitive) — so typing a project name surfaces it,
@@ -164,6 +170,29 @@ async function runSearchQuery() {
     resetSearchFilter();
     setSearchNote('The search failed. The list is not filtered.');
   }
+}
+
+/**
+ * Open the transcript of a found session at the turn of its hit (#960). The place is asked now and not with the search, so it is as
+ * fresh as the index. The viewer reports a transcript it cannot show itself.
+ */
+async function openSearchHit(session) {
+  const search = searchMatchHits;
+  const hit = search && search.hits.get(session.sessionId);
+  if (!hit) return;
+  const [place, drawn] = await Promise.all([
+    window.api.searchPlace(session.sessionId, search.query, hit.turn).catch(() => null),
+    session.parentSessionId ? showSubagentTranscript(session) : showJsonlViewer(session),
+  ]);
+  // Panes mode moves the viewer into its pane in microtasks after it was shown; a moved element loses its scroll position.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  if (!drawn || currentViewerSessionId !== session.sessionId) return;
+  const target = place && place.ok ? pickTurnEntry(drawn, place) : null;
+  // The index cuts a long query, and only what it looked for can be found again.
+  const term = place && place.ok && place.passage.hit.length < search.query.length ? place.passage.hit : search.query;
+  const marked = window._jsonlSearchAt(term, target ? target.index : null);
+  if (!target) showControlToast({ message: 'The place was not found in this transcript.', timeoutMs: 5000 });
+  else if (!marked) window.bookmarksTags.scrollToJsonlEntry(target.index);
 }
 
 /**

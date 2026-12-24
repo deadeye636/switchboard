@@ -106,12 +106,22 @@ test('a summary, a command\'s output and an interruption keep their text and ope
   const { messages } = await claude.readTurnDigest({ filePath: file }, {});
   const { turns } = buildTurnView(messages);
   assert.deepEqual(turns.map((t) => t.n), [1, 2, 3], 'the prompt, the `!` line the user typed, and the next prompt');
-  assert.deepEqual([turns[0].user, turns[2].user], ['first', 'second']);
+  assert.deepEqual(turns.map((t) => t.user), ['first', 'ls', 'second']);
   assert.match(turns[0].assistant, /being continued/, 'the text is not lost');
   assert.ok(!JSON.stringify(turns).includes('a.txt'), 'what a `!` command printed is tool output (#951)');
   const row = require('../src/backends/claude/session-reader').readSessionFile(file, 'f', '/work/<project>');
   assert.equal(row.userMessageCount, 4, 'the row counts the same three, and the picture, which has no text to open a turn with');
   assert.ok(!JSON.stringify(buildTurnView(messages, { roles: 'user' })).includes('interrupted'), 'not handed out as the user\'s words');
+});
+
+test('a `!` command is stored without its tags, and any other text about them stays as it is (#960)', async () => {
+  const kept = ['<bash-input>cut', '<bash-input id="1">ls</bash-input>', '<bash-input></bash-input>', '<bash-input> </bash-input>', 'what does <bash-input>ls</bash-input> mean?',
+    '<bash-input>ls</bash-input> is a tag', '<bash-input>a</bash-input> and <bash-input>b</bash-input>', 'ls</bash-input>'];
+  const file = write([user('<bash-input>git log --oneline\n  | head</bash-input>\n'), ...kept.map((t) => user(t))]);
+  const { messages } = await claude.readTurnDigest({ filePath: file }, {});
+  assert.deepEqual(messages.map((m) => m.text), ['git log --oneline\n  | head', ...kept]);
+  const row = require('../src/backends/claude/session-reader').readSessionFile(file, 'f', '/work/<project>');
+  assert.deepEqual([row.userMessageCount, row.searchTurns.turns.length], [9, 9], 'the same turns as with the tags');
 });
 
 test('a prompt that carries shell lines: the commands and the words are kept, the caveat and the output are not', async () => {

@@ -264,6 +264,7 @@ contextBridge.exposeInMainWorld('api', {
   // Resume-with-config dialog. Asked once when the dialog opens; null when the backend cannot say.
   getResumeLaunchPreview: (id, projectPath, backendId, sentOptions) => ipcRenderer.invoke('resume-launch-preview', id, projectPath, backendId, sentOptions),
   search: (type, query, titleOnly) => ipcRenderer.invoke('search', type, query, titleOnly),
+  searchPlace: (sessionId, query, turn) => ipcRenderer.invoke('search-place', sessionId, query, turn),
   readSessionJsonl: (sessionId) => ipcRenderer.invoke('read-session-jsonl', sessionId),
   readSubagentJsonl: (parentSessionId, agentId) => ipcRenderer.invoke('read-subagent-jsonl', parentSessionId, agentId),
   listSubagents: (parentSessionId) => ipcRenderer.invoke('list-subagents', parentSessionId),

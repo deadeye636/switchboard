@@ -26,7 +26,8 @@
   // role class (jsonl-user / jsonl-assistant) and a stable data-entry-index.
   function collectMessages() {
     const out = [];
-    for (const el of body.querySelectorAll('.jsonl-user, .jsonl-assistant')) {
+    // A `!` command is an entry of its own without a role class; it is the user's (#960).
+    for (const el of body.querySelectorAll('.jsonl-user, .jsonl-assistant, .jsonl-tool-block[data-entry-index]')) {
       if (el.dataset.entryIndex == null) continue;
       out.push({
         entryIndex: Number(el.dataset.entryIndex),
@@ -99,7 +100,7 @@
   }
 
   function updateCount() {
-    if (hits.length) countEl.textContent = `${activeHit + 1}/${hits.length}`;
+    if (hits.length) countEl.textContent = `${activeHit + 1}/${hits.length}`;   // 0 while none is active
     else countEl.textContent = input.value.trim() ? '0' : '';
   }
 
@@ -127,7 +128,8 @@
     updateCount();
   }
 
-  function run() {
+  // Marks every hit of the term and activates none.
+  function markAll() {
     clearHighlights();
     const t = input.value.trim();
     if (!t) { matches = []; listEl.innerHTML = ''; listEl.style.display = 'none'; countEl.textContent = ''; return; }
@@ -138,7 +140,12 @@
     const matched = new Set(matches.map((m) => m.entryIndex));
     for (const m of msgs) { if (matched.has(m.entryIndex)) highlightIn(m.el, t); }
     renderList();
-    if (hits.length) setActive(0); else updateCount();
+    updateCount();
+  }
+
+  function run() {
+    markAll();
+    if (hits.length) setActive(0);
   }
 
   let debounce = null;
@@ -162,6 +169,22 @@
     }
     listEl.style.display = 'none';
   });
+
+  // Search for `term` and activate its hit inside one entry, for a hit of the sidebar's search (#960). Answers whether the entry has
+  // one. If not, nothing is scrolled to, and next goes on from the entry (null: from the end).
+  window._jsonlSearchAt = (term, entryIndex) => {
+    clearTimeout(debounce);
+    input.value = term;
+    typeSel.value = 'all';
+    markAll();
+    const el = entryIndex === null ? null : body.querySelector(`[data-entry-index="${entryIndex}"]`);
+    // What was said, not a tool call or a thought of the same entry: the sidebar's search does not know those.
+    const said = (mark) => mark.closest('.jsonl-text') || (!el.classList.contains('jsonl-assistant') && !mark.closest('.jsonl-tool-result'));
+    const at = el ? hits.findIndex((mark) => el.contains(mark) && said(mark)) : -1;
+    if (at >= 0) { setActive(at); return true; }
+    activeHit = el ? hits.filter((mark) => el.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_PRECEDING).length - 1 : hits.length - 1;
+    return false;
+  };
 
   // Reset on a fresh transcript render (body is rebuilt → old marks are gone).
   window._jsonlSearchReset = () => {

@@ -12,7 +12,7 @@
 // Protocol (via parentPort):
 //   inbound:  { id: string, type: string, query: string, limit: number, titleOnly: boolean }
 //             { id: string, scope: string, query: string, limit: number } — bounded to the session ids in `scope`
-//             (a JSON array), answered with `{ id, matchIn, snippet }` rows (#923)
+//             (a JSON array), answered with `{ id, turn, matchIn, snippet }` rows (#923), as a search of type 'session' is (#960)
 //   outbound: { id: string, results: Array } on success
 //             { id: string, error: string }  on error
 //

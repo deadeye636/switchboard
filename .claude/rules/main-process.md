@@ -167,6 +167,7 @@ pause, stopped by a quit, picked up by the next launch; `isIndexing()` marks a s
 `search-fill.js` (whether the sessions' index by turn is filled, and its check at each launch — #951, spec 54. At an upgrade it writes the state as not filled and
 only then empties the old index of its sessions. Filled needs the cold scan (`onScanApplied`), a full reconcile posted after it (`fullReconcilePosted`) and an
 empty queue of the filler; a cancelled scan completes nothing, and a folder it could not write holds the state until a reconcile has, and so does a session that is owed a full read (`turnsMissing`). Before the old index goes, a session whose transcript is gone gets an entry from what that index held (`carryOver`). It also answers what `get-projects` waits for. No IPC, db-free, Electron-free),
+`search-place.js` (from a hit of the sidebar's search to its place in the transcript — #960, spec 54. `placeOf`, asked at the click, answers neutral facts out of the index; the entry is picked in the renderer by `src/renderer/lib/search-hit.js`, because only the viewer knows what it drew. `markUnreadable` runs once per `search` answer and says which hits have no transcript to open; "gone" needs an ENOENT or ENOTDIR, and the file checks have 300 ms in all, one at a time per store; a store that left one unanswered is not asked again until it is back. Electron-free, db-free, names no backend),
 `dev-reload.js` (a dev run following an edit under `src/` — `src/renderer/**` reloads the windows, the
 rest of `src/` restarts the app through `app.relaunch()` + `app.quit()` so the teardown runs, #665; it
 replaced `electron-reloader`, and the module header has the two measured defects that retired it),
@@ -669,6 +670,7 @@ line there, in the same commit.
 | What a pipe-driven session does while it sits idle, and its running-session override | `src/app/idle-maintenance.js` |
 | Which of another backend's skills, commands, agents and MCP servers a session takes over ("Resources from"), and the settings screen's preview of it | `src/app/resource-sources.js` |
 | Which view (terminal or GUI) a session opens in, when that is not a spawn | `src/app/session-view.js` |
+| Where in its transcript a hit of the sidebar's search is, and whether there is one to open (#960) | `src/app/search-place.js` |
 | Opening a document an agent read — only a path its session's backend reported | `src/app/documents.js` |
 | The spell check of a text field: its languages and its right-click menu | `src/app/spell-check.js` |
 | A project's GitHub or GitLab issues, read through their CLIs | `src/app/forge-issues.js` |

@@ -123,6 +123,7 @@
     "project-access-ask.js",
     "welcome-tour.js",
     "handoff.js",
+    "search-hit.js",
     "sidebar-events.js",
     "sidebar-session-row.js",
     "sidebar-lineage.js",
