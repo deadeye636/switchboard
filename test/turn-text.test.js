@@ -1,5 +1,5 @@
 'use strict';
-// #951 T3: the text of a session per turn, for the search index. First the accumulator on neutral messages, then the two parsers
+// #951: the text of a session per turn, for the search index. First the accumulator on neutral messages, then the two parsers
 // that report through it (Claude, Codex): whatever way a transcript arrives, applying the reports gives what one full read gives.
 const test = require('node:test');
 const assert = require('node:assert/strict');

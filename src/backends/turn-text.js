@@ -1,5 +1,5 @@
 'use strict';
-// The neutral accumulator behind a row's `searchTurns` (#951, plan D2/D3): the text of a session, turn by turn, for the search
+// The neutral accumulator behind a row's `searchTurns` (#951, docs/specs/54-search-index.md): the text of a session, turn by turn, for the search
 // index. A backend's parser feeds it the neutral messages of its own `messageOf` (`<backend>/turn-digest.js`) and asks for a
 // report when it builds a row. It knows no backend id and no transcript format (CLAUDE.md reflex 5). Where a turn opens is
 // `opensTurn`'s answer (`src/session/turn-view.js`), never this file's.

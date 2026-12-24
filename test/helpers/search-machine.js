@@ -1,5 +1,5 @@
 'use strict';
-// #951 T7: a machine with its stores on disk, an empty database and the app's index running over both. The REAL stores (on a database in memory,
+// #951: a machine with its stores on disk, an empty database and the app's index running over both. The REAL stores (on a database in memory,
 // `./connection` is replaced before they load), the real sink, the real client and the real scans over transcripts in a temp folder. Only the
 // thread is missing: a request goes to the worker's own handlers, and its messages come back cloned, one event-loop turn later.
 const test = require('node:test');

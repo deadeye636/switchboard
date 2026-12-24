@@ -1,5 +1,5 @@
 'use strict';
-// What a store does with a parser's `searchTurns` (#951, plan D3), for the suites that check the parsers: a full report always
+// What a store does with a parser's `searchTurns` (#951), for the suites that check the parsers: a full report always
 // applies, any other only on the `through` it builds on.
 const assert = require('node:assert/strict');
 

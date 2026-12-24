@@ -1,5 +1,5 @@
 'use strict';
-// #951 T7: no crossing of the lanes loses text for good. Appends, scans, sweeps, failed and lost writes, deletes, moves, copies and relaunches
+// #951: no crossing of the lanes loses text for good. Appends, scans, sweeps, failed and lost writes, deletes, moves, copies and relaunches
 // in random order over the real stores, sink, client and scans; the two worker threads are played here, so that reading and applying can
 // lie apart. WHAT HOLDS AT THE END: after a relaunch with its scan and one quiet sweep the last turn of every living transcript is found, and
 // nothing is listed or found of a deleted one. In every other seed the watcher misses no change, and there it holds before the relaunch as well.

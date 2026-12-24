@@ -1,5 +1,5 @@
 'use strict';
-// #951 T4: the text per turn where the PAST of a session can change. Pi's transcript is a tree, Hermes rewinds and compacts, agy
+// #951: the text per turn where the PAST of a session can change. Pi's transcript is a tree, Hermes rewinds and compacts, agy
 // rewrites its last step. Whatever happens in between, applying the reports gives what one full read gives.
 const test = require('node:test');
 const assert = require('node:assert/strict');

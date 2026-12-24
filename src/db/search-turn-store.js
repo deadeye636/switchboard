@@ -362,5 +362,5 @@ module.exports = {
   applyTurnReports, updateTurnTitle, deleteTurnSession, deleteTurnFolder,
   cachedWithoutTurns, cachedWithoutEntry, carryOver, deleteUncachedTurns, markTurnsStale,
   getTurnSession, getTurn, hasTurn, findTurnAt, searchTurns: createTurnSearch(db),
-  splitParts, joinParts, PART_CHARS, OVERLAP_CHARS, INLINE_CHARS, INLINE_ROWS,
+  splitParts, PART_CHARS, OVERLAP_CHARS, INLINE_CHARS, INLINE_ROWS,
 };

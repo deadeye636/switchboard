@@ -1,5 +1,5 @@
 'use strict';
-// #951 T7: sessions are written to and searched in the index by turn, from the transcript to the hit. The machine it runs on is
+// #951: sessions are written to and searched in the index by turn, from the transcript to the hit. The machine it runs on is
 // `helpers/search-machine.js`: everything is real but the thread.
 const test = require('node:test');
 const assert = require('node:assert/strict');

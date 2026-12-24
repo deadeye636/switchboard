@@ -373,7 +373,7 @@ const charsOf = (report) => (report ? report.turns.reduce((n, t) => n + t.user.l
  *   skip          — asked per row right before it is written: is this one unwanted by now (deleted, its project removed)?
  *   budget        — shared with the caller's other work in the same step.
  *
- * THE SEARCH INDEX IS WRITTEN BEFORE THE CACHE ROW (#951, D4). The cache row is what makes the next scan skip a file, so a write that is cut
+ * THE SEARCH INDEX IS WRITTEN BEFORE THE CACHE ROW (#951). The cache row is what makes the next scan skip a file, so a write that is cut
  * short in between costs a second read and never a session nobody can find. For the same reason a session whose report did not
  * fit is written WITHOUT a parser version: no scan skips it.
  *

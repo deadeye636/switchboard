@@ -506,7 +506,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
 - **Session discovery tools for agy, Codex, Claude and Pi (#507, Phase 1 and slice 2a; Pi in #808)** — an opt-in `discoveryTools` launch option
   adds a second read-only tool group to the per-session MCP endpoint of the diff tool. The agent is offered
   tools to list the other sessions of its project (by backend, time and title), find one by its text (#923; since #951 the search
-  covers what the user and the agent wrote in the whole session, not commands or tool output), read the last turns of one, list the project's handoff packets and read one. Every output is capped, a session or handoff is named by id, and a session of another
+  covers what the user and the agent wrote in the whole session, not the agent's commands or tool output), read the last turns of one or the turns around a hit, list the project's handoff packets and read one. Every output is capped, a session or handoff is named by id, and a session of another
   project answers the same as one that does not exist. Switchboard writes nothing and spawns nothing. Sessions
   of every backend can be read. agy, Codex, Claude and Pi can call the tools, in the terminal and,
   where the CLI has one, in the conversation view; Hermes cannot yet. The scope is the caller's own directory, worktrees not included. What an agent reads is
@@ -1177,6 +1177,10 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
 - **Usage** as status-bar color-threshold progress bars.
 - **Search** — 3-char minimum + explicit reindex (Enter / refresh button); the sidebar search
   also matches **project names** (display name + path short-name), not just session content.
+- **Search over whole sessions (#951)** — every session is indexed from its first turn to its last, subagents included, where the index used to
+  hold only the beginning. It holds what you and the agent wrote, not the agent's commands, file contents or tool output. A growing session updates
+  only its open turn. The first launch after the update reads every transcript once; the session list does not wait, and the search says that its
+  index is being built. Spec: [`specs/54-search-index.md`](specs/54-search-index.md).
 
 ### Infra / hardening / tooling
 - **Build provenance in About** — every build is stamped (`scripts/gen-build-info.js` → bundled `build-info.json`) with its git branch @ short-commit and a `dirty` flag, shown in the About pane so an installation is traceable to its source commit.
