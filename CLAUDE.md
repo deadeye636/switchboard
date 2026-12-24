@@ -72,8 +72,8 @@ All app code lives under `src/`:
 | `src/shared/**` | Modules loaded by both main and renderer processes, with two named exceptions (`.claude/rules/renderer.md`). |
 | `src/renderer/**` | Vanilla JS (no framework), morphdom, `@xterm/xterm`, CodeMirror via esbuild. |
 | `src/db/**` | SQLite database façade (`db.js`), connection, schema, migrations, and one `*-store.js` per table family. |
-| `src/index/**` | Cache layer (`session-cache.js`), `projects-view.js`, `worktree-dirs.js`, index writes and folder state, the clients of the two worker threads. |
-| `src/workers/**` | Scan, search and session-flow worker threads (`index-worker.js`, `scan-projects.js`, `search-query.js`, `flow-worker.js`). |
+| `src/index/**` | Cache layer (`session-cache.js`), `projects-view.js`, `worktree-dirs.js`, index writes and folder state, the step runner for scan writes (`steps.js`), the clients of the two worker threads. |
+| `src/workers/**` | Scan, search and session-flow worker threads (`index-worker.js`, `scan-projects.js`, `search-query.js`, `flow-worker.js`) and their pure helpers (`reply-parts.js`, `scan-gate.js`). |
 | `src/perf.js` | Timing primitive (`startTimer`). |
 | `src/watch/**` | Store and project filesystem watchers, adoption, trigger watchers. |
 | `src/backends/**` | CLI backend descriptors, registry (`index.js`), file-store, probe utilities, the session-flow readers and their shared primitives (`flow-*.js`). |

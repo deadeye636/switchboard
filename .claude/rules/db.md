@@ -27,7 +27,9 @@ same exports, so `require('../db/db')` is unchanged and no caller outside `src/d
   shape is `idle-override-record.js`),
   and in `meta-store` the context window a CLI reported (`session_meta.reportedWindow`, #931, shape in `reported-window-record.js`):
   it comes from a hook and no scan can bring it back; `session_meta.cliTitle` is the title the CLI gave the session, as last read, and
-  `session-name.js` weighs it against the name given in the app: the last one given wins (#961). Never write `name` from a scan without it
+  `session-name.js` weighs it against the name given in the app: the last one to reach the app wins (#961). Never write `name` from a scan
+  without it. NULL = no title was read yet, `''` = the name is older than the column, so it is kept and the next title is only noted. Clearing
+  the name in the app brings the CLI's title back. The open cases are in spec 30
 - `legacy-handoffs.js` — the handoff library's old table, and only the two calls that empty it (#468).
   Its statements are prepared INSIDE its functions, unlike every store beside it: after the first
   successful export there is no table to prepare against, and a fresh database never had one
@@ -39,11 +41,11 @@ same exports, so `require('../db/db')` is unchanged and no caller outside `src/d
   runs is a question about the app, so the policy is `src/app/db-upkeep.js`, not here.
 - helpers predating the split: `sqlite-busy-retry.js` (wraps every write; **not** usable inside an
   open transaction — that is why `project-refs.js` takes the stores' raw statements),
-  `search-query-util.js` (the MATCH cap shared with the search worker, #79), `stats-queries.js`
+  `search-query-util.js` (the searches themselves, MATCH cap included, run by main and by the search worker, #79, #951), `stats-queries.js`
   (the Stats SQL, Electron-free so it can be tested)
 - `saved-variable-order.js` (#676) — the one rule for renumbering the saved variables' manual order from a
-  possibly stale list, kept out of `settings-store.js` for the same reason: no test loads a module that
-  opens the database (below), so a rule a store applies and a test must reach is a pure file beside it
+  possibly stale list, kept out of `settings-store.js` for the same reason: a rule a store applies is easiest to
+  test as a pure file beside it (`session-name.js` is another)
 
 `src/index/session-cache.js` is a **façade** (#199) over `index-writes.js`, `projects-view.js` and `worktree-dirs.js`
 (its own `require` lines are the list). The two worker clients, `index-worker-client.js` and `search-worker-client.js`, are
@@ -90,6 +92,12 @@ appended: find the entry by its content (a table or column it names), never by p
 Schema changes live here, **not in `db.js`**: the CREATE TABLEs and CREATE INDEXes in `schema.js`,
 the migrations in `migrations.js`.
 
+**Exception: the search tables.** Their DDL is in `search-store.js` (plans) and `search-turn-store.js` (sessions), run with
+`IF NOT EXISTS` when the store loads, below `runMigrations`. So editing it changes nothing in a database that has the tables. A
+change of their shape needs an appended migration that drops them, and the store creates them again, as v6 did for the plans' tables; the
+sessions' tables have none yet. What they hold can be filled again from the transcripts, **except the sessions whose transcript is gone**
+(`through = 'carried'`): their text exists only here, so a step that rebuilds the tables has to keep it.
+
 ## `schema.js` is a BASELINE, not the final shape
 
 `applySchema` then `runMigrations` runs on *every* database including a brand-new one (version 0 →
@@ -103,12 +111,16 @@ be repeated in `schema.js` — the codebase does it both ways
 It prepares its statements at load, so requiring it at the top dies on a **fresh** database with
 `no such table:` while every existing install is fine. `test/db-store-load-order.test.js` guards it.
 
-## No test loads `db.js` — a green suite says NOTHING here
+## No test loads `db.js` — a green suite says nothing about the façade or a real database
 
 db.js opens the app's own database the moment it is required (`DATA_DIR`, above), so no test requires it. Since #843
 better-sqlite3 is 13.x, an N-API module that plain Node loads as well, but that changes nothing here. Verify with
 `scripts/db-probe.js` under `ELECTRON_RUN_AS_NODE=1` (the runtime the app uses), against a **copy** of a real DB **and** an empty one — several of the bugs
 found during #217 were visible only on the fresh one.
+
+A single STORE can be tested with its real SQL on a database in memory: put a fake `./connection` into `require.cache`, run
+`applySchema` and `runMigrations`, then require the store. `test/helpers/search-machine.js` does it for the whole scan path
+(`.claude/rules/guards-and-scripts.md`).
 
 An **appended migration** is verified with `scripts/db-migrate-probe.js` (same invocation, same
 copy-of-a-real-DB rule): it must show the database moving exactly one version, the register seed
@@ -133,6 +145,9 @@ bump Claude's reader, or stored rows kept the stale `lastModelSpec`.
 columns and bumped Claude, Codex and Pi together). A parser that is missed leaves its finished sessions
 without the field for good. Bumping before the column exists is the other mistake: it re-reads every session
 for a value nothing stores, and the storage step then has to force a second full re-read.
+
+**The same holds for the text in the search, `searchTurns` (#951).** A change to a backend's `messageOf` bumps that parser. A change to
+`opensTurn` or to what `turn-text.js` reports bumps all five, or finished sessions keep their old turns and numbers.
 
 ## The search index: two sets of tables, one transaction per write (#959, #951)
 
@@ -168,7 +183,7 @@ write left waiting is asked for by the store itself (`setLeftOverListener` -> `n
   between leaves a session nobody can find and no scan reads again. `indexResultSteps` in `index-writes.js` is the one place that does both.
   A sweep's delete has the same order: the row is what the next one finds an unfinished delete by. A delete the USER asked for
   (`src/projects/projects.js`) tries each on its own, so the row goes in any case: no sweep looks at a folder that is gone, and the check of the
-  next launch takes out text without a row.
+  next launch takes out text without a row. A folder that vanishes during a sweep loses its rows only, for the same check to finish.
 - **In steps.** `indexResultSteps`, `claudeFolderSteps`, `scannedFolderSteps` and `backendReplySteps` are generators that yield whenever the
   budget of a step is spent (`STEP_CHARS`); `indexSteps` in `steps.js` runs one step per event-loop turn, for the cold scan and the index
   worker's replies together. So **what was true in the last step may not be true in this one**: a deleted session or a removed project is
@@ -186,7 +201,7 @@ write left waiting is asked for by the store itself (`setLeftOverListener` -> `n
   Whatever writes a session past the sink has to do the same.
 - **Two transcripts of one session id:** the one that grew last owns the row and the text (`takesOver` in `index-writes.js`). The other's
   row is dropped, not written.
-- **A scan updates rows in place and deletes what it did not find.** There is no folder wipe any more: it lost what only the row knew
+- **A scan updates rows in place and deletes what it did not find.** No scan wipes a folder that is still there: a wipe lost what only the row knew
   (#272) and would have written every turn again.
 - **A worker's message carries a bounded number of rows** (`src/workers/reply-parts.js`), because main unpacks it in one piece.
 
@@ -199,7 +214,7 @@ on a database in memory by replacing `./connection` before it loads.
 
 - **Derived, written by the scan:** `session_change_file`, `session_change_event`, `session_change_meta`. A parsed row that
   carries `changes` replaces the session's rows whole in one transaction (`replaceSessionChanges`, called from
-  `applyIndexResults`); a row without `changes` leaves them alone. A full parse of a reporting backend always emits `changes`,
+  `writeRows`, which `indexResultSteps` runs); a row without `changes` leaves them alone. A full parse of a reporting backend always emits `changes`,
   empty included. These go with the cache row: a backend-scoped folder wipe and the "source gone" delete drop them, and the
   reparse writes them again.
 - **User state, written by the app:** `session_change_entry` (the timeline: start, Clear and `/clear` entries, with the SHAs and
@@ -209,7 +224,7 @@ on a database in memory by replacing `./connection` before it loads.
   (`dropRowsWithoutTranscript`) in `src/projects/projects.js`; grep it rather
   than trusting this list; `test/scoped-folder-deletes.test.js`). Losing one with
   the session, or in a database restore, loses the review point for good (spec 47, known gaps).
-- **The pure shapes and caps are `src/db/changes-record.js`**, outside the store because no test loads a module that opens the
+- **The pure shapes and caps are `src/db/changes-record.js`**, outside the store so a test reads them without a
   database. A row over a cap carries `truncated`; do not widen a cap without reading what a snapshot's difference does with it.
 - **Parsers that emit `changes` are bumped together** (Claude, Codex, Pi; the push-tip SHA was a second bump). A change to what
   counts as an edit or a commit is another bump across all three, and it skews a stored review's counts once, as spec 47 says.

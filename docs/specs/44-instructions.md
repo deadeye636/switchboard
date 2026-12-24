@@ -3,7 +3,8 @@
 Issue #823. Status: **built**. The Agent Files tab is gone. The code is `src/app/resource-inventory.js` and
 `src/app/instruction-files.js` in main, `panels/plugins-resources.js` and `panels/settings-instructions.js` in the
 renderer, and the Instructions group of the session sidebar (spec 43). No setting, environment variable or script was
-added or changed, so `docs/settings-reference.md` is unchanged.
+added or changed, so `docs/settings-reference.md` is unchanged. An isolated instance can be given a copy of the user's global
+instructions since #938: `docs/demo-env.md`.
 
 ## What it does
 

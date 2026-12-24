@@ -1306,6 +1306,9 @@ compaction ordered its lines differently, the live view would show the summary a
 reopen would still show the note. Protocol point 11 in
 `src/backends/claude-native/rpc-protocol.js` holds the same account.
 
+A title given with `/rename` and a name given in the app: the last one to reach the app wins (#961), for the terminal and this view alike. The
+rule and its open cases are in [spec 30](30-pi-native.md).
+
 ## Which line is the user's (#709)
 
 The view pins the prompt of the turn being read, and which entry is a prompt is the backend's answer,
@@ -1317,7 +1320,8 @@ carried as `prompt: true`:
   - Without that field, the user's text, as long as it is not a local command's output. A slash command the
     user typed counts, including a local one that starts no turn.
   - A compaction summary, the line a Stop leaves behind (`interruptedMessageId`), an `isMeta` line and one
-    with an `origin` of its own never count.
+    with an `origin` of its own never count. Since #951 neither does an interruption that is known only by its text (some
+    CLI versions write no `interruptedMessageId`), nor what a `!` command printed; both are asked before `promptSource`.
 
 pi-native marks a Pi `user` message. A tool result is drawn in the user's role too, but its Pi role is
 `toolResult`, so it is not marked. A command taken over from another CLI, and a prompt template such as

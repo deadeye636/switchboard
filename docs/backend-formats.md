@@ -1045,9 +1045,9 @@ measured, so the hook answers `null`. Measure both before reading it.
   parent at all: none of the sessions read happened to be one. The parent's session id is the filename
   after the underscore (`<ISO>_<uuid>.jsonl`), so the link is exact rather than a lookup.
 - Entries after the header form a **tree** through `id` / `parentId`; the current visible conversation is
-  the parent walk from the last written leaf, not every line in the file. The parser indexes the active
-  branch, includes compaction/branch summaries and displayed extension messages, and ignores abandoned
-  branch text so search does not find a reply the user is no longer looking at.
+  the parent walk from the last written leaf, not every line in the file. The parser reads the active branch and ignores
+  abandoned branch text, so search does not find a reply the user is no longer looking at. Compaction and branch
+  summaries and extension messages are shown in Message History, but are not searched (#951).
 - Message History goes through Pi's descriptor-owned `normalizeTranscriptEntries()` adapter. It returns
   renderer-neutral entries for the same active branch: `toolCall` → `tool_use`, `toolResult` →
   `tool_result`, `bashExecution` → a local command block, and compaction/branch/custom/label/model events

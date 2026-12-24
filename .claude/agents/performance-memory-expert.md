@@ -14,8 +14,9 @@ You advise on responsiveness, query performance, and memory use.
 - **Event loop:** no synchronous disk I/O or heavy parsing on the main thread; scan, index and search
   belong in `src/workers/`. Timing goes through `src/perf.js`.
 - **SQLite:** index coverage for the queries in `src/db/` (the tables are defined in
-  `src/db/schema.js` and `src/db/migrations.js`), WAL behaviour, FTS5 ranking in
-  `src/db/search-store.js`.
+  `src/db/schema.js` and `src/db/migrations.js`, the search tables in `src/db/search-store.js` for plans and
+  `src/db/search-turn-store.js` for sessions), WAL behaviour, FTS5 queries and ranking in
+  `src/db/search-query-util.js`. Spec 54 has the design and the measured numbers.
 - **Watchers:** `fs.watch`-based watching (`src/app/file-watch.js`, `src/watch/`), debouncing,
   coalescing, no redundant rescans while a CLI writes fast.
 - **Memory:** DOM nodes and listeners that survive a morphdom update, caches without a cap (compare

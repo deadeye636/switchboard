@@ -103,7 +103,8 @@ extracts it into tested pure modules and builds a full supervision UI on top.
 
 - A health model: **Healthy → Growing → Marathon Risk → Handoff Recommended**.
   Handoff Recommended comes from the **context fill**: the last turn's input
-  against the window of the model it ran on, at a global threshold (default
+  against the window of the model it ran on, or against the point where the CLI
+  compacts by itself where that is known (#957), at a global threshold (default
   80 %). User turns, entries, active time, cache reads and the largest prompt
   raise Marathon Risk at most (#620, `docs/specs/28-session-health.md`).
 - The fill is measured for Claude, Codex and Pi and shown as text in the row
@@ -322,6 +323,10 @@ Smaller but important changes (mostly in main/Node-side files).
 ### Session/cache correctness
 - **Reconcile the cache with the filesystem** on `get-projects` so sessions stop
   going missing (`test/reconcile-cache.test.js`).
+- **A name given in the app stays (#961).** A title from the CLI replaces it only when it is a new one, and clearing the name brings
+  the CLI's title back. The cases that cannot be told apart are in `docs/specs/30-pi-native.md`.
+- **A damaged search index repairs itself (#959)** in the background, and the search says that matches may be missing meanwhile. A
+  search that fails says so and leaves the list unfiltered instead of showing an empty one.
 - **Detect missing project paths** and let the user remap them; show error
   feedback and disable clicks on missing projects.
 - **Canonicalize/dedupe** project folders that resolve to the same path.
@@ -1189,7 +1194,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
 - Ported **security hardening** (kreaddis #46) + dependency audit fixes.
 - **Isolated demo/sandbox env** — `npm run demo:start`: a fully isolated instance (own DB, userData, and every backend's session store root via a unified `SWITCHBOARD_STORE_<ID>` env var) against a seeded layout under `C:\temp\switchboard`, so it never touches real data (`docs/demo-env.md`). Since #241 the isolation also covers where each **CLI**
   writes (`cliHomeEnv()` per backend), so a session actually launched in the demo lands in the demo store —
-  and `npm run demo:auth -- <backend>` logs a CLI in there so such a session can run at all.
+  and `npm run demo:auth -- <backend>` logs a CLI in there so such a session can run at all. A setting can give its Claude sessions a
+  copy of your global instructions (#938, off by default).
 - **`upstream:check`** tooling to detect portable upstream changes across all fork branches.
 - **Issue-based workflow** — Conventional-Commits (English), backlog migrated to GitHub Issues.
 - Windows build path for **VS 2026** (node-gyp 13 override, node-pty Spectre-off patch).

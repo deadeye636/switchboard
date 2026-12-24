@@ -70,7 +70,7 @@ content-derived row id from a recent answer, and an unknown id is refused. What 
 `forget(sessionId)` drops it. An open group FOLLOWS (`session-changes-follow` answers `{ ok }`, `-unfollow` is fire-and-forget; `session-changes-open` answers a file row's contained path by row id; main sends
 `session-changes-updated` { sessionId } to the windows that follow when the poller's status for the session's checkout
 moved (`vcs.js` `onStatus`; an unchanged status sends nothing) or a scan wrote `changes` in its lineage
-(`applyIndexResults` -> `noteScanWrite`); the window asks again. No timer; a destroyed window, a navigation and the last
+(`writeRows` in `index-writes.js` -> `noteScanWrite`); the window asks again. No timer; a destroyed window, a navigation and the last
 unfollow end it, call `forget` and release the folder. Following also makes main follow the session's folder with the poller
 itself (`ctx.followFolder`, key `changes:<sessionId>`, a main-side subscriber of `vcs.js`'s follow union beside the windows'
 Repository lists), so the renderer never calls `vcsFollow` for it). The model is pure: ranges, All and Split, snapshot differences and the states of the spec.
@@ -532,10 +532,10 @@ The other half of #560 — four CLIs plus a cold scan starving the first frame, 
 alternate screen — was **#567**, closed since. Do not re-derive it here; `docs/specs/11-performance.md`
 and the issue's closing comments carry the measurements, including that the 18.5 s figure was a first-ever
 launch and a gated second launch costs a fraction of it (#589). The half that landed: the cold scan's database apply used to take the main
-thread in one 0.8-2.2 s bite, and the worker now streams a folder at a time so main applies one per
-`setImmediate`. What that block did not account for turned out to be first-launch cost; the folder
+thread in one 0.8-2.2 s bite. The worker now streams a folder at a time and main writes it in steps, one per
+event-loop turn, a large folder over several (`src/index/steps.js`, #951). What that block did not account for turned out to be first-launch cost; the folder
 gate of #589 is what an ordinary launch pays instead. **The apply yields now, so a
-`get-projects` taken mid-scan can see some folders rebuilt and others not** — a torn read, self-corrected
+`get-projects` taken mid-scan can see some folders, or part of one, rebuilt and others not** — a torn read, self-corrected
 by the final `projects-changed`, and the deliberate price of not blocking main.
 
 ## The alternate-screen flag CARRIES a tail, and the reattach fails toward not injecting (#561)

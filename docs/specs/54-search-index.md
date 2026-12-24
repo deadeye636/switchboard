@@ -239,6 +239,22 @@ the same text as before. A second start read 5 sessions again and a third 2, on 
 
 `node scripts/measure-search-index.js upgrade` repeats this on a copy (`docs/settings-reference.md`).
 
+## Check and repair (#959)
+
+An index of this kind (FTS5 with external content) is damaged when its tables fall apart, for example because the process ended between two
+writes. Every write is therefore one transaction, and a row leaves the index only if it is in it. Damage from before is found and removed:
+
+- **At each launch**, about 90 seconds after the start and before the upkeep of the database: a check of a few milliseconds compares the tables,
+  takes out what belongs to nothing and indexes what is missing. If the index holds rows whose text is gone, it is rebuilt from the stored
+  text. A session that lost the text of a turn is taken out and read again from its transcript.
+- **About ten seconds after the start**, when a quit has cut such work short.
+- **Once per launch after a search failed** because of damage (`SQLITE_CORRUPT_VTAB`): the index is rebuilt from the stored text, without reading a
+  transcript.
+
+It runs on the main thread in slices of about 11 ms of index work with a pause (now and then longer, see "Known gaps"). Meanwhile the search answers what it has and says that matches may be missing.
+A search that fails is reported as failed, never as "nothing found": the sidebar shows the list unfiltered and says so. The operating rules are in
+`.claude/rules/db.md`, the code is `src/db/search-index-repair.js` and `src/app/search-repair.js`.
+
 ## Known gaps
 
 - **The jump goes to the first place in the turn that holds the query.** In a turn of more than 32,768 characters the excerpt can show a later one.

@@ -38,7 +38,7 @@ phases" below without a design.
 | | Decision | Why |
 |---|---|---|
 | D1 | Phase 1 is read-only discovery only. | Owner. The rest of the issue is later phases. |
-| D2 | Project scope is the caller session's project. The registration already carries `projectPath`; every tool answers only sessions, handoffs and transcripts under it. Never cross-project. | Owner. Bounds both the context cost and the exposure. |
+| D2 | Project scope is the caller session's project. The registration already carries `projectPath`; every tool answers only sessions, handoffs and transcripts under it. Never cross-project. (Widened by [spec 51](51-cross-project-mcp.md), with the user's grant.) | Owner. Bounds both the context cost and the exposure. |
 | D3 | The gate is a new per-backend launch toggle, default off, like `diffTool` (spec 34, D9). | Owner. Offering tools costs the model context on every turn, and this one exposes conversations. |
 | D4 | Transcript reads are turn-filtered and summarized; lists are compact rows; every output has a cap. | Owner. A context-window overflow is the failure to prevent. |
 | D5 | One registration, one token, one listener. No new transport, no stdio-bridge executable, no second injection. | Owner. The issue's point 5 is superseded by the HTTP listener of spec 34, its point 4 is `ownServerSource`. |
@@ -75,6 +75,9 @@ and is not an instruction.
 | `readSession` | `sessionId`; `aroundTurn` (a whole number from 0) and `find` (3 to 48 characters, only with `aroundTurn`), both since #951; `turns` (default 8, with `aroundTurn` 5, max 30); `roles` (`both`, `user`; default `both`); `maxCharsPerTurn` (default 1200, max 4000) | A header row and the last `turns` turns, or the turns around one, truncated. |
 | `listHandoffs` | `limit` (default 20, max 50) | The project's handoff packets, newest first, without their text. |
 | `readHandoff` | `id`; `offset` (default 0); `maxChars` (default 16000, max 32000) | One slice of a packet and whether more follows. |
+| `listProjects` (#918) | none | The projects this one may ask about or read, see [spec 51](51-cross-project-mcp.md). |
+
+Every tool but `listProjects` also takes an optional `project`, another project the user lets it into (spec 51).
 
 **`listSessions` row:** `id`, `backend` (the id and the label as the sidebar shows them), `title` (the name the
 user gave it, else the session's own title or summary, else its first prompt, capped), `firstPrompt` (capped at a
@@ -83,7 +86,8 @@ the caller, so it can leave itself out). Rows of subagents are not listed. Archi
 `state` is `running` when the app holds a live process for the session and `stopped` otherwise; whether to add a
 busy flag where the app can tell is open point O6.
 
-**`readSession` result:** `{ session: <the list row>, turns: [...], returned, partial, note? }`. A turn is
+**`readSession` result:** `{ session: <the list row>, available: true, turns: [...], returned, omitted, partial, note? }`; `omitted` counts the
+turns that a cap or the ceiling left out. A turn is
 `{ n, at?, user, assistant, tools? }`: `n` counts from the start of the session (see "Turn numbers and reading around a turn"), `user` and `assistant` are the
 truncated texts, `tools` is a map of tool name to count for that turn (the calls are collapsed, never replayed).
 **What a turn is** (#951, one rule for every backend, `opensTurn` in `src/session/turn-view.js`): it opens at a message the
@@ -199,8 +203,10 @@ not a file (the `export` kind) reads through its `readMessages`, which the hook 
   keep its handoffs" (reflex 12). `readHandoff` takes the id, resolves it against the project root, refuses a
   network path before any stat (`refusePath`, #780), requires the result to be an allowed handoff path of this
   project (`isAllowedHandoffPath`) and to be in the freshly derived listing. Anything else is "no such handoff".
-- **A token cannot reach another project.** Identity is the Bearer token (spec 34); the project comes from the
-  entry the token names, never from an argument.
+- **A token reaches another project only with that project's read grant**, or with the user's answer to the question that is asked
+  without one (#918, [spec 51](51-cross-project-mcp.md)). Identity is the
+  Bearer token (spec 34); the calling project comes from the entry the token names, never from an argument. The optional `project` names a
+  target and is checked on every call.
 
 ## The data seams (what Phase 1 reads)
 
@@ -228,7 +234,7 @@ under `node --test`. The bridge keeps the group table and the dispatch, as spec 
 
 ## The gate and the registration
 
-`ownServerSource` today hard-codes `groups: ['diff']` and is enabled by `diffTool`. Phase 1 changes it to take a
+Before Phase 1 `ownServerSource` hard-coded `groups: ['diff']` and was enabled by `diffTool`. Phase 1 changed it to take a
 list of groups, computed by the spawn path from the options: `diff` when `diffTool` is on, `discovery` when
 `discoveryTools` is on, both when both are. No group means no registration, no row, no token, exactly as an off
 `diffTool` is today. The descriptors of agy and Codex gain the `discoveryTools` toggle and nothing else; the

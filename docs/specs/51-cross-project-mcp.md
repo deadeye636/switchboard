@@ -55,7 +55,7 @@ An omitted `project` is today's behaviour, byte for byte. Nothing changes for a 
 
 ## Scope
 
-In: `listProjects` (read-only), an optional `project` argument on `listSessions`, `readSession`, `listHandoffs`,
+In: `listProjects` (read-only), an optional `project` argument on `listSessions`, `searchSessions` (#923), `readSession`, `listHandoffs`,
 `readHandoff`, `startReview`, `startTask`; the grant; the ask; the settings UI; docs.
 
 Out, with a reason:

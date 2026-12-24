@@ -854,6 +854,12 @@ driver and a template forward their owner's / base's answer. The core never call
   `Buffer.byteLength`.
 - **A parser that starts or changes what it emits is bumped with the other reporting parsers** (`.claude/rules/db.md`).
 
+## A session's name: `customTitle` or `aiTitle`
+
+A parser puts a title into `customTitle` only if it may compete with the name given in the app: Claude's `/rename`, Pi's `/name`. The scan
+weighs the two (`src/db/session-name.js`, #961). A generated one goes into `aiTitle`, which never becomes the name. Two titles go into the
+summary on purpose and claim no name: a Codex thread name, although the user gave it, and Hermes' `title`.
+
 ## The session's text per turn: `reportsTurns` and `row.searchTurns` (#951)
 
 A descriptor declares `reportsTurns` (`true`, or `false` with a comment naming why; pinned in `test/backend-parity.test.js`, a
@@ -874,6 +880,7 @@ session (`.claude/rules/db.md`, "A scan's writes"): what a parser leaves out of 
   `createFullReadGate` lets it happen once and then passes `turnsAsDelta`. Keep both in a new scan loop, and ask the gate only for a
   file that is read: asked before the unchanged-file skip, two files of one id are read in full on every scan.
 - **Call `report()` only for a row that is handed on**, it counts as sent.
+- **A change to `messageOf` or to the turn rule bumps the parser** (`.claude/rules/db.md`, "Bump a parser").
 - **A long report is stored in pieces** (`splitReport`); `to` names a piece's last turn, and `through` is empty until the last one.
 - **A Claude row names its transcript in `source`** (not stored), the others in `filePath`: that is whose text the index holds.
 - **Where the past can change (Pi, Hermes, agy) `diffTurns` compares** the turns with a hash per turn sent before. `through` is then a

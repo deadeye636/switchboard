@@ -392,8 +392,8 @@ Three things on our side of that fence:
   **What streaming costs, stated because it is a new flow.** The per-folder writes used to run in one
   synchronous loop, so a concurrent `get-projects` saw either all-old or all-new rows. Yielding between
   folders means a read taken mid-scan can now see some folders rebuilt and others still holding
-  pre-scan rows, for as long as the scan runs. Nothing is persisted wrong — each folder's wipe and
-  re-insert is still atomic with respect to the event loop — and the final `projects-changed` push
+  pre-scan rows, for as long as the scan runs. Nothing is persisted wrong — rows are updated in place, a large
+  folder over several event-loop turns (#951), and a folder is stamped after its last step — and the final `projects-changed` push
   makes every reader take a consistent picture. It is a torn READ, and it is the price of not blocking
   the main thread for two seconds; if it ever becomes visible enough to matter, the fix is a
   scan-in-progress gate on `buildProjectsFromCache`, not a return to the big bite.
@@ -443,7 +443,7 @@ Three things on our side of that fence:
   so the hand-over does not wait for a renderer `get-projects`; after the scan, because a folder the scan
   reads in full is stamped by then and the worker does not read it twice, and through `index-sweep.js`,
   which skips the quit (#76) and counts as the first sweep. A stale-version row, no stamp or no rows still
-  forces the full read and wipe-rewrite. Accepted cost: such a folder no longer gets the cold scan's
+  forces the full read; its rows are updated in place. Accepted cost: such a folder no longer gets the cold scan's
   folder-wide drift repair (below); a deleted transcript is still pruned by the reconcile.
 
   **A handed-over folder is not stamped by the watcher until a reconcile has covered it.** The watcher
@@ -451,8 +451,9 @@ Three things on our side of that fence:
   parses one file — so a live append would push the stamp past a file that changed offline, and the
   reconcile's gate would then skip the folder for good. `store-indexer.js` keeps the skipped folders in a
   set (`handedOver`); `refreshFilePrepare` still parses and applies its one file but leaves the stamp
-  alone, and `applyReconcileReply` releases the folders its request was posted with, tripped or proven
-  current. A cold scan that reads a folder in full releases it too.
+  alone, and `applyReconcileReply` releases a folder only if the request was posted after the hand-over, examined the
+  folder and wrote it cleanly. Since #951 a folder the cold scan reads is handed over as well, and that reconcile compares
+  every file with its row instead of trusting the stamp (spec 54, "What keeps a folder from looking read").
 
   **Removed and pathless folders (#879).** Neither holds rows, so the rows-and-version rule above can never
   clear them, and before this they were fully parsed on every cold start (a removed project's folder is

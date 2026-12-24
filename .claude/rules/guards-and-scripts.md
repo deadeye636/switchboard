@@ -252,3 +252,21 @@ than not having it. So the only variable input is the test count, which is deter
 up is written in the guard's header: a harness that gets slower is invisible until somebody re-measures.
 The other thing worth knowing here: the band between today's largest covered file and the file that went red
 is a factor of three, so re-calibrate rather than nudge the number if a split lands in between.
+
+**Two causes were not the number of tests**, and look for them before splitting a file:
+
+- **Thousands of small real writes.** A test that grows a transcript byte by byte took 8 to 11 s alone and ran past the cap on a busy machine.
+  `withMemoryFile` (`test/helpers/memory-file.js`) reads the same steps from memory.
+- **`kill()` of the process `src/app/agent-rpc.js` hands out** runs `taskkill` on Windows, close to 1 s per test. End a stand-in by its pid, as `test/helpers/agent-rpc-harness.js` does.
+
+A file that hits the time limit in the full run and passes alone is this section's case. A failed assertion is not: that can be a real race.
+
+## Testing the scan and the search without the app
+
+- **`test/helpers/search-machine.js`** runs the real stores on a database in memory, the real sink, client and worker handlers over transcripts in a
+  temp folder. Only the thread is missing. `machine()` makes one, `m.write` / `m.append` / `m.sweep()` act on it, `m.launch()` is a restart, and
+  `healthy()` checks the index at the end.
+- **`test/helpers/turn-reports.js`** applies a parser's `searchTurns` the way the store does, for a parser test without a store.
+- **`test/search-write-races.test.js`** crosses scans, sweeps, failed writes, deletes and restarts at random. `SEARCH_RACE_SEEDS=<n>` runs more of them; do
+  that after any change to a scan's writes.
+- Size and speed on a real store: `scripts/measure-search-index.js`, on a copy (`docs/settings-reference.md`).

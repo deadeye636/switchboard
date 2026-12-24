@@ -298,7 +298,8 @@ Two of the old thresholds count the user: `userMessageCount` (the "N turns" of t
 `largestUserPromptWords`. In Claude's reader they count only what the user wrote. The reader asks
 `isUsersPrompt`, the same function that decides which line the conversation view pins as the prompt, so the
 rule is written once: see [Which line is the user's (#709)](32-claude-native.md#which-line-is-the-users-709)
-in spec 32.
+in spec 32. Since #951 an interruption known only by its text and the output of a `!` command do not count either
+([spec 54](54-search-index.md), "A turn"), so the number can be a little lower than before.
 
 Before #706 every `user` line counted. Measured over 293 transcripts of one real store (CLI 2.1.x):
 

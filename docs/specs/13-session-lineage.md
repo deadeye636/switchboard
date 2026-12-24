@@ -42,7 +42,7 @@ Each backend's reader exposes only its OWN raw field; the descriptor turns it in
 
 `PARSER_SCHEMA_VERSION` bumped so existing rows re-derive fork lineage on the next scan: Claude 4→5, and
 Pi 3→4 when its `parentSession` was added, and Codex 5→6 for `forked_from_id` (#229) — read the constants
-rather than this line, they have all moved since (Pi is at 5, Claude at 6). Adding
+rather than this line, they have all moved since. Adding
 a backend to this feature is a descriptor edit (`resolveLineage`) plus its reader exposing a raw field — no
 core change, which is the whole point.
 
