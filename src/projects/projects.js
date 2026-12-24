@@ -51,7 +51,7 @@ let ctx = null;
  *   activeSessions     Map of live sessions — a project with one is never auto-hidden
  *   log                electron-log
  *   showOpenDialog     () => Promise<{canceled, filePaths}>  — the only Electron surface, injected
- *   db                 { getSetting, setSetting, deleteSetting, deleteCachedFolder, deleteSearchFolder,
+ *   db                 { getSetting, setSetting, deleteSetting, deleteCachedFolder, deleteSearchSession,
  *                        getProjectMeta, setProjectAutoHidden, resetProjectAutoHide, getAutoHiddenProjects,
  *                        renameProjectRefs, deleteProjectRefs, setFolderMeta, getAllFolderMeta,
  *                        toggleProjectFavorite }

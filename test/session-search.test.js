@@ -1,65 +1,68 @@
 'use strict';
-// #923: finding a session by its text, and the filters of the session list (spec 35). The query runs against a real
-// FTS5 table (node:sqlite, because better-sqlite3 is built for Electron's ABI); the DDL is the shape of
-// src/db/search-store.js. The worker client, the reader and the tool arguments run on plain fakes.
+// #923: finding a session by its text, and the filters of the session list (spec 35). The query runs in the
+// real stores on a database in memory. The worker client, the reader and the tool arguments run on plain fakes.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
+const Database = require('better-sqlite3');
 
-const { FTS_QUERY_MAX_CHARS, buildFtsMatch, SCOPED_SESSION_SQL, EXCERPT_CHARS, excerptAround, scopedHits } = require('../src/db/search-query-util');
+const { FTS_QUERY_MAX_CHARS, EXCERPT_CHARS, excerptAround } = require('../src/db/search-query-util');
+const { createTurnIndexRepair } = require('../src/db/search-index-repair');
 const { createSearchWorkerClient } = require('../src/index/search-worker-client');
 const { createDiscoveryReader, SEARCH_NOTE, UNAVAILABLE } = require('../src/app/discovery-reader');
 const { run, QUERY_MAX } = require('../src/servers/discovery-tools');
 
 // ---- the query --------------------------------------------------------------------------------------------------
 
-function indexWith(entries) {
-  const db = new DatabaseSync(':memory:');
-  db.exec(`
-    CREATE TABLE search_content (rowid INTEGER PRIMARY KEY, title TEXT NOT NULL DEFAULT '', body TEXT NOT NULL DEFAULT '');
-    CREATE VIRTUAL TABLE search_fts USING fts5(title, body, content='search_content', tokenize='trigram case_sensitive 0');
-    CREATE TABLE search_map (rowid INTEGER PRIMARY KEY, id TEXT NOT NULL, type TEXT NOT NULL, folder TEXT);
-  `);
-  entries.forEach((e, i) => {
-    db.prepare('INSERT INTO search_map(rowid, id, type) VALUES (?, ?, ?)').run(i + 1, e.id, e.type || 'session');
-    db.prepare('INSERT INTO search_content(rowid, title, body) VALUES (?, ?, ?)').run(i + 1, e.title || '', e.body || '');
-    db.prepare('INSERT INTO search_fts(rowid, title, body) VALUES (?, ?, ?)').run(i + 1, e.title || '', e.body || '');
-  });
-  const search = (ids, query, limit = 20) => scopedHits(db.prepare(SCOPED_SESSION_SQL).all(buildFtsMatch(query), JSON.stringify(ids), limit), query);
-  return { search, close: () => db.close() };
+// The real stores on a database in memory: `./connection` is replaced before they load.
+const db = new Database(':memory:');
+const connection = require.resolve('../src/db/connection');
+require.cache[connection] = { id: connection, filename: connection, loaded: true, exports: { db } };
+require('../src/db/schema').applySchema(db);
+require('../src/db/migrations').runMigrations(db);
+const turnStore = require('../src/db/search-turn-store');
+const plans = require('../src/db/search-store');
+
+function indexWith(sessions) {
+  db.exec('DELETE FROM search_session; DELETE FROM search_turn; DELETE FROM search_turn_text;');
+  createTurnIndexRepair(db).clean(true);
+  turnStore.applyTurnReports(sessions.map(({ id, title = '', body = '' }) => ({
+    sessionId: id, folder: 'f', title, report: { from: 0, base: 0, through: 1, turns: [{ n: 1, position: 0, at: null, user: body, assistant: '', tools: {} }] },
+  })));
+  while (createTurnIndexRepair(db).indexNext(1e6)) { /* what so many rows at once left waiting */ }
+  return (ids, query, limit = 20) => plans.searchSessionsIn(JSON.stringify(ids), query, limit);
 }
 
 test('hits outside the scope never take the place of hits inside it', () => {
   // Sixty better-ranked sessions elsewhere: a global top 50 filtered afterwards would find nothing here.
   const others = Array.from({ length: 60 }, (_, i) => ({ id: `other-${i}`, body: 'worktree' }));
-  const ix = indexWith([...others, { id: 'mine', body: `${'filler text '.repeat(200)} worktree ${'more '.repeat(200)}` }]);
-  assert.deepEqual(ix.search(['mine', 'not-indexed'], 'worktree').map((h) => h.id), ['mine']);
-  assert.deepEqual(ix.search([], 'worktree'), []);
-  ix.close();
+  const search = indexWith([...others, { id: 'mine', body: `${'filler text '.repeat(200)} worktree ${'more '.repeat(200)}` }]);
+  assert.deepEqual(search(['mine', 'not-indexed'], 'worktree').map((h) => h.id), ['mine']);
+  assert.deepEqual(search([], 'worktree'), []);
 });
 
-test('only session rows count, the limit holds, and a query with quotes is a phrase and not syntax', () => {
-  const ix = indexWith([
+test('sessions and plans are searched apart, the limit holds, and a query with quotes is a phrase and not syntax', () => {
+  const search = indexWith([
     { id: 'a', body: 'the "exact phrase" here' }, { id: 'b', body: 'exact but not the phrase' }, { id: 'c', body: 'an EXACT PHRASE too' },
-    { id: 'plan', type: 'plan', body: 'exact phrase' },
   ]);
+  plans.upsertSearchEntries([{ id: 'plan', type: 'plan', title: '', body: 'exact phrase' }]);
   const ids = ['a', 'b', 'c', 'plan'];
-  assert.deepEqual(ix.search(ids, 'exact phrase').map((h) => h.id).sort(), ['a', 'c']);
-  assert.equal(ix.search(ids, 'exact phrase', 1).length, 1);
-  assert.deepEqual(ix.search(ids, '"exact phrase"').map((h) => h.id), ['a']);
-  ix.close();
+  assert.deepEqual(search(ids, 'exact phrase').map((h) => h.id).sort(), ['a', 'c']);
+  assert.equal(search(ids, 'exact phrase', 1).length, 1);
+  assert.deepEqual(search(ids, '"exact phrase"').map((h) => h.id), ['a']);
+  assert.deepEqual(plans.searchByType('plan', 'exact phrase').map((h) => h.id), ['plan']);
+  assert.deepEqual(plans.searchByType('session', 'exact phrase').map((h) => Object.keys(h)), [['id', 'snippet'], ['id', 'snippet']], 'the shape the sidebar knows');
 });
 
 test('a hit says where the words are, and never carries the whole text', () => {
-  const ix = indexWith([{ id: 'body', body: `${'x'.repeat(9000)} needle ${'y'.repeat(9000)}` }, { id: 'title', title: 'The needle title', body: 'nothing' }]);
-  const hits = Object.fromEntries(ix.search(['body', 'title'], 'needle').map((h) => [h.id, h]));
+  const search = indexWith([{ id: 'body', body: `${'x'.repeat(9000)} needle ${'y'.repeat(9000)}` }, { id: 'title', title: 'The needle title', body: 'nothing' }]);
+  const hits = Object.fromEntries(search(['body', 'title'], 'needle').map((h) => [h.id, h]));
   assert.equal(hits.body.matchIn, 'text');
   assert.ok(hits.body.snippet.includes('needle') && hits.body.snippet.length <= EXCERPT_CHARS + 2);
   assert.deepEqual(hits.title, { id: 'title', matchIn: 'title', snippet: 'The needle title' });
-  ix.close();
+  assert.deepEqual(plans.searchByType('session', 'needle', 50, true).map((h) => h.id), ['title'], 'titles only');
 });
 
 test('the excerpt: any case, pattern characters are text, one line, no half characters at the cuts', () => {
@@ -98,6 +101,18 @@ test('the scoped search goes to the worker with its ids, and its reply comes bac
   assert.deepEqual(await p, [{ id: 'a' }]);
 });
 
+test('the sidebar asks for up to 200 sessions, the Plans tab for 50, with a worker and without one', async () => {
+  const { client, sent } = clientWith();
+  client.searchViaWorker('session', 'needle', false);
+  client.searchViaWorker('plan', 'needle', true);
+  assert.deepEqual(sent.map(({ type, limit, titleOnly }) => [type, limit, titleOnly]), [['session', 200, false], ['plan', 50, true]]);
+  const limits = [];
+  const alone = createSearchWorkerClient({ workerFactory: () => ({ on() {} }), searchByType: (type, q, limit) => { limits.push(limit); return []; }, log: {}, dbPath: 'x' });
+  await alone.searchViaWorker('session', 'needle');
+  await alone.searchViaWorker('plan', 'needle');
+  assert.deepEqual(limits, [200, 50]);
+});
+
 test('a scoped search that failed answers null, not "nothing found"', async () => {
   const { client, sent, on } = clientWith();
   const failed = client.searchSessionsIn(['a'], 'needle', 5);
@@ -116,7 +131,7 @@ test('a scoped search that failed answers null, not "nothing found"', async () =
 
 test('without a worker the main thread answers; a throw there is null, and nothing runs after the shutdown', async () => {
   let calls = 0;
-  const { client } = clientWith({ online: false, sync: () => { calls++; return [{ id: 'sync' }]; } });
+  const { client } = clientWith({ online: false, sync: (ids) => { calls++; assert.equal(ids, '["a"]'); return [{ id: 'sync' }]; } });
   assert.deepEqual(await client.searchSessionsIn(['a'], 'needle', 5), [{ id: 'sync' }]);
   client.shutdown();
   assert.equal(await client.searchSessionsIn(['a'], 'needle', 5), null);
@@ -172,6 +187,17 @@ test('the hit count is clamped, and more says that hits were left out', async ()
   assert.equal(asked[0].limit, 51);
   assert.equal(res.sessions.length, 50);
   assert.equal(res.more, true);
+});
+
+test('while a large write is still on its way into the index the search answers, and says that text may be missing (#951)', async () => {
+  const mine = tempProject();
+  let partial = true;
+  const { reader } = readerWith(mine, [row('a', mine)], { isSearchPartial: () => partial });
+  const answer = await reader.searchSessions({ query: 'needle' });
+  assert.equal(answer.ok, true);
+  assert.equal(answer.note, `${SEARCH_NOTE} The index is being updated right now, so recent text may be missing; ask again in a minute.`);
+  partial = false;
+  assert.equal((await reader.searchSessions({ query: 'needle' })).note, SEARCH_NOTE);
 });
 
 test('while the index is being built the search says so and asks nothing', async () => {

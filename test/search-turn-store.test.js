@@ -21,7 +21,7 @@ const { createTurnSearch, FTS_QUERY_MAX_CHARS } = require('../src/db/search-quer
 const { createTurnText, diffTurns, readStoreTurns, turnsOf } = require('../src/backends/turn-text');
 
 const repair = createTurnIndexRepair(db);
-const { PART_CHARS, OVERLAP_CHARS, INLINE_CHARS } = store;
+const { PART_CHARS, OVERLAP_CHARS, INLINE_CHARS, INLINE_ROWS } = store;
 const NONE = { indexWithoutText: 0, textWithoutEntry: 0, entryWithoutText: 0, notIndexed: 0 };
 const TABLES = ['search_session', 'search_turn', 'search_turn_text'];
 
@@ -46,6 +46,18 @@ const words = (tag, chars) => { let s = ''; for (let i = 0; s.length < chars; i+
 test.beforeEach(() => {
   db.exec(`${TABLES.map((t) => `DELETE FROM ${t};`).join('')} DELETE FROM session_cache;`);
   repair.clean(true);
+});
+
+test('a session without a transcript gets what is known of it, and never over an entry that is there', () => {
+  apply('real', full(5, [turn(1, 'walrus')]));
+  store.carryOver([['real', 'heron'], ['gone', 'heron'], ['bare', '']].map(([sessionId, body]) => ({ sessionId, folder: 'f', title: 'otter', body })));
+  assert.deepEqual([ids('walrus'), ids('heron'), ids('otter')], [['real'], ['gone'], ['bare', 'gone']]);
+  assert.deepEqual(['gone', 'bare'].map((id) => [store.getTurnSession(id).through, store.getTurnSession(id).source, store.getTurn(id, 0)?.assistant]),
+    [['carried', null, 'heron'], ['carried', null, undefined]]);
+  assert.equal(outcome('gone', delta(7, 9, 3, [])), 'gap', 'no report of a parser builds on it');
+  assert.equal(outcome('gone', full(9, [turn(1, 'ibis')]), { source: 'back' }), 'applied');
+  assert.deepEqual([ids('heron'), ids('ibis')], [[], ['gone']], 'a full one replaces it');
+  healthy();
 });
 
 test('a full report always applies, any other only on the `through` it builds on', () => {
@@ -111,6 +123,22 @@ test('another transcript of the same id is neither applied nor a gap, and takes 
   assert.deepEqual([ids('walrus'), ids('heron'), store.getTurnSession('a').source], [[], ['a'], 'two']);
   assert.equal(outcome('a', delta(20, 20, 2, [])), 'applied', 'a caller that names no transcript is not asked');
   assert.equal(store.getTurnSession('a').source, 'two');
+});
+
+test('a write of many rows leaves the index work to the filler however short they are, and tells who runs it', () => {
+  const told = [];
+  store.setLeftOverListener((work) => told.push(work));
+  try {
+    const few = Array.from({ length: INLINE_ROWS - 1 }, (_, i) => turn(i + 1, 'walrus'));   // and the title
+    assert.equal(apply('few', full(1, few)).toIndex, 0);
+    assert.deepEqual(told, [], 'nothing left, nothing said');
+    assert.equal(apply('many', full(1, [...few, turn(INLINE_ROWS, 'walrus')])).toIndex, INLINE_ROWS + 1);
+    assert.deepEqual([ids('walrus'), told], [['few'], [{ toIndex: INLINE_ROWS + 1, toRemove: 0 }]]);
+    apply('long', full(1, [turn(1, words('w', INLINE_CHARS - 1000))]));
+    store.deleteTurnSession('long');
+    store.updateTurnTitle('few', 'renamed');
+    assert.equal(told.length, 1, 'a delete and a rename that did their own work say nothing');
+  } finally { store.setLeftOverListener(() => {}); }
 });
 
 test('a cut turn marks its session as long as that turn is stored', () => {

@@ -394,6 +394,8 @@ module.exports = {
   reportsChanges: false,
   // The reader reports the session's text per turn into `row.searchTurns` (#951, `../turn-text.js`), compaction-archived turns included.
   reportsTurns: true,
+  // What to keep of the search text from before #951 where only that is left (the transcript is gone). Hermes's held tool output, unmarked: nothing.
+  keepOldSearchText: () => '',
   // Spec 48 (#877): measured (T1) Hermes' own normaliser keeps the cache apart from input. `costStatus` is the store's
   // `cost_status` verbatim (reader.js), whose enum is undocumented: only these words count as settled, anything else is an estimate.
   // This is the list that used to sit in the renderer (`SETTLED_COST_STATUS`).

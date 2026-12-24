@@ -15,6 +15,7 @@ const backends = require('../src/backends');
 const sessionBackends = require('../src/session/session-backends');
 const { encodeProjectPath } = require('../src/session/encode-project-path');
 const { stripComments } = require('./helpers/strip-comments');
+const { fakeTurnReports } = require('./helpers/turn-reports');
 
 const CLAUDE_PARSER_VERSION = backends.get('claude').PARSER_SCHEMA_VERSION;
 
@@ -26,8 +27,6 @@ function makeFakeDb(onUpsert) {
   return {
     _cache: cache,
     deleteCachedFolder(folder) { for (const [id, r] of [...cache]) if (r.folder === folder) cache.delete(id); },
-    deleteSearchFolder(folder) { for (const [id, e] of [...search]) if (e.folder === folder) search.delete(id); },
-    getFolderLineage() { return []; },
     getCachedByFolder(folder) { return [...cache.values()].filter(r => r.folder === folder); },
     upsertCachedSessions(sessions) {
       for (const s of sessions) cache.set(s.sessionId, { ...s });
@@ -35,7 +34,7 @@ function makeFakeDb(onUpsert) {
     },
     deleteCachedSession(id) { cache.delete(id); },
     deleteSearchSession(id) { search.delete(id); },
-    upsertSearchEntries(entries) { for (const e of entries) search.set(e.id, e); },
+    applyTurnReports: fakeTurnReports(search),
     replaceSessionMetrics() {},
     setFolderMeta(folder, projectPath, indexMtimeMs) { folderMeta.set(folder, { folder, projectPath, indexMtimeMs }); },
     getFolderMeta(folder) { return folderMeta.get(folder) || null; },
@@ -168,19 +167,30 @@ test('main.js: the index by turn is wired to the parts it means, and both answer
     'onScanApplied: (failed) => searchFill.noteScanApplied(failed),',
     'fullReconcilePosted: () => searchFill.fullReconcilePosted(),',
     'startSearchFill: () => searchFill.start(),',
-    'searchFill.scanToAwait({ cachePopulated: isCachePopulated(), indexPopulated: isSearchIndexPopulated() })',
-    "partial: searchRepair.isIndexing(type === 'plan' ? searchIndexRepair[0] : null), building: type === 'session' && searchFill.isPending() }",
-    'isSearchBuilding: () => searchFill.isPending(),',
+    'searchFill.scanToAwait({ cachePopulated: isCachePopulated(), indexPopulated: hasTurnSessions() })',
+    "partial: searchRepair.isIndexing(searchIndexRepair[type === 'session' ? 1 : 0]), building: type === 'session' && searchFill.isPending() }",
+    'isSearchBuilding: () => searchFill.isPending(),', 'isSearchPartial: () => searchRepair.isIndexing(searchIndexRepair[1]),',
+    'retireOldRows: () => { emptySearchSessions(); searchRepair.noteWaiting({ toIndex: 1 }, searchIndexRepair[0]); },',
+    "sessionsMissing: () => require('./index/index-writes').turnsMissing(),",
+    'setLeftOverListener((work) => searchRepair.noteWaiting(work));',
+    'sessionsWithoutEntry: cachedWithoutEntry,', 'oldEntry: getOldSearchSession,', "titleOf: (row) => require('./index/index-writes').buildSearchEntry(row).title, carryOver,",
+    'onFolderWaiting: () => indexSweep.queueLater(),',
+    'onTurnsMissed: (rows) => indexWorker.readInFull(rows),', 'onTurnsUnread: (sessionId) => searchFill.noteUnread(sessionId),',
   ]) assert.ok(src.includes(wired), wired);
+  // A rename reaches the index, a purge of a project takes the text along, and a folder's text goes while the rows still say whose it is.
+  assert.match(src.slice(src.indexOf("ipcMain.handle('rename-session'")).slice(0, 1500), /updateTurnTitle\(sessionId,/);
+  assert.equal(src.split('deleteSearchSession: deleteTurnSession,').length, 3, 'the index and the projects');
+  assert.match(src.slice(src.indexOf('projects.init({')), /deleteSearchSession: deleteTurnSession,/);
+  assert.match(src, /deleteTurnFolder\(folder, claudeScope\); deleteCachedFolder\(folder, claudeScope\);/);
   const facade = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'db', 'db.js'), 'utf8')).replace(/\s+/g, ' ');
   assert.ok(facade.includes('searchIndexRepair: [searchRepairs.createSearchIndexRepair(db), searchRepairs.createTurnIndexRepair(db)]'), 'plans first, turns second');
-  for (const name of ['hasSearchSessions', 'cachedWithoutTurns', 'deleteUncachedTurns', 'markTurnsStale', 'forgetParserVersion']) {
+  for (const name of ['hasSearchSessions', 'cachedWithoutTurns', 'cachedWithoutEntry', 'carryOver', 'getOldSearchSession', 'getTurnSession', 'deleteUncachedTurns', 'markTurnsStale', 'forgetParserVersion', 'emptySearchSessions', 'applyTurnReports', 'updateTurnTitle', 'deleteTurnSession', 'deleteTurnFolder', 'hasTurnSessions', 'setLeftOverListener']) {
     assert.match(facade, new RegExp(`${name}: \\w+\\.${name},`));
     assert.match(src, new RegExp(`const \\{[^}]*\\b${name}\\b[^}]*\\} = require\\('\\./db/db'\\)`));
   }
 });
 
-test('the note under the search field: built, repaired, or none (#951)', async () => {
+test('the note under the search field: built, updated, or none (#951)', async () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'shell', 'search-bar.js'), 'utf8');
   const part = src.slice(src.indexOf('function setSearchNote'), src.indexOf('// Load persisted preference'));
   let answer;
@@ -194,7 +204,7 @@ test('the note under the search field: built, repaired, or none (#951)', async (
   }
   assert.deepEqual(seen, [
     ['The search index is being built. Some matches may be missing.', false],
-    ['The search index is being repaired. Some matches may be missing.', false],
+    ['The search index is being updated. Some matches may be missing.', false],
     ['', true],
   ]);
 });

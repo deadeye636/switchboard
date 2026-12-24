@@ -737,9 +737,8 @@ The only backend whose history is **not** in files — the reason the discovery 
   `session_key`, `rewind_count`, `hidden`, `archived` and more. The reader uses only the first three:
   - **`active = 0, compacted = 0`** is a rewind / undo: the row is kept and soft-deleted.
   - **`active = 0, compacted = 1`** is a row an in-place compaction archived; the summary that replaced it is an
-    active row. Hermes' own search keeps these discoverable, and so does this reader's search body: they are real
-    history. The session's turns (the digest and the search index, #951) keep them too, see "A compaction and the turns"
-    below. Every other read (first prompt, user count, viewer, busy/idle) takes live rows only.
+    active row. Hermes' own search keeps these discoverable, and so do the session's turns (the digest and the search
+    index, #951): they are real history, see "A compaction and the turns" below. Every other read (first prompt, user count, viewer, busy/idle) takes live rows only.
   - **`display_kind`** types rows that are neither a prompt nor an answer. User rows: `hidden` (a goal-control
     send, a handoff), `internal_notification` (a self-injected machinery turn), `process_complete` and
     `async_delegation_complete` (result cards; Hermes draws them as events from `display_metadata.display_text`),
@@ -750,10 +749,10 @@ The only backend whose history is **not** in files — the reason the discovery 
   - The reader asks `PRAGMA table_info(messages)` per connection and filters on the columns that exist, so an
     older store keeps the old queries (`active` is read through `COALESCE(active, 1)`: it is nullable in older
     tables). First prompt, user count and the viewer's `readMessages` drop soft-deleted AND
-    scaffolding rows; the search body and the turns drop rewound and scaffolding rows but keep compaction-archived ones. Busy/idle and the last-activity stamp drop soft-deleted rows and the two no-turn markers
+    scaffolding rows; the turns drop rewound and scaffolding rows but keep compaction-archived ones. Busy/idle and the last-activity stamp drop soft-deleted rows and the two no-turn markers
     (`model_switch`, `personality_switch`); every other kind starts a turn (a hidden prompt, a notification, a result
     card, an auto-continue) and stays, and a `failed_turn` notice is reported as a finished turn although it has no
-    `finish_reason`. The per-bucket message counts take live rows. `PARSER_SCHEMA_VERSION` is 5 for this.
+    `finish_reason`. The per-bucket message counts take live rows. `PARSER_SCHEMA_VERSION` went to 5 for this.
     `test/hermes-store-v33.test.js` pins each query.
   - **A compaction and the turns (#951).** Read in the source of Hermes 0.23 (`hermes_state_messages.py`
     `archive_and_compact`, `agent/context_compressor.py`) and pinned on synthetic stores. **Unproven on real data: the
@@ -1033,7 +1032,8 @@ measured, so the hook answers `null`. Measure both before reading it.
   `bashExecution` roles and every other entry type are not conversation text. The entries form a tree
   (`id` / `parentId`); the reader runs a tail window through `normalizeTranscriptEntries`, which keeps the
   active branch inside the window. The reader is `pi/turn-digest.js`. The search index takes its turns from the same
-  reading over the whole active branch (#951); a branch change can take turns away without adding any.
+  reading over the whole active branch (#951); a branch change can take turns away without adding any. Until #951 tool output,
+  thinking and compaction summaries were searchable too; they are not any more.
 - **MCP client (#789, measured 2026-10-21, Pi 1.1.0):** Pi now ships a built-in MCP client (stdio and
   streamable-http; `pi mcp --help`), reading `~/.pi` globally and `<project>/.pi/mcp.json` for trusted
   projects. The pre-1.1.0 versions had none, which is why `pi/mcp-section.js` builds one as a per-spawn
@@ -1429,7 +1429,7 @@ cost of agy exposing no stable quota command or local quota file for machine con
 Measured 2026-10-21 over the local conversations: `readTurnDigest` reuses `parser.readMessages` (user and model steps, types 14 and 15; tool and lifecycle steps are skipped, so no tool names and no times). That walk is synchronous and always covers every step: 8.5 MB took 49 ms, 13.4 MB 70 ms, 17.2 MB 123 ms and 19.1 MB (the largest local file) 248 ms. The hook therefore declines above 32 MiB (`MAX_EXPORT_BYTES` in `agy/turn-digest.js`, provisional until G2), and the capability reads `limited`.
 
 ### Turns for the search index (#951)
-The parser reads the same messages (`agy/turn-digest.js`), position = `steps.idx`, no time. agy fills its last step in place, so
+This is all the search knows of a conversation, with its title; until #951 it was the title and the first prompt. The parser reads the same messages (`agy/turn-digest.js`), position = `steps.idx`, no time. agy fills its last step in place, so
 the open turn is decoded again on every change; steps before it are compared by count and length and decoded only if those
 differ. Measured 2026-12-23: 60 conversations (11 of them subagents), 140 MB, hold 242 turns and 1.2 million characters.
 

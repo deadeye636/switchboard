@@ -10,7 +10,7 @@
 //                  (emitted many times — take the LAST total_token_usage), plus task_started/task_complete
 //
 // Notes that bite:
-//   - `base_instructions` is a huge system-prompt blob in the header — never fold it into textContent.
+//   - `base_instructions` is a huge system-prompt blob in the header — never let it into the text the search indexes.
 //   - The file is appended LIVE, so the final line can be truncated mid-write: tolerate it and do NOT
 //     consume it (the next read re-reads that line once it is complete).
 //   - The filename UUID == the session id, but we take the id from session_meta (authoritative).
@@ -49,7 +49,8 @@ const messageOf = (entry) => (_messageOf ||= require('./turn-digest').messageOf)
 //   v10: emits the session changes aggregate (#870)
 //   v11: push events carry the pushed SHA (#870)
 //   v12: the row says whether the thread was started over app-server (`transport`, #734)
-const PARSER_SCHEMA_VERSION = 12;
+//   v13: the session's text goes to the search index turn by turn (`searchTurns`, #951)
+const PARSER_SCHEMA_VERSION = 13;
 
 // Bytes of the already-consumed tail we fingerprint to detect a rewritten/truncated file.
 const FINGERPRINT_BYTES = 64;
@@ -68,7 +69,6 @@ function createParseState() {
     largestUserPromptWords: 0,
     summary: '',
     fallbackSummary: '',   // first user message, even if it's injected context (better than nothing)
-    textParts: [],
     // last token_count wins (Codex re-emits the running total)
     usageTotals: { inputTokens: 0, outputTokens: 0, cacheCreationTokens: 0, cacheReadTokens: 0 },
     reasoningTokens: 0,
@@ -256,9 +256,6 @@ function applyEntry(st, entry) {
           if (!st.summary && !injected) st.summary = text.slice(0, 500);
         }
       }
-      // Keep the injected context OUT of the search body too: it is the same AGENTS.md text in every
-      // Codex session of a project, so indexing it makes any term from that file match all of them.
-      if (text && !injected) st.textParts.push(text);
       if (st.lastBucket) metricBucket(st, st.lastBucket, st.model).messageCount++;
       break;
     }
@@ -404,7 +401,6 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
     messageCount: st.messageCount,
     userMessageCount: st.userMessageCount,
     largestUserPromptWords: st.largestUserPromptWords,
-    textContent: st.textParts.join('\n'),   // FTS5 body
     slug: null, customTitle: null, aiTitle: null,
     lineageParentRef: st.lineageParentRef || null,
     transport: st.transport || null,
@@ -469,7 +465,6 @@ function parseSessionIncremental(handle, opts = {}, prev = null) {
     if (ok) {
       st = { ...prev.state };
       st.usageTotals = { ...prev.state.usageTotals };
-      st.textParts = prev.state.textParts.slice();
       st.turns = prev.state.turns.clone();
       // `changes` stays the accumulator the previous state held: it is this file's retained state.
       startOffset = prev.offset;

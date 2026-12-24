@@ -12,6 +12,7 @@ const sessionBackends = require('../src/session/session-backends');
 const { encodeProjectPath } = require('../src/session/encode-project-path');
 // #208: the Axis-B scan runs in the index worker now — drive the real worker parse + main apply in one call.
 const { runBackendScan } = require('./helpers/run-backend-scan');
+const { fakeTurnReports } = require('./helpers/turn-reports');
 
 // #199 step 5.1b — CHARACTERIZATION tests for the side-effects the "extract the generic Axis-B parse-loop
 // (refreshBackendSessions) as a PURE snapshot-in/reply-out function" claim rests on, and which the rest of
@@ -56,13 +57,6 @@ function makeFakeDb(globalSettings = {}) {
       }
       folderMeta.delete(folder);
     },
-    deleteSearchFolder(folder, scope) {
-      for (const [id, e] of [...search]) {
-        if (e.folder !== folder) continue;
-        const row = cache.get(id);
-        if (inScope(row ? row.backendId : null, scope)) search.delete(id);
-      }
-    },
     getCachedByFolder(folder, scope) {
       const out = [];
       for (const row of cache.values()) {
@@ -81,7 +75,7 @@ function makeFakeDb(globalSettings = {}) {
     },
     deleteCachedSession(id) { cache.delete(id); },
     deleteSearchSession(id) { search.delete(id); },
-    upsertSearchEntries(entries) { for (const e of entries) search.set(e.id, e); },
+    applyTurnReports: fakeTurnReports(search),
     replaceSessionMetrics(sessionId, rows) { metrics.set(sessionId, rows); },
     setFolderMeta(folder, projectPath, indexMtimeMs) { folderMeta.set(folder, { folder, projectPath, indexMtimeMs }); },
     getFolderMeta(folder) { return folderMeta.get(folder) || null; },

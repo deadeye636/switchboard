@@ -42,7 +42,8 @@ const messageOf = (entry) => (_messageOf ||= require('./turn-digest').messageOf)
 //   v3: prompt and title use wire-format walk with submessage disambiguation; avoids truncating prompts with multi-byte varints or non-ASCII characters
 //   v4: a subagent conversation (`parent_cascade_id` / `root_cascade_id` in gen_metadata) is keyed under its
 //       root session as a subagent row instead of standing as a top-level session (#739)
-const PARSER_SCHEMA_VERSION = 4;
+//   v5: the session's text goes to the search index turn by turn (`searchTurns`, #951), not only the title and first prompt
+const PARSER_SCHEMA_VERSION = 5;
 
 // --- Subagent conversations (#739) ---
 //
@@ -360,9 +361,6 @@ function buildRow(facts, dbPath, opts = {}) {
     messageCount: facts.messageCount,
     userMessageCount: facts.userMessageCount,
     largestUserPromptWords: 0,
-    // FTS body: the title and first prompt. We deliberately do NOT dump every extracted proto string
-    // (uuids, tool scaffolding, field names) into search — it would be low-signal noise.
-    textContent: [facts.title, facts.firstPrompt].filter(Boolean).join('\n'),
     slug: null, customTitle: null, aiTitle: null,
     // The shared subagent fields (#739), the ones Claude's subagent rows carry. agy names no agent type or
     // task description in a field that has been measured, so those two stay null.

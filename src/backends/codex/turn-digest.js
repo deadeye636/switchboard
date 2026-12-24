@@ -28,6 +28,9 @@ function shellLineText(text) {
   return [m[1].trim(), end < 0 ? '' : text.slice(end + SHELL_END.length).trim()].filter(Boolean).join(' ');
 }
 
+/** The same in the search text from before #951: the block without its result, also where the text was cut inside it. */
+const dropPrinted = (text) => text.replace(/(<user_shell_command>\s*<command>[\s\S]*?<\/command>)\s*<result>[\s\S]*?(?:<\/user_shell_command>|$)/g, '$1');
+
 function userText(payload) {
   if (typeof payload.content === 'string') return shellLineText(payload.content);
   return messageText({ content: Array.isArray(payload.content) ? payload.content.map(c => (c && typeof c.text === 'string' ? { text: shellLineText(c.text) } : c)) : [] });
@@ -88,4 +91,4 @@ async function readTurnDigest(file, opts = {}) {
   return { messages, partial };
 }
 
-module.exports = { readTurnDigest, messagesFromTail, messageOf };
+module.exports = { dropPrinted, readTurnDigest, messagesFromTail, messageOf };

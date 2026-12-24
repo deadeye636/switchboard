@@ -41,7 +41,8 @@ const messageOf = (entry) => (_messageOf ||= require('./turn-digest').messageOf)
 //   v4: imported sessions are ingested, and the row records what they were imported from (#552)
 //   v5: a 0.23 store's soft-deleted (rewound / compaction-archived) and hidden scaffolding rows no longer
 //       reach the first prompt, search body, user count, last-activity stamp or busy/idle (#864)
-const PARSER_SCHEMA_VERSION = 5;
+//   v6: the session's text goes to the search index turn by turn (`searchTurns`, #951), without a cap on rows or characters
+const PARSER_SCHEMA_VERSION = 6;
 
 let _home = null;
 
@@ -337,7 +338,7 @@ function rowFilters(db, prefix = '') {
   const scaffold = cols.has('display_kind')
     ? ` AND COALESCE(${prefix}display_kind, '') NOT IN (${SCAFFOLD_KINDS.map(k => `'${k}'`).join(', ')})`
     : '';
-  // The search body keeps rows a compaction archived (`active = 0, compacted = 1`), like Hermes' own search:
+  // The turns keep rows a compaction archived (`active = 0, compacted = 1`), like Hermes' own search:
   // they are real history. Only rewound / undone rows (`active = 0`, not compacted) are dropped.
   const turn = live + (cols.has('display_kind')
     ? ` AND COALESCE(${prefix}display_kind, '') NOT IN (${NO_TURN_MARKERS.map(k => `'${k}'`).join(', ')})`
@@ -384,7 +385,6 @@ function rowFilters(db, prefix = '') {
     summaryFlag: cols.has('_compressed_summary') ? `${prefix}_compressed_summary` : '0',
     hasDisplayKind: cols.has('display_kind'),
     content: live + scaffold,
-    search: archived + scaffold,
     // 1 for a row that is part of the live conversation, 0 for an archived one (selected beside the text).
     liveFlag: cols.has('active') ? `COALESCE(${prefix}active, 1) = 1` : '1',
   };
@@ -426,30 +426,11 @@ function parseSession(handle, _opts, memo = { turns: null }) {
     const s = db.get('SELECT * FROM sessions WHERE id = ?', handle.sessionId);
     if (!s) return null;
 
-    // Body for our FTS index: Hermes has its own FTS tables, but we feed OUR search, so pull the
-    // message text. Bounded — a long session's transcript can be large and this runs per scan.
-    let title = s.title || '';
-    let textContent = '';
+    const title = s.title || '';
     let firstPrompt = '';
     let lastMessageMs = 0;
     const filters = rowFilters(db);
-    try {
-      const msgs = db.all(
-        "SELECT role, content, timestamp FROM messages WHERE session_id = ? AND content IS NOT NULL AND content <> ''"
-        + filters.search + ' ORDER BY id LIMIT 500',
-        handle.sessionId
-      );
-      const parts = [];
-      for (const m of msgs) {
-        const text = typeof m.content === 'string' ? m.content : '';
-        if (!text) continue;
-        parts.push(text);
-      }
-      textContent = parts.join('\n').slice(0, 200000);
-    } catch { /* messages unreadable -> still index the session row itself */ }
-
-    // The first prompt has its own query: the body above includes archived history and stops at 500 rows, so on
-    // a long compacted session the first LIVE user prompt can lie beyond it.
+    // The first LIVE user prompt; the turns below hold archived history as well.
     try {
       const first = db.get(
         "SELECT content FROM messages WHERE session_id = ? AND role = 'user' AND content IS NOT NULL AND content <> ''"
@@ -459,9 +440,8 @@ function parseSession(handle, _opts, memo = { turns: null }) {
       if (first && typeof first.content === 'string') firstPrompt = first.content.slice(0, 500);
     } catch { /* leave it empty -> the summary falls back to the title */ }
 
-    // Last activity is asked SEPARATELY, over all messages. Deriving it from the capped read above
-    // would freeze it at message #500 — and busy/idle rides on it (state.js), so a long agent session
-    // (tool-call rows add up fast) would be declared idle while it is still working.
+    // Last activity is asked SEPARATELY, over all messages. Busy/idle rides on it (state.js),
+    // so it may not come from a read that is capped or leaves rows out.
     try {
       const last = db.get('SELECT MAX(timestamp) AS t FROM messages WHERE session_id = ?' + filters.turn, handle.sessionId);
       if (last && last.t) lastMessageMs = Number(last.t) * 1000;
@@ -474,7 +454,7 @@ function parseSession(handle, _opts, memo = { turns: null }) {
     //
     // Hermes is the one backend that cannot do this exactly: its `messages` rows carry timestamps but NO
     // per-message tokens and no per-message cost — both exist only on the SESSION row. So the message
-    // counts are exact per bucket (asked over ALL messages, not the capped read), while the tokens, the
+    // counts are exact per bucket (asked over ALL messages), while the tokens, the
     // tool calls and the money are booked on the bucket of the session's last activity. A session that
     // spans midnight books its tokens where it finished rather than being split. That is an
     // approximation; the alternative would be to invent a distribution, which is worse than admitting to
@@ -573,7 +553,6 @@ function parseSession(handle, _opts, memo = { turns: null }) {
       importedFrom: importOrigin(s.source),
       summary,
       firstPrompt: firstPrompt || summary,
-      textContent,
       created: startedAt,
       modified: lastEntryAt,
       startedAt,

@@ -13,7 +13,8 @@
 // prepare and not in the sink. Lineage is the sink's job: it calls each backend's resolveLineage (#193).
 
 const backends = require('./index');
-const { applyIndexResults, markPersisted, noteStoreProject, isRemovedProject } = require('../index/index-writes');
+const { indexResultSteps, markPersisted, noteStoreProject, isRemovedProject } = require('../index/index-writes');
+const { runNow } = require('../index/steps');
 // #199 step 5.2a (F1): the PURE Axis-B parse-loop + its incremental memo live in the Electron-free leaf
 // backend-parse.js, so the same code runs in the worker (which discovers + parses) and on main (which
 // replays the reply below). This file holds the DB-touching orchestration only: the reply replay
@@ -56,9 +57,26 @@ function cachedRowsOfBackend(backendId) {
 //   cached   — THIS request's cached snapshot for this backend; the delete-diff is confined to it (never a
 //              fresh liveCache read — fable finding 2).
 //   stats    — filled in place ({scanned, skipped, upserted, deleted}).
-//   dropIds  — the delete-epoch guard (worker path only): sessionIds DELETED since the request. Their rows
-//              are filtered out of the sink so a late reply can't reverse-resurrect a just-deleted row.
-function applyBackendReply(backendId, reply, { cached = [], stats = {}, dropIds } = {}) {
+//   skip     — the delete-epoch guard (worker path only): was this row's session DELETED since the request? Such a
+//              row is not written, so a late reply can't reverse-resurrect a just-deleted row.
+//
+// In steps (#951, `src/index/steps.js`). A large store comes in several replies: every one but the last carries `more` and
+// only rows, and `state` is one object for all of them ({ written }: the ids that were indexed).
+const applyBackendReply = (backendId, reply, opts) => runNow(backendReplySteps(backendId, reply, opts));
+
+function* backendReplySteps(backendId, reply, { cached = [], stats = {}, skip = () => false, budget, state = {} } = {}) {
+  const written = state.written ||= new Set();
+  // Apply-time REMOVED gate (isRemovedProject is a DB read — runs on MAIN, not in the pure loop): a removed
+  // project is not indexed back in, but its already-cached row is left alone. The row is still in
+  // `reply.seenIds`, so the reconcile below does not delete it. Mirrors refreshFolder. A hidden project is
+  // indexed as normal — hiding is a view decision, not a delete.
+  const index = function* (sessions) {
+    const result = yield* indexResultSteps({ sessions, metricsMode: 'if-nonempty', skip: row => skip(row) || isRemovedProject(row.projectPath), budget });
+    for (const id of result.written) written.add(id);
+    stats.upserted = (stats.upserted || 0) + result.written.length;
+  };
+  if (reply.more) { yield* index(reply.sessions); return stats; }
+
   stats.scanned = reply.scanned;
   stats.skipped = reply.skipped;
 
@@ -72,6 +90,10 @@ function applyBackendReply(backendId, reply, { cached = [], stats = {}, dropIds 
   // session never reaches the sink, so this is the only place its overlay entry becomes evictable.
   for (const id of reply.skippedIds) markPersisted(id);
 
+  // The one neutral sink: search, upserts (with markPersisted + setName + per-day metrics 'if-nonempty', #154), all scoped through
+  // each row's own backendId. The deletes below need to know what it wrote.
+  yield* index(reply.sessions);
+
   // Snapshot-scoped, per-id reconcile delete-diff — a cached row whose source is gone from the store.
   // Confined to THIS request's cached snapshot (never a fresh liveCache read), and NOT run when discovery
   // only PARTIALLY read the store (#197): unseen is not deleted. Keyed per cached row: file rows on the
@@ -84,34 +106,22 @@ function applyBackendReply(backendId, reply, { cached = [], stats = {}, dropIds 
   } else {
     for (const row of cached) {
       const stillThere = row.filePath ? seenFiles.has(row.filePath) : seenIds.has(row.sessionId);
-      if (stillThere) continue;
+      // A row another file of the same id has just taken over is not the old file's to delete (#951).
+      if (stillThere || written.has(row.sessionId)) continue;
       deleteIds.push(row.sessionId);
     }
   }
-
-  // Apply-time REMOVED gate (isRemovedProject is a DB read — runs on MAIN, not in the pure loop): a removed
-  // project is not indexed back in, but its already-cached row is left alone. The row is still in
-  // `reply.seenIds` above, so the reconcile above did not delete it — exactly the old `if (hit)
-  // seenIds.add(...)` semantics, now expressed as "shaped + seen, but filtered out of the sink." Mirrors
-  // refreshFolder. A hidden project is indexed as normal — hiding is a view decision, not a delete.
-  let sessions = reply.sessions;
-  if (dropIds && dropIds.size) sessions = sessions.filter(row => !dropIds.has(row.sessionId));
-  const toIndex = sessions.filter(row => !isRemovedProject(row.projectPath));
 
   // A file re-read under a new id (#739) leaves its old row behind, because the diff above keys file rows
   // on the file. This is not a guess about absence — the same file answered with another id — so it holds
   // on a partial read too. But only once the replacement is actually INDEXED: a replacement held back by
   // the removed gate (or the delete-epoch guard) leaves the already-cached row alone, like any other.
-  const indexedIds = new Set(toIndex.map(row => row.sessionId));
   for (const r of reply.replaced || []) {
-    if (!r || !r.sessionId || !indexedIds.has(r.replacedBy)) continue;
+    if (!r || !r.sessionId || !written.has(r.replacedBy)) continue;
     if (!deleteIds.includes(r.sessionId)) deleteIds.push(r.sessionId);
   }
 
-  // The one neutral sink: upserts (with markPersisted + setName + per-day metrics 'if-nonempty', #154)
-  // and the per-id reconcile deletes, all scoped through each row's own backendId.
-  applyIndexResults({ sessions: toIndex, deleteIds, metricsMode: 'if-nonempty' });
-  stats.upserted = toIndex.length;
+  yield* indexResultSteps({ deleteIds, budget });
   stats.deleted = deleteIds.length;
   return stats;
 }
@@ -144,5 +154,6 @@ module.exports = {
   cachedRowsOfBackend,
   // #199 step 5.2b: shared reply-replay + the roster main posts to the worker.
   applyBackendReply,
+  backendReplySteps,
   axisBRoster,
 };

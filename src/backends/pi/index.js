@@ -647,6 +647,8 @@ module.exports = {
   // The parser reports the session's text per turn into `row.searchTurns` (#951, `../turn-text.js`), along the visible branch: a branch
   // change replaces the turns behind it.
   reportsTurns: true,
+  // What to keep of the search text from before #951 where only that is left (the transcript is gone). Pi's held tool output, unmarked: nothing.
+  keepOldSearchText: () => '',
   // Spec 48 (#877): measured (T1) `totalTokens` = input + output + cacheRead + cacheWrite. The parser writes `costStatus: 'estimated'`
   // when a cost exists (parser.js), never a settled one. pi-native forwards both through its owner.
   cacheAccounting: 'additive',

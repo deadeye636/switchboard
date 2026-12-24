@@ -10,8 +10,7 @@
 // `partial` is the tail's: true when the window did not start at byte 0 (its cut first line is already dropped).
 const fileStore = require('../file-store');
 const { displayedLine, isTaskNotification, isPeerMessage } = require('./transcript-view');
-const { isUsersPrompt } = require('./session-reader');
-const { INTERRUPT_PREFIX } = require('./turn-queue');
+const { isUsersPrompt, shellPreface } = require('./session-reader');
 
 // What a user line says in words: a string, or its text blocks. A tool result, an image or any other block is not
 // the user's words and is left out.
@@ -21,10 +20,35 @@ function textOf(content) {
   return content.filter(b => b && b.type === 'text' && typeof b.text === 'string').map(b => b.text).join('\n\n');
 }
 
-// Lines in the user's role that `isUsersPrompt` takes for a prompt and the user did not write: the line an interrupt leaves (on
-// 2.1.352 and 2.1.355 it carries no `interruptedMessageId`, only its text), and what a `!` command printed. The row's
-// `userMessageCount` still counts them: changing that means reading every session again, which #951 does once, in its T7.
-const notWritten = (text) => text.startsWith(INTERRUPT_PREFIX) || /^<bash-(stdout|stderr)>/.test(text);
+// What a `!` command printed is tool output and not the user's words (#951). The terminal writes it as a line of its own, the app puts it in
+// front of the next prompt (`shellPreface`), where the commands stay.
+const PRINTED = /^\s*<bash-(?:stdout|stderr)>[\s\S]*<\/bash-(?:stdout|stderr)>\s*$/;
+function userTextOf(content) {
+  const shell = shellPreface(content);
+  if (shell) return [...shell.lines.map((l) => l.cmd), textOf(shell.rest)].filter(Boolean).join('\n\n');
+  const text = textOf(content);
+  return PRINTED.test(text) ? '' : text;
+}
+
+// The same in the search text from before #951, which was the first 500 characters of every message in a row. A block that was cut there has no
+// end, so it ends with its message.
+const OLD_MESSAGE_CHARS = 500;
+function dropPrinted(text) {
+  const open = /<bash-(stdout|stderr)>/g;
+  let kept = '';
+  let from = 0;      // what is kept goes on here
+  let message = 0;   // where the message of the last block began: a stderr stands right behind its stdout
+  for (let m; (m = open.exec(text));) {
+    if (m.index !== from || !from) message = m.index;
+    const close = `</bash-${m[1]}>`;
+    const at = text.indexOf(close, m.index);
+    const cut = message + OLD_MESSAGE_CHARS;
+    kept += text.slice(from, m.index);
+    from = at >= 0 && at + close.length <= cut ? at + close.length : Math.min(cut, text.length);
+    open.lastIndex = from;
+  }
+  return kept + text.slice(from);
+}
 
 // `subagent`: the line comes from a subagent's own transcript, where every line is a sidechain line and the parent's prompt is
 // what the user's is elsewhere (measured on 600 transcripts: 581 open with it, the others hold no such line at all).
@@ -33,10 +57,10 @@ function messageOf(line, { subagent = false } = {}) {
   if (line.type === 'user') {
     if (isTaskNotification(line) || isPeerMessage(line)) return null;
     const shown = displayedLine(line);
-    const text = shown ? textOf(shown.message && shown.message.content).trim() : '';
+    const text = shown ? userTextOf(shown.message && shown.message.content).trim() : '';
     if (!text) return null;
     // Whether the user wrote it is asked where the row's own count asks it (#706).
-    const wrote = isUsersPrompt(subagent ? { ...line, isSidechain: false } : line) && !notWritten(text);
+    const wrote = isUsersPrompt(subagent ? { ...line, isSidechain: false } : line);
     return { role: 'user', text, at: line.timestamp, ...(wrote ? {} : { opens: false }) };
   }
   if (line.type === 'assistant' && line.message && Array.isArray(line.message.content)) {
@@ -83,4 +107,4 @@ async function readTurnDigest(file, opts = {}) {
   return { messages, partial };
 }
 
-module.exports = { readTurnDigest, messagesFromTail, messageOf };
+module.exports = { dropPrinted, readTurnDigest, messagesFromTail, messageOf };

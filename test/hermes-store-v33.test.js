@@ -22,6 +22,7 @@ try { ({ DatabaseSync } = require('node:sqlite')); } catch { /* older Node: the 
 const reader = require('../src/backends/hermes/reader');
 const { readTurnDigest } = require('../src/backends/hermes/turn-digest');
 const { deriveState } = require('../src/backends/hermes/state');
+const { textOf } = require('./helpers/turn-reports');
 
 const SKIP = { skip: !DatabaseSync && 'node:sqlite is not available in this runtime' };
 
@@ -91,7 +92,7 @@ test('parseSession on a v33 store: first prompt and user count are live rows; th
     assert.equal(row.firstPrompt, 'real question', 'neither an undone nor an archived row is the first prompt');
     assert.equal(row.userMessageCount, 1);
     // Compaction-archived history stays searchable (like Hermes' own search); undone and scaffolding rows do not.
-    assert.equal(row.textContent, 'archived before compaction\nreal question\nreal answer');
+    assert.equal(textOf(row), 'archived before compaction\nreal question\nreal answer');
   });
 });
 
@@ -162,7 +163,7 @@ test('a store without the columns keeps the old, unfiltered queries', SKIP, () =
     const row = reader.parseSession({ kind: 'db', sessionId: 's1' });
     assert.equal(row.firstPrompt, 'first');
     assert.equal(row.userMessageCount, 2);
-    assert.equal(row.textContent, 'first\nreply\nsecond');
+    assert.equal(textOf(row), 'first\nreply\nsecond');
     assert.equal(reader.readLiveState('s1').lastRole, 'user');
     assert.equal(reader.readMessages('s1').length, 3);
   });
@@ -180,7 +181,7 @@ test('non-prompt user kinds are not the first prompt, a user message or a viewer
     const row = reader.parseSession({ kind: 'db', sessionId: 's1' });
     assert.equal(row.firstPrompt, 'real question');
     assert.equal(row.userMessageCount, 1);
-    assert.equal(row.textContent, 'real question\nreal answer');
+    assert.equal(textOf(row), 'real question\nreal answer');
     assert.deepEqual(reader.readMessages('s1').map(m => m.message.content), ['real question', 'real answer']);
   });
 });
@@ -217,7 +218,7 @@ test('the first prompt is found beyond the 500-row search window of a long compa
     const row = reader.parseSession({ kind: 'db', sessionId: 's1' });
     assert.equal(row.firstPrompt, 'first live prompt');
     assert.equal(row.userMessageCount, 1);
-    assert.ok(row.textContent.startsWith('archived 0\n'), 'archived history is still searchable');
+    assert.ok(textOf(row).startsWith('archived 0\n'), 'archived history is still searchable');
   });
 });
 

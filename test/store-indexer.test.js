@@ -11,6 +11,7 @@ const { parseClaudeFile } = require('../src/backends/claude/folder-parse');
 const backends = require('../src/backends');
 const sessionBackends = require('../src/session/session-backends');
 const { encodeProjectPath } = require('../src/session/encode-project-path');
+const { fakeTurnReports } = require('./helpers/turn-reports');
 
 // #199 step 5.1a — CHARACTERIZATION tests for the four behaviours the "extract the Claude parse-loop as a
 // PURE function" claim rests on, and which the rest of the suite does NOT cover. They are written GREEN on
@@ -19,8 +20,8 @@ const { encodeProjectPath } = require('../src/session/encode-project-path');
 //
 //   1. noteStoreProject — refreshFolder's REMOVED branch + the cold-scan REMOVED branch. Drop it and
 //      storeProjectPaths empties -> syncRegistry breaks the #167 tombstone/bring-back.
-//   2. vanished-folder scoped wipe — deleteCachedFolder(folder, scope) WITHOUT deleteSearchFolder (the
-//      deliberate A-4 asymmetry). Route it through the sink's search-first wipeFolders and behaviour changes.
+//   2. vanished-folder scoped wipe — deleteCachedFolder(folder, scope) WITHOUT a search delete (the
+//      deliberate A-4 asymmetry). The search rows go with the check of each launch (search-fill.js, #951).
 //   3. cancelReindex — the sweep cancels the pending debounced refreshFile for a file it re-read (the
 //      double-read #199 kills). The debounce timers live on main.
 //   4. rename straddle (#60) — prevName-before / newName-after around the sink; notify the renderer only
@@ -43,7 +44,7 @@ function makeFakeDb() {
   const folderMeta = new Map();
   const metrics = new Map();
   const projectStates = new Map();
-  const rec = { deleteCachedFolder: [], deleteSearchFolder: [], upsertIds: [] };
+  const rec = { deleteCachedFolder: [], upsertIds: [] };
 
   const api = {
     _cache: cache, _search: search, _meta: meta, _folderMeta: folderMeta, _states: projectStates, _rec: rec,
@@ -53,14 +54,6 @@ function makeFakeDb() {
         if (row.folder === folder && inScope(row.backendId, scope)) cache.delete(id);
       }
       folderMeta.delete(folder);
-    },
-    deleteSearchFolder(folder, scope) {
-      rec.deleteSearchFolder.push({ folder, scope });
-      for (const [id, e] of [...search]) {
-        if (e.folder !== folder) continue;
-        const row = cache.get(id);
-        if (inScope(row ? row.backendId : null, scope)) search.delete(id);
-      }
     },
     getCachedByFolder(folder, scope) {
       const out = [];
@@ -81,7 +74,7 @@ function makeFakeDb() {
     },
     deleteCachedSession(id) { cache.delete(id); },
     deleteSearchSession(id) { search.delete(id); },
-    upsertSearchEntries(entries) { for (const e of entries) search.set(e.id, e); },
+    applyTurnReports: fakeTurnReports(search),
     replaceSessionMetrics(id, rows) { metrics.set(id, rows); },
     setFolderMeta(folder, projectPath, indexMtimeMs) { folderMeta.set(folder, { folder, projectPath, indexMtimeMs }); },
     getFolderMeta(folder) { return folderMeta.get(folder) || null; },
@@ -169,7 +162,7 @@ test('the cold-scan worker handler notes a REMOVED project instead of indexing i
 });
 
 // --- 2. vanished-folder scoped wipe (A-4 asymmetry) ---
-test('a vanished folder does the scoped deleteCachedFolder WITHOUT deleteSearchFolder (A-4 asymmetry)', () => {
+test('a vanished folder does the scoped deleteCachedFolder WITHOUT a search delete (A-4 asymmetry)', () => {
   const w = setup();
   const id = 'bbbbbbbb-0000-4000-8000-000000000002';
   try {
@@ -183,8 +176,6 @@ test('a vanished folder does the scoped deleteCachedFolder WITHOUT deleteSearchF
     assert.equal(w.db._rec.deleteCachedFolder.length, 1, 'deleteCachedFolder ran exactly once');
     assert.deepEqual(w.db._rec.deleteCachedFolder[0].folder, w.folder);
     assert.ok(w.db._rec.deleteCachedFolder[0].scope, 'and it was scoped (claudeStoreScope)');
-    assert.equal(w.db._rec.deleteSearchFolder.length, 0,
-      'deleteSearchFolder is deliberately NOT called on the vanished-folder branch (A-4)');
     assert.equal(w.db._cache.has(id), false, 'the cache row is gone');
     assert.equal(w.db._search.has(id), true, 'the search entry is deliberately left (the pre-existing orphan)');
   } finally { cleanup(w); }

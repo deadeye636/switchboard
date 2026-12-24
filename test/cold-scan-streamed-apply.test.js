@@ -23,6 +23,7 @@ const storeIndexer = require('../src/backends/claude/store-indexer');
 const backends = require('../src/backends');
 const sessionBackends = require('../src/session/session-backends');
 const { encodeProjectPath } = require('../src/session/encode-project-path');
+const { fakeTurnReports } = require('./helpers/turn-reports');
 
 function makeFakeDb(onUpsert) {
   const cache = new Map();
@@ -32,8 +33,6 @@ function makeFakeDb(onUpsert) {
   return {
     _cache: cache, _folderMeta: folderMeta,
     deleteCachedFolder(folder) { for (const [id, r] of [...cache]) if (r.folder === folder) cache.delete(id); },
-    deleteSearchFolder(folder) { for (const [id, e] of [...search]) if (e.folder === folder) search.delete(id); },
-    getFolderLineage() { return []; },
     getCachedByFolder() { return []; },
     upsertCachedSessions(sessions) {
       for (const s of sessions) cache.set(s.sessionId, { ...s });
@@ -41,7 +40,7 @@ function makeFakeDb(onUpsert) {
     },
     deleteCachedSession(id) { cache.delete(id); },
     deleteSearchSession(id) { search.delete(id); },
-    upsertSearchEntries(entries) { for (const e of entries) search.set(e.id, e); },
+    applyTurnReports: fakeTurnReports(search),
     replaceSessionMetrics() {},
     setFolderMeta(folder, projectPath, indexMtimeMs) { folderMeta.set(folder, { folder, projectPath, indexMtimeMs }); },
     getFolderMeta(folder) { return folderMeta.get(folder) || null; },

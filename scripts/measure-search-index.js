@@ -9,7 +9,7 @@
 //
 // Usual order: extract, summary, build, query, append, clean. `size` adds the app's index of today, `check` compares two
 // ways of reading turns. `fill` builds the index of the REAL store module from the parsers' reports; `query` and `append` measure it
-// as `--index=store`.
+// as `--index=store`. `upgrade` runs the app's own scans over a copy of a database, as the first launch after an update does.
 //
 // THE OUTPUT FOLDER HOLDS TRANSCRIPT TEXT. The extract and the indexes contain what you and the agent wrote, so --out is
 // required and refused inside a git checkout, an app data folder or a CLI's store. `clean` removes the files this script
@@ -63,12 +63,13 @@ const FILES = {
   append: 'search-measure-append.db',
 };
 // Folders of their own: `src/db/db.js` decides the file's name.
-const STORE_DIRS = { store: 'search-measure-store', append: 'search-measure-store-append' };
+const STORE_DIRS = { store: 'search-measure-store', append: 'search-measure-store-append', upgrade: 'search-measure-store-upgrade' };
 const STORE_DB = 'switchboard.db';
+const OVERLAY = 'session-backends.json';
 const INDEXES = ['all', 'main', 'today'];
 const SIDECARS = ['', '-wal', '-shm', '-journal'];
 const OWN_FILES = [...SHARDS.map(FILES.extract), ...INDEXES.map(FILES.index), FILES.appCopy, FILES.append,
-  ...Object.values(STORE_DIRS).map((d) => path.join(d, STORE_DB))]
+  ...Object.values(STORE_DIRS).map((d) => path.join(d, STORE_DB)), path.join(STORE_DIRS.upgrade, OVERLAY)]
   .flatMap((name) => SIDECARS.map((s) => name + s));
 
 /** A refusal in this script's own words. Its message is printed; any other error's is not, it may quote a path. */
@@ -81,9 +82,14 @@ function usage() {
   extract --out=<dir>                   read every transcript into <dir>, one row per turn (two processes, shows progress)
   summary --out=<dir>                   volume of the extract: sessions, turns, text, lengths against the index limits
   size    --out=<dir> --db=<file>       copy an app database into <dir> and report its size and its search tables
-  build   --out=<dir> [--index=<name>]  build an index: all (default), main (no subagents) or today (the texts the app
-                                        has indexed now, from the copy \`size\` made)
+  build   --out=<dir> [--index=<name>]  build an index: all (default), main (no subagents) or today (the texts an app
+                                        from before #951 had indexed, from the copy \`size\` made)
   fill    --out=<dir>                   build the index of the app's own store module from what its parsers report
+  upgrade --out=<dir> --db=<file> [--kill=scan|pieces|filler]
+                                        copy an app database into <dir> and bring it up to date with the app's own scans over the
+                                        real transcripts: time to filled, the blocks of the main thread, and whether what the user
+                                        owns is unchanged. --kill ends the process at that point; --again=1 instead of --db goes on
+                                        with the same copy
   query   --out=<dir> [--index=<name>]  time searches on one index, or on every one there is; \`app\` is the copy itself,
                                         \`store\` what \`fill\` built (asked only by name)
   append  --out=<dir> [--index=<name>]  time growing sessions on a scratch copy of index all (default), main or store
@@ -712,6 +718,101 @@ async function fill(dir) {
   app.closeDb();
 }
 
+/** The rows the user owns, as a count and a hash per table. */
+function ownedRows(db) {
+  const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").pluck().all()
+    .filter((t) => /^(session_meta|project_meta|bookmarks|tags?|session_tags|project_tags|tag_defs|tasks|session_change_entry|saved_variables|settings|session_timeline)$/.test(t));
+  return Object.fromEntries(tables.map((t) => {
+    const rows = db.prepare(`SELECT * FROM ${t}${t === 'settings' ? " WHERE key <> 'searchTurnsFilled'" : ''}`).raw().all().map((r) => JSON.stringify(r)).sort();
+    return [t, `${rows.length} ${hashOf(rows.join('\n')).slice(0, 10)}`];
+  }));
+}
+
+/** The first launch after an update, without the app: the modules `src/main.js` wires, the real worker threads, the real transcripts. */
+async function upgrade(dir, opts) {
+  if (opts.kill && !['scan', 'pieces', 'filler'].includes(opts.kill)) throw new Refusal('--kill is scan, pieces or filler.');
+  const folder = path.join(dir, STORE_DIRS.upgrade);
+  if (!opts.again) {
+    if (!opts.db || !fs.existsSync(path.resolve(opts.db))) throw new Refusal('--db=<file> is required.');
+    fs.mkdirSync(folder, { recursive: true });
+    removeDb(dir, path.join(STORE_DIRS.upgrade, STORE_DB));
+    await copyDatabase(path.resolve(opts.db), path.join(folder, STORE_DB));
+  } else if (!fs.existsSync(path.join(folder, STORE_DB))) throw new Refusal('There is no copy to go on with.');
+  const { app, db } = openStore(dir, 'upgrade');   // brings the schema up to date, so the comparison starts here
+  const owned = JSON.stringify(ownedRows(db));
+  const kill = () => { console.log(`killed: ${opts.kill}`); process.kill(process.pid, 'SIGKILL'); };
+  // Every pass of the event loop that took longer than 5 ms, and how long each batch of writes was.
+  const blocks = [];
+  const lanes = {};
+  let watching = true;
+  (function watch(last) { const now = performance.now(); if (now - last > 5) blocks.push(now - last); if (watching) setImmediate(watch, performance.now()); })(performance.now());
+  require('../src/perf').setSlowWorkLog({ info: (l) => { const m = /\[slow-work\] (\S+) held the main thread (\d+)ms/.exec(l); if (m && /apply/.test(m[1])) (lanes[m[1]] ||= []).push(+m[2]); } }, 0);
+
+  let failures = 0;
+  const quiet = { info() {}, debug() {}, silly() {}, warn() { failures++; }, error() { failures++; } };
+  const backends = require('../src/backends');
+  require('../src/backends/claude').setRoots([storeRoot.claude()]);
+  backends.init({ getGlobalSettings: () => app.getSetting('global') || {} });
+  require('../src/session/session-backends')._configureForTests({ filePath: path.join(folder, OVERLAY) });
+  const [plans, turns] = app.searchIndexRepair;
+  if (opts.kill === 'filler') { const next = turns.indexNext; let slices = 0; turns.indexNext = (n) => { if (++slices === 25) setImmediate(kill); return next(n); }; }
+  const repair = require('../src/app/search-repair').createSearchRepair({ repair: app.searchIndexRepair, log: quiet });
+  repair.resume();
+  app.setLeftOverListener((work) => repair.noteWaiting(work));
+  const cache = require('../src/index/session-cache');
+  const client = require('../src/index/index-worker-client');
+  const writes = require('../src/index/index-writes');
+  const state = require('../src/app/search-fill').createSearchFill({
+    getSetting: app.getSetting, setSetting: app.setSetting, hasOldSessionRows: app.hasSearchSessions,
+    retireOldRows: () => { app.emptySearchSessions(); repair.noteWaiting({ toIndex: 1 }, plans); },
+    sessionsWithoutEntry: app.cachedWithoutEntry, oldEntry: app.getOldSearchSession, titleOf: (row) => writes.buildSearchEntry(row).title, carryOver: app.carryOver,
+    sessionsToCheck: app.cachedWithoutTurns, getBackend: (id) => backends.get(id), isRemovedProject: writes.isRemovedProject, markForReread: app.forgetParserVersion,
+    rereadFolder: cache.rereadFolder, markTurnsStale: app.markTurnsStale, deleteUncached: app.deleteUncachedTurns, indexWaiting: () => repair.run({ merge: false }),
+    rowsWaiting: () => turns.inspect().notIndexed, sessionsMissing: writes.turnsMissing, getAppQuitting: () => false, log: quiet,
+  });
+  let calls = 0;
+  const read = new Set();   // every session a scan wrote: a second start should read only what changed
+  const upsertCachedSessions = (rows) => { for (const r of rows) read.add(r.sessionId); return app.upsertCachedSessions(rows); };
+  const applyTurnReports = (entries) => {
+    const answer = app.applyTurnReports(entries);
+    if ((opts.kill === 'scan' && ++calls === 6) || (opts.kill === 'pieces' && entries[0].report && entries[0].report.to !== undefined)) setImmediate(kill);
+    return answer;
+  };
+  cache.init({
+    PROJECTS_DIR: storeRoot.claude(), activeSessions: new Map(), getMainWindow: () => null, log: quiet, db: { ...app, applyTurnReports, upsertCachedSessions, deleteSearchSession: app.deleteTurnSession },
+    onScanApplied: (failed) => state.noteScanApplied(failed), onTurnsMissed: (rows) => client.readInFull(rows), onTurnsUnread: (id) => state.noteUnread(id),
+  });
+  client.init({ PROJECTS_DIR: storeRoot.claude(), log: quiet, db: app, isAppQuitting: () => false, fullReconcilePosted: () => state.fullReconcilePosted() });
+
+  machineLoad();
+  const started = Date.now();
+  const [startMs] = timed(() => state.start());
+  const [listMs] = timed(() => cache.buildProjectsFromCache(false));
+  await cache.populateCacheViaWorker({ incremental: true });
+  const scanS = seconds(started);
+  await client.postReconcile();
+  const readS = seconds(started);
+  // A sweep the app would ask for by itself completes a state that is still open.
+  for (let i = 1; state.isPending() && i < 1200; i++) { await new Promise((done) => setTimeout(done, 100)); if (i % 100 === 0 && !repair.isIndexing()) client.postReconcile(); }
+  watching = false;
+  console.table([{ startMs: Math.round(startMs), listMs: Math.round(listMs), scanS, allReadS: readS, filledS: state.isPending() ? 'NOT FILLED' : seconds(started), sessionsRead: read.size, load: `${machineLoad()} %`, warnings: failures }]);
+  const spread = (v) => ({ ...ms(v), over50: v.filter((x) => x > 50).length, over100: v.filter((x) => x > 100).length });
+  console.table({ 'blocks over 5 ms': spread(blocks), ...Object.fromEntries(Object.entries(lanes).map(([k, v]) => [k, spread(v)])) });
+  await repair.run();
+  app.optimizeSearchIndex();
+  if (app.needsFullVacuum(app.freeSpace())) app.fullVacuum();
+  db.pragma('wal_checkpoint(TRUNCATE)');
+  const n = (sql) => db.prepare(sql).pluck().get();
+  console.table([{ afterUpkeepMB: MB(fs.statSync(app.DB_PATH).size), listed: n('SELECT count(*) FROM session_cache'), indexed: n('SELECT count(*) FROM search_session'),
+    withoutTranscript: n("SELECT count(*) FROM search_session WHERE through = 'carried'"),
+    listedWithoutTurns: n('SELECT count(*) FROM session_cache WHERE sessionId NOT IN (SELECT sessionId FROM search_session)'), turns: n('SELECT count(*) FROM search_turn WHERE turn >= 0 AND part = 0'), oldRows: app.hasSearchSessions() }]);
+  console.log(`out of step: ${JSON.stringify(app.searchIndexRepair.map((r) => r.inspect()))}`);
+  for (const t of ['search_fts', 'search_turn_fts']) db.prepare(`INSERT INTO ${t}(${t}, rank) VALUES('integrity-check', 1)`).run();   // throws when it is not sound
+  console.log(`both indexes are sound; what the user owns is ${JSON.stringify(ownedRows(db)) === owned ? 'unchanged' : 'CHANGED'}`);
+  client.terminate();
+  app.closeDb();
+}
+
 /** Take a file out of the system's cache. On Windows an unbuffered open does that, when nobody else holds the file. */
 function dropFromCache(file) {
   if (process.platform !== 'win32') return false;
@@ -1034,6 +1135,7 @@ const COMMANDS = {
   size: [size, ['out', 'db']],
   build: [build, ['out', 'index']],
   fill: [fill, ['out']],
+  upgrade: [upgrade, ['out', 'db', 'kill', 'again']],
   query: [query, ['out', 'index']],
   append: [append, ['out', 'index']],
   check: [check, ['a', 'b', 'every']],

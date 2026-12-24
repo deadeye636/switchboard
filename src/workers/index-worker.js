@@ -16,12 +16,16 @@
 // ran when it was off, were removed once the worker was validated in a live install. Main always spawns it.
 //
 // Protocol (see index-worker-client.js on the main side for the mirror image):
-//   IN  reconcile{reqId, roster, roots, folderMeta, removedSet, snapshot}  — the periodic sweep
-//       file{reqId, folder, path, projectPath, parentSessionId}            — the Claude watcher hot path
+//   IN  reconcile{reqId, roster, roots, folderMeta, removedSet, snapshot, recheck} — the periodic sweep; `recheck`: folders to look
+//                                                                            into whatever their stamp says (#951)
+//       file{reqId, folder, path, projectPath, parentSessionId, forceChanges} — the Claude watcher hot path; `forceChanges`: read in full
 //       immediate{...file payload...}                                      — same, PRIORITY (jumps the queue)
 //       rebuild{reqId, roster, roots, folderMeta, removedSet, snapshot}    — force re-parse (B-4, async)
 //       rootCacheReset{}                                                   — clear the worker's _rootCache (F4)
 //   OUT reply{reqId, kind:'reconcile'|'rebuild', claude:[{folder, reply}], examined:[folder] (#881), backends:[{backendId, reply, storeMissing}]}
+//       reply{..., part:true}                                              — the same, ahead of the last one (#951, reply-parts.js): a large
+//                                                                            sweep comes in several. An entry whose rows are not all in it has
+//                                                                            `reply: {sessions, more: true}` and, for Claude, `projectPath`
 //       reply{reqId, kind:'file', session, sessionId}
 //
 // Each per-folder / per-backend `reply` is byte-for-byte what parseClaudeFolder / parseBackendSessions
@@ -37,6 +41,7 @@ const { getFolderIndexState } = require('../index/folder-index-state');
 const { deriveProjectPath, _resetRootCache } = require('../session/derive-project-path');
 const { parseClaudeFolder, parseClaudeFile } = require('../backends/claude/folder-parse');
 const { parseBackendSessions } = require('../backends/parse');
+const { partsOf, loadOf } = require('./reply-parts');
 // The registry — Electron-free at load (the #199 precondition). Used ONLY to resolve an Axis-B descriptor
 // by id from the roster main posts; the worker NEVER calls backends.list() (B-1: a worker has no injected
 // settings, so list() would fall back to Claude-only).
@@ -63,8 +68,10 @@ function runClaudeReconcile(args) {
 // The same sweep, with the folders it really LOOKED at (#881): `examined` holds a folder only when it was
 // listed and its gate saw a real mtime. A store root that could not be read examines nothing, and a folder
 // whose stat failed reads as mtime 0 — "current" to the gate, but not looked at. Main releases a handed-over
-// folder only for what is in `examined`.
-function sweepClaude({ roots, folderMeta, removedSet, snapshot, force }) {
+// folder only for what is in `examined`. With `emit` each entry is handed on as soon as it is parsed, and `out` stays empty.
+// `recheck` names folders whose stamp is not to be trusted (`handedOver` in the Claude indexer): each of their files is compared with
+// its row, and only one that differs is read.
+function sweepClaude({ roots, folderMeta, removedSet, snapshot, force, recheck }, emit) {
   const out = [];
   const examined = [];
   const projectsDir = roots && roots.claude;
@@ -77,6 +84,7 @@ function sweepClaude({ roots, folderMeta, removedSet, snapshot, force }) {
       .map(d => d.name);
   } catch { return { out, examined }; }
 
+  const unproven = new Set(recheck || []);
   const removed = removedSet instanceof Set ? removedSet : new Set(removedSet || []);
   const byFolder = (snapshot && snapshot.claudeByFolder) || {};
 
@@ -90,7 +98,7 @@ function sweepClaude({ roots, folderMeta, removedSet, snapshot, force }) {
     // number, so the folder may look current while it is not — then it was not looked at (#879).
     if (indexMtimeMs > 0 && state.complete) examined.push(folder);
     const meta = folderMeta && folderMeta[folder];
-    if (!force && meta && indexMtimeMs <= (meta.indexMtimeMs || 0)) continue;
+    if (!force && !unproven.has(folder) && meta && indexMtimeMs <= (meta.indexMtimeMs || 0)) continue;
 
     // --- snapshot gather (fs + the posted cache, no DB) ---
     const exists = fs.existsSync(folderPath);
@@ -116,7 +124,8 @@ function sweepClaude({ roots, folderMeta, removedSet, snapshot, force }) {
       folder, folderPath, exists, projectPath, removed: isRemoved,
       cachedMap, cachedByFilePath, indexMtimeMs,
     });
-    out.push({ folder, reply });
+    if (emit) emit({ folder, reply });
+    else out.push({ folder, reply });
   }
   return { out, examined };
 }
@@ -186,20 +195,38 @@ function unreadableBackendReply() {
 
 // --- request handling ------------------------------------------------------------------------------
 
-function handleReconcile(msg, kind) {
+// `post` takes the parts that go ahead of the answer, so that no message is larger than main can unpack in passing (#951). Without
+// it the answer holds everything.
+function handleReconcile(msg, kind, post) {
   const roster = msg.roster || {};
   const force = kind === 'rebuild' || !!msg.force;
-  const swept = roster.claudeEnabled
-    ? sweepClaude({ roots: msg.roots, folderMeta: msg.folderMeta, removedSet: msg.removedSet, snapshot: msg.snapshot, force })
-    : { out: [], examined: [] };
-  const claude = swept.out;
-  const axisB = Array.isArray(roster.axisB) ? roster.axisB : [];
-  const backendsOut = axisB.map(id => runBackendReconcile(id, { snapshot: msg.snapshot, force }));
-  return { type: 'reply', reqId: msg.reqId, kind, claude, examined: swept.examined, backends: backendsOut };
+  let part = { claude: [], backends: [] };
+  let load = 0;
+  const send = (content) => post({ type: 'reply', reqId: msg.reqId, kind, part: true, claude: [], backends: [], ...content });
+  const emit = (list) => (entry) => {
+    if (!post) { part[list].push(entry); return; }
+    const parts = partsOf(entry.reply.sessions);
+    const last = parts.pop();
+    for (const sessions of parts) send({ [list]: [{ ...entry, projectPath: stampedPath(entry), reply: { sessions, more: true } }] });
+    part[list].push({ ...entry, reply: { ...entry.reply, sessions: last } });
+    load += loadOf(last);
+    if (load < 1) return;
+    send(part);
+    part = { claude: [], backends: [] };
+    load = 0;
+  };
+  const { examined } = roster.claudeEnabled
+    ? sweepClaude({ roots: msg.roots, folderMeta: msg.folderMeta, removedSet: msg.removedSet, snapshot: msg.snapshot, force, recheck: msg.recheck }, emit('claude'))
+    : { examined: [] };
+  for (const id of Array.isArray(roster.axisB) ? roster.axisB : []) emit('backends')(runBackendReconcile(id, { snapshot: msg.snapshot, force }));
+  return { type: 'reply', reqId: msg.reqId, kind, examined, ...part };
 }
 
+// The project a folder stands for, which main asks about before it writes the rows; a part has no stamp to read it from.
+const stampedPath = ({ folder, reply }) => ((reply.folderStamps || []).find((st) => st.folder === folder) || {}).projectPath;
+
 function handleFile(msg) {
-  const parsed = parseClaudeFile(msg.path, msg.folder, msg.projectPath, { parentSessionId: msg.parentSessionId });
+  const parsed = parseClaudeFile(msg.path, msg.folder, msg.projectPath, { parentSessionId: msg.parentSessionId, forceChanges: msg.forceChanges === true });
   return { type: 'reply', reqId: msg.reqId, kind: 'file', session: parsed.session, sessionId: parsed.sessionId };
 }
 
@@ -209,8 +236,8 @@ function handleFile(msg) {
 function runRequest(msg) {
   try {
     switch (msg.type) {
-      case 'reconcile': return parentPort.postMessage(handleReconcile(msg, 'reconcile'));
-      case 'rebuild':   return parentPort.postMessage(handleReconcile(msg, 'rebuild'));
+      case 'reconcile':
+      case 'rebuild':   return parentPort.postMessage(handleReconcile(msg, msg.type, (part) => parentPort.postMessage(part)));
       case 'file':
       case 'immediate': return parentPort.postMessage(handleFile(msg));
       case 'rootCacheReset':

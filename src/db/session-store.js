@@ -341,11 +341,8 @@ function getCachedByFolder(folder, scope) {
   return normalizeCacheRows(prepScoped(sql).all(folder, ...c.params));
 }
 
-// The lineage links a folder's rows carry (#272). The cold-scan folder wipe DELETES the rows and
-// re-inserts them, which turns cacheUpsert's lineage COALESCE (:71-72) into an INSERT — so a SOFT
-// lineage that resolveLineage cannot rebuild (a /clear child has no on-disk parent) is dropped.
-// applyIndexResults reads this BEFORE the wipe and re-merges it onto the re-inserted rows, keeping
-// the same "the full scan does not wipe recorded lineage" promise the incremental upsert makes.
+// The lineage links a folder's rows carry (#272). The Changes group asks for them
+// (`src/app/session-changes.js`). No scan does: since #951 none wipes a folder's rows, and cacheUpsert's COALESCE keeps the links.
 // Scoped like deleteCachedFolder so a Claude sweep never reads a Codex row's lineage.
 function getFolderLineage(folder, scope) {
   const c = backendScopeClause(scope);

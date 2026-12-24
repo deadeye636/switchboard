@@ -113,6 +113,12 @@ function queue() {
   });
 }
 
+/**
+ * Ask for a sweep that nobody is waiting for (#951): a folder has to be looked at again. At once in an app that has not swept for a while,
+ * else when the floor is over, so what fails on every sweep costs one per floor and not a loop.
+ */
+function queueLater() { if (!isAppQuitting()) armFloor(Date.now()); }
+
 // No teardown entry point on purpose: the floor timer is unref'd, its callback checks `isAppQuitting`,
 // and `postReconcile` checks it again. A quit that lands between the two is already covered twice, and a
 // third guard would be a ctx entry and a lifecycle step for a timer that cannot write anything.
@@ -120,6 +126,7 @@ function queue() {
 module.exports = {
   init,
   queue,
+  queueLater,
   ECHO_WINDOW_MS,
   MIN_INTERVAL_MS,
   // exposed for tests: drive the decision without waiting out real intervals. `lastSweepAt = 0` is also

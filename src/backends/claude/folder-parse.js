@@ -100,8 +100,7 @@ function newestSessionStart(folderPath) {
 //   skippedIds      — the #155 skip-path markPersisted ids (empty for Claude's loop; carried for shape)
 //   folderStamps    — [{folder, projectPath, indexMtimeMs}] for EVERY visited folder incl. removed /
 //                     no-projectPath / vanished-with-projectPath, or the sweep gate re-trips every tick
-//   vanishedFolders — folder gone at walk time; main does the scoped cached-folder delete WITHOUT the
-//                     matching search-folder delete (the A-4 asymmetry)
+//   vanishedFolders — folder gone at walk time; main deletes its cached rows, scoped, and leaves the search to the next launch (A-4)
 //   storeProjects   — [{projectPath, newestAt, startedAt}] for a REMOVED folder; main replays
 //                     noteStoreProject (drop it and storeProjectPaths empties → syncRegistry breaks the
 //                     #167 bring-back). `startedAt` is what the TOMBSTONE is judged on (#575)
@@ -116,11 +115,9 @@ function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, c
   };
   const stampMtimeMs = () => (indexMtimeMs != null ? indexMtimeMs : getFolderIndexMtimeMs(folderPath));
 
-  // VANISHED-FOLDER branch (#199 step-4 footnote A-4): report it so main does the EXACT asymmetric delete —
-  // deleteCachedFolder WITHOUT deleteSearchFolder. A pre-existing FTS-orphan asymmetry: the cache-first
-  // order makes a scoped search wipe impossible here anyway (the scoped FTS delete resolves backendId
-  // through the very rows this deletes). Routing it through the sink's search-first wipeFolders would
-  // CHANGE behaviour (arguably fix the orphan) — kept as-is to stay behaviour-identical.
+  // VANISHED-FOLDER branch (#199 step-4 footnote A-4): report it, and main deletes the folder's cached rows (`deleteCachedFolder`) without
+  // the search. The text of those sessions then has no cached row, and the check of the next launch takes it out
+  // (`deleteUncachedTurns`, #951).
   if (!exists) {
     reply.vanishedFolders.push(folder);
     reply.changed = true;
@@ -220,11 +217,12 @@ function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, c
 //               stale memo is already dropped here, mirroring the old refreshFile behaviour.
 //   sessionId — session.sessionId when there is one, else null (convenience for main).
 //   next      — the retained parse state that was just remembered (null on a null read).
-// Known gap (#870, spec 47 "Known gaps"): this lane cannot see that a session row was dropped, so a row it re-creates
-// from a still-alive memo carries no `changes` until the next settled edit, commit or push, a restart or a parser bump.
-function parseClaudeFile(filePath, folder, projectPath, { parentSessionId } = {}) {
+//
+// This lane cannot see that a session row was dropped while its memo is alive. The search index does: the report builds on turns it does
+// not hold, and main posts the file again with `forceChanges`, which reads it in full, the turns and the `changes` (#870) both.
+function parseClaudeFile(filePath, folder, projectPath, { parentSessionId, forceChanges = false } = {}) {
   const prev = _fileReadState.get(filePath) || null;
-  const res = sessionReader.readSessionFileIncremental(filePath, folder, projectPath, { parentSessionId }, prev);
+  const res = sessionReader.readSessionFileIncremental(filePath, folder, projectPath, { parentSessionId, forceChanges }, prev);
   if (!res) {
     // null = file not yet a valid session or became invalid. Drop any existing memo so the next touch
     // starts from a clean full read (mirrors refreshFile).

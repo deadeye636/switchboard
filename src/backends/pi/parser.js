@@ -42,7 +42,9 @@ const { messagesOfEntries } = require('./turn-digest');
 // 9 (#870): emits the session changes aggregate.
 // 10 (#870): push events carry the pushed SHA.
 // 11 (#933): `usage` entries (cache warming, `pi.appendUsage()`) count in the session's tokens and cost.
-const PARSER_SCHEMA_VERSION = 11;
+// 12 (#951): the session's text goes to the search index turn by turn (`searchTurns`): what the user and the agent wrote, no tool
+// output, thinking or summaries.
+const PARSER_SCHEMA_VERSION = 12;
 
 const FINGERPRINT_BYTES = 64;
 
@@ -61,7 +63,6 @@ function createParseState() {
     userMessageCount: 0,
     largestUserPromptWords: 0,
     summary: '',
-    textParts: [],
     inputTokens: 0,
     outputTokens: 0,
     cacheReadTokens: 0,
@@ -246,7 +247,6 @@ function applyEntry(st, entry) {
         const words = countWords(text);
         if (words > st.largestUserPromptWords) st.largestUserPromptWords = words;
         if (!st.summary && text.trim()) st.summary = text.trim().slice(0, 200);
-        if (text) st.textParts.push(text);
         // A user turn is a message, but carries no tokens and no model of its own.
         if (at.date) metricBucket(st, at, st.model).messageCount++;
         break;
@@ -254,7 +254,6 @@ function applyEntry(st, entry) {
 
       if (m.role !== 'assistant') break;
       st.messageCount++;
-      if (text) st.textParts.push(text);
       if (typeof m.model === 'string' && m.model) st.model = m.model;
       if (typeof m.provider === 'string' && m.provider) st.provider = m.provider;
       st.lastStopReason = typeof m.stopReason === 'string' ? m.stopReason : null;
@@ -368,8 +367,6 @@ function visibleState(st) {
       continue;
     }
     if (entry.type === 'compaction' || entry.type === 'branch_summary') {
-      const text = entry.summary || '';
-      if (text) out.textParts.push(text);
       const at = bucketFromIso(entry.timestamp, null);
       const bucket = at.date ? metricBucket(out, at, out.model) : null;
       applyUsageTotals(out, entry.usage, bucket);
@@ -393,11 +390,6 @@ function visibleState(st) {
       applyUsageTotals(out, entry.usage, at.date ? metricBucket(out, at, model) : null);
       continue;
     }
-    if (entry.type === 'custom_message') {
-      const text = messageText({ content: entry.content });
-      if (text) out.textParts.push(text);
-      continue;
-    }
     if (entry.type === 'message') applyMessageToVisible(out, entry);
   }
   return out;
@@ -415,7 +407,6 @@ function applyMessageToVisible(st, entry) {
     const words = countWords(text);
     if (words > st.largestUserPromptWords) st.largestUserPromptWords = words;
     if (!st.summary && text.trim()) st.summary = text.trim().slice(0, 200);
-    if (text) st.textParts.push(text);
     if (at.date) metricBucket(st, at, st.model).messageCount++;
     st.lastRole = 'user';
     return;
@@ -423,7 +414,6 @@ function applyMessageToVisible(st, entry) {
 
   if (m.role === 'assistant') {
     st.messageCount++;
-    if (text) st.textParts.push(text);
     if (typeof m.model === 'string' && m.model) st.model = m.model;
     if (typeof m.provider === 'string' && m.provider) st.provider = m.provider;
     st.lastStopReason = typeof m.stopReason === 'string' ? m.stopReason : null;
@@ -445,7 +435,6 @@ function applyMessageToVisible(st, entry) {
   }
 
   if (m.role === 'toolResult' || m.role === 'bashExecution' || m.role === 'custom' || m.role === 'branchSummary' || m.role === 'compactionSummary') {
-    if (text) st.textParts.push(text);
     const bucket = at.date ? metricBucket(st, at, st.model) : null;
     applyUsageTotals(st, m.usage, bucket);
     st.lastRole = m.role;
@@ -486,7 +475,6 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
     messageCount: visible.messageCount,
     userMessageCount: visible.userMessageCount,
     largestUserPromptWords: visible.largestUserPromptWords,
-    textContent: visible.textParts.join('\n'),   // FTS5 body
     slug: null, customTitle: visible.sessionName || null, aiTitle: null,
     startedAt: visible.startedAt,
     lastEntryAt: visible.lastEntryAt,
@@ -555,7 +543,6 @@ function parseSessionIncremental(handle, opts = {}, prev = null) {
     } catch { ok = false; } finally { fs.closeSync(fd); }
     if (ok) {
       st = { ...createParseState(), ...prev.state };
-      st.textParts = Array.isArray(prev.state.textParts) ? prev.state.textParts.slice() : [];
       st.entries = Array.isArray(prev.state.entries) ? prev.state.entries.slice() : [];
       start = prev.offset;
     }

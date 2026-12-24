@@ -19,10 +19,9 @@
 // are cleared; an EMPTY list is the unconditional full scan every caller but the cold start asks for.
 //
 // What the gate costs is real and is not a rounding error: a skipped folder keeps whatever drift it had.
-// The reconcile prunes a deleted transcript, but an FTS entry orphaned there stays orphaned, because the
-// folder-scoped search wipe rides on the apply this skips, and the folder's `projectPath` is the stored
-// one rather than a freshly derived one. Both are repaired by the full pass — the rebuild action, a
-// recreated FTS table — which is why that pass stays unconditional.
+// The reconcile prunes a deleted transcript, but the folder's `projectPath` is the stored one rather than a
+// freshly derived one. That is repaired by the full pass — the rebuild action, a recreated FTS table —
+// which is why that pass stays unconditional.
 //
 // The second gate (#879) is for the two kinds of folder that hold NO rows, so the rows-and-parser-version
 // rule above cannot clear them: a REMOVED project's folder (its rows are purged and never written back) and
@@ -47,7 +46,9 @@
 //                                                        {folder, projectPath, sessions, indexMtimeMs}, or for a
 //                                                        removed project {folder, projectPath, sessions: [],
 //                                                        indexMtimeMs, removed: true, storeProject:
-//                                                        {newestAt, startedAt}} — heads only, no rows
+//                                                        {newestAt, startedAt}} — heads only, no rows. A large folder
+//                                                        comes in several (#951, reply-parts.js): `more: true` on all but
+//                                                        the last, which carries `ids`, every session id of the folder
 //       {ok:true, folders, skipped}                    — the stream is complete
 //       {ok:false, status, rootUnreadable}             — the scan failed; `rootUnreadable` when the store root could not be listed (#951)
 const { parentPort, workerData } = require('worker_threads');
@@ -61,6 +62,7 @@ const { readFolderSessions } = require('../backends/claude/folder-reader');
 const { deriveProjectPath } = require('../session/derive-project-path');
 const { newestSessionStart } = require('../backends/claude/folder-parse');
 const { shouldSkipFolder } = require('./scan-gate');
+const { partsOf } = require('./reply-parts');
 
 const PROJECTS_DIR = workerData.projectsDir;
 // The folders main has cleared for skipping (handed to the reconcile); everything else is read in full.
@@ -121,7 +123,14 @@ try {
     if (result === SKIPPED) { skipped++; continue; }
     // Post it NOW rather than collecting it: main applies this folder while we read the next one, and
     // its DB writes are one folder long instead of the whole store (#567).
-    if (result) { parentPort.postMessage({ type: 'folder', result }); posted++; }
+    if (result) {
+      const parts = partsOf(result.sessions);
+      const last = parts.pop();
+      const ids = parts.length ? result.sessions.map((s) => s.sessionId) : undefined;
+      for (const sessions of parts) parentPort.postMessage({ type: 'folder', result: { ...result, sessions, more: true } });
+      parentPort.postMessage({ type: 'folder', result: { ...result, sessions: last, ids } });
+      posted++;
+    }
   }
   parentPort.postMessage({ ok: true, folders: posted, skipped });
 } catch (err) {

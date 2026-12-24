@@ -14,6 +14,7 @@ const path = require('node:path');
 const pi = require('../src/backends/pi');
 const parser = require('../src/backends/pi/parser');
 const { deriveState, deriveStateFromFileTail, ACTIVITY_WINDOW_MS } = require('../src/backends/pi/state');
+const { textOf } = require('./helpers/turn-reports');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'pi-session.jsonl');
 
@@ -51,7 +52,7 @@ test('tokens are summed across providers; the title is the first real prompt', (
   assert.strictEqual(row.inputTokens, 1628 + 111 + 151);
   assert.strictEqual(row.outputTokens, 7 + 29 + 10);
   assert.strictEqual(row.cacheReadTokens, 1536 + 1536);
-  assert.match(row.textContent, /I am from OpenAI/, 'the assistant text is in the FTS body');
+  assert.match(textOf(row), /I am from OpenAI/, 'the assistant text is in the FTS body');
 });
 
 test('cost: usage.cost is an OBJECT (.total), summed into an ESTIMATE — never a settled amount', () => {
@@ -83,8 +84,8 @@ test('Pi tree parsing follows the current leaf and uses session_info as the titl
     assert.strictEqual(row.userMessageCount, 2);
     assert.strictEqual(row.model, 'new-model');
     assert.strictEqual(row.inputTokens, 20, 'usage comes from the active branch only');
-    assert.match(row.textContent, /new branch answer/);
-    assert.doesNotMatch(row.textContent, /old branch answer/);
+    assert.match(textOf(row), /new branch answer/);
+    assert.doesNotMatch(textOf(row), /old branch answer/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -151,7 +152,7 @@ test('Pi usage entries (cache warming, appendUsage) count in tokens and cost, un
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('Pi compaction and custom messages contribute searchable active-branch text', () => {
+test('Pi: what a compaction retained is searched, its summary and an extension\'s message are not (#951)', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-compact-'));
   const id = 'dddd4444-0000-4000-8000-000000000004';
   const p = path.join(dir, `2026-07-12T10-10-00-000Z_${id}.jsonl`);
@@ -164,9 +165,7 @@ test('Pi compaction and custom messages contribute searchable active-branch text
     ].join('\n') + '\n');
 
     const row = parser.parseSession(handleFor(p));
-    assert.match(row.textContent, /compact summary text/);
-    assert.match(row.textContent, /retained answer/);
-    assert.match(row.textContent, /extension context text/);
+    assert.equal(textOf(row), 'before compaction\nretained answer');
     assert.strictEqual(row.model, 'retained-model');
     assert.ok(Math.abs(row.estimatedCostUsd - 0.01) < 1e-9);
 

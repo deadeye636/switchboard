@@ -117,6 +117,23 @@ test('an echo arriving with no sweep for longer than the floor runs anyway', asy
   assert.equal(w.posts.length, 1, 'the floor let the safety net through');
 });
 
+test('a sweep nobody waits for runs at once in a quiet app and otherwise when the floor is over', async () => {
+  const w = boot();
+  await prime(w);
+  indexSweep.queueLater();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual([w.posts.length, indexSweep._floorArmed()], [0, true], 'one ran just now');
+  indexSweep._reset();
+  indexSweep.queueLater();
+  indexSweep.queueLater();
+  await new Promise((done) => setTimeout(done, 20));
+  assert.deepEqual([w.posts.length, indexSweep._floorArmed()], [1, false]);
+  indexSweep._reset();
+  w.state.quitting = true;
+  indexSweep.queueLater();
+  assert.equal(indexSweep._floorArmed(), false);
+});
+
 test('a quit does not let an owed sweep write into a closing database', async () => {
   const w = boot();
   await prime(w);

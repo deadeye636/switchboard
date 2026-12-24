@@ -89,7 +89,8 @@ truncated texts, `tools` is a map of tool name to count for that turn (the calls
 **What a turn is** (#951, one rule for every backend, `opensTurn` in `src/session/turn-view.js`): it opens at a message the
 user wrote that has text, and holds everything up to the next one. Turn 0 is what comes before the first. A line in the
 user's role that the user did not write (a compaction summary, a command's output, an interruption) joins the turn it stands
-in, on the assistant's side; its backend marks it `opens: false`. In a subagent's transcript the parent's prompt opens the turn.
+in, on the assistant's side; its backend marks it `opens: false`. What a `!` command printed is tool output and left out, for Claude as for Codex
+(#951); the command stays. In a subagent's transcript the parent's prompt opens the turn.
 On Hermes `readSession` includes the turns a compaction archived, although the message viewer shows the live rows only.
 `partial: true` means older history exists that this call did not read. It is always present, because a reader
 that looks only at the end of a transcript cannot tell "this is the whole session" from "this is the end of it"
@@ -109,15 +110,15 @@ were left out) and `note` (the limit below). The intended order is search, then 
 descriptions say so.
 
 - **The scope is part of the query.** The reader derives the same list `listSessions` shows (project, no subagents, no
-  archived rows, the filters) and hands those ids to the index. The sidebar's search takes the best 50 rows of all projects;
+  archived rows, the filters) and hands those ids to the index. The sidebar's search takes the best rows of all projects (50 when this was measured, 200 since #951);
   filtered afterwards, that loses hits. Measured on one real index: for one common word none of the 100 hits of the largest
   project was among those 50. The bounded query took 2 to 17 ms.
 - **The caller's own session is left out** (seen with a real model, 2026-12-23): it holds the question, so it matched the
   words being looked for and was once the only hit.
 - **A failed search is an error, never an empty list.** The worker client answers `null` for a lost, timed out or failed
-  query. A timeout has no main-thread fallback. An index with no session in it yet (being
-  rebuilt after an upgrade) is a failure too, and so is one that a repair is filling again (#959); one that is half
-  rebuilt after an upgrade is not recognised.
+  query. A timeout has no main-thread fallback. While the index is built after an
+  update the answer is that it is being built. While a repair or a large write is still being indexed the search answers and
+  its `note` says that text may be missing (#951, spec 54).
 - **The query is one phrase.** The index is made of trigrams, so under three characters nothing can match, and the cap is
   `FTS_QUERY_MAX_CHARS`. A longer query is refused; the sidebar cuts it.
   A phrase does not match across a line break of the transcript, although the excerpt is shown on one line.

@@ -382,6 +382,8 @@ description:
   reportsChanges: true,
   // The parser reports the session's text per turn into `row.searchTurns` (#951, `../turn-text.js`).
   reportsTurns: true,
+  // What to keep of the search text from before #951 where only that is left (the transcript is gone).
+  keepOldSearchText: (text) => require('./turn-digest').dropPrinted(text),
   // Spec 48 (#877): measured (T1) `cached_input_tokens` is a subset of `input_tokens`. The parser writes no `costStatus`.
   cacheAccounting: 'included',
   costSettled: () => false,

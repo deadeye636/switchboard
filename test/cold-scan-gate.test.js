@@ -34,6 +34,7 @@ const backends = require('../src/backends');
 const sessionBackends = require('../src/session/session-backends');
 const { encodeProjectPath } = require('../src/session/encode-project-path');
 const { getFolderIndexMtimeMs } = require('../src/index/folder-index-state');
+const { fakeTurnReports } = require('./helpers/turn-reports');
 
 const CLAUDE_PARSER_VERSION = backends.get('claude').PARSER_SCHEMA_VERSION;
 
@@ -48,8 +49,6 @@ function makeFakeDb(onUpsert) {
   return {
     _cache: cache, _folderMeta: folderMeta, _search: search,
     deleteCachedFolder(folder) { for (const [id, r] of [...cache]) if (r.folder === folder) cache.delete(id); },
-    deleteSearchFolder(folder) { for (const [id, e] of [...search]) if (e.folder === folder) search.delete(id); },
-    getFolderLineage() { return []; },
     getCachedByFolder(folder) { return [...cache.values()].filter(r => r.folder === folder); },
     forgetParserVersion(ids) { for (const id of ids) cache.get(id).parserVersion = null; },
     upsertCachedSessions(sessions) {
@@ -58,7 +57,7 @@ function makeFakeDb(onUpsert) {
     },
     deleteCachedSession(id) { cache.delete(id); },
     deleteSearchSession(id) { search.delete(id); },
-    upsertSearchEntries(entries) { for (const e of entries) search.set(e.id, e); },
+    applyTurnReports: fakeTurnReports(search),
     replaceSessionMetrics() {},
     setFolderMeta(folder, projectPath, indexMtimeMs) { folderMeta.set(folder, { folder, projectPath, indexMtimeMs }); },
     getFolderMeta(folder) { return folderMeta.get(folder) || null; },
@@ -702,14 +701,20 @@ test('the cold-scan worker treats an incomplete mtime walk of a stamped removed 
   }
 });
 
-test('a cold scan that reads a folder in full releases it from the hand-over', async () => {
+test('a folder that was handed over is released by the reconcile behind the scan, also when a cold scan read it in full', async () => {
   const w = setup(2);
   try {
     await sessionCache.populateCacheViaWorker();
     await sessionCache.populateCacheViaWorker({ incremental: true });
     assert.equal(storeIndexer.handedOverSnapshot().length, 2, 'both folders were handed over');
     await sessionCache.populateCacheViaWorker();   // full pass reads them
-    assert.deepEqual(storeIndexer.handedOverSnapshot(), []);
+    // Its rows are of the moment it was read, so only a reconcile posted afterwards can say that nothing is missing (#951).
+    const mark = storeIndexer.handOverMark();
+    assert.equal(storeIndexer.handedOverSnapshot().length, 2);
+    storeIndexer.releaseHandedOver(storeIndexer.handedOverSnapshot(), mark - 2);
+    assert.equal(storeIndexer.handedOverSnapshot().length, 2, 'not by one posted before');
+    storeIndexer.releaseHandedOver(storeIndexer.handedOverSnapshot(), mark);
+    assert.deepEqual(storeIndexer.handedOverSnapshot(), [], 'not kept out of the gate for ever');
   } finally {
     fs.rmSync(w.root, { recursive: true, force: true });
   }
@@ -899,8 +904,8 @@ function fillOver(w) {
   const nothing = () => {};
   const fill = createSearchFill({
     inUse: true, getSetting: (k) => kept[k], setSetting: (k, v) => { kept[k] = v; }, hasOldSessionRows: () => false, sessionsToCheck: () => [],
-    getBackend: () => null, isRemovedProject: () => false, markForReread: nothing, markTurnsStale: nothing, rereadFolder: storeIndexer.rereadFolder,
-    deleteUncached: () => ({ toRemove: 0 }), indexWaiting: async () => {}, rowsWaiting: () => 0, getAppQuitting: () => false, log: { info: nothing, warn: nothing },
+    getBackend: () => null, isRemovedProject: () => false, markForReread: nothing, markTurnsStale: nothing, rereadFolder: storeIndexer.rereadFolder, sessionsWithoutEntry: () => [],
+    deleteUncached: () => ({ toRemove: 0 }), indexWaiting: async () => {}, rowsWaiting: () => 0, sessionsMissing: () => 0, retireOldRows: nothing, getAppQuitting: () => false, log: { info: nothing, warn: nothing },
   });
   fill.start();
   require('../src/backends/scan').init({ log: { info: nothing }, db: w.db });
@@ -922,9 +927,9 @@ test('a folder that failed once in the scan is read again by the next reconcile,
   try {
     await sessionCache.populateCacheViaWorker();   // an earlier launch: every folder is stamped, every row current
     failing = w.made[1].folder;
-    // The write fails before the wipe, so stamp and rows stay as if nothing had happened: the hard case.
-    const wipe = w.db.deleteSearchFolder;
-    w.db.deleteSearchFolder = (folder) => { if (folder === failing) throw new Error('busy'); wipe(folder); };
+    // The search is written first and fails, so stamp and rows stay as if nothing had happened: the hard case.
+    const report = w.db.applyTurnReports;
+    w.db.applyTurnReports = (entries) => { if (entries.some((e) => e.folder === failing)) throw new Error('busy'); return report(entries); };
     sessionCache.init({ PROJECTS_DIR: w.projectsDir, getMainWindow: () => null, log: { info() {}, debug() {} }, db: w.db, onScanApplied: (failed) => fill.noteScanApplied(failed) });
     let sweep;
     ({ fill, client, sweep } = fillOver(w));
@@ -966,11 +971,13 @@ test('a live append after the failed write, and a sweep posted before it, do not
     const earlyApplied = client.postReconcile();
     assert.ok(early.claude.some((c) => c.folder === bad.folder), 'the early sweep read it');
 
-    const wipe = w.db.deleteSearchFolder;
-    w.db.deleteSearchFolder = (folder) => { if (folder === bad.folder) throw new Error('busy'); wipe(folder); };
+    const report = w.db.applyTurnReports;
+    let busy = true;
+    w.db.applyTurnReports = (entries) => { if (busy && entries.some((e) => e.folder === bad.folder)) throw new Error('busy'); return report(entries); };
     sessionCache.init({ PROJECTS_DIR: w.projectsDir, getMainWindow: () => null, log: { info() {}, debug() {} }, db: w.db, onScanApplied: (failed) => fill.noteScanApplied(failed) });
     console.error = () => {};
     await sessionCache.populateCacheViaWorker();
+    busy = false;
     const stamp = () => w.db._folderMeta.get(bad.folder).indexMtimeMs;
     assert.equal(stamp(), 0);
 

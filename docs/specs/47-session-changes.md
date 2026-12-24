@@ -456,10 +456,9 @@ time is not reconstructible, and the view says so. A review whose SHAs are gone 
 - A transcript path on a network share is answered "outside this checkout" lexically, before any filesystem call; a
   mapped network drive letter is not detected that way (the same limit as `src/app/network-path.js` everywhere else).
 - A session row that is dropped (a failed stat, a removal and bring-back) while the index worker's read memo is still
-  alive, and that the watcher lane re-creates before a reconcile pass reaches it, comes back without its change rows. It
-  heals when the next edit, commit or push settles, after an app restart, or with a parser bump. The reconcile pass
-  itself forces the rows back for a file that has no cached row (`forceChanges` in `src/backends/claude/folder-parse.js`).
-  The watcher-lane row that is re-created with no changes at all is the same case.
+  alive, and that the watcher lane re-creates before a reconcile pass reaches it, comes back without its change rows. Since #951
+  only for a moment: its report does not fit the search index either, so the file is read again in full right away, the change
+  rows included (spec 54, "A report that does not fit").
 
 ## Files
 

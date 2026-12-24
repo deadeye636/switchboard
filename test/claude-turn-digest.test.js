@@ -89,7 +89,7 @@ test('a template on Claude and claude-native forward the hook', () => {
   assert.equal(backends.get('claude-native').readTurnDigest, claude.readTurnDigest);
 });
 
-// #951: a turn opens where the user wrote something, by the row's own rule less the two lines it still takes for a prompt.
+// #951: a turn opens where the user wrote something, by the row's own rule.
 test('a summary, a command\'s output and an interruption keep their text and open no turn', async () => {
   const file = write([
     user('first'),
@@ -108,7 +108,28 @@ test('a summary, a command\'s output and an interruption keep their text and ope
   assert.deepEqual(turns.map((t) => t.n), [1, 2, 3], 'the prompt, the `!` line the user typed, and the next prompt');
   assert.deepEqual([turns[0].user, turns[2].user], ['first', 'second']);
   assert.match(turns[0].assistant, /being continued/, 'the text is not lost');
+  assert.ok(!JSON.stringify(turns).includes('a.txt'), 'what a `!` command printed is tool output (#951)');
+  const row = require('../src/backends/claude/session-reader').readSessionFile(file, 'f', '/work/<project>');
+  assert.equal(row.userMessageCount, 4, 'the row counts the same three, and the picture, which has no text to open a turn with');
   assert.ok(!JSON.stringify(buildTurnView(messages, { roles: 'user' })).includes('interrupted'), 'not handed out as the user\'s words');
+});
+
+test('a prompt that carries shell lines: the commands and the words are kept, the caveat and the output are not', async () => {
+  const text = (t) => ({ type: 'text', text: t });
+  const shell = [text('<local-command-caveat>CAVEAT</local-command-caveat>'), text('<bash-input>git status</bash-input>'), text('<bash-stdout>PRINTED</bash-stdout><bash-stderr>FAILED</bash-stderr>')];
+  const file = write([user([...shell, text('and now?')]), user(shell)]);
+  const { messages } = await claude.readTurnDigest({ filePath: file }, {});
+  assert.deepEqual(messages.map((m) => m.text), ['git status\n\nand now?', 'git status']);
+});
+
+test('the search text from before #951 is kept without what a `!` command printed, also where a message was cut', () => {
+  const old = (...messages) => messages.map((m) => `${m.slice(0, 500)}\n`).join('');
+  const out = (n) => `<bash-stdout>${'OUT '.repeat(n)}</bash-stdout><bash-stderr>${'ERR '.repeat(3)}</bash-stderr>`;
+  const kept = claude.keepOldSearchText(old('first', '<bash-input>ls</bash-input>', out(3), 'second', out(400), 'third', out(119), 'fourth', out(114)));
+  assert.equal(kept, 'first\n<bash-input>ls</bash-input>\n\nsecond\n\nthird\n\nfourth\n\n');
+  assert.equal(claude.keepOldSearchText(old('one', out(400), 'two', out(3), 'three')), 'one\n\ntwo\n\nthree\n', 'a cut block ends with its message, not with the next one like it');
+  assert.equal(claude.keepOldSearchText('words'), 'words');
+  assert.equal(claude.keepOldSearchText('x\n<bash-stdout>cut'), 'x\n');
 });
 
 test('in a subagent\'s transcript the parent\'s prompt opens the turn', async () => {

@@ -9,22 +9,23 @@
 // duplicated) were removed once the worker was validated in a live install. The reconcile / file / rebuild
 // paths post a request here instead of parsing on the UI thread.
 //
-// The reply-apply is the SAME code a synchronous refresh runs: store-indexer.applyClaudeFolderReply /
-// applyClaudeFileReply and backend-scan.applyBackendReply — the reply the worker posts is byte-identical to
-// what the pure parse-loop returns on-thread, so there is one replay, no drift.
+// The reply-apply is the SAME code a synchronous refresh runs: store-indexer.claudeFolderSteps /
+// claudeFileSteps and backend-scan.backendReplySteps, here with a pause between the batches (#951). The reply the worker
+// posts is what the pure parse-loop returns on-thread, a large one in parts, so there is one replay, no drift.
 
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
-const { noteWork } = require('../perf');
+const { indexSteps, createBudget } = require('./steps');
 
 const storeIndexer = require('../backends/claude/store-indexer');
 const backendScan = require('../backends/scan');
 const indexWrites = require('./index-writes');
 
 let PROJECTS_DIR, log;
-let getAllCached, getAllFolderMeta, setFolderMeta, getFolderIndexMtimeMs;
+let getAllCached, getAllFolderMeta, getFolderIndexMtimeMs;
 let isAppQuitting = () => false;
 let afterReconcile = () => {};   // main hook: syncRegistry + applyAutoHide + notify, run after an apply
 let fullReconcilePosted = () => null;   // main hook (#951): asked per unscoped sweep; its answer is called with the Claude folders of that sweep once it is applied
@@ -35,7 +36,6 @@ function init(ctx) {
   log = ctx.log || console;
   getAllCached = ctx.db.getAllCached;
   getAllFolderMeta = ctx.db.getAllFolderMeta;
-  setFolderMeta = ctx.db.setFolderMeta;
   getFolderIndexMtimeMs = require('./folder-index-state').getFolderIndexMtimeMs;
   if (typeof ctx.isAppQuitting === 'function') isAppQuitting = ctx.isAppQuitting;
   if (typeof ctx.afterReconcile === 'function') afterReconcile = ctx.afterReconcile;
@@ -52,15 +52,18 @@ const pending = new Map();   // reqId -> { resolve, ctx } — awaits a reply, ca
 // The delete-epoch guard (both lanes). A row deleted on main AFTER a request was posted must not be
 // reverse-resurrected by that request's (older) reply. Each delete is stamped with the current sequence;
 // a reply for a request posted at seq S drops any session whose delete-seq >= S.
+// The replies are written in steps (#951), so this is asked per row, right before it is written, not once per reply.
 const deletedAt = new Map();   // sessionId -> seq at delete time
 function noteDeleted(sessionId) {
-  if (sessionId) deletedAt.set(sessionId, reqSeq);
+  if (!sessionId) return;
+  deletedAt.set(sessionId, reqSeq);
+  storeIndexer.noteDeleted(sessionId);
+  indexWrites.forgetSession(sessionId);
 }
-function dropIdsSince(postedSeq) {
-  const out = new Set();
-  for (const [id, seq] of deletedAt) if (seq >= postedSeq) out.add(id);
-  return out;
-}
+const deletedSince = (postedSeq) => (row) => deletedAt.get(row.sessionId) >= postedSeq;
+// A session can be deleted with ONE transcript while the reply is about another that lives: a move whose new place was read before the old
+// one was missed (#951). Its row is dropped all the same, but the folder must not look read.
+const stillThere = (file) => !!file && fs.existsSync(file);
 // Bound the delete ledger: once no request older than a delete is still outstanding, that delete can never
 // resurrect anything, so forget it.
 function pruneDeleted() {
@@ -148,7 +151,8 @@ function ensureWorker() {
     respawn();
   });
   worker.on('exit', (code) => {
-    if (code !== 0 && !isAppQuitting()) {
+    // Whatever the code: `terminate` and `respawn` take this listener off, so nobody asked for it. The next request starts another.
+    if (!isAppQuitting()) {
       log.warn(`[index-worker] exited ${code} — respawning`);
       respawn();
     }
@@ -164,17 +168,31 @@ function ensureWorker() {
 // repaired that for free, because the cold scan re-read every folder unconditionally. Gated, it would not:
 // the folder is stamped, its other rows are current, and nothing would ever open it again.
 //
-// So roll the stamp back on the way out. Zero is what an unindexed folder looks like, so the next gate —
+// The same when the reply came and could not be written, or was not written in time (#951): its request stays pending until it is.
+//
+// So roll the stamp back on the way out, and hand the folder over (`lookAgain`), or the next append of a neighbour
+// would stamp it again. Zero is what an unindexed folder looks like, so the next gate —
 // the cold scan's and the reconcile's alike — trips and re-reads the folder in full. The cost of being
 // wrong here is one folder re-read; the cost of not doing it is a transcript nothing can find.
 function unstampLostFileRequests() {
-  if (typeof setFolderMeta !== 'function') return;
   const done = new Set();
   for (const [, p] of pending) {
-    if (p.kind !== 'file' || !p.folder || done.has(p.folder)) continue;
+    if (p.kind !== 'file' || done.has(p.folder)) continue;
     done.add(p.folder);
-    try { setFolderMeta(p.folder, p.projectPath || null, 0); } catch { /* the DB may already be closing */ }
+    storeIndexer.lookAgain(p.folder, p.projectPath);
   }
+  storeIndexer.settleOwedStamps();
+}
+
+// A file that gave no session: most are of a session about to exist, whose next line brings another request. But it can also be a known one
+// that could not be read, and the folder was stamped for it already. So the folder is looked at again, a few times per file, not for
+// every line of a file that never becomes a session.
+const EMPTY_READS = 3;
+const emptyReads = new Map();   // file -> how often in a row
+function lookAgainAfterEmpty(p) {
+  const times = (emptyReads.get(p.file) || 0) + 1;
+  emptyReads.set(p.file, times);
+  if (times <= EMPTY_READS) storeIndexer.lookAgain(p.folder, p.projectPath);
 }
 
 // Crash → drop the handle and let the next request spawn a fresh one. The in-flight requests are settled so
@@ -186,7 +204,7 @@ function respawn() {
   worker = null;
   if (dead) { try { dead.removeAllListeners(); dead.terminate(); } catch {} }
   unstampLostFileRequests();
-  for (const [, p] of pending) { try { p.resolve(); } catch {} }
+  for (const [, p] of pending) { forgetFolders(p); try { p.resolve(); } catch {} }
   pending.clear();
   clearReconcileGate();   // the gate-holding request is lost with the worker — don't wedge future sweeps
 }
@@ -320,7 +338,10 @@ function postReconcile({ force = false, backendIds = null } = {}) {
 function doPostReconcile({ force = false, gate = false, backendIds = null } = {}) {
   // Before the snapshot: it can mark a folder for this very sweep to read.
   const onApplied = force || !backendIds ? fullReconcilePosted() : null;
+  storeIndexer.settleOwedStamps();
   const rereadMark = storeIndexer.rereadMark();
+  const handOverMark = storeIndexer.handOverMark();
+  const missing = force || !backendIds ? indexWrites.missingSnapshot() : null;
   const r = (!force && backendIds) ? scopedRoster(backendIds) : roster();
   const { post: snapshot, retained } = buildSnapshot(r);
   const { folderMeta, removedSet } = buildFolderContext();
@@ -337,11 +358,11 @@ function doPostReconcile({ force = false, gate = false, backendIds = null } = {}
     // `handedOver`: the folders the cold scan left to the reconcile (#881). A request that sweeps Claude
     // examines every folder, so applying its reply releases them (see storeIndexer.handedOverSnapshot).
     const handedOver = r.claudeEnabled !== false ? storeIndexer.handedOverSnapshot() : [];
-    pending.set(reqId, { resolve, postedSeq, retained, kind: force ? 'rebuild' : 'reconcile', gate, handedOver, onApplied, rereadMark });
+    pending.set(reqId, { resolve, postedSeq, retained, kind: force ? 'rebuild' : 'reconcile', gate, handedOver, handOverMark, missing, onApplied, rereadMark });
     instrumentedPost({
       type: force ? 'rebuild' : 'reconcile',
       reqId, roster: r, roots: { claude: PROJECTS_DIR },
-      folderMeta, removedSet, snapshot, force,
+      folderMeta, removedSet, snapshot, force, recheck: handedOver,
     }, sizeHint);
   });
 }
@@ -353,7 +374,13 @@ function doPostReconcile({ force = false, gate = false, backendIds = null } = {}
 // when the event was fully handled by the pre-work — nothing to parse).
 function postFile(folder, relFilename, { immediate = false } = {}) {
   if (isAppQuitting()) return Promise.resolve();
-  const prep = storeIndexer.refreshFilePrepare(folder, relFilename);
+  let prep;
+  try { prep = storeIndexer.refreshFilePrepare(folder, relFilename); } catch (err) {
+    // The database refused it (#951). Nothing else tells of this change, and a neighbour's append would stamp the folder over it.
+    log.warn(`[index-worker] a changed file could not be prepared: ${err?.code || err?.message || err}`);
+    storeIndexer.lookAgain(folder);
+    return Promise.resolve();
+  }
   if (!prep) return Promise.resolve();
   // A new session started in a REMOVED project (#879): refreshFilePrepare reported it to the sighting feed,
   // and `syncRegistry` is what acts on that feed (bring-back past the tombstone, then the folder re-index and
@@ -363,19 +390,46 @@ function postFile(folder, relFilename, { immediate = false } = {}) {
     try { afterReconcile(false); } catch (err) { log.warn(`[index-worker] afterReconcile failed: ${err?.message || err}`); }
     return Promise.resolve();
   }
-  if (prep.deletedId) { noteDeleted(prep.deletedId); return Promise.resolve(); }
+  if (!prep.filePath) {   // the file is gone
+    emptyReads.delete(path.join(PROJECTS_DIR, relFilename));
+    noteDeleted(prep.deletedId);
+    return Promise.resolve();
+  }
 
   const reqId = ++reqSeq;
   const postedSeq = reqSeq;
   return new Promise((resolve) => {
     // `folder`/`projectPath` ride along so a reply lost with the worker can have its up-front folder stamp
     // rolled back (unstampLostFileRequests).
-    pending.set(reqId, { resolve, postedSeq, kind: 'file', folder, projectPath: prep.projectPath });
+    pending.set(reqId, { resolve, postedSeq, kind: 'file', folder, projectPath: prep.projectPath, file: prep.filePath });
     instrumentedPost({
       type: immediate ? 'immediate' : 'file',
       reqId, folder, path: prep.filePath, projectPath: prep.projectPath, parentSessionId: prep.parentSessionId,
     }, { folders: 1, rows: 1 });
   });
+}
+
+/**
+ * These sessions' reports did not fit what the search index holds (#951): read each again in full. Their cache rows carry no parser
+ * version, so any later scan would do it as well; this is so that a session somebody is working in is found now and not at the next
+ * launch. How often one is asked for is `index-writes.js`'s to bound.
+ */
+function readInFull(rows) {
+  if (isAppQuitting()) return;
+  const axisB = axisBIdSet();
+  const stores = new Set();
+  for (const s of rows) {
+    if (axisB.has(s.backendId)) { stores.add(s.backendId); continue; }
+    const folderPath = path.join(PROJECTS_DIR, s.folder);
+    const projectPath = storeIndexer.folderProjectPath(s.folder, folderPath);
+    const reqId = ++reqSeq;
+    pending.set(reqId, { resolve() {}, postedSeq: reqSeq, kind: 'file', folder: s.folder, projectPath, file: s.source });
+    instrumentedPost({
+      type: 'file', reqId, folder: s.folder, path: s.source, projectPath, parentSessionId: s.parentSessionId || null, forceChanges: true,
+    }, { folders: 1, rows: 1 });
+  }
+  // A store without a single-file lane is swept again; the sweep reads a row without a parser version in full.
+  if (stores.size) postReconcile({ backendIds: [...stores] });
 }
 
 function postRootCacheReset() {
@@ -387,33 +441,47 @@ function postRootCacheReset() {
 
 function onReply(msg) {
   const p = msg && msg.reqId != null ? pending.get(msg.reqId) : null;
-  if (msg && msg.type === 'error') {
-    if (p) { pending.delete(msg.reqId); pruneDeleted(); p.resolve(); if (p.gate) afterGateSettled(); }
-    log.warn(`[index-worker] request ${msg.reqId} failed: ${msg.error}`);
+  if (!p) {
+    if (msg && msg.type === 'error') log.warn(`[index-worker] request ${msg.reqId} failed: ${msg.error}`);
     return;
   }
-  if (!p) return;
-  pending.delete(msg.reqId);
 
-  // The appQuitting guard: a late reply must NOT write to a closed DB (#76/#90 at the new seam). Checked
-  // BEFORE any apply. Terminate-then-close alone can't cover an already-posted reply.
-  if (isAppQuitting()) { pruneDeleted(); p.resolve(); if (p.gate) clearReconcileGate(); return; }
+  // The appQuitting guard: a late reply must NOT write to a closed DB (#76/#90 at the new seam). Asked before every step, the first
+  // included. Terminate-then-close alone can't cover an already-posted reply. What is left of it is read again by the next launch.
+  const last = !msg.part;
+  indexSteps.add('replies', replySteps(msg, p), {
+    label: `index-apply:${msg.kind || 'error'}`,
+    // A request the worker's crash has settled: its rows are of a read the new worker knows nothing about.
+    stopped: () => isAppQuitting() || pending.get(msg.reqId) !== p,
+    now: true,
+    done: ({ error, stopped }) => {
+      if (stopped) {
+        // A file's request stays pending: the teardown rolls its folder stamp back, the row was never written.
+        if (isAppQuitting()) { p.resolve(); if (p.gate) clearReconcileGate(); }
+        return;
+      }
+      if (error) {
+        log.warn(`[index-worker] apply ${msg.kind} failed: ${error.message || error}`);
+        if (p.kind === 'file') storeIndexer.lookAgain(p.folder, p.projectPath);
+      }
+      if (!last) return;
+      pending.delete(msg.reqId);
+      forgetFolders(p);
+      pruneDeleted();
+      p.resolve(msg.kind === 'reconcile' || msg.kind === 'rebuild' ? true : undefined);
+      if (p.gate) afterGateSettled();
+    },
+  });
+}
 
-  const applied = noteWork(`index-apply:${msg.kind}`);
-  try {
-    if (msg.kind === 'file') applyFileReply(msg, p);
-    else if (msg.kind === 'reconcile' || msg.kind === 'rebuild') {
-      applyReconcileReply(msg, p);
-      if (p.onApplied) p.onApplied((msg.claude || []).map((c) => c.folder));
-    }
-  } catch (err) {
-    log.warn(`[index-worker] apply ${msg.kind} failed: ${err?.message || err}`);
-  } finally {
-    applied();
-    pruneDeleted();
-    p.resolve(msg.kind === 'file' ? undefined : true);
-    if (p.gate) afterGateSettled();
+function* replySteps(msg, p) {
+  if (msg.type === 'error') {
+    log.warn(`[index-worker] request ${msg.reqId} failed: ${msg.error}`);
+    if (p.kind === 'file') lookAgainAfterEmpty(p);
+    return;
   }
+  if (msg.kind === 'file') yield* fileReplySteps(msg, p);
+  else if (msg.kind === 'reconcile' || msg.kind === 'rebuild') yield* reconcileReplySteps(msg, p);
 }
 
 // A store that could not be read keeps its rows and is asked again by every sweep: said once per launch and store.
@@ -424,40 +492,60 @@ function noteUnreadStore(backendId, why) {
   log.info(`[scan] ${backendId}: ${why}`);
 }
 
-function applyReconcileReply(msg, p) {
-  const dropIds = dropIdsSince(p.postedSeq);
-  const scope = indexWrites.claudeStoreScope();
-  const stats = { filesFull: 0, filesIncremental: 0, bytes: 0 };
-  // Did this sweep actually MOVE the cache? The projects-changed push is gated on it (afterReconcile),
-  // preserving the old inline `if (upserted||deleted)` semantics — the Axis-B store watcher now fires this
-  // path on every store change (#208), and a busy Codex/Hermes session that only appends to already-indexed
-  // sessions (mtime/marker gate skips them) must not spam a 600 ms projects-changed cadence. applyClaudeFolderReply
-  // returns whether it changed anything; applyBackendReply reports it via stats.upserted/deleted.
-  let changed = false;
+// What one sweep has written so far, over all its replies.
+function sweepState(p) {
+  return p.sweep ||= {
+    // Did this sweep actually MOVE the cache? The projects-changed push is gated on it (afterReconcile),
+    // preserving the old inline `if (upserted||deleted)` semantics — the Axis-B store watcher now fires this
+    // path on every store change (#208), and a busy Codex/Hermes session that only appends to already-indexed
+    // sessions (mtime/marker gate skips them) must not spam a 600 ms projects-changed cadence. claudeFolderSteps
+    // returns whether it changed anything; backendReplySteps reports it via stats.upserted/deleted.
+    changed: false,
+    failed: false,
+    folders: new Map(),    // folder -> { unsettled, failed }
+    backends: new Map(),   // backendId -> { written, failed }
+    written: [],           // the Claude folders that were written to the end
+    stats: { filesFull: 0, filesIncremental: 0, bytes: 0 },
+  };
+}
+const stateOf = (map, key) => { if (!map.has(key)) map.set(key, {}); return map.get(key); };
+// However the replies of this sweep ended.
+function forgetFolders(p) { if (p.sweep) for (const [folder, state] of p.sweep.folders) storeIndexer.endApplying(folder, state); }
 
-  for (const { folder, reply } of msg.claude || []) {
+// In steps (#951): a large sweep comes in several replies, and each is written in batches with a pause between them. A folder or a store
+// that cannot be written does not take the others with it: it is not stamped as read, so the next sweep reads it again.
+function* reconcileReplySteps(msg, p) {
+  const wasDeleted = deletedSince(p.postedSeq);
+  const scope = indexWrites.claudeStoreScope();
+  const sweep = sweepState(p);
+  const budget = createBudget();
+  const failed = (what, state, err) => {
+    state.failed = true;
+    sweep.failed = true;
+    log.warn(`[index-worker] ${what} could not be written: ${err?.message || err}`);
+  };
+
+  for (const { folder, reply, projectPath } of msg.claude || []) {
+    const state = stateOf(sweep.folders, folder);
+    if (state.failed) continue;
     if (storeIndexer.rereadSince(folder, p.rereadMark)) continue;   // read before its write failed (#951); the next sweep reads it whole
     const cachedMap = (p.retained && p.retained.claude.get(folder)) || new Map();
     // Removed-race (fix 3): a project removed AFTER the snapshot is NOT in the worker's posted removedSet, so
-    // the worker parsed + indexed it. dropIds (the delete-epoch guard) covers deletes, not removes — so
+    // the worker parsed + indexed it. The delete-epoch guard covers deletes, not removes — so
     // re-check isRemovedProject FRESH on main and drop this folder's parsed rows, mirroring refreshFolder's
     // removed short-circuit (the already-cached rows are left alone; #167 "remove ≠ delete").
-    let folderDrop = dropIds;
-    const pp = replyProjectPath(reply, folder);
-    if (pp && storeIndexer.isRemovedProject(pp)) {
-      folderDrop = new Set(dropIds);
-      for (const s of reply.sessions || []) if (s && s.sessionId) folderDrop.add(s.sessionId);
+    const pp = projectPath || replyProjectPath(reply, folder);
+    const skip = (row) => {
+      if (wasDeleted(row)) { if (stillThere(row.source)) state.unsettled = true; return true; }
+      return !!pp && storeIndexer.isRemovedProject(pp);
+    };
+    try {
+      if (yield* storeIndexer.claudeFolderSteps(folder, reply, { scope, cachedMap, stats: sweep.stats, skip, budget, state })) sweep.changed = true;
+      if (!reply.more) sweep.written.push(folder);
+    } catch (err) {
+      failed('a project folder', state, err);
+      storeIndexer.lookAgain(folder, pp);   // its stamp may be a neighbour's by now
     }
-    if (storeIndexer.applyClaudeFolderReply(folder, reply, { scope, cachedMap, stats, dropIds: folderDrop })) changed = true;
-  }
-
-  // Release a handed-over folder only if the worker really LOOKED at it (`examined`: listed, and the gate saw
-  // a real mtime): it either tripped (a reply above) or was proven current. A store root it could not read
-  // or a folder it could not stat was not looked at, and keeps its guard.
-  const examined = new Set(msg.examined || []);
-  storeIndexer.releaseHandedOver((p.handedOver || []).filter(f => examined.has(f) && !storeIndexer.rereadSince(f, p.rereadMark)));
-  if (msg.claude && msg.claude.length) {
-    log.debug(`[index-worker] reconcile applied: ${msg.claude.length} folders tripped, full=${stats.filesFull} incr=${stats.filesIncremental} bytes=${stats.bytes}`);
   }
 
   for (const { backendId, reply, storeMissing } of msg.backends || []) {
@@ -465,24 +553,46 @@ function applyReconcileReply(msg, p) {
       noteUnreadStore(backendId, 'store not found, keeping its cached rows');
       continue;
     }
+    const state = stateOf(sweep.backends, backendId);
+    if (state.failed) continue;
     const cached = (p.retained && p.retained.backends.get(backendId)) || [];
-    if (reply.incomplete && !cached.length) noteUnreadStore(backendId, 'store not fully readable');   // with rows, `applyBackendReply` says it
-    const bStats = {};
-    backendScan.applyBackendReply(backendId, reply, { cached, stats: bStats, dropIds });
-    if (bStats.upserted || bStats.deleted) changed = true;
+    if (reply.incomplete && !cached.length) noteUnreadStore(backendId, 'store not fully readable');   // with rows, `backendReplySteps` says it
+    const stats = {};
+    try {
+      yield* backendScan.backendReplySteps(backendId, reply, { cached, stats, skip: wasDeleted, budget, state });
+    } catch (err) { failed(`the ${backendId} store`, state, err); }
+    if (stats.upserted || stats.deleted) sweep.changed = true;
+  }
+  if (msg.part) return;
+
+  // Release a handed-over folder only if the worker really LOOKED at it (`examined`: listed, and the gate saw
+  // a real mtime): it either tripped (a reply above) or was proven current. A store root it could not read
+  // or a folder it could not stat was not looked at, and keeps its guard. So does one that was handed over again since this
+  // sweep was posted: it could not be written just now, or something in it has to be looked at again (#951).
+  const examined = new Set(msg.examined || []);
+  storeIndexer.releaseHandedOver((p.handedOver || []).filter(f => examined.has(f) && !storeIndexer.rereadSince(f, p.rereadMark)), p.handOverMark);
+  if (sweep.folders.size) {
+    const { stats } = sweep;
+    log.debug(`[index-worker] reconcile applied: ${sweep.folders.size} folders tripped, full=${stats.filesFull} incr=${stats.filesIncremental} bytes=${stats.bytes}`);
   }
 
   // syncRegistry + applyAutoHide + the projects-changed push — main's post-sweep upkeep (runs on main). The
   // push is CONDITIONAL on `changed` (afterReconcile gates it); syncRegistry/applyAutoHide run regardless.
-  try { afterReconcile(changed); } catch (err) { log.warn(`[index-worker] afterReconcile failed: ${err?.message || err}`); }
+  try { afterReconcile(sweep.changed); } catch (err) { log.warn(`[index-worker] afterReconcile failed: ${err?.message || err}`); }
+  // A sweep that could not write everything completes nothing; the next one tries again.
+  if (sweep.failed) return;
+  indexWrites.settleMissing(p.missing);
+  if (p.onApplied) p.onApplied(sweep.written);
 }
 
-function applyFileReply(msg, p) {
-  if (!msg.session) return;   // not yet a valid session — reconcile catches genuine losses
-  const dropIds = dropIdsSince(p.postedSeq);
-  if (dropIds.has(msg.sessionId)) return;   // deleted since the request — do not resurrect it
-  storeIndexer.applyClaudeFileReply(msg.session);
-  coalesceFilePush();   // fix 4: one trailing push per burst, matching the inline flush cadence
+function* fileReplySteps(msg, p) {
+  if (!msg.session) { lookAgainAfterEmpty(p); return; }   // not yet a valid session — reconcile catches genuine losses
+  emptyReads.delete(p.file);
+  // skipped when deleted since the request — do not resurrect it
+  const wasDeleted = deletedSince(p.postedSeq);
+  const { written, unsettled } = yield* storeIndexer.claudeFileSteps(msg.session, { skip: wasDeleted });
+  if (unsettled || (wasDeleted(msg.session) && stillThere(p.file))) storeIndexer.lookAgain(p.folder, p.projectPath);
+  if (written.length) coalesceFilePush();   // fix 4: one trailing push per burst, matching the inline flush cadence
 }
 
 // The projectPath a folder reply resolved to — from its folderStamp (set for every visited folder) with a
@@ -501,6 +611,7 @@ module.exports = {
   terminate,
   postReconcile,
   postFile,
+  readInFull,
   postRootCacheReset,
   noteDeleted,
   // Renderer-reachable status for verifying the off-thread path is live (#199 — DevTools:

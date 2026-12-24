@@ -345,6 +345,9 @@ module.exports = {
   reportsChanges: false,
   // The parser reports the session's text per turn into `row.searchTurns` (#951, `../turn-text.js`).
   reportsTurns: true,
+  // What to keep of the search text from before #951 where only that is left (the transcript is gone).
+  // agy's was the title and the first prompt.
+  keepOldSearchText: (text) => text,
   // Spec 48 (#877): no token or cache usage found in the store (T1), the parser writes totals of 0 and no `costStatus`.
   cacheAccounting: 'none',
   costSettled: () => false,

@@ -20,4 +20,13 @@ function apply(stored, report) {
   return next;
 }
 
-module.exports = { GAP, consume, apply };
+/** What a row reports of its session's text, one message per line. */
+const textOf = (row) => row.searchTurns.turns.flatMap((t) => [t.user, t.assistant]).filter(Boolean).join('\n').replace(/\n\n/g, '\n');
+
+/** `applyTurnReports` for a fake database that only wants to know what is searchable: everything fits. */
+const fakeTurnReports = (search) => (entries) => {
+  for (const e of entries) search.set(e.sessionId, { folder: e.folder, title: e.title, body: e.report ? textOf({ searchTurns: e.report }) : '' });
+  return { results: entries.map((e) => ({ sessionId: e.sessionId, result: e.report ? 'applied' : 'none' })), toIndex: 0, toRemove: 0 };
+};
+
+module.exports = { GAP, consume, apply, textOf, fakeTurnReports };

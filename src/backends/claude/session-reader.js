@@ -6,6 +6,7 @@ const { specNamesModel } = require('./model-windows');
 const { transportFromEntry } = require('./transport-marker');
 const { createClaudeChangeExtractor, createLineCursor } = require('./change-events');
 const { createTurnText } = require('../turn-text');
+const { INTERRUPT_PREFIX } = require('./turn-queue');
 
 // The one reading of a line as a neutral message is the digest's (#951). Required on first use, because `./turn-digest`
 // requires `./transcript-view` and that requires this file.
@@ -48,7 +49,9 @@ const messageOf = (entry, opts) => (_messageOf ||= require('./turn-digest').mess
 //        lines, and none of that shape was found in a real store.
 //   v14: the row emits the session changes aggregate (#870).
 //   v15: push events carry the pushed SHA (#870).
-const PARSER_SCHEMA_VERSION = 15; // v15: push events carry the pushed SHA — #870
+//   v16: the session's text goes to the search index turn by turn (`searchTurns`, #951). The line an interruption leaves and what a
+//        `!` command printed no longer count as the user's.
+const PARSER_SCHEMA_VERSION = 16;
 
 // A `!` LINE THE APP RAN, CARRIED INTO THE NEXT PROMPT (#786). Claude's terminal interface writes a shell escape
 // as user lines of their own — a caveat (`isMeta`), `<bash-input>`, then `<bash-stdout>` + `<bash-stderr>`
@@ -337,6 +340,9 @@ function localCommandOutput(text) {
   return outputOf(s);
 }
 
+// Text the CLI writes under the user's role without a field that says so: an interruption, and what a `!` command printed.
+const notWritten = (text) => text.startsWith(INTERRUPT_PREFIX) || /^<bash-(stdout|stderr)>/.test(text);
+
 /**
  * Whether a transcript line is something the user wrote (#709), as opposed to a line the CLI put into the
  * conversation under the user's role.
@@ -346,10 +352,11 @@ function localCommandOutput(text) {
  * text — or `isMeta`. A compaction summary carries `isCompactSummary`, the line a Stop leaves behind carries
  * `interruptedMessageId`, and a subagent's report an `origin` of its own; none of them has `promptSource`. A
  * slash command the user typed carries no `promptSource` either, and is counted: it is the user's own line,
- * including a local one that starts no turn. A local command's OUTPUT is not.
+ * including a local one that starts no turn. A local command's OUTPUT is not, nor what a `!` command printed, nor the line an
+ * interruption leaves when it carries no `interruptedMessageId` (2.1.352 and 2.1.355 write only its text) (#951).
  *
- * Two callers ask it and must keep asking the same function: the conversation view's pinned prompt (#709)
- * and the row's userMessageCount / largestUserPromptWords (#706).
+ * Three callers ask it and must keep asking the same function: the conversation view's pinned prompt (#709), the row's
+ * userMessageCount / largestUserPromptWords (#706), and where a turn opens (`turn-digest.js`, #951).
  */
 function isUsersPrompt(line) {
   if (!line || line.type !== 'user' || line.isMeta || line.isSidechain) return false;
@@ -363,9 +370,10 @@ function isUsersPrompt(line) {
     const preface = shellPreface(content);
     if (preface && !preface.rest.length) return false;
   }
-  if (typeof line.promptSource === 'string') return line.promptSource !== 'system';
   const text = typeof content === 'string' ? content
     : Array.isArray(content) ? content.filter(c => c && c.type === 'text').map(c => c.text).join('\n') : null;
+  if (text != null && notWritten(text.trim())) return false;
+  if (typeof line.promptSource === 'string') return line.promptSource !== 'system';
   return text != null && localCommandOutput(text) == null;
 }
 
@@ -414,7 +422,6 @@ function createParseState() {
     // when a re-keyed session appears. Without it that row has no summary at all and is not built.
     commandSummary: '',
     messageCount: 0,
-    textContent: '',
     slug: null,
     customTitle: null,
     aiTitle: null,
@@ -630,9 +637,6 @@ function applyEntryLine(st, line, cursor) {
       }
     }
   }
-  if (text && st.textContent.length < 8000) {
-    st.textContent += text.slice(0, 500) + '\n';
-  }
 }
 
 /**
@@ -697,13 +701,13 @@ function buildSessionRow(st, stat, filePath, folder, projectPath, opts, dailyMet
     const searchTurns = st.turns.report(st.readTo);
     return {
       sessionId: subagentSessionId(opts.parentSessionId, agentId),
+      source: filePath,
       folder, projectPath: rowProjectPath,
       summary: description || summary,
       firstPrompt: summary,
       created: stat.birthtime.toISOString(),
       modified: stat.mtime.toISOString(),
       messageCount: st.messageCount,
-      textContent: st.textContent,
       slug: st.slug, customTitle: st.customTitle, aiTitle: st.aiTitle,
       parentSessionId: opts.parentSessionId,
       agentId,
@@ -719,11 +723,11 @@ function buildSessionRow(st, stat, filePath, folder, projectPath, opts, dailyMet
   const searchTurns = st.turns.report(st.readTo);
   return {
     sessionId: fileBase, folder, projectPath: rowProjectPath,
+    source: filePath,   // whose text the search index holds (#951); not stored in the row
     summary, firstPrompt: summary,
     created: stat.birthtime.toISOString(),
     modified: stat.mtime.toISOString(),
     messageCount: st.messageCount,
-    textContent: st.textContent,
     slug: st.slug, customTitle: st.customTitle, aiTitle: st.aiTitle,
     userMessageCount: st.userMessageCount,
     largestUserPromptWords: st.largestUserPromptWords,

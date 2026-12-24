@@ -69,10 +69,16 @@ const OVERLAP_CHARS = FTS_QUERY_MAX_CHARS - 1;   // the longest query lies whole
 const SEPARATOR = '\n\n';
 // The most index work one write does itself: a growing turn replaces its last part, so one part out and one in. More waits for the filler.
 const INLINE_CHARS = 2 * PART_CHARS + 8192;
+// And the most rows. A session that is being worked in adds a few; more means a scan, and its many rows cost more than their length says
+// (measured: 20 sessions with 45,000 characters took 90 to 130 ms with their index work and 10 to 30 without).
+const INLINE_ROWS = 8;
 // What a parser reports for a read that failed (`turn-text.js`).
 const UNREAD = 'unread';
-// `through` of a session whose last reads all failed. No report builds on it, so only a full one applies.
+// `through` of a session whose last reads all failed, or whose report is being stored in pieces (`splitReport` in `turn-text.js`). No
+// parser's report builds on it, so only a full one or the next piece applies.
 const STALE = '';
+// `through` of a session whose transcript is gone (`carryOver`). No parser reports it either, so a transcript that comes back is read in full.
+const CARRIED = 'carried';
 
 // --- a turn as parts, and back --------------------------------------------------------------------------------------------
 
@@ -108,6 +114,14 @@ function toStored(t) {
 /** One write: all of it or nothing, and a busy database retries the whole of it. */
 const writeWhole = (fn) => runWithBusyRetry(() => db.transaction(fn).immediate());
 
+// Who runs the filler is told about every write that left it something, whoever made the write.
+let onLeftOver = () => {};
+function setLeftOverListener(fn) { onLeftOver = fn; }
+function told(answer) {
+  if (answer.toIndex || answer.toRemove) onLeftOver({ toIndex: answer.toIndex, toRemove: answer.toRemove });
+  return answer;
+}
+
 /** Collects the rows a write adds and takes away; `settle` does their index work, or leaves it to the filler. */
 function indexWork() {
   const added = new Map();
@@ -133,7 +147,7 @@ function indexWork() {
     /** `{ toIndex, toRemove }`: the rows left for the filler. Only the first makes an answer partial. */
     settle() {
       let left = INLINE_CHARS - sum([...added.values()].map((t) => t.title.length + t.body.length));
-      const index = left >= 0;
+      const index = left >= 0 && added.size <= INLINE_ROWS;
       if (!index) left = INLINE_CHARS;
       const remove = sum(retired.values()) <= left;
       if (index) for (const [row, t] of added) sql('INSERT INTO search_turn_fts(rowid, title, body) VALUES (?, ?, ?)').run(row, t.title, t.body);
@@ -153,11 +167,11 @@ function writeTitle(work, session, title) {
   if (wanted) work.add(session, TITLE, 0, [null, null, 0, null], wanted, '');
 }
 
-/** Turns `from` and up become `turns`. A part whose text is the stored one keeps its row. */
-function writeTurns(work, session, from, turns) {
+/** Turns `from` to `to` become `turns`. A part whose text is the stored one keeps its row. */
+function writeTurns(work, session, from, to, turns) {
   const stored = new Map();
   for (const r of sql(`SELECT rowid AS row, turn, part, position, at, userChars, tools FROM search_turn
-    WHERE session = ? AND turn >= ?`).all(session, Math.max(0, from))) stored.set(`${r.turn}/${r.part}`, r);
+    WHERE session = ? AND turn BETWEEN ? AND ?`).all(session, Math.max(0, from), to)) stored.set(`${r.turn}/${r.part}`, r);
   const bodyOf = sql('SELECT body FROM search_turn_text WHERE rowid = ?').pluck();
   for (const t of turns) {
     const { parts, facts } = toStored(t);
@@ -192,7 +206,7 @@ function applyOne(work, { sessionId, folder, source, takeOver, title, report }) 
   const session = stored ? stored.id
     : sql('INSERT INTO search_session(sessionId, through) VALUES (?, ?)').run(sessionId, report.through).lastInsertRowid;
   // An empty list can still take turns away; only a `through` that did not move means nothing new.
-  if (full || report.turns.length || report.through !== report.base) writeTurns(work, session, report.from, report.turns);
+  if (full || report.turns.length || report.through !== report.base) writeTurns(work, session, report.from, report.to ?? Number.MAX_SAFE_INTEGER, report.turns);
   if (title !== undefined) writeTitle(work, session, title);
 
   const cut = report.turns.find((t) => t.truncated);
@@ -208,7 +222,8 @@ function applyOne(work, { sessionId, folder, source, takeOver, title, report }) 
 
 /**
  * Apply what the parsers report, all entries in one transaction. An entry is `{ sessionId, folder, source, title, report }`:
- * `report` the row's `searchTurns`, `source` the transcript it was read from (an opaque name), `title` left out to keep the stored one.
+ * `report` the row's `searchTurns` or a piece of it (`to` names its last turn, those behind it stay), `source` the transcript it was
+ * read from (an opaque name), `title` left out to keep the stored one.
  *
  * Answers `{ results: [{ sessionId, result, source? }], toIndex, toRemove }`, `result` being
  *   'applied'
@@ -219,37 +234,40 @@ function applyOne(work, { sessionId, folder, source, takeOver, title, report }) 
  * and the rows left for the filler: with `toIndex` a search is partial, `toRemove` are only leftovers.
  */
 function applyTurnReports(entries) {
-  return writeWhole(() => {
+  return told(writeWhole(() => {
     const work = indexWork();
     return { results: entries.map((e) => applyOne(work, e)), ...work.settle() };
-  });
+  }));
 }
 
 /** A rename. A session that is not stored gets its title with its first report. */
 function updateTurnTitle(sessionId, title) {
-  return writeWhole(() => {
+  return told(writeWhole(() => {
     const work = indexWork();
     const session = sql('SELECT id FROM search_session WHERE sessionId = ?').pluck().get(sessionId);
     if (session !== undefined) writeTitle(work, session, title);
     return work.settle();
-  });
+  }));
 }
 
 // A deleted session is out of every result at once; the text of a long one leaves the index in slices.
 function deleteSessions(select, params) {
-  return writeWhole(() => {
+  return told(writeWhole(() => {
     const work = indexWork();
     for (const id of sql(select).pluck().all(...params)) {
       for (const row of sql('SELECT rowid FROM search_turn WHERE session = ?').pluck().all(id)) work.retire(row);
       sql('DELETE FROM search_session WHERE id = ?').run(id);
     }
     return work.settle();
-  });
+  }));
 }
 
 const deleteTurnSession = (sessionId) => deleteSessions('SELECT id FROM search_session WHERE sessionId = ?', [sessionId]);
 
-/** `scope` as in `deleteSearchFolder` (`search-store.js`): with `except`, a session no cache row owns goes as well. */
+/**
+ * `scope` (optional): only the sessions of some backends, resolved through `session_cache`, because a folder is shared between them.
+ * `{ only: [a, b] }` deletes theirs, `{ except: [a, b] }` everything but theirs, a session no cache row owns included.
+ */
 function deleteTurnFolder(folder, scope) {
   const select = 'SELECT id FROM search_session WHERE folder = ?';
   if (!scope) return deleteSessions(select, [folder]);
@@ -261,11 +279,34 @@ function deleteTurnFolder(folder, scope) {
 
 // --- the check of each launch (`src/app/search-fill.js`) ---------------------------------------------------------------------
 
+// What the check needs of a cached session: whose it is, where its transcript would lie, and its title.
+const CACHED = `SELECT sc.sessionId, sc.folder, sc.projectPath, sc.filePath, sc.parentSessionId, sc.agentId, sc.summary, sc.aiTitle,
+    COALESCE(sc.backendId, 'claude') AS backendId
+  FROM session_cache sc LEFT JOIN search_session s ON s.sessionId = sc.sessionId`;
+
 /** Cached sessions without usable turns. One without a parser version is read again anyway. */
 function cachedWithoutTurns() {
-  return sql(`SELECT sc.sessionId, sc.projectPath, COALESCE(sc.backendId, 'claude') AS backendId
-    FROM session_cache sc LEFT JOIN search_session s ON s.sessionId = sc.sessionId
-    WHERE sc.parserVersion IS NOT NULL AND (s.id IS NULL OR s.through = '${STALE}')`).all();
+  return sql(`${CACHED} WHERE sc.parserVersion IS NOT NULL AND (s.id IS NULL OR s.through IN ('${STALE}', '${CARRIED}'))`).all();
+}
+
+/** Cached sessions this index has never heard of, those without a parser version included. */
+const cachedWithoutEntry = () => sql(`${CACHED} WHERE s.id IS NULL`).all();
+
+/**
+ * Sessions whose transcript is gone (#951): `{ sessionId, folder, title, body }`, all in one transaction. `body` is what the old index
+ * held, the beginning of the session, or empty. It becomes turn 0, and there is no `source`, so any full report replaces it whole. A session that
+ * has an entry keeps it.
+ */
+function carryOver(entries) {
+  return told(writeWhole(() => {
+    const work = indexWork();
+    for (const { sessionId, folder, title, body } of entries) {
+      if (sql('SELECT 1 FROM search_session WHERE sessionId = ?').get(sessionId)) continue;
+      const turns = body ? [{ n: 0, position: null, at: null, user: '', assistant: body, tools: {} }] : [];
+      applyOne(work, { sessionId, folder, title, report: { from: 0, base: 0, through: CARRIED, turns } });
+    }
+    return work.settle();
+  }));
 }
 
 /** The other way: turns of sessions that are not cached. An empty cache says nothing about what exists, so nothing goes then. */
@@ -276,6 +317,9 @@ const deleteUncachedTurns = () => deleteSessions(`SELECT id FROM search_session
 function markTurnsStale(sessionId) {
   runWithBusyRetry(() => sql('UPDATE search_session SET through = ? WHERE sessionId = ?').run(STALE, sessionId));
 }
+
+/** Whether this index holds a session at all. */
+const hasTurnSessions = () => sql('SELECT EXISTS (SELECT 1 FROM search_session)').pluck().get() === 1;
 
 // --- reading --------------------------------------------------------------------------------------------------------------
 
@@ -305,8 +349,9 @@ function findTurnAt(sessionId, position) {
 }
 
 module.exports = {
+  setLeftOverListener, hasTurnSessions,
   applyTurnReports, updateTurnTitle, deleteTurnSession, deleteTurnFolder,
-  cachedWithoutTurns, deleteUncachedTurns, markTurnsStale,
+  cachedWithoutTurns, cachedWithoutEntry, carryOver, deleteUncachedTurns, markTurnsStale,
   getTurnSession, getTurn, findTurnAt, searchTurns: createTurnSearch(db),
-  splitParts, joinParts, PART_CHARS, OVERLAP_CHARS, INLINE_CHARS,
+  splitParts, joinParts, PART_CHARS, OVERLAP_CHARS, INLINE_CHARS, INLINE_ROWS,
 };

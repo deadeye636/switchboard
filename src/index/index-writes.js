@@ -3,30 +3,33 @@
 // This is the LEAF everything else in the scan/index layer depends on. It holds:
 //   - the ONE backend-neutral write sink (`applyIndexResults`) every scan path funnels its writes
 //     through, so the worker (#199 step 5) can post raw parsed rows and main does the common DB writes,
-//   - `buildSearchEntry` (the FTS body of a session, identical for any backend's row),
+//   - `buildSearchEntry` (what the search index is told about a session, identical for any backend's row),
 //   - `claudeStoreScope` (the Claude/Axis-A store scope, shared with main.js's folder deletes),
 //   - the cross-sweep scan-state (`storeProjectPaths` + `isRemovedProject`), and
 //   - the two renderer-push helpers (`notifyRendererProjectsChanged`, `sendStatus`).
 //
-// It requires only `backends` (registry, for the scope), `sessionBackends` (for markPersisted) and two
-// pure leaves — `app/path-containment` and `projects/register-lookup`, which requires only the first; it
-// requires NONE of the other split modules, so nothing cycles back into it.
+// It requires only `backends` (registry, for the scope), `sessionBackends` (for markPersisted) and pure
+// leaves — `app/path-containment`, `projects/register-lookup`, which requires only the first, `steps` and
+// `backends/turn-text`; it requires NONE of the other split modules, so nothing cycles back into it.
 
+const fs = require('fs');
 const backends = require('../backends');
 const sessionBackends = require('../session/session-backends');
 // WHICH ROW of the register a path is about (#579). A pure leaf — it requires `app/path-containment` and
 // nothing else — so this file stays the leaf its header describes.
-const { pathKey } = require('../app/path-containment');
+const { pathKey, samePath } = require('../app/path-containment');
 const { resolveRegisterRow } = require('../projects/register-lookup');
+const { splitReport } = require('../backends/turn-text');
+const { runNow, createBudget, SESSION_CHARS } = require('./steps');
 
 // A session_cache row with no explicit backendId predates the multi-LLM era and is Claude by definition —
 // the same named default the renderer uses (backend-registry.js). Only used to route a row to its
 // descriptor here; NOT a `|| 'claude'` rescue of a live value (see CLAUDE.md).
 const LEGACY_SESSION_BACKEND = 'claude';
 
-let getMainWindow, log, notifyViewWindows, onSessionChangesWritten;
+let getMainWindow, log, notifyViewWindows, onSessionChangesWritten, onTurnsMissed, onTurnsUnread;
 let upsertCachedSessions, deleteCachedSession, replaceSessionMetrics, replaceSessionChanges;
-let deleteSearchFolder, deleteSearchSession, upsertSearchEntries, deleteCachedFolder, getFolderLineage;
+let deleteSearchSession, applyTurnReports, markTurnsStale, getCachedSession, getTurnSession;
 let getMeta, setName, getProjectMeta, getProjectStates, getProjectTombstones;
 
 function init(ctx) {
@@ -37,15 +40,21 @@ function init(ctx) {
   notifyViewWindows = ctx.notifyViewWindows;
   // #870 — optional too: who follows a session's changes (the session sidebar's Changes group).
   onSessionChangesWritten = ctx.onSessionChangesWritten;
+  // #951 — optional: who has a session read again when its report did not fit, or could not be made.
+  onTurnsMissed = ctx.onTurnsMissed;
+  onTurnsUnread = ctx.onTurnsUnread;
   upsertCachedSessions = ctx.db.upsertCachedSessions;
   deleteCachedSession = ctx.db.deleteCachedSession;
   replaceSessionMetrics = ctx.db.replaceSessionMetrics;
   replaceSessionChanges = ctx.db.replaceSessionChanges;
-  deleteSearchFolder = ctx.db.deleteSearchFolder;
   deleteSearchSession = ctx.db.deleteSearchSession;
-  upsertSearchEntries = ctx.db.upsertSearchEntries;
-  deleteCachedFolder = ctx.db.deleteCachedFolder;
-  getFolderLineage = ctx.db.getFolderLineage;
+  applyTurnReports = ctx.db.applyTurnReports;
+  markTurnsStale = ctx.db.markTurnsStale;
+  getCachedSession = ctx.db.getCachedSession;
+  getTurnSession = ctx.db.getTurnSession;
+  missed.clear();
+  copies.clear();
+  takenOverAt.clear();
   getMeta = ctx.db.getMeta;
   setName = ctx.db.setName;
   getProjectMeta = ctx.db.getProjectMeta;
@@ -99,12 +108,15 @@ function sessionName(s) {
   return getMeta(s.sessionId)?.name || s.customTitle || s.aiTitle || '';
 }
 
-// The search-index row for a session (external-content FTS body = its text).
+/** The transcript a row was read from, as the search index knows it (#951). Claude's rows name it apart, their cache row has no path. */
+const sourceOf = (s) => s.source || s.filePath || undefined;
+
+/** What the search index is told about a session: its title and what its transcript reports. */
 function buildSearchEntry(s) {
   const name = sessionName(s);
   return {
-    id: s.sessionId, type: 'session', folder: s.folder,
-    title: (name ? name + ' ' : '') + s.summary, body: s.textContent,
+    sessionId: s.sessionId, folder: s.folder, source: sourceOf(s),
+    title: (name ? name + ' ' : '') + (s.summary || ''), report: s.searchTurns,
   };
 }
 
@@ -219,120 +231,263 @@ function isRemovedProject(projectPath) {
   }
 }
 
+// --- whose turns, and what is missing (#951) ---
+
+// TWO TRANSCRIPTS CAN ANSWER TO ONE SESSION ID (a copied one). THE ONE THAT GREW LAST OWNS IT: its text is searched and its row is
+// listed, the other's row is dropped. So two files that rest never change places, whatever order they are read in. Two that grow in
+// turn would, and each change costs a full read, so an owner stays for a while: until then the other one is `later`, and whoever
+// scans it looks at it again.
+const TAKE_OVER_MS = 5 * 60000;
+const takenOverAt = new Map();   // sessionId -> when
+
+/** May this row's transcript take the session from `owner`? 'yes' | 'later' | 'no'. */
+function takesOver(s, owner) {
+  let ownerMs;
+  try { ownerMs = fs.statSync(owner).mtimeMs; } catch (err) {
+    // Gone is evidence. A file that cannot be asked keeps what it has.
+    return err && (err.code === 'ENOENT' || err.code === 'ENOTDIR') ? 'yes' : 'no';
+  }
+  if (samePath(sourceOf(s), owner)) return 'yes';   // one file, spelled in two ways
+  if (!(Date.parse(s.modified) > ownerMs)) return 'no';
+  const last = takenOverAt.get(s.sessionId);
+  return last !== undefined && Date.now() - last < TAKE_OVER_MS ? 'later' : 'yes';
+}
+
+// The folders where a copy lost against the owner. Nothing but this knows of it: it has no row. When the session is deleted, the copy is
+// the session, so its folder has to be looked at again. (After a restart the first sweep reads it and it is known again.)
+const copies = new Map();   // sessionId -> Map(folder -> projectPath)
+let lookAgain = () => {};
+/** Who has a folder looked at again. Claude's store alone has folders; the other stores are looked through by every sweep. */
+function setFolderRechecker(fn) { lookAgain = fn; }
+function noteCopy(id, { folder, projectPath }) {
+  if (!copies.has(id)) copies.set(id, new Map());
+  copies.get(id).set(folder, projectPath);
+}
+function releaseCopies(id) {
+  const folders = copies.get(id);
+  copies.delete(id);
+  for (const [folder, projectPath] of folders || []) lookAgain(folder, projectPath);
+}
+
+/**
+ * Was this row read before the one that is stored? A scan and the watcher lane read in two workers, and the older of two full reports would
+ * put the text of a while ago over the new one. The file's own time tells them apart; a file that really went back in time (a backup
+ * was restored) still has the time the row carries.
+ */
+function isOlder(s, stored) {
+  if (!s.source || !stored || s.modified > stored.modified) return false;
+  try {
+    if (s.modified < stored.modified) return fs.statSync(s.source).mtime.toISOString() !== s.modified;
+    // A file system with coarse times (exFAT, a network share): then the one that read less is the older, unless the file is that short now.
+    const { from, base, through } = s.searchTurns || {};
+    if (from !== 0 || base !== 0 || typeof through !== 'number') return false;
+    const known = getTurnSession(s.sessionId);
+    return !!known && known.source === s.source && through < known.through && fs.statSync(s.source).size >= known.through;
+  } catch { return false; }
+}
+const storedRow = (s) => (s.source && typeof getCachedSession === 'function' ? getCachedSession(s.sessionId) : null);
+
+// A REPORT THAT DOES NOT FIT what is stored means one was lost: the session is read again in full, and a full report always fits. Asked
+// for a few times, so that a reader that never gives one cannot keep the scan busy; then its text waits for the next launch.
+const FULL_READS = 3;
+const missed = new Map();   // sessionId -> { times, source }: how often in a row, and of which transcript
+const isDue = ({ times }) => times <= FULL_READS;
+
+/** The user deleted this session. It is owed nothing any more, and a copy of its transcript may take its place. */
+function forgetSession(sessionId) { missed.delete(sessionId); releaseCopies(sessionId); }
+
+/** How many sessions still wait for the full read they are owed. While there are any the index is not called filled. */
+const turnsMissing = () => [...missed.values()].filter(isDue).length;
+
+/** What is owed now, for `settleMissing` once a sweep that is posted now has looked at every store. */
+const missingSnapshot = () => [...missed].filter(([, m]) => isDue(m)).map(([id, m]) => [id, m, m.times]);
+
+/**
+ * The sweep is through and nothing came for these: the file holds no session any more, or cannot be read. Their rows carry no parser
+ * version, so any scan asks again; they only hold nothing up any more.
+ */
+function settleMissing(snapshot) {
+  for (const [id, m, times] of snapshot || []) if (missed.get(id) === m && m.times === times) missed.delete(id);
+}
+
+/**
+ * Tell the search index about these rows, one transaction. Answers one word per row:
+ *   'write'   its cache row may be written
+ *   'missed'  the same, but it has to be read again in full
+ *   'unread'  its cache row may be written; the reader could not read its text
+ *   'left'    the same; its text did not fit too often, and the next launch has it read again
+ *   'later'   another transcript owns the session for now, look again
+ *   'drop'    another transcript owns the session
+ */
+function reportTurns(rows, reports) {
+  if (typeof applyTurnReports !== 'function') return rows.map(() => 'write');
+  const entries = rows.map((s, i) => ({ ...buildSearchEntry(s), report: reports[i] }));
+  const { results } = applyTurnReports(entries);
+  return rows.map((s, i) => {
+    const id = s.sessionId;
+    const settled = () => { if ((missed.get(id) || {}).source === sourceOf(s)) missed.delete(id); };
+    let { result } = results[i];
+    if (result === 'foreign') {
+      const answer = takesOver(s, results[i].source);
+      if (answer !== 'yes') {
+        settled();
+        if (s.source) noteCopy(id, s);
+        return answer === 'later' ? 'later' : 'drop';
+      }
+      const stored = storedRow(s);
+      if (stored && stored.folder !== s.folder) noteCopy(id, stored);
+      ({ result } = applyTurnReports([{ ...entries[i], takeOver: true }]).results[0]);
+      if (result === 'applied') takenOverAt.set(id, Date.now());
+    }
+    if (result !== 'gap') { missed.delete(id); return 'write'; }
+    if (reports[i].through === 'unread') { settled(); return 'unread'; }   // counted by who hears of it
+    const m = missed.get(id) || { times: 0 };
+    m.times += 1;
+    m.source = sourceOf(s);
+    missed.set(id, m);
+    if (isDue(m)) return 'missed';
+    if (m.times === FULL_READS + 1) log.info(`[index] session ${id} was read ${FULL_READS} times and its text still does not fit; left until the next launch`);
+    if (typeof markTurnsStale === 'function') markTurnsStale(id);
+    return 'left';
+  });
+}
+
+// Taking a session out of the search does its index work itself up to a limit of the store's, whatever its length.
+const DELETE_CHARS = 50000;
+const charsOf = (report) => (report ? report.turns.reduce((n, t) => n + t.user.length + t.assistant.length, 0) : 0);
+
 /**
  * The ONE backend-neutral write sink (#199 step 4). Every scan path — Claude store-indexer, the generic
  * backend-scan, the cold-scan worker handler, and (step 5) the worker message handler — runs its
  * per-backend `prepare()` (the only place a backend id is branched on) and then calls THIS. It knows no
- * backend id: the rows arrive already stamped with their own `backendId`, and it scopes every FTS/cache
- * delete through each row's own backendId so a Claude sweep can never take a Codex row with it.
+ * backend id: the rows arrive already stamped with their own `backendId`.
+ *
+ * IN STEPS (#951, `steps.js`): a generator that yields whenever `budget` is spent. `applyIndexResults` runs it to its end at once.
  *
  * Inputs:
- *   sessions      — already-prepared rows (backendId set on each). Upserted, marked-persisted, named,
- *                   metric'd and (re)indexed for FTS.
- *   wipeFolders   — [{folder, scope}] folder-scoped wipes: deleteSearchFolder BEFORE deleteCachedFolder
- *                   (the scoped FTS delete resolves backendId through session_cache rows — so the rows
- *                   must still be there when it runs — ordering matters). A SOFT lineage the rows carry
- *                   (a /clear link resolveLineage cannot rebuild) is read BEFORE the wipe and re-merged
- *                   onto the re-inserted rows, so a cold scan does not drop it (#272).
+ *   sessions      — already-prepared rows (backendId set on each). Reported to the search index, upserted, marked-persisted,
+ *                   named and metric'd.
  *   deleteIds     — per-session-id deletes (cache + search), for a reconcile that keys on id/file.
  *   metricsMode   — 'always'      (Claude): replaceSessionMetrics unconditionally, clearing on empty too;
  *                   'if-nonempty' (Axis-B, #154): only when the parser actually emitted per-day metrics.
+ *   skip          — asked per row right before it is written: is this one unwanted by now (deleted, its project removed)?
+ *   budget        — shared with the caller's other work in the same step.
  *
- * Per session it does: buildSearchEntry (a DB read — fine on main, identical for a Hermes/Codex row),
- * upsert, markPersisted (#155 — every write path marked after upsert; do NOT drop it), setName when a
- * customTitle is present (COMMON: Axis-B promotes it too — §5.7 / :862), replaceSessionMetrics per
- * metricsMode, and the FTS delete+reinsert. Search entries are BUILT before setName runs — matching every
- * parse path (refreshFolder / the file lane / the Axis-B scan), whose entries were captured pre-setName in
- * the parse loop; the FTS body is byte-identical whether setName lands before or after, because the search
- * title precedence (name > customTitle) already folds a just-set customTitle back to the same string.
+ * THE SEARCH INDEX IS WRITTEN BEFORE THE CACHE ROW (#951, D4). The cache row is what makes the next scan skip a file, so a write that is cut
+ * short in between costs a second read and never a session nobody can find. For the same reason a session whose report did not
+ * fit is written WITHOUT a parser version: no scan skips it.
+ *
+ * A row is updated in place, so a scan of a whole folder keeps what the row alone knows: the lineage of a `/clear` (#272),
+ * which has no parent on disk, and the backend it was launched with.
+ *
+ * Answers `{ written, unsettled }`: the ids that were written, and whether a folder that holds these rows has to be looked at again.
  */
-function applyIndexResults({ sessions = [], wipeFolders = [], deleteIds = [], metricsMode = 'always' } = {}) {
-  // A folder wipe deletes the rows and re-inserts them, which turns cacheUpsert's lineage COALESCE into
-  // an INSERT and drops any SOFT lineage the rows carried — a /clear link resolveLineage cannot rebuild
-  // (there is no on-disk parent). Read it BEFORE the wipe so it can be re-merged onto the re-inserted
-  // rows below, keeping the "the full scan does not wipe recorded lineage" promise (#272).
-  const preservedLineage = new Map();
-  for (const wf of wipeFolders) {
-    if (!wf) continue;
-    for (const row of getFolderLineage(wf.folder, wf.scope)) {
-      preservedLineage.set(row.sessionId, { lineageParentId: row.lineageParentId, lineageKind: row.lineageKind });
-    }
+function* indexResultSteps({ sessions = [], deleteIds = [], metricsMode = 'always', skip = () => false, budget = createBudget() } = {}) {
+  const outcome = { written: [], unsettled: false };
+
+  // The rows whose text the index has just been told about. In the same step: nothing else runs in between.
+  function commit(rows, answers) {
+    const kept = rows.filter((_, i) => answers[i] !== 'drop' && answers[i] !== 'later');
+    const again = rows.filter((_, i) => answers[i] === 'missed');
+    for (const s of again) s.parserVersion = null;
+    if (again.length || answers.includes('later')) outcome.unsettled = true;
+    writeRows(kept, metricsMode);
+    for (const s of kept) outcome.written.push(s.sessionId);
+    // After the rows, or they would overwrite the marks these set.
+    if (typeof onTurnsUnread === 'function') rows.forEach((s, i) => { if (answers[i] === 'unread') onTurnsUnread(s.sessionId); });
+    if (again.length && typeof onTurnsMissed === 'function') onTurnsMissed(again);
   }
 
-  // Folder-scoped wipes first: search before cache (the scoped FTS delete reads session_cache to
-  // resolve backendId, so the rows must still be present). Runs even for an emptied folder.
-  for (const wf of wipeFolders) {
-    if (!wf) continue;
-    deleteSearchFolder(wf.folder, wf.scope);
-    deleteCachedFolder(wf.folder, wf.scope);
+  const unwanted = (s) => skip(s) || isOlder(s, storedRow(s));
+  let batch = [];
+  function flush() {
+    const rows = batch.filter((s) => !unwanted(s));
+    batch = [];
+    if (rows.length) commit(rows, reportTurns(rows, rows.map((s) => s.searchTurns)));
   }
-
-  if (sessions.length) {
-    // Build the search rows BEFORE any setName below (see the doc comment) so the FTS title reflects
-    // the same name the scattered paths captured in their parse loops.
-    const entries = sessions.map(buildSearchEntry);
-
-    // Session lineage (#193): the ONE neutral seam. Each backend DECLARES its own parent link via its
-    // descriptor's resolveLineage(row) — the core never branches on backendId and never reaches into a
-    // backend's format here. A backend that records no lineage (or a signal we cannot verify against its
-    // real format) returns null, and that is an honest gap, not a hard-wired special case.
-    for (const s of sessions) {
-      // A scanned Claude-root row carries no explicit backendId — db.js COALESCEs its NULL to Claude at
-      // read time, so here it is the pre-multi-LLM default (LEGACY_SESSION_BACKEND, the same named default
-      // the renderer uses). Axis-B rows always set backendId, so this fallback only ever names Claude.
-      const b = backends.get(s.backendId || LEGACY_SESSION_BACKEND);
-      const lin = b && typeof b.resolveLineage === 'function' ? b.resolveLineage(s) : null;
-      if (lin && lin.lineageParentId) {
-        s.lineageParentId = lin.lineageParentId;
-        s.lineageKind = lin.lineageKind || null;
-      } else if (preservedLineage.has(s.sessionId)) {
-        // resolveLineage can't rebuild this link (a /clear child has no on-disk parent) — restore what
-        // was recorded live before the wipe. A hard link (fork) above already won; this only fills a
-        // row the scan would otherwise leave blank, so /clear grouping survives a restart (#272).
-        const p = preservedLineage.get(s.sessionId);
-        s.lineageParentId = p.lineageParentId;
-        s.lineageKind = p.lineageKind;
-      }
+  for (const s of sessions) {
+    const chars = charsOf(s.searchTurns) + SESSION_CHARS;
+    if (budget.full(chars)) { flush(); yield; budget.renew(); }
+    if (chars <= budget.limit) { batch.push(s); budget.spend(chars); continue; }
+    // A long session: its report in pieces, the row with the last one.
+    flush();
+    let answer = null;
+    for (const piece of splitReport(s.searchTurns, budget.limit)) {
+      if (answer) { yield; budget.renew(); }
+      if (unwanted(s)) { answer = null; break; }
+      [answer] = reportTurns([s], [piece]);
+      budget.spend(charsOf(piece) + SESSION_CHARS);
+      if (answer !== 'write') break;
     }
-
-    upsertCachedSessions(sessions);
-    for (const s of sessions) {
-      // The row now carries the authoritative backendId, so the overlay entry may be evicted (§5.7).
-      markPersisted(s.sessionId);
-      if (metricsMode === 'always') {
-        // Claude: the sole write point for an incremental refresh — clears the table on empty too.
-        replaceSessionMetrics(s.sessionId, s.dailyMetrics);
-      } else if (Array.isArray(s.dailyMetrics) && s.dailyMetrics.length) {
-        // Axis-B (#154): a parser that emits per-day metrics gets them stored; one that emits none
-        // must not clobber a backend whose metrics live elsewhere.
-        replaceSessionMetrics(s.sessionId, s.dailyMetrics);
-      }
-    }
-    // What the session changed (#870): only a row that CARRIES `changes` replaces the stored rows. An absent key means the
-    // parser did not report this time, and the stored rows stay.
-    const changesWritten = [];
-    for (const s of sessions) {
-      if (s.changes && typeof replaceSessionChanges === 'function') { replaceSessionChanges(s.sessionId, s.changes); changesWritten.push(s.sessionId); }
-    }
-    // An open Changes group asks again: the follow module sends `session-changes-updated` to the windows that follow. That
-    // is the one channel the Changes follow adds; `projects-changed` does not fit (global, and sent only when the index moved).
-    if (changesWritten.length && typeof onSessionChangesWritten === 'function') {
-      try { onSessionChangesWritten(changesWritten); } catch { /* a notice is never worth a scan */ }
-    }
-    // FTS is delete + full-document reinsert (external-content protocol — see db.js).
-    for (const s of sessions) deleteSearchSession(s.sessionId);
-    upsertSearchEntries(entries);
-    // Only JSONL custom-title (a genuine user title) promotes to the DB name column. AI titles must
-    // not — see sessionName() for the precedence rationale.
-    for (const s of sessions) {
-      if (s.customTitle) setName(s.sessionId, s.customTitle);
-    }
+    if (answer) commit([s], [answer]);
   }
+  flush();
 
   // Per-id reconcile deletes: a cached row whose source is gone. Its own row + search entry.
   for (const id of deleteIds) {
+    if (budget.full(DELETE_CHARS)) { yield; budget.renew(); }
     deleteCachedSession(id);
-    deleteSearchSession(id);
+    if (typeof deleteSearchSession === 'function') deleteSearchSession(id);
+    forgetSession(id);
+    budget.spend(DELETE_CHARS);
+  }
+  return outcome;
+}
+
+const applyIndexResults = (args) => runNow(indexResultSteps(args));
+
+/**
+ * The rows themselves. Per session: upsert, markPersisted (#155 — every write path marked after upsert; do NOT drop it), setName when a
+ * customTitle is present (COMMON: Axis-B promotes it too — §5.7 / :862), replaceSessionMetrics per metricsMode. The search title was
+ * BUILT before setName runs; its precedence (name > customTitle) folds a just-set customTitle back to the same string.
+ */
+function writeRows(sessions, metricsMode) {
+  if (!sessions.length) return;
+  // Session lineage (#193): the ONE neutral seam. Each backend DECLARES its own parent link via its
+  // descriptor's resolveLineage(row) — the core never branches on backendId and never reaches into a
+  // backend's format here. A backend that records no lineage (or a signal we cannot verify against its
+  // real format) returns null, and that is an honest gap, not a hard-wired special case. The upsert keeps a
+  // link that was recorded live and that no scan can rebuild (#272).
+  for (const s of sessions) {
+    // A scanned Claude-root row carries no explicit backendId — db.js COALESCEs its NULL to Claude at
+    // read time, so here it is the pre-multi-LLM default (LEGACY_SESSION_BACKEND, the same named default
+    // the renderer uses). Axis-B rows always set backendId, so this fallback only ever names Claude.
+    const b = backends.get(s.backendId || LEGACY_SESSION_BACKEND);
+    const lin = b && typeof b.resolveLineage === 'function' ? b.resolveLineage(s) : null;
+    if (lin && lin.lineageParentId) {
+      s.lineageParentId = lin.lineageParentId;
+      s.lineageKind = lin.lineageKind || null;
+    }
+  }
+
+  upsertCachedSessions(sessions);
+  for (const s of sessions) {
+    // The row now carries the authoritative backendId, so the overlay entry may be evicted (§5.7).
+    markPersisted(s.sessionId);
+    if (metricsMode === 'always') {
+      // Claude: the sole write point for an incremental refresh — clears the table on empty too.
+      replaceSessionMetrics(s.sessionId, s.dailyMetrics);
+    } else if (Array.isArray(s.dailyMetrics) && s.dailyMetrics.length) {
+      // Axis-B (#154): a parser that emits per-day metrics gets them stored; one that emits none
+      // must not clobber a backend whose metrics live elsewhere.
+      replaceSessionMetrics(s.sessionId, s.dailyMetrics);
+    }
+  }
+  // What the session changed (#870): only a row that CARRIES `changes` replaces the stored rows. An absent key means the
+  // parser did not report this time, and the stored rows stay.
+  const changesWritten = [];
+  for (const s of sessions) {
+    if (s.changes && typeof replaceSessionChanges === 'function') { replaceSessionChanges(s.sessionId, s.changes); changesWritten.push(s.sessionId); }
+  }
+  // An open Changes group asks again: the follow module sends `session-changes-updated` to the windows that follow. That
+  // is the one channel the Changes follow adds; `projects-changed` does not fit (global, and sent only when the index moved).
+  if (changesWritten.length && typeof onSessionChangesWritten === 'function') {
+    try { onSessionChangesWritten(changesWritten); } catch { /* a notice is never worth a scan */ }
+  }
+  // Only JSONL custom-title (a genuine user title) promotes to the DB name column. AI titles must
+  // not — see sessionName() for the precedence rationale.
+  for (const s of sessions) {
+    if (s.customTitle) setName(s.sessionId, s.customTitle);
   }
 }
 
@@ -375,6 +530,12 @@ function sendStatus(text, type) {
 module.exports = {
   init,
   applyIndexResults,
+  indexResultSteps,
+  turnsMissing,
+  missingSnapshot,
+  settleMissing,
+  forgetSession,
+  setFolderRechecker,
   buildSearchEntry,
   claudeStoreScope,
   markPersisted,

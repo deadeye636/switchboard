@@ -7,6 +7,7 @@ const path = require('node:path');
 
 const parser = require('../src/backends/codex/parser');
 const codex = require('../src/backends/codex');
+const { textOf } = require('./helpers/turn-reports');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'codex-session.jsonl');
 const handle = { kind: 'file', path: FIXTURE };
@@ -48,7 +49,7 @@ test('summary/firstPrompt is the first user prompt (searchable via FTS)', () => 
   const row = parser.parseSession(handle);
   assert.strictEqual(row.summary, 'Refactor the auth middleware and add tests');
   assert.strictEqual(row.firstPrompt, row.summary);
-  assert.match(row.textContent, /token expiry edge case/);
+  assert.match(textOf(row), /token expiry edge case/);
 });
 
 test('the title skips Codex\'s injected AGENTS.md context and uses the real prompt', () => {
@@ -96,9 +97,9 @@ test('injected context is kept OUT of the search body (it is identical in every 
     line({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ text: 'Fix the auth test' }] } })
   );
   const row = parser.parseSession({ kind: 'file', path: tmp });
-  assert.ok(!/USE_TABS_EVERYWHERE/.test(row.textContent),
+  assert.ok(!/USE_TABS_EVERYWHERE/.test(textOf(row)),
     'a term from the injected AGENTS.md must not make every Codex session of the project match');
-  assert.match(row.textContent, /Fix the auth test/, 'the real prompt IS indexed');
+  assert.match(textOf(row), /Fix the auth test/, 'the real prompt IS indexed');
 });
 
 test('a session with ONLY injected context still gets a title (fallback, not blank)', () => {
@@ -114,7 +115,7 @@ test('a session with ONLY injected context still gets a title (fallback, not bla
 
 test('the base_instructions system-prompt blob never reaches textContent', () => {
   const row = parser.parseSession(handle);
-  assert.ok(!/HUGE SYSTEM PROMPT BLOB/.test(row.textContent), 'base_instructions must be skipped');
+  assert.ok(!/HUGE SYSTEM PROMPT BLOB/.test(textOf(row)), 'base_instructions must be skipped');
 });
 
 test('a truncated final line (live append) is tolerated', () => {
@@ -146,7 +147,7 @@ test('incremental re-read from a saved offset == a full read', () => {
   assert.strictEqual(second.row.model, full.model);
   assert.strictEqual(second.row.inputTokens, full.inputTokens);
   assert.strictEqual(second.row.totalTokens, full.totalTokens);
-  assert.strictEqual(second.row.textContent, full.textContent);
+  assert.strictEqual(textOf(second.row), textOf(full));
   assert.strictEqual(second.row.summary, full.summary);
 });
 

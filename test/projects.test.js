@@ -34,7 +34,7 @@ function makeCtx({ autoHideDays = 0, global: initialGlobal = {} } = {}) {
   const storePaths = new Map();
   const folderMeta = new Map();    // folder -> { projectPath } — a project can own several (legacy encodings)
   const calls = {
-    refreshed: [], deletedFolders: [], deletedSearch: [], notified: 0, favorites: new Map(),
+    refreshed: [], deletedFolders: [], notified: 0, favorites: new Map(),
     deletedSessions: [], deletedSearchSessions: [], prunedProjects: [],
   };
   let adminRows = [];
@@ -63,7 +63,6 @@ function makeCtx({ autoHideDays = 0, global: initialGlobal = {} } = {}) {
       setSetting: (k, v) => settings.set(k, v),
       deleteSetting: (k) => settings.delete(k),
       deleteCachedFolder: (folder, scope) => calls.deletedFolders.push({ folder, scope }),
-      deleteSearchFolder: (folder, scope) => calls.deletedSearch.push({ folder, scope }),
       // The row really goes, so a later getCachedByProjectPath tells the truth — the prune decides on it.
       deleteCachedSession: (sid) => {
         calls.deletedSessions.push(sid);

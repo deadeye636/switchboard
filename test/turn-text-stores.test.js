@@ -425,9 +425,8 @@ for (const schema of ['archive', 'slots']) {
       twice = apply(apply(apply(null, before.report), after.report), readHermes(store, after.prev).report);
       assert.deepEqual(twice.turns.map((t) => [t.n, t.user]), [[1, 'q1'], [2, 'q2'], [3, 'q3'], [4, 'q4'], [5, 'q5']]);
       digest = hermesDigest.readTurnDigest('s1');   // reads before its first await
-      // What this must not touch: the viewer shows the live rows, the body of today's index the archived ones too.
+      // What this must not touch: the viewer shows the live rows.
       assert.equal(hermes.readMessages('s1').length, store.live().length);
-      assert.ok(hermes.parseSession(store.handle).textContent.includes('q3'));
     });
     const { messages } = await digest;
     assert.deepEqual(brief({ turns: turnsOf(messages.map((message) => ({ message, position: 0 }))) }), brief(twice));

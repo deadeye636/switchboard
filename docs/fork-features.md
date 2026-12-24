@@ -505,8 +505,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   [`specs/34-switchboard-mcp-server.md`](specs/34-switchboard-mcp-server.md).
 - **Session discovery tools for agy, Codex, Claude and Pi (#507, Phase 1 and slice 2a; Pi in #808)** — an opt-in `discoveryTools` launch option
   adds a second read-only tool group to the per-session MCP endpoint of the diff tool. The agent is offered
-  tools to list the other sessions of its project (by backend, time and title), find one by its text (#923; the search
-  covers the beginning of each session), read the last turns of one, list the project's handoff packets and read one. Every output is capped, a session or handoff is named by id, and a session of another
+  tools to list the other sessions of its project (by backend, time and title), find one by its text (#923; since #951 the search
+  covers what the user and the agent wrote in the whole session, not commands or tool output), read the last turns of one, list the project's handoff packets and read one. Every output is capped, a session or handoff is named by id, and a session of another
   project answers the same as one that does not exist. Switchboard writes nothing and spawns nothing. Sessions
   of every backend can be read. agy, Codex, Claude and Pi can call the tools, in the terminal and,
   where the CLI has one, in the conversation view; Hermes cannot yet. The scope is the caller's own directory, worktrees not included. What an agent reads is
@@ -863,7 +863,9 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
 - **Claude is disableable** like any other backend. The "always enabled" rule lived in one line of
   renderer code while the model would have half-broken on it — so a settings import could already produce
   a state the app could not handle. The gate is in the model now, every Claude fallback that assumed it
-  could not fail is gone, and *disable is not delete*: the sessions stay visible and searchable.
+  could not fail is gone, and *disable is not delete*: the sessions stay visible, and what the search
+  index holds of them stays searchable. Their transcripts are not read while the backend is off, so a session that was not indexed by then (after an
+  update that builds the index anew, for example) is found again once the backend is switched on.
 - **Settings export / import** (*Settings → Maintenance*) — the global settings blob to a JSON
   file and back, for a backup or a move to another machine. Import **merges**: keys the file does
   not name keep their value, and keys this build does not know survive untouched, so a file from a

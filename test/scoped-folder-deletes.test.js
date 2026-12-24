@@ -27,7 +27,7 @@ const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 // Find every call to the folder-wide delete functions and capture its argument list.
 function folderDeleteCalls(src) {
   const out = [];
-  const re = /\b(deleteCachedFolder|deleteSearchFolder|deleteTurnFolder)\s*\(([^)]*)\)/g;
+  const re = /\b(deleteCachedFolder|deleteTurnFolder)\s*\(([^)]*)\)/g;
   let m;
   while ((m = re.exec(src))) {
     const line = src.slice(0, m.index).split('\n').length;
@@ -74,7 +74,7 @@ test('the hard delete clears the cache row by row, never by folder', () => {
   const rest = src.slice(from + 1);
   const fn = rest.slice(0, rest.indexOf('\nfunction ') === -1 ? rest.length : rest.indexOf('\nfunction '));
 
-  assert.doesNotMatch(fn, /delete(Cached|Search)Folder\s*\(/,
+  assert.doesNotMatch(fn, /delete(Cached|Turn)Folder\s*\(/,
     'the hard delete must not clear the cache by folder — the folder is shared with other projects');
   assert.match(fn, /deleteCachedSession\s*\(/, 'it must delete the cached rows one by one');
   assert.match(fn, /deleteSearchSession\s*\(/, 'and their search rows with them');
@@ -149,7 +149,7 @@ test('the deliberate history delete drops the user state per session, and the sc
     'project-refs has no per-project statement for change-tracking state: the deliberate deletes drop it per session');
   // removeProject's purge and the worktree delete drop it per session too.
   assert.match(bodyOf(projects, 'removeProject'), /deleteChangesStateForSession/, 'removeProject purges the user state of the rows it purges');
-  assert.match(main, /deleteSearchSession\(row\.sessionId\);\s*deleteChangesStateForSession\(row\.sessionId\)/,
+  assert.match(main, /deleteTurnSession\(row\.sessionId\);\s*deleteChangesStateForSession\(row\.sessionId\)/,
     'the worktree delete drops the user state of the sessions it deletes');
   assert.match(bodyOf(projects, 'dropRowsWithoutTranscript'), /deleteChangesStateForSession/,
     'the "clean up missing" action is a deliberate delete: the user state of the rows it drops goes with them');

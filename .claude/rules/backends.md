@@ -78,13 +78,13 @@ spec 31), and its CLI home variable (`cliHomeEnv`, #241).
 Hermes 0.23 (schema 33) keeps rewound rows (`active = 0`), archives compacted ones (`active = 0, compacted = 1`) and
 types scaffolding by `display_kind`. `src/backends/hermes/reader.js` (`rowFilters`) filters on whichever of those
 columns the store has, found by `PRAGMA table_info`, never by a version number. **Two filters, deliberately**: content
-reads (first prompt, user count, `readMessages` for the viewer) drop soft-deleted and scaffolding rows, and the search
-body keeps compaction-archived rows (`active = 0, compacted = 1`, real history, as in Hermes' own search). The turns (`turns`: the
-digest and `searchTurns`, #951) keep them too, each message once: a compaction inserts the archived head again as live rows;
+reads (first prompt, user count, `readMessages` for the viewer) drop soft-deleted and scaffolding rows, and the turns (`turns`: the
+digest and `searchTurns`, #951) keep compaction-archived rows (`active = 0, compacted = 1`, real history, as in Hermes' own search),
+each message once: a compaction inserts the archived head again as live rows;
 busy/idle and the last-activity stamp drop soft-deleted rows and the `model_switch` / `personality_switch` markers
 (no turn follows them), keeping the other kinds because a hidden prompt, a notification, a result card or an
 `auto_continue` starts a turn; a `failed_turn` notice has no `finish_reason` and `lastMessage` reports it as a finished
-turn. The first prompt has its own query (the search body is capped at 500 rows and includes archived history). A new Hermes query over `messages` goes through `rowFilters`; `ended_at` is written by 0.23 but
+turn. The first prompt has its own query (the turns include archived history). A new Hermes query over `messages` goes through `rowFilters`; `ended_at` is written by 0.23 but
 stays null on a session left open and is NOT cleared by `-r`, so it reads as "nothing happened since" and never as
 live. `docs/backend-formats.md` has the columns and the measured facts.
 
@@ -860,8 +860,11 @@ A descriptor declares `reportsTurns` (`true`, or `false` with a comment naming w
 driver forwards its owner's answer and a template its base's). A reporting parser (all five) puts
 `searchTurns: { from, base, through, turns }` on **every** row: **replace every turn numbered `from` or higher with these**. `from: 0,
 base: 0` is a full report and always applies. Any other applies only if `base` is the stored `through`; if not, a report was missed and
-a full read is due. So a row with nothing new carries an EMPTY report (`turns: []`), never no field. Nothing stores it yet.
+a full read is due. So a row with nothing new carries an EMPTY report (`turns: []`), never no field. It is the only text the search has of a
+session (`.claude/rules/db.md`, "A scan's writes"): what a parser leaves out of it nobody finds.
 
+- **`keepOldSearchText(text)`** says what to keep of the search text an older version stored, for a session whose transcript is gone; every backend
+  answers it (`''` where tool output cannot be told apart).
 - **`src/backends/turn-text.js` is the shared accumulator** and knows no format. The parser feeds it each complete line through the
   `messageOf` of its own `turn-digest.js`, required on first use because the digest requires the parser. Do not read the format a second time.
 - **It keeps the open turn and what closed since the last report, nothing older.** So `forceChanges` reads the file in full once
@@ -869,6 +872,8 @@ a full read is due. So a row with nothing new carries an EMPTY report (`turns: [
   `createFullReadGate` lets it happen once and then passes `turnsAsDelta`. Keep both in a new scan loop, and ask the gate only for a
   file that is read: asked before the unchanged-file skip, two files of one id are read in full on every scan.
 - **Call `report()` only for a row that is handed on**, it counts as sent.
+- **A long report is stored in pieces** (`splitReport`); `to` names a piece's last turn, and `through` is empty until the last one.
+- **A Claude row names its transcript in `source`** (not stored), the others in `filePath`: that is whose text the index holds.
 - **Where the past can change (Pi, Hermes, agy) `diffTurns` compares** the turns with a hash per turn sent before. `through` is then a
   hash over all turns (a string), not a place: a rewind or an answer rewritten in place can leave the place as it was. Such a report
   may have no turns and still take some away; "nothing new" is `through === base`, never `turns.length === 0`.

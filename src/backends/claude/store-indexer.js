@@ -30,8 +30,11 @@ const claude = backends.get('claude');
 const CLAUDE_PARSER_VERSION = claude.PARSER_SCHEMA_VERSION;
 const sessionBackends = require('../../session/session-backends');
 const { startTimer } = require('../../perf');
+const { runNow, indexSteps } = require('../../index/steps');
 const {
   applyIndexResults,
+  indexResultSteps,
+  setFolderRechecker,
   claudeStoreScope,
   isRemovedProject,
   markPersisted,
@@ -44,8 +47,9 @@ const {
 } = require('../../index/index-writes');
 
 let PROJECTS_DIR, log;
-let getFolderMeta, setFolderMeta, getAllFolderMeta, getCachedByFolder, deleteCachedFolder, getMeta, forgetParserVersion;
+let getFolderMeta, setFolderMeta, getAllFolderMeta, getCachedByFolder, deleteCachedFolder, getMeta, forgetParserVersion, getTurnSession;
 let onScanApplied = () => {};
+let onFolderWaiting = () => {};   // main hook (#951): a folder waits for a sweep, and a quiet app would not ask for one
 
 function init(ctx) {
   PROJECTS_DIR = ctx.PROJECTS_DIR;
@@ -57,7 +61,10 @@ function init(ctx) {
   deleteCachedFolder = ctx.db.deleteCachedFolder;
   getMeta = ctx.db.getMeta;
   forgetParserVersion = ctx.db.forgetParserVersion;
+  getTurnSession = ctx.db.getTurnSession;
+  setFolderRechecker(lookAgain);
   if (typeof ctx.onScanApplied === 'function') onScanApplied = ctx.onScanApplied;
+  if (typeof ctx.onFolderWaiting === 'function') onFolderWaiting = ctx.onFolderWaiting;
 }
 
 /**
@@ -204,7 +211,11 @@ function refreshFolder(folder, opts = {}) {
 
   // --- replay every side-effect from the reply (shared by the inline path here and, in 5.2b, the
   //     worker-reply path, which posts the SAME reply shape) ---
-  return applyClaudeFolderReply(folder, reply, { scope, cachedMap, stats });
+  const state = {};
+  try { return applyClaudeFolderReply(folder, reply, { scope, cachedMap, stats, state }); } catch (err) {
+    lookAgain(folder, projectPath);
+    throw err;
+  } finally { endApplying(folder, state); }
 }
 
 // Replay a `parseClaudeFolder` reply — the DB / timer / scan-state side-effects main owns after the pure
@@ -216,10 +227,23 @@ function refreshFolder(folder, opts = {}) {
 //              seenIds`, never a fresh liveCache read (fable finding 2). Off-thread main retains the
 //              snapshot it posted and passes it back in here.
 //   stats    — optional sweep accumulator (folds in the F3 perf counters).
-//   dropIds  — the delete-epoch guard (worker path only): sessionIds DELETED since the request was posted.
-//              Their rows are filtered out of the sink so a late reply can't reverse-resurrect a
+//   skip     — the delete-epoch guard (worker path only): was this row's session DELETED, or its project removed, since
+//              the request was posted? Such a row is not written, so a late reply can't reverse-resurrect a
 //              just-deleted row (#76/#90 at the new seam). Undefined on the inline path (nothing races it).
-function applyClaudeFolderReply(folder, reply, { scope, cachedMap, stats, dropIds } = {}) {
+//
+// In steps (#951, `src/index/steps.js`). A large folder comes in several replies: every one but the last carries `more` and only
+// rows, and `state` is one object for all of them. Whatever a quit cuts off is read again: the folder is stamped at the very end.
+//   state    — { unsettled }: a row of this folder has to be looked at again, so the folder is not stamped as read (`lookAgain`).
+const applyClaudeFolderReply = (folder, reply, opts) => runNow(claudeFolderSteps(folder, reply, opts));
+
+function* claudeFolderSteps(folder, reply, { scope, cachedMap, stats, skip, budget, state = {} } = {}) {
+  beginApplying(folder, state);
+  if (reply.more) {
+    const part = yield* indexResultSteps({ sessions: reply.sessions.map(stampClaudeProvenance), metricsMode: 'always', skip, budget });
+    if (part.unsettled) state.unsettled = true;
+    return true;
+  }
+
   // Fold the Claude parse counters RETURNED in the reply into the sweep accumulator (#199 step 5.2a / F3).
   // The loop no longer mutates a by-reference `stats` object (that can't cross a thread) — it returns them,
   // and main adds them here; index-worker-client logs the accumulated sweep total at debug
@@ -244,22 +268,28 @@ function applyClaudeFolderReply(folder, reply, { scope, cachedMap, stats, dropId
   // Confining it to cachedMap (never a fresh liveCache read) is what keeps an off-thread pass from
   // deleting a row a racing file-event created after the snapshot (fable finding 2).
   const seen = new Set(reply.seenIds);
-  const deleteIds = cachedMap ? [...cachedMap.keys()].filter(id => !seen.has(id)) : [];
+  let deleteIds = cachedMap ? [...cachedMap.keys()].filter(id => !seen.has(id)) : [];
+  // A session whose copy in another folder has taken it over since the snapshot is not this folder's to delete (#951).
+  if (deleteIds.length) {
+    const here = new Set(getCachedByFolder(folder, scope).map(row => row.sessionId));
+    deleteIds = deleteIds.filter(id => here.has(id));
+  }
 
   // Per-backend PREPARE (Claude): stamp provenance + parser version on each RAW row, then the one neutral
-  // sink does the common writes (metrics 'always', search, name, upsert). Called only when there is work.
-  let sessions = reply.sessions;
-  if (dropIds && dropIds.size) sessions = sessions.filter(s => !dropIds.has(s.sessionId));
-  const prepared = sessions.map(stampClaudeProvenance);
+  // sink does the common writes (search, upsert, metrics 'always', name). Called only when there is work.
+  const prepared = reply.sessions.map(stampClaudeProvenance);
   if (prepared.length || deleteIds.length) {
-    applyIndexResults({ sessions: prepared, deleteIds, metricsMode: 'always' });
+    const result = yield* indexResultSteps({ sessions: prepared, deleteIds, metricsMode: 'always', skip, budget });
+    if (result.unsettled) state.unsettled = true;
   }
 
   // #155 skip-path markPersisted (empty for Claude's loop today; replayed for shape + forward-compat).
   for (const id of reply.skippedIds) markPersisted(id);
 
   // Stamp every visited folder (incl. removed / no-projectPath) or the gate re-trips every tick.
-  for (const st of reply.folderStamps) setFolderMeta(st.folder, st.projectPath, st.indexMtimeMs);
+  for (const st of reply.folderStamps) setFolderMeta(st.folder, st.projectPath, state.unsettled ? 0 : st.indexMtimeMs);
+  if (state.unsettled) lookAgain(folder);
+  endApplying(folder, state);
 
   return reply.changed || deleteIds.length > 0;
 }
@@ -310,13 +340,16 @@ function flushPendingReindex() {
 // JSONL custom-title, promoted via setName inside the sink) actually changed it; without the notify the
 // deferred reindex writes the new name to the DB but the sidebar keeps the old one until an unrelated
 // refresh (#60). The before/after MUST straddle the sink call — the sink is what runs setName now.
-function applyClaudeFileReply(session) {
+const applyClaudeFileReply = (session) => runNow(claudeFileSteps(session));
+
+function* claudeFileSteps(session, { skip } = {}) {
   const s = session;
   const prevName = (getMeta(s.sessionId) || {}).name || null;
-  // Claude prepare + the one neutral sink (metrics 'always'; single-session upsert + FTS + setName).
-  applyIndexResults({ sessions: [stampClaudeProvenance(s)], metricsMode: 'always' });
+  // Claude prepare + the one neutral sink (metrics 'always'; single-session search + upsert + setName).
+  const result = yield* indexResultSteps({ sessions: [stampClaudeProvenance(s)], metricsMode: 'always', skip });
   const newName = (getMeta(s.sessionId) || {}).name || null;
   if (newName !== prevName) notifyRendererProjectsChanged();
+  return result;
 }
 
 // Main-side pre-work for the worker `file` lane (#199 step 5.2b / F2). The watcher hot path's DB half —
@@ -357,12 +390,18 @@ function refreshFilePrepare(folder, relFilename) {
   if (!fs.existsSync(filePath)) {
     cancelReindex(filePath);
     _fileReadState.delete(filePath);
+    // Another copy of this transcript owns the session, or it was moved and its new place was seen first (#951): nothing is gone.
+    const ownedElsewhere = (id) => {
+      const source = id && typeof getTurnSession === 'function' ? (getTurnSession(id) || {}).source : null;
+      return !!source && source !== filePath && fs.existsSync(source);
+    };
     const base = path.basename(filePath, '.jsonl');
     let sessionId = base;
     if (parentSessionId) {
       const m = base.match(/^agent-(.+)$/);
       try { sessionId = claude.subagentSessionId(parentSessionId, m ? m[1] : base); } catch { sessionId = null; }
     }
+    if (ownedElsewhere(sessionId)) sessionId = null;
     if (sessionId) applyIndexResults({ deleteIds: [sessionId] });
     stampFolderUnlessHandedOver(folder, projectPath, folderPath);
     return { deletedId: sessionId || null };
@@ -403,17 +442,57 @@ function noteRemovedSighting(projectPath, filePath, folderPath) {
 // stamp would jump past the offline change and the reconcile's gate would skip the folder for good. While a
 // folder is handed over, the watcher lane therefore leaves its stamp alone (it still parses and applies its one
 // file; the reconcile reuses that row, its mtime matches). Cost of a folder staying pending: a few extra
-// cheap reconcile trips, never a lost change. The set is only ever cleared by a reply (or a full read) that
-// really examined the folder.
-const handedOver = new Set();
+// cheap reconcile trips, never a lost change.
+//
+// Three more come in here since #951, for the same reason, a live append of a NEIGHBOUR would stamp over what is missing:
+//   - a folder the cold scan is reading or has read. Its rows are of the moment it was read, and a session that grew since then was
+//     written by the watcher lane first;
+//   - a folder something could not be written to, or whose reply was lost;
+//   - a folder that has to be looked at again (`lookAgain`): a report that did not fit, a copy that has to wait.
+// It is released by a reconcile that was POSTED AFTER it came in, examined it and wrote it cleanly. The mark says which came first. And
+// that reconcile compares every file in it with its row instead of trusting the stamp (`recheck` in workers/index-worker.js), so
+// whatever an earlier run lost behind a stamp is found by the first sweep of the next one. That reads no unchanged file.
+const handedOver = new Map();   // folder -> mark
+let handOverMarks = 0;
+function handOver(folder) { handedOver.set(folder, ++handOverMarks); }
+
+const owedStamps = new Map();   // folder -> projectPath: a stamp the database refused to take back
+
+/** Have the next reconcile look at this folder, whatever happens in it until then. */
+function lookAgain(folder, projectPath) {
+  handOver(folder);
+  try {
+    const meta = getFolderMeta ? getFolderMeta(folder) : null;
+    setFolderMeta(folder, (meta && meta.projectPath) || projectPath || null, 0);
+    owedStamps.delete(folder);
+  } catch { owedStamps.set(folder, projectPath || null); }   // busy or closing: tried again before the next sweep and at the quit
+  if (!populatePromise) onFolderWaiting();   // a sweep follows every scan
+}
+function settleOwedStamps() { for (const [folder, projectPath] of [...owedStamps]) lookAgain(folder, projectPath); }
+
+// Nor may a folder be stamped while its rows are being written in steps (#951): cut short then, it would look read, and the rows
+// still missing would never be written. Counted, because the scan and a reconcile can be at the same folder.
+const applying = new Map();   // folder -> how many are at it
+function beginApplying(folder, state) {
+  if (state.applying) return;
+  state.applying = true;
+  applying.set(folder, (applying.get(folder) || 0) + 1);
+}
+function endApplying(folder, state) {
+  if (!state.applying) return;
+  state.applying = false;
+  const left = applying.get(folder) - 1;
+  if (left > 0) applying.set(folder, left); else applying.delete(folder);
+}
 function stampFolderUnlessHandedOver(folder, projectPath, folderPath) {
-  if (handedOver.has(folder)) return;
+  if (handedOver.has(folder) || applying.has(folder)) return;
   setFolderMeta(folder, projectPath, getFolderIndexMtimeMs(folderPath));
 }
 // A copy at post time: the reconcile worker examines every folder it is sent, the ones that tripped (a reply)
 // and the ones whose gate proved them current (no reply), so the whole posted set is released on apply.
-function handedOverSnapshot() { return handedOver.size ? [...handedOver] : []; }
-function releaseHandedOver(folders) { for (const f of folders || []) handedOver.delete(f); }
+function handedOverSnapshot() { return [...handedOver.keys()]; }
+const handOverMark = () => handOverMarks;
+function releaseHandedOver(folders, mark = Infinity) { for (const f of folders || []) if (handedOver.get(f) <= mark) handedOver.delete(f); }
 
 // The reconcile safety-net sweep (folder gate walk + per-folder refresh) moved OFF the main thread into the
 // persistent index worker (#199 — workers/index-worker.js runClaudeReconcile + the shared
@@ -438,17 +517,20 @@ let activeScanWorker = null; // handle to the in-flight scan Worker, terminated 
 // many folders are still queued — and a queued folder must NEVER be written after the DB is closed.
 let cancelActiveScan = null;
 
-// Apply ONE scanned folder. Split out of the message handler so the streamed drain below can run it
-// once per event-loop turn — the body is byte-for-byte the old loop body. Returns the session count.
-function applyScannedFolder({ folder, projectPath, sessions, indexMtimeMs, removed, storeProject }, scope) {
-  // The cold scan read this folder in full and stamps it below: no longer handed over (#881).
-  handedOver.delete(folder);
+// Sessions deleted while a scan runs: it may have read them before, and must not bring them back.
+const deletedDuringScan = new Set();
+function noteDeleted(sessionId) { if (populatePromise) deletedDuringScan.add(sessionId); }
+
+// Apply ONE scanned folder, in steps (#951). A large one comes in several messages: every one but the last carries `more` and only
+// rows, the last one the ids of all of them (`ids`). `state` is one object per folder. Returns the session count.
+function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, removed, storeProject, more, ids }, { scope, state }) {
   // A removed folder the worker read for its HEADS only (#879): no rows came with it, none are written.
   // `isRemovedProject` is asked again on main because the worker's removed set is a snapshot: a project
   // un-removed since then must not be stamped as read (its rows were never read), so it is left unstamped
   // for the reconcile gate to trip on.
   if (removed && storeProject) {
     if (!isRemovedProject(projectPath)) return 0;
+    handedOver.delete(folder);   // it holds no rows a reconcile could look at
     noteStoreProject(projectPath, storeProject.newestAt, storeProject.startedAt);
     setFolderMeta(folder, projectPath, indexMtimeMs);
     return 0;
@@ -456,23 +538,34 @@ function applyScannedFolder({ folder, projectPath, sessions, indexMtimeMs, remov
   // A REMOVED project is not indexed — and this is a WRITE path like any other (#167). Without this a
   // "Rebuild session cache" (or any cold start that takes the worker path) would put a removed
   // project's sessions back into the cache, the search index and the stats as an invisible zombie.
-  if (projectPath && isRemovedProject(projectPath)) {
+  const isRemoved = () => !!projectPath && isRemovedProject(projectPath);
+  if (isRemoved()) {
     // Only a removed folder the worker did not know to be removed reaches here with parsed rows (it was
     // never stamped, so its path was not in the worker's removed set): the rows give a real START (#575).
     // A known one arrives as heads only, above.
     noteStoreProject(projectPath, newestSessionAt(sessions), newestStartedAt(sessions));
-    setFolderMeta(folder, projectPath, indexMtimeMs);
+    if (!more) { endApplying(folder, state); handedOver.delete(folder); setFolderMeta(folder, projectPath, indexMtimeMs); }
     return 0;
   }
-  // Claude prepare + the neutral sink: a folder-scoped wipe (search BEFORE cache, scoped) then the
-  // prepared rows. The wipe runs even for an emptied folder.
-  applyIndexResults({
-    sessions: sessions.map(stampClaudeProvenance),
-    wipeFolders: [{ folder, scope }],
-    metricsMode: 'always',
+  // Stamped below, and still the reconcile's to confirm: the rows are of the moment the worker read them (#951).
+  handOver(folder);
+  beginApplying(folder, state);
+  // What this folder holds in the cache and the scan did not find goes, once all its rows are written. The others are updated in
+  // place: the search compares its text and rewrites only what differs, and a row keeps what no scan can rebuild.
+  let deleteIds = [];
+  if (!more) {
+    const found = new Set(ids || sessions.map((s) => s.sessionId));
+    deleteIds = getCachedByFolder(folder, scope).map((row) => row.sessionId).filter((id) => !found.has(id));
+  }
+  const { written, unsettled } = yield* indexResultSteps({
+    sessions: sessions.map(stampClaudeProvenance), deleteIds, metricsMode: 'always', skip: (s) => deletedDuringScan.has(s.sessionId) || isRemoved(),
   });
-  setFolderMeta(folder, projectPath, indexMtimeMs);
-  return sessions.length;
+  if (unsettled) state.unsettled = true;
+  if (more) return written.length;
+  endApplying(folder, state);
+  if (state.unsettled) lookAgain(folder, projectPath);
+  else setFolderMeta(folder, projectPath, indexMtimeMs);
+  return written.length;
 }
 
 /**
@@ -499,8 +592,8 @@ function applyScannedFolder({ folder, projectPath, sessions, indexMtimeMs, remov
  *     hand-over does not wait for a renderer `get-projects`; `index-sweep.js` always runs the first sweep.
  *
  * What it costs: a cleared folder no longer gets the cold scan's folder-wide drift repair. A deleted
- * transcript is still pruned by the reconcile; projectPath re-derivation and the FTS orphan repair stay on
- * the rebuild / FTS-recreate pass, exactly as for an unchanged folder before.
+ * transcript is still pruned by the reconcile; projectPath re-derivation stays on the rebuild / FTS-recreate pass,
+ * exactly as for an unchanged folder before.
  *
  * A folder is cleared for skipping only when all three hold, and none of them is belt-and-braces:
  *
@@ -591,18 +684,22 @@ function populateCacheViaWorker({ incremental = false } = {}) {
   populateIsIncremental = !!incremental;
   populateCancelled = false;
   const { skipFolders, skipStamps, removedPaths } = coldScanGate({ incremental });
-  for (const f of skipFolders) handedOver.add(f);   // the watcher lane may not stamp them until a reconcile has (#881)
+  for (const f of skipFolders) handOver(f);   // the watcher lane may not stamp them until a reconcile has (#881)
   sendStatus('Scanning projects…', 'active');
 
   // TIME IT (#153). `info`, not `debug`: packaged builds default to info, and a number nobody can see
   // cannot be compared against anything. It is one line per cold start, not per event.
   const elapsed = startTimer();
 
+  deletedDuringScan.clear();
   populatePromise = new Promise((resolve) => {
     let settled = false;
+    const states = new Map(); // folder -> { unsettled, failed, applying }, for one that comes in several messages
     const settle = () => {
       if (settled) return;
       settled = true;
+      for (const [folder, state] of states) endApplying(folder, state);   // cut short: it stays handed over
+      deletedDuringScan.clear();
       populatePromise = null;
       populateIsIncremental = false;
       activeScanWorker = null;
@@ -615,8 +712,9 @@ function populateCacheViaWorker({ incremental = false } = {}) {
   });
   activeScanWorker = worker;
 
-  // The STREAMED apply (#567). The worker posts one folder as it finishes it, and we write exactly one
-  // folder per event-loop turn. The old shape gathered all of them into a single terminal message and
+  // The STREAMED apply (#567). The worker posts one folder as it finishes it, and we write at most one
+  // folder per event-loop turn, a large one over several (#951, `scannedFolderSteps`). The old shape gathered
+  // all of them into a single terminal message and
   // ran every folder's DB writes back-to-back — ONE uninterrupted main-thread block of 821, 957, 1447
   // and 2172 ms across four runs against a 1011-session, 13-project store. Nothing else on main runs
   // during it: no PTY chunk reaches the renderer, no `open-terminal` is served, no timer fires, so a
@@ -624,11 +722,10 @@ function populateCacheViaWorker({ incremental = false } = {}) {
   // store's longest block was 275, 315, 331 and 1335 ms, and the scan's own wall clock did not grow —
   // the writes now overlap the parse instead of being appended to it.
   //
-  // The worker only scans Claude's root, so its rebuild must stay inside Claude's store — an unscoped
-  // wipe would drop the Codex rows that share this folder key (multi-LLM T-4.2).
+  // The worker only scans Claude's root, so its deletes must stay inside Claude's store — an unscoped
+  // one would drop the Codex rows that share this folder key (multi-LLM T-4.2).
   const scope = claudeStoreScope();
-  const pending = [];
-  let draining = false;
+  let waiting = 0;          // messages whose folder is not written yet
   let streamEnded = false;
   let folderCount = 0;
   const failed = [];   // [{ folder, projectPath }]
@@ -637,7 +734,7 @@ function populateCacheViaWorker({ incremental = false } = {}) {
   let announcedIndexing = false;
 
   const finish = () => {
-    // The same guard `drain` opens with. `terminateScanWorker` can settle this scan while the worker's
+    // The same guard every step is asked for. `terminateScanWorker` can settle this scan while the worker's
     // terminal message is already posted — a MessagePort delivers what was sent before `.terminate()` —
     // and without this the quit path would log a "complete" scan and push `projects-changed` after the
     // cancel, with only the partial count that was actually written. `settle` is idempotent, so nothing
@@ -664,32 +761,38 @@ function populateCacheViaWorker({ incremental = false } = {}) {
 
   // The quit path. `populateCancelled` is what stops #589's escalation from chaining a fresh scan behind
   // this one — that chain runs as a microtask, so it would land after `closeDb()`.
-  cancelActiveScan = () => { pending.length = 0; populateCancelled = true; settle(); };
+  cancelActiveScan = () => { populateCancelled = true; settle(); };
 
-  const drain = () => {
-    if (settled) { draining = false; pending.length = 0; return; }
-    const item = pending.shift();
-    if (item) {
-      // A folder that fails to apply must not take the rest of the scan with it — the old shape had the
-      // same property by accident (one throw aborted the loop); here it is deliberate and reported.
-      try { sessionCount += applyScannedFolder(item, scope); } catch (err) {
-        // `console.error` like the two sibling failure paths below, not `log.warn`: this module's ctx is
-        // wired with an info/debug/silly log in more than one test, and a reporter that throws inside a
-        // catch is worse than the failure it reports.
-        failed.push({ folder: item.folder, projectPath: item.projectPath });
-        console.error(`[scan] cold scan: folder ${item.folder} could not be indexed:`, err?.message || err);
-      }
-      folderCount++;
-    }
-    if (pending.length) { setImmediate(drain); return; }
-    draining = false;
-    if (streamEnded && !settled) finish();
-  };
-
-  const schedule = () => {
-    if (draining) return;
-    draining = true;
-    setImmediate(drain);
+  const enqueue = (item) => {
+    waiting++;
+    if (!states.has(item.folder)) states.set(item.folder, {});
+    const state = states.get(item.folder);
+    const steps = (function* () {
+      if (state.failed) return;
+      const count = yield* scannedFolderSteps(item, { scope, state });
+      sessionCount += count;
+    })();
+    indexSteps.add('scan', steps, {
+      label: 'scan-apply',
+      stopped: () => settled,
+      done: ({ error }) => {
+        if (settled) return;
+        waiting--;
+        // A folder that fails to apply must not take the rest of the scan with it, and is not stamped as read by a later message.
+        if (error) {
+          // `console.error` like the two sibling failure paths below, not `log.warn`: this module's ctx is
+          // wired with an info/debug/silly log in more than one test, and a reporter that throws inside a
+          // catch is worse than the failure it reports.
+          state.failed = true;
+          endApplying(item.folder, state);
+          lookAgain(item.folder, item.projectPath);
+          failed.push({ folder: item.folder, projectPath: item.projectPath });
+          console.error(`[scan] cold scan: folder ${item.folder} could not be indexed:`, error.message || error);
+        }
+        if (!item.more) { folderCount++; states.delete(item.folder); }
+        if (!waiting && streamEnded) finish();
+      },
+    });
   };
 
   worker.on('message', (msg) => {
@@ -707,8 +810,7 @@ function populateCacheViaWorker({ incremental = false } = {}) {
       // larger number (folders with no derivable project are skipped) and would disagree with the
       // `Indexed … across M projects` line that follows it.
       if (!announcedIndexing) { announcedIndexing = true; sendStatus('Indexing projects…', 'active'); }
-      pending.push(msg.result);
-      schedule();
+      enqueue(msg.result);
       return;
     }
 
@@ -723,10 +825,10 @@ function populateCacheViaWorker({ incremental = false } = {}) {
       return;
     }
 
-    // The stream is complete. Anything still queued is applied first — `finish` runs from the drain.
+    // The stream is complete. Anything still queued is applied first — `finish` runs after the last of it.
     streamEnded = true;
     skippedCount = msg.skipped || 0;
-    if (!draining) { if (pending.length) schedule(); else finish(); }
+    if (!waiting) finish();
   });
 
   worker.on('error', (err) => {
@@ -762,7 +864,7 @@ function populateCacheViaWorker({ incremental = false } = {}) {
 let rereads = 0;
 const rereadAt = new Map();   // folder -> which reread
 function rereadFolder(folder, projectPath) {
-  handedOver.add(folder);
+  handOver(folder);
   rereadAt.set(folder, ++rereads);
   forgetParserVersion(getCachedByFolder(folder, claudeStoreScope()).map((row) => row.sessionId));
   setFolderMeta(folder, projectPath || null, 0);
@@ -808,9 +910,16 @@ module.exports = {
   // #199: the reply-replay entry points — the index worker's reply handler and the synchronous
   // refreshFolder both call these, so there is ONE apply implementation, no drift.
   applyClaudeFolderReply,
+  claudeFolderSteps,
   applyClaudeFileReply,
+  claudeFileSteps,
+  endApplying,
+  lookAgain,
+  settleOwedStamps,
+  noteDeleted,
   refreshFilePrepare,
   handedOverSnapshot,
+  handOverMark,
   releaseHandedOver,
   isRemovedProject,
   claudeEnabled,

@@ -34,14 +34,16 @@ function launch(over = {}) {
   app.fill = createSearchFill({
     inUse: true,
     getSetting: settings.getSetting, setSetting: settings.setSetting,
-    hasOldSessionRows: old.hasSearchSessions,
+    hasOldSessionRows: old.hasSearchSessions, retireOldRows: () => { app.repair.noteWaiting({ toIndex: 1 }, sets[0]); old.emptySearchSessions(); },
     sessionsToCheck: turns.cachedWithoutTurns,
-    getBackend: (id) => ({ reports: { reportsTurns: true }, silent: { reportsTurns: false } })[id] || null,
+    sessionsWithoutEntry: turns.cachedWithoutEntry, oldEntry: old.getOldSearchSession, titleOf: (row) => row.summary || '', carryOver: turns.carryOver,
+    getBackend: (id) => ({ reports: { reportsTurns: true }, silent: { reportsTurns: false },
+      files: { reportsTurns: true, transcriptPathFor: (row) => row.filePath, keepOldSearchText: (text) => text.replace('SECRET', '') }, mixed: { reportsTurns: true, transcriptPathFor: (row) => row.filePath, keepOldSearchText: () => '' } })[id] || null,
     rereadFolder: (folder) => { app.reread.push(folder); },
     isRemovedProject: (p) => p === '/removed',
     markForReread: sessions.forgetParserVersion, markTurnsStale: turns.markTurnsStale, deleteUncached: turns.deleteUncachedTurns,
     indexWaiting: () => app.repair.run({ merge: false }),
-    rowsWaiting: () => sets[1].inspect().notIndexed,
+    rowsWaiting: () => sets[1].inspect().notIndexed, sessionsMissing: () => app.missing || 0,
     getAppQuitting, log, ...over,
   });
   app.fill.start();
@@ -59,11 +61,12 @@ test.beforeEach(() => {
   settings.deleteSetting(KEY);
 });
 
-test('as shipped the state is always filled: nothing is read, marked, deleted or written, and the list waits as before', () => {
+test('as shipped the switch is on, and with it off nothing is read, marked, deleted or written', () => {
+  assert.equal(launch({ inUse: undefined }).fill.isPending(), true);
   cache('a');
   report('gone');
   const never = () => { throw new Error('asked although the turn tables are not in use'); };
-  const { fill } = launch({ inUse: undefined, getSetting: never, setSetting: never, hasOldSessionRows: never, sessionsToCheck: never, deleteUncached: never, markForReread: never, markTurnsStale: never });
+  const { fill } = launch({ inUse: false, getSetting: never, setSetting: never, hasOldSessionRows: never, retireOldRows: never, sessionsToCheck: never, sessionsWithoutEntry: never, deleteUncached: never, markForReread: never, markTurnsStale: never });
   assert.equal(fill.isPending(), false);
   fill.noteScanApplied([]);
   assert.equal(fill.fullReconcilePosted(), null);
@@ -187,6 +190,42 @@ test('sessions in the old index put a filled state back to pending, before anyth
   assert.equal(settings.getSetting(KEY), false);
 });
 
+test('the old rows go only once the state is written as not filled, and the plans stay', async () => {
+  const oldRows = () => old.upsertSearchEntries([{ id: 'plan', type: 'plan', title: 'a plan', body: 'walrus' }, { id: 'a', type: 'session', folder: 'f', title: 'a session', body: 'walrus' }]);
+  oldRows();
+  settings.setSetting(KEY, true);
+  let app = launch({ setSetting: () => { throw new Error('SQLITE_FULL'); } });
+  assert.deepEqual([old.hasSearchSessions(), settings.getSetting(KEY)], [true, true], 'the write failed, so they stay');
+  app = launch({ setSetting: () => {} });
+  assert.deepEqual([old.hasSearchSessions(), app.fill.isPending()], [true, true], 'a write that did nothing counts as failed');
+
+  const order = [];
+  app = launch({
+    setSetting: (key, value) => { order.push(['state', value, old.hasSearchSessions()]); settings.setSetting(key, value); },
+    retireOldRows: () => { order.push(['empty', settings.getSetting(KEY)]); old.emptySearchSessions(); app = null; },
+  });
+  assert.deepEqual(order, [['state', false, true], ['empty', false]]);
+
+  oldRows();   // an older version ran again; the state still says not filled
+  app = launch();
+  assert.equal(old.hasSearchSessions(), false);
+  assert.deepEqual([app.repair.isIndexing(sets[0]), app.repair.isIndexing(sets[1])], [true, false], 'a plan search is partial until the filler has run');
+  await app.repair.run({ merge: false });
+  assert.deepEqual(old.searchByType('plan', 'walrus').map((r) => r.id), ['plan']);
+  assert.equal(launch({ retireOldRows: () => { throw new Error('nothing left to take out'); } }).log.some((l) => /WARN/.test(l)), false);
+});
+
+test('a session that is owed a full read holds the state until it was read', async () => {
+  const app = launch();
+  app.missing = 1;
+  await readAll(app);
+  assert.equal(app.fill.isPending(), true);
+  assert.equal(settings.getSetting(KEY), null);
+  app.missing = 0;
+  await app.fill.fullReconcilePosted()([]);
+  assert.equal(app.fill.isPending(), false);
+});
+
 test('at launch a cached session without its turns is read again, once, and no other', () => {
   cache('missing');
   cache('stored'); report('stored');
@@ -241,4 +280,139 @@ test('a session that cannot be read is asked a few times, then left until the ne
 
   launch();
   assert.deepEqual([versionOf('a'), versionOf('new')], [null, null], 'the next launch asks again');
+});
+
+test('large writes in a row ask for one pass of the filler, and a search is partial from the first of them on', async () => {
+  settings.setSetting(KEY, true);
+  let release;
+  const app = launch({ pause: (ms) => (ms === 500 ? new Promise((done) => { release = done; }) : Promise.resolve()) });
+  turns.setLeftOverListener((work) => app.repair.noteWaiting(work));
+  try {
+    report('a', 200000); report('b', 200000); report('c', 200000);
+    assert.deepEqual([app.repair.isIndexing(sets[1]), app.repair.isIndexing(sets[0])], [true, false]);
+    assert.ok(turns.searchTurns({ query: 'walrus' }).length < 3);
+    release();
+    for (let i = 0; i < 500 && app.repair.isIndexing(); i++) await new Promise((done) => setImmediate(done));
+    assert.equal(app.repair.isIndexing(), false);
+    assert.equal(turns.searchTurns({ query: 'walrus' }).length, 3);
+    assert.equal(app.log.filter((l) => /repaired/.test(l)).length, 1, 'one pass');
+  } finally { turns.setLeftOverListener(() => {}); }
+});
+
+// ── A session whose transcript is gone ───────────────────────────────────────────────────────────────────────────────
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const find = (query) => old.searchByType('session', query).map((h) => h.id).sort();
+const throughOf = (id) => (turns.getTurnSession(id) || {}).through;
+
+function store() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-gone-'));
+  const file = (name) => path.join(root, 'project', name);
+  fs.mkdirSync(path.join(root, 'project'));
+  return { root, file, done: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+test('at the upgrade a session without a transcript keeps its title and its old text, without the text where that held tool output', async () => {
+  const s = store();
+  try {
+    fs.writeFileSync(s.file('here.jsonl'), '');
+    cache('here', { backendId: 'files', filePath: s.file('here.jsonl') });
+    cache('gone', { backendId: 'files', filePath: s.file('gone.jsonl') });
+    cache('nofolder', { backendId: 'files', filePath: path.join(s.root, 'nowhere', 'x.jsonl'), parserVersion: 3 });
+    cache('mixed', { backendId: 'mixed', filePath: s.file('mixed.jsonl') });
+    cache('told', { backendId: 'files', filePath: s.file('told.jsonl') });
+    cache('unasked', { backendId: 'reports' });
+    cache('removed', { backendId: 'files', projectPath: '/removed', filePath: s.file('removed.jsonl') });
+    report('told');   // it has its real turns
+    old.upsertSearchEntries(['here', 'gone', 'nofolder', 'mixed', 'told', 'unasked', 'removed'].map((id) => ({ id, type: 'session', folder: 'f', title: `otter ${id}`, body: 'the old heronSECRET' })));
+    const app = launch();
+    assert.equal(old.hasSearchSessions(), false);
+    await app.repair.run({ merge: false });
+    assert.deepEqual([find('otter'), find('old heron')], [['gone', 'mixed', 'nofolder'], ['gone', 'nofolder']]);
+    assert.deepEqual([find('walrus'), throughOf('told')], [['told'], 5], 'real turns are never overwritten');
+    assert.deepEqual([turns.getTurnSession('gone').source, turns.getTurn('gone', 0).assistant], [null, 'the old heron']);
+    assert.deepEqual([versionOf('gone'), versionOf('nofolder'), versionOf('here'), versionOf('unasked')], [VERSION, 3, null, null], 'only what can be read is read again');
+    assert.ok(app.log.some((l) => /^\[search-fill\] 3 sessions have no transcript/.test(l)));
+    await readAll(app);
+    assert.equal(app.fill.isPending(), false);
+
+    // The next launch has nothing to say about them.
+    db.prepare('UPDATE session_cache SET parserVersion = ?').run(VERSION);
+    for (const id of ['here', 'unasked', 'removed']) report(id);
+    const next = launch();
+    assert.deepEqual([next.log, versionOf('gone')], [[], VERSION]);
+
+    turns.updateTurnTitle('gone', 'renamed plover');
+    assert.deepEqual([find('plover'), find('otter gone')], [['gone'], []]);
+    turns.deleteTurnSession('mixed');
+    assert.deepEqual(find('otter mixed'), []);
+
+    // The drive is back: read again, and a full report takes its place whole.
+    fs.writeFileSync(s.file('gone.jsonl'), '');
+    launch();
+    assert.equal(versionOf('gone'), null);
+    report('gone');
+    assert.deepEqual([find('old heron'), throughOf('gone'), turns.getTurn('gone', 0)], [['nofolder'], 5, null]);
+  } finally { s.done(); }
+});
+
+test('if that cannot be written the old sessions stay, and the next launch tries again', () => {
+  const s = store();
+  try {
+    cache('gone', { backendId: 'files', filePath: s.file('gone.jsonl') });
+    old.upsertSearchEntries([{ id: 'gone', type: 'session', folder: 'f', title: 'otter', body: 'the old heron' }]);
+    const app = launch({ carryOver: () => { throw new Error('SQLITE_FULL'); } });
+    assert.deepEqual([old.hasSearchSessions(), app.fill.isPending(), settings.getSetting(KEY)], [true, true, null]);
+    launch();
+    assert.deepEqual([old.hasSearchSessions(), find('old heron')], [false, ['gone']]);
+  } finally { s.done(); }
+});
+
+test('a database that was already updated: the title alone, and a folder that cannot be asked is not gone', () => {
+  const s = store();
+  const real = fs.readdirSync;
+  try {
+    cache('gone', { backendId: 'files', filePath: s.file('gone.jsonl'), summary: 'plover summary' });
+    cache('stale', { backendId: 'files', filePath: s.file('stale.jsonl') });
+    report('stale'); turns.markTurnsStale('stale');
+    fs.readdirSync = () => { throw Object.assign(new Error('no'), { code: 'EACCES' }); };
+    launch();
+    assert.deepEqual([stored(), versionOf('gone')], [['stale'], null]);
+    fs.readdirSync = real;
+    db.prepare('UPDATE session_cache SET parserVersion = ?').run(VERSION);
+    const app = launch();
+    assert.deepEqual([find('plover'), turns.getTurn('gone', 0), throughOf('gone')], [['gone'], null, 'carried']);
+    assert.deepEqual([find('walrus'), versionOf('stale')], [['stale'], VERSION], 'what is indexed of a session stays, and nothing asks for a file that is not there');
+    assert.ok(!app.log.some((l) => /read again/.test(l)));
+  } finally { fs.readdirSync = real; s.done(); }
+});
+
+test('two large writes in one launch are both indexed', async () => {
+  const app = launch();
+  turns.setLeftOverListener((work) => app.repair.noteWaiting(work));
+  try {
+    for (const id of ['one', 'two']) {
+      report(id, 100000);
+      assert.ok(sets[1].inspect().notIndexed > 0, 'too large to be indexed in the write');
+      for (let i = 0; i < 200 && sets[1].inspect().notIndexed; i++) await new Promise(setImmediate);
+      assert.deepEqual([sets[1].inspect().notIndexed, app.repair.isIndexing(sets[1])], [0, false], id);
+    }
+    assert.deepEqual(find('walrus'), ['one', 'two']);
+  } finally { turns.setLeftOverListener(() => {}); }
+});
+
+test('what a write leaves waiting after a pass has begun gets a pass of its own', async () => {
+  let passes = 0;
+  const set = { inspect: () => { passes += 1; return { notIndexed: 0 }; }, clean() {}, indexNext: () => 0 };
+  const repair = createSearchRepair({ repair: set, pause: async () => {}, log: { info() {}, warn() {} } });
+  repair.noteWaiting({ toIndex: 1 });
+  repair.noteWaiting({ toIndex: 1 });
+  await new Promise(setImmediate);
+  await repair.run();
+  const before = passes;
+  repair.noteWaiting({ toIndex: 1 });
+  await new Promise(setImmediate);
+  assert.ok(passes > before);
 });

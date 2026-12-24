@@ -206,6 +206,7 @@ module.exports = {
   sharedResources: null,
   reportsChanges: codex.reportsChanges,
   reportsTurns: codex.reportsTurns,
+  keepOldSearchText: codex.keepOldSearchText,
   cacheAccounting: codex.cacheAccounting,
   costSettled: codex.costSettled,
   // It declares no usage of its own; the owner's reading carries the windows (#885).

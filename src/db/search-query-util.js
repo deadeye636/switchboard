@@ -28,21 +28,6 @@ function buildFtsMatch(query, titleOnly) {
   return titleOnly ? 'title:' + escaped : escaped;
 }
 
-// The search bounded to a set of session ids (#923), for the MCP discovery group. The bound is part of the QUERY:
-// taking the best rows of every project and filtering afterwards loses a project's hits behind the others'. The
-// caller decides which sessions are in scope and hands their ids in as one JSON array.
-// Bound parameters, in order: the MATCH expression, the JSON array of ids, the limit.
-const SCOPED_SESSION_SQL = `
-  SELECT search_map.id AS id, search_content.title AS title, search_content.body AS body
-  FROM search_fts
-  JOIN search_map ON search_fts.rowid = search_map.rowid
-  JOIN search_content ON search_content.rowid = search_map.rowid
-  WHERE search_map.type = 'session' AND search_fts MATCH ?
-    AND search_map.id IN (SELECT value FROM json_each(?))
-  ORDER BY rank
-  LIMIT ?
-`;
-
 const EXCERPT_CHARS = 200;
 
 /** Up to `max` characters of `text` around the first occurrence of `query` on one line, or null when it is not in there. */
@@ -61,17 +46,10 @@ function excerptAround(text, query, max = EXCERPT_CHARS) {
   return (start > 0 ? '…' : '') + cut.replace(/\s+/g, ' ').trim() + (end < source.length ? '…' : '');
 }
 
-/** The rows of SCOPED_SESSION_SQL as hits: the id, where the words are, and a short excerpt; never the whole text. */
-function scopedHits(rows, query) {
-  return rows.map((row) => {
-    const inText = excerptAround(row.body, query);
-    return { id: row.id, matchIn: inText === null ? 'title' : 'text', snippet: inText === null ? (excerptAround(row.title, query) || '') : inText };
-  });
-}
-
 // The search over whole sessions, one row per turn (#951). One MATCH, then one result per session: its best row, title included,
 // gives the order and the limit, and its best TURN gives the hit. A title row has `turn = -1`. The FTS table is asked once, in a
-// CTE of its own: joined directly, the planner may ask it per session. The text comes with the hit, for the rows returned alone:
+// CTE of its own: joined directly, the planner may ask it per session. The bound to a set of sessions (#923) is part of the query:
+// taking the best rows of every project and filtering afterwards loses a project's hits behind the others'. The text comes with the hit, for the rows returned alone:
 // read by a second statement, it could be gone, because main writes between the two.
 const turnSearchSql = (scoped) => `
   WITH hit AS MATERIALIZED (SELECT rowid AS row, rank AS score FROM search_turn_fts WHERE search_turn_fts MATCH ?),
@@ -105,4 +83,31 @@ function createTurnSearch(db) {
   };
 }
 
-module.exports = { FTS_QUERY_MAX_CHARS, buildFtsMatch, SCOPED_SESSION_SQL, EXCERPT_CHARS, excerptAround, scopedHits, createTurnSearch };
+const TYPE_SQL = `
+  SELECT search_map.id, snippet(search_fts, 1, '<mark>', '</mark>', '...', 40) as snippet
+  FROM search_fts
+  JOIN search_map ON search_fts.rowid = search_map.rowid
+  WHERE search_map.type = ? AND search_fts MATCH ?
+  ORDER BY rank
+  LIMIT ?
+`;
+
+/**
+ * The app's searches on one connection, for main and for the read-only worker: sessions come from the index by turn, everything else
+ * from the older one. Both THROW on a failure, "nothing found" would be a false answer (#959).
+ */
+function createSearch(db) {
+  const turns = createTurnSearch(db);
+  let byType = null;
+  return {
+    /** `[{ id, snippet }]`, best first. */
+    searchByType(type, query, limit = 50, titleOnly = false) {
+      if (type === 'session') return turns({ query, limit, titleOnly }).map(({ id, snippet }) => ({ id, snippet }));
+      return (byType ||= db.prepare(TYPE_SQL)).all(type, buildFtsMatch(query, titleOnly), limit);
+    },
+    /** Of these sessions only (#923), `ids` as a JSON array: `[{ id, matchIn, snippet }]`, never the whole text. */
+    searchSessionsIn: (ids, query, limit) => turns({ query, limit, ids }).map(({ id, matchIn, snippet }) => ({ id, matchIn, snippet })),
+  };
+}
+
+module.exports = { FTS_QUERY_MAX_CHARS, buildFtsMatch, EXCERPT_CHARS, excerptAround, createTurnSearch, createSearch };

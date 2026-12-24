@@ -16,6 +16,7 @@ const hermes = require('../src/backends/hermes');
 const reader = require('../src/backends/hermes/reader');
 const { deriveState, ACTIVITY_WINDOW_MS } = require('../src/backends/hermes/state');
 const { makeHermesHome, T0 } = require('./fixtures/hermes-fixture');
+const { textOf } = require('./helpers/turn-reports');
 
 // Point the reader at a HERMES_HOME holding a freshly built state.db.
 function useFixture() {
@@ -138,8 +139,8 @@ test('message text feeds OUR FTS body + first prompt', () => {
   useFixture();
   const h = reader.discoverSessions().find(x => x.sessionId === 'sess-cli-1');
   const row = reader.parseSession(h);
-  assert.match(row.textContent, /Refactor the auth middleware and add tests/);
-  assert.match(row.textContent, /extracted the token check/);
+  assert.match(textOf(row), /Refactor the auth middleware and add tests/);
+  assert.match(textOf(row), /extracted the token check/);
   assert.strictEqual(row.firstPrompt, 'Refactor the auth middleware and add tests');
 });
 

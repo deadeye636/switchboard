@@ -61,7 +61,7 @@ probe('listSavedVariables', () => db.listSavedVariables());
 probe('listAllSavedVariables', () => db.listAllSavedVariables());
 probe('getStatsFirstDate', () => db.getStatsFirstDate());
 probe('getStatsProjectPaths', () => db.getStatsProjectPaths());
-probe('isSearchIndexPopulated', () => db.isSearchIndexPopulated());
+probe('hasTurnSessions', () => db.hasTurnSessions());
 // The third argument is `limit`, not `titleOnly`. Passing a boolean bound `false` as the limit,
 // better-sqlite3 rejected it, and searchByType, which caught its errors until #959, returned [] — so this line reported "array(0)"
 // forever and verified nothing. It was wrong in the pre-split code too, which is why the old/new
@@ -89,15 +89,15 @@ try {
 // capture from db.js's single file scope. Every one of them parsed, loaded, passed 1465 tests and was
 // byte-identical in everything above, because everything above only READS. What broke was a scoped
 // DELETE and a write that resolves its own arguments:
-//   - deleteSearchFolder/deleteCachedFolder with a scope: the cold scan (a fresh install's first index),
+//   - a scoped search delete and deleteCachedFolder with a scope: the cold scan (a fresh install's first index),
 //     "Rebuild session cache" and the post-FTS-migration repopulate all take this path on their FIRST
 //     folder. It threw ReferenceError: backendScopeClause is not defined.
 //   - createTask WITHOUT a projectPath: the live shape of "create task from this message", which resolves
 //     the project from the session. It threw ReferenceError: getCachedSession is not defined.
 // Scoping matters on its own terms too: a project bucket is keyed on cwd and shared between backends, so
 // an unscoped delete takes another backend's rows with it.
-probe('deleteSearchFolder(folder, scope)', () => {
-  db.deleteSearchFolder('__probe_no_such_folder__', { only: ['claude'] });
+probe('deleteTurnFolder(folder, scope)', () => {
+  db.deleteTurnFolder('__probe_no_such_folder__', { only: ['claude'] });
   return 'ok';
 });
 probe('deleteCachedFolder(folder, scope)', () => {

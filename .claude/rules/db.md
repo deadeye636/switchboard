@@ -15,7 +15,7 @@ same exports, so `require('../db/db')` is unchanged and no caller outside `src/d
 
 - `connection.js` (DATA_DIR + the one handle), `schema.js`, `migrations.js`
 - stores: `meta-store` (what the **user** decided), `session-store` (what the **scanner** derived),
-  `search-store` (FTS5), `tags-store`, `tasks-store`, `settings-store`, `stats-store`,
+  `search-store` (FTS5 over the plans) and `search-turn-store` (the sessions, one entry per turn, #951), `tags-store`, `tasks-store`, `settings-store`, `stats-store`,
   `timeline-store` (what HAPPENED to a session, over time — #396; its shape and both retention limits
   are in `timeline-record.js`, outside it for the same reason `stats-queries.js` is outside `db.js`),
   `worktree-store` (a directory seen to be a git worktree outside the layout, and its repository — #757;
@@ -48,7 +48,8 @@ same exports, so `require('../db/db')` is unchanged and no caller outside `src/d
 (its own `require` lines are the list). The two worker clients, `index-worker-client.js` and `search-worker-client.js`, are
 required by `src/main.js` directly; `folder-index-state.js` is reached through `index-worker-client.js` and the Claude
 store indexer; and
-`context-window.js` is the per-pass context-window resolver the sidebar build and the Flow tab share. **List the directory
+`context-window.js` is the per-pass context-window resolver the sidebar build and the Flow tab share; `steps.js` runs the writes of a scan
+in batches (below). **List the directory
 rather than trusting this paragraph** — the same reason `.claude/rules/main-process.md` gives for `src/app/`. The workers
 themselves are `src/workers/`.
 
@@ -132,31 +133,58 @@ columns and bumped Claude, Codex and Pi together). A parser that is missed leave
 without the field for good. Bumping before the column exists is the other mistake: it re-reads every session
 for a value nothing stores, and the storage step then has to force a second full re-read.
 
-## The search index: three tables, one transaction (#959)
+## The search index: two sets of tables, one transaction per write (#959, #951)
 
-`search_fts` keeps no text of its own, and nothing but `src/db/search-store.js` keeps it in step with `search_content` and
-`search_map`. Two rules for every write there, each paid for by a damaged index:
+Plans are in `search_fts`, `search_content` and `search_map` (`src/db/search-store.js`), sessions in `search_session`, `search_turn`,
+`search_turn_text` and `search_turn_fts` (`src/db/search-turn-store.js`). Why it is built like this: `docs/specs/54-search-index.md`.
+An FTS table keeps no text of its own, and nothing but its store keeps it in step with the others. Two rules for every write there,
+each paid for by a damaged index:
 
 - **One transaction around the whole write**, retried as a whole. Three statements of their own leave the tables apart when
   the process ends between them.
-- **A row is taken out of the index only if it is in it.** `search_fts_docsize` has one row per indexed row; ask it. During a
+- **A row is taken out of the index only if it is in it.** `<fts table>_docsize` has one row per indexed row; ask it. During a
   repair rows with text and without an index entry are normal.
 
 `src/db/search-index-repair.js` finds and removes what is out of step, `src/app/search-repair.js` decides when: before the
 upkeep pass of each launch (a check of a few milliseconds), soon after start when a quit cut a rebuild short, and once per
-launch after a query failed with `SQLITE_CORRUPT_VTAB`. While rows are missing a search answer says it is partial. A rebuild runs on main in slices of about 30 ms; do not move it into a worker, which would hold the
+launch after a query failed with `SQLITE_CORRUPT_VTAB`. While rows are missing a search answer says it is partial. A rebuild runs on main in slices; do not move it into a worker, which would hold the
 write lock all the while. Do not run FTS5's `integrity-check` on a schedule: 2 s on the main thread for a 62 MB index.
-**A second index set holds the sessions by turn (#951)**, in `src/db/search-turn-store.js` (reports, deletes, lookups; the query is
-`createTurnSearch` in `search-query-util.js`). Nothing writes or searches it yet; whether it is filled and the check at each launch are
-`src/app/search-fill.js`, behind its switch. The two rules above hold there, and three more:
 
-- **Nothing but that file writes its four tables, and a row is replaced under a new id, never rewritten.** A large write leaves the
+The searches of main and of the worker are one function (`createSearch` in `search-query-util.js`). Whether the sessions' set is filled,
+and its check at each launch, are `src/app/search-fill.js`. Three more rules hold for that set:
+
+- **Nothing but its store writes the four tables, and a row is replaced under a new id, never rewritten.** A large write leaves the
   new rows out of the index and the old ones in it; the filler does both in slices. So text without a `search_turn` row is normal.
 - **`through`, `position` and `at` have no column type.** They are a number or a string and are compared as given.
 - **`body` stays the first column of `search_turn_fts`.** The title first makes the index a quarter larger.
 
 Its merge runs in steps in the repair's pass; `optimize` would hold main for the whole index. A pass that only has to index what a
-write left waiting is `run({ merge: false })`.
+write left waiting is asked for by the store itself (`setLeftOverListener` -> `noteWaiting`).
+
+## A scan's writes (#951)
+
+- **The search first, then the cache row.** The cache row is what makes the next scan skip a file. Written first, a process that ends in
+  between leaves a session nobody can find and no scan reads again. `indexResultSteps` in `index-writes.js` is the one place that does both.
+- **In steps.** `indexResultSteps`, `claudeFolderSteps`, `scannedFolderSteps` and `backendReplySteps` are generators that yield whenever the
+  budget of a step is spent (`STEP_CHARS`); `indexSteps` in `steps.js` runs one step per event-loop turn, for the cold scan and the index
+  worker's replies together. So **what was true in the last step may not be true in this one**: a deleted session or a removed project is
+  asked for per row (`skip`), and a quit is asked for before every step. A caller that needs the result at once runs the same generator
+  through `runNow` (`refreshFolder`).
+- **A folder is stamped at the very end**, and while its rows are being written the watcher lane may not stamp it (`applying` in the Claude
+  indexer, counted). A quit in between leaves a folder that looks unread.
+- **"Look at this folder again" is `lookAgain`, never a stamp of 0 alone**: a neighbour's append stamps over it. It hands the folder over (`handedOver`)
+  until a sweep posted later has examined it and written it cleanly; that sweep compares every file with its row (`recheck`). The cold scan
+  hands over what it reads as well. A new path that fails to write something calls it.
+- **A file that vanished deletes a session only if it owns it** (`source`), and the folders of its other copies are looked at again (`copies`).
+- **A session without a transcript has an entry with `through = 'carried'`** (`carryOver`), written only where there is no entry.
+- **A report that does not fit** (its `base` is not the stored `through`) means one was lost. The row is written without a parser version,
+  its folder's stamp goes to 0, and the session is read again in full: `readInFull` in `index-worker-client.js`, bounded by `FULL_READS`.
+  Whatever writes a session past the sink has to do the same.
+- **Two transcripts of one session id:** the one that grew last owns the row and the text (`takesOver` in `index-writes.js`). The other's
+  row is dropped, not written.
+- **A scan updates rows in place and deletes what it did not find.** There is no folder wipe any more: it lost what only the row knew
+  (#272) and would have written every turn again.
+- **A worker's message carries a bounded number of rows** (`src/workers/reply-parts.js`), because main unpacks it in one piece.
 
 **A failed search is `null` / `{ ok: false }`, never an empty list.** `test/search-index-repair.test.js` runs the real store
 on a database in memory by replacing `./connection` before it loads.

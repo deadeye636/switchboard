@@ -52,8 +52,8 @@ async function searchHits(type, query) {
   try { answer = await window.api.search(type, query, searchTitlesOnly); } catch { /* said below */ }
   if (!stillAsked(query)) return null;
   if (!answer || !answer.ok) throw new Error('search failed');
-  // `building` is the first fill of the session index (#951), `partial` a repair.
-  const why = answer.building ? 'built' : (answer.partial ? 'repaired' : '');
+  // `building` is the first fill of the session index (#951), `partial` a repair or the rest of a large write.
+  const why = answer.building ? 'built' : (answer.partial ? 'updated' : '');
   setSearchNote(why && `The search index is being ${why}. Some matches may be missing.`);
   return answer.results;
 }

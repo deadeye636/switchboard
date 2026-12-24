@@ -15,6 +15,7 @@ const { encodeProjectPath } = require('../src/session/encode-project-path');
 const { bucketFromIso } = require('../src/backends/metrics-bucket');
 // #208: the Axis-B scan runs in the index worker now — drive the real worker parse + main apply in one call.
 const { runBackendScan } = require('./helpers/run-backend-scan');
+const { fakeTurnReports } = require('./helpers/turn-reports');
 
 // T-4.2 — the multi-source scanner. The invariant under test: Claude's folder-driven scan and a
 // backend that owns its own store (Codex) share the SAME project/folder bucket (grouping is central
@@ -65,16 +66,6 @@ function makeFakeDb(globalSettings = {}) {
       }
       folderMeta.delete(folder);
     },
-    deleteSearchFolder(folder, scope) {
-      for (const [id, e] of [...search]) {
-        if (e.folder !== folder) continue;
-        // db.js resolves the scope through session_cache: an entry survives only while a cached row
-        // owns it for a spared backend.
-        const row = cache.get(id);
-        const backendId = row ? row.backendId : null;
-        if (inScope(backendId, scope)) search.delete(id);
-      }
-    },
     getCachedByFolder(folder, scope) {
       const out = [];
       for (const row of cache.values()) {
@@ -94,7 +85,7 @@ function makeFakeDb(globalSettings = {}) {
     },
     deleteCachedSession(id) { cache.delete(id); },
     deleteSearchSession(id) { search.delete(id); },
-    upsertSearchEntries(entries) { for (const e of entries) search.set(e.id, e); },
+    applyTurnReports: fakeTurnReports(search),
     _metrics: metrics,
     replaceSessionMetrics(sessionId, rows) { metrics.set(sessionId, rows); },
     setFolderMeta(folder, projectPath, indexMtimeMs) { folderMeta.set(folder, { folder, projectPath, indexMtimeMs }); },
@@ -491,7 +482,7 @@ test('db-mode: a {kind:db} session is indexed and grouped by its cwd like any ot
       bucketPath: w.root,
       sessions: [{
         sessionId: 'hsess-1', marker: 'm1',
-        row: { cwd: w.projectCwd, summary: 'from a database', messageCount: 2, textContent: 'hello db' },
+        row: { cwd: w.projectCwd, summary: 'from a database', messageCount: 2, searchTurns: { from: 0, base: 0, through: 'x', turns: [{ n: 1, position: 1, at: null, user: 'hello db', assistant: '', tools: {} }] } },
       }],
     }));
 

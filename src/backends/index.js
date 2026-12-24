@@ -264,6 +264,7 @@ function profileToDescriptor(p) {
     // Spec 47 (#870): the transcript is the base's, so is what its parser reads of it.
     reportsChanges: base ? base.reportsChanges === true : false,
     reportsTurns: base ? base.reportsTurns === true : false,
+    keepOldSearchText: base ? base.keepOldSearchText : () => '',
     // Spec 48 (#877): a template's rows are the base's, in the base's format, so the figures mean what the base's mean.
     cacheAccounting: base ? base.cacheAccounting : null,
     costSettled: base && typeof base.costSettled === 'function' ? base.costSettled : () => false,

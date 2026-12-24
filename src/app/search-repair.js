@@ -5,6 +5,7 @@
 //   - Early, when the last launch was quit during a rebuild: `resume()` looks once at start and goes on with the filling.
 //   - When a query failed because the index is corrupt: rebuilt at once, at most once per launch, so a fault that survives
 //     a rebuild cannot loop.
+//   - Soon after a write that was too large to do its index work itself (`noteWaiting`, #951): that is no damage, and it does not merge.
 //
 // A rebuild runs on the main process in slices with a pause between them, because only main writes the database: a worker
 // holding the write lock for the ten seconds it takes would block main's own writes instead. Every write to the search
@@ -19,12 +20,14 @@
 // Electron-free, db-free, no IPC.
 'use strict';
 
-const SLICE_CHARS = 60000;   // about 30 ms of index work, measured
+// About 11 ms of index work, measured. FTS5 merges on its own now and then, and a smaller slice does not shorten that.
+const SLICE_CHARS = 30000;
 const PAUSE_MS = 15;
 const MERGE_PAGES = 200;    // about 20 ms a step, measured
 const BUSY_PAUSE_MS = 500;    // another connection is writing: wait longer, and not for ever
 const BUSY_TRIES = 20;
 const RESUME_DELAY_MS = 10000;   // after the first render
+const GATHER_MS = 500;        // large writes come one after the other, and one pass takes what all of them left
 
 const CLEAN_TRIES = 3;        // each of these waits out the database's own busy timeout on this thread first
 
@@ -43,6 +46,7 @@ function createSearchRepair(ctx) {
   const sets = [].concat(ctx.repair);
   const missing = new Set();   // the sets with rows of text that are not in the index
   let rebuiltAfterFailure = false;
+  let passAsked = false;
   let tail = Promise.resolve();
 
   async function pass(rebuild, merging) {
@@ -128,6 +132,20 @@ function createSearchRepair(ctx) {
     return tail;
   }
 
+  /**
+   * A write left rows of the turn index to this filler: `toIndex` of text that no search finds yet, `toRemove` of leftovers. Many calls
+   * make one pass.
+   */
+  function noteWaiting({ toIndex = 0 } = {}, set = sets.at(-1)) {
+    if (toIndex) missing.add(set);
+    if (passAsked) return;
+    passAsked = true;
+    pause(GATHER_MS).then(() => {
+      passAsked = false;   // what is written from here on asks for a pass of its own
+      return run({ merge: false });
+    });
+  }
+
   /** A query failed with this SQLite code. Only a corrupt virtual table is the index's; a corrupt file is not repaired here. */
   function noteFailure(code) {
     if (code !== 'SQLITE_CORRUPT_VTAB' || rebuiltAfterFailure || quitting()) return;
@@ -136,7 +154,7 @@ function createSearchRepair(ctx) {
     run({ rebuild: true });
   }
 
-  return { run, resume, noteFailure, isIndexing: (set) => (set ? missing.has(set) : missing.size > 0) };
+  return { run, resume, noteWaiting, noteFailure, isIndexing: (set) => (set ? missing.has(set) : missing.size > 0) };
 }
 
 module.exports = { createSearchRepair };

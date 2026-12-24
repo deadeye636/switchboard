@@ -196,6 +196,8 @@ the packet — a handoff that silently describes the wrong state is worse than n
 
 Disabling a backend removes it from the launch menu, stops scanning its store, and stops it counting
 toward the mixed-mode badges. It does **not** erase anything: its sessions stay visible and searchable.
+One exception: when an update rebuilds the search index, the sessions of a backend that is off at that moment are found again
+only once it is switched on.
 
 ---
 

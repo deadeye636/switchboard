@@ -95,18 +95,16 @@ test('titleOnly mode prefixes "title:" before the quoted phrase', () => {
 // 3. Both consumers route through the shared module (source check)
 // ---------------------------------------------------------------------------
 
-test('search-store.js searchByType uses the shared buildFtsMatch', () => {
-  // The FTS queries moved out of db.js into search-store.js with #217. The point of the assertion is
-  // unchanged: the MATCH string must be built by the shared helper, so main and the search worker bound
-  // a query the same way (#79) — one of them capping and the other not is how a stray long query used to
-  // take the process down.
-  const dbSrc = fs.readFileSync(path.join(root, 'src', 'db', 'search-store.js'), 'utf8');
-  assert.match(dbSrc, /require\(['"]\.\/search-query-util['"]\)/, 'search-store.js must import search-query-util');
-  assert.match(dbSrc, /buildFtsMatch\s*\(/, 'search-store.js must call buildFtsMatch');
-});
-
-test('search worker uses the shared buildFtsMatch', () => {
-  const workerSrc = fs.readFileSync(path.join(root, 'src', 'workers', 'search-query.js'), 'utf8');
-  assert.match(workerSrc, /require\(['"]\.\.\/db\/search-query-util['"]\)/, 'worker must import search-query-util');
-  assert.match(workerSrc, /buildFtsMatch\s*\(/, 'worker must call buildFtsMatch');
+test('main and the search worker run the same searches, and both bound the query', () => {
+  // One of them capping and the other not is how a stray long query used to take the process down (#79).
+  for (const file of ['src/db/search-store.js', 'src/workers/search-query.js']) {
+    const src = fs.readFileSync(path.join(root, file), 'utf8');
+    assert.match(src, /const \{ createSearch \} = require\(['"][./db]+\/search-query-util['"]\)/, `${file} takes the searches from search-query-util`);
+    assert.match(src, /createSearch\(db\)/, file);
+    assert.doesNotMatch(src, /\bMATCH\s+\?/, `${file} has no query of its own`);
+  }
+  const util = fs.readFileSync(path.join(root, 'src', 'db', 'search-query-util.js'), 'utf8');
+  const asked = util.match(/\.all\([^\n]*/g);
+  assert.equal(asked.length, 2, 'the turns and everything else');
+  for (const call of asked) assert.match(call, /buildFtsMatch\(/);
 });

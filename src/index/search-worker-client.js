@@ -16,11 +16,16 @@
 //   workerFactory(dbPath)   → Worker-like object with .on() and .postMessage()
 //   searchByType(type, q, limit, titleOnly) → Array  (synchronous fallback; throws on a failure)
 //   onFailure(code)         → optional; a query failed with this SQLite code (#959: a corrupt index is rebuilt)
-//   searchSessionsIn(ids, q, limit) → Array          (synchronous fallback of the scoped search; throws on a failure)
+//   searchSessionsIn(idsJson, q, limit) → Array      (synchronous fallback of the scoped search; throws on a failure)
 //   log                     → { warn, error } (electron-log or console)
 //   dbPath                  → string passed through to workerFactory
 //   maxRestarts             → optional; default 5
 //   restartWindowMs         → optional; default 10 000
+
+// How many hits a search of one type answers. Every filter of the sidebar works on these, subagents included, so a common word
+// needs room (#951); a plan is found by its first words.
+const LIMITS = { session: 200 };
+const DEFAULT_LIMIT = 50;
 
 function createSearchWorkerClient(deps) {
   const {
@@ -152,8 +157,9 @@ function createSearchWorkerClient(deps) {
    * worker is not yet ready (first-launch race or circuit-breaker open).
    */
   function searchViaWorker(type, query, titleOnly) {
+    const limit = LIMITS[type] || DEFAULT_LIMIT;
     if (!workerReady || !worker) {
-      return Promise.resolve(onThisThread(() => searchByType(type, query, 50, !!titleOnly)));
+      return Promise.resolve(onThisThread(() => searchByType(type, query, limit, !!titleOnly)));
     }
     return new Promise((resolve) => {
       const id = String(++counter);
@@ -164,11 +170,11 @@ function createSearchWorkerClient(deps) {
         if (!pending.has(id)) return;
         pending.delete(id);
         log.warn(`[search-worker] query timed out after ${queryTimeoutMs} ms — synchronous fallback`);
-        resolve(onThisThread(() => searchByType(type, query, 50, !!titleOnly)));
+        resolve(onThisThread(() => searchByType(type, query, limit, !!titleOnly)));
       }, queryTimeoutMs);
       if (timer.unref) timer.unref();
       pending.set(id, { resolve, timer });
-      worker.postMessage({ id, type, query, limit: 50, titleOnly: !!titleOnly });
+      worker.postMessage({ id, type, query, limit, titleOnly: !!titleOnly });
     });
   }
 
@@ -177,7 +183,7 @@ function createSearchWorkerClient(deps) {
    * its caller tells an agent "nothing found", and a lost query must not read like that.
    */
   function searchSessionsIn(ids, query, limit) {
-    if (!workerReady || !worker) return Promise.resolve(onThisThread(() => searchSessionsInSync(ids, query, limit)));
+    if (!workerReady || !worker) return Promise.resolve(onThisThread(() => searchSessionsInSync(JSON.stringify(ids), query, limit)));
     return new Promise((resolve) => {
       const id = String(++counter);
       const timer = setTimeout(() => {

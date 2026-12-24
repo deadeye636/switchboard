@@ -74,8 +74,8 @@ longer prints — see "Observability" below for what does.
   **façade** re-exporting the same names, over four modules: `src/backends/claude/store-indexer.js` (Claude's
   folder-shaped walk + `_fileReadState` + the Claude `prepare` = `stampClaudeProvenance`), `src/backends/scan.js`
   (generic Axis-B walk + `_axisBReadState`), `src/index/projects-view.js` (buildProjectsFromCache/Admin), and
-  `src/index/index-writes.js` — the **backend-neutral** write sink `applyIndexResults({sessions, wipeFolders, deleteIds,
-  metricsMode})`. Every write path (cold-scan, refreshFolder, refreshFile, refreshBackendSessions) now runs a
+  `src/index/index-writes.js` — the **backend-neutral** write sink `applyIndexResults({sessions, deleteIds,
+  metricsMode})` (since #951 also in steps, `indexResultSteps`; the folder wipe it had is gone). Every write path (cold-scan, refreshFolder, refreshFile, refreshBackendSessions) now runs a
   per-backend `prepare()` then the one sink; the sink carries no backend id and scopes every delete through the
   row's own `backendId`. `metricsMode` keeps the #154 split (Claude `always`, Axis-B `if-nonempty`).
   Behaviour-identical (verified: `npm test` green, exports unchanged, no require cycle, dev-app scan identical).
@@ -115,6 +115,14 @@ longer prints — see "Observability" below for what does.
   - **Cleanup:** once validated, the `SWITCHBOARD_INDEX_WORKER` flag and the runtime-dead inline parse
     (`reconcileCacheFromFilesystem`, `refreshFile`, `refreshAllBackendSessions`, the inline `queueIndexSweep`
     body) were removed — one path, no toggle; git history (`6605aef`, pre-worker) is the fallback.
+- **Step 6 (done, #951): the writes in steps.** What was left on main was the apply itself, one folder or one whole sweep at a time. With
+  whole sessions in the search index the largest folder of a real store (1,853 sessions, 13 MB of text) took 0.7 to 0.9 s in one write.
+  The write paths are generators now (`indexResultSteps` and its callers), run one step per event-loop turn by `src/index/steps.js`, a step being at
+  most 100,000 characters of turn text. The sweep's reply and a large folder of the cold scan come in several messages
+  (`src/workers/reply-parts.js`), because unpacking one of 31 MB alone held main for more than 100 ms. The search is written before the cache row, and
+  a folder is stamped after its last step. Measured on a full re-read of 2,725 sessions at 64 % machine load: 324 steps, median 5 ms, 95 % at
+  57 and 30 ms, one over 100 ms; the version before had one block of 17.5 s on the same data. The numbers and what a quit in between leaves
+  are in spec 54.
 
 ### Known gaps / follow-ups
 
@@ -473,10 +481,9 @@ Three things on our side of that fence:
   on a nested transcript, an unreadable subdirectory) counts as changed in the cold scan and is not reported
   `examined` by the reconcile, so it is neither skipped nor released from the hand-over.
 
-  **What the gate takes away, and it is not nothing.** A skipped folder keeps its drift: an FTS entry orphaned there is not cleared, because
-  the folder-scoped search wipe rides on the apply that is skipped; and the folder's `projectPath` is
-  the stored one rather than a freshly derived one. Both are repaired by the unconditional pass
-  (rebuild, FTS recreate) — and, since #880, no longer by a parser bump. (A transcript deleted in a cleared
+  **What the gate takes away, and it is not nothing.** A skipped folder's `projectPath` is
+  the stored one rather than a freshly derived one, which the unconditional pass repairs
+  (rebuild, FTS recreate). (Search text without a cached session is on its own path since #951: the check of each launch, spec 54.) Since #880 a parser bump no longer runs that pass. (A transcript deleted in a cleared
   folder is pruned by the reconcile, so it is not on this list any more.)
   The fourth case was a hazard rather than a cost and is closed: `refreshFilePrepare` stamps a folder
   *before* posting its parse, so a reply lost to a worker respawn or a quit left the folder stamped with

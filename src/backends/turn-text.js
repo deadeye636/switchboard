@@ -13,6 +13,9 @@
 // What is kept: the open turn, and the turns that closed since the last report. A reported turn that closed is gone, so a caller
 // whose store lost the session needs a new accumulator and a full read (`reported` says when that is so).
 //
+// A LONG report can be stored in pieces, so that no single write holds the main thread for long: `splitReport`. A piece names its last
+// turn (`to`) and replaces only what lies between, and what it leaves behind is `UNFINISHED`, on which no parser's report builds.
+//
 // That is for a file that only grows. Where the PAST can change (Pi's tree, a rewind in Hermes, a step agy rewrites) the turns are
 // built again and compared with what was sent: `turnsOf`, `diffTurns` and, for a store asked by position, `readStoreTurns`.
 const crypto = require('crypto');
@@ -126,6 +129,31 @@ function diffTurns(prev, turns, keep = 0) {
   return { sent, report };
 }
 
+// What `through` says while a report is stored in pieces: read again in full unless the next piece comes. The store marks a session
+// whose reads all failed the same way (`STALE` in `src/db/search-turn-store.js`), and the check at each launch looks for it.
+const UNFINISHED = '';
+
+/** A report as pieces of about `maxChars` of text, to be stored in order. A short one is its own only piece. A turn is never split. */
+function splitReport(report, maxChars) {
+  const pieces = [];
+  let { from, base } = report;
+  let turns = [];
+  let chars = 0;
+  for (const t of report.turns) {
+    if (turns.length && chars + t.user.length + t.assistant.length > maxChars) {
+      const to = turns.at(-1).n;
+      pieces.push({ from, to, base, through: UNFINISHED, turns });
+      from = to + 1;
+      base = UNFINISHED;
+      turns = [];
+      chars = 0;
+    }
+    turns.push(t);
+    chars += t.user.length + t.assistant.length;
+  }
+  return pieces.length ? [...pieces, { from, base, through: report.through, turns }] : [report];
+}
+
 // A read that failed must not pass for an empty session, nor for one with nothing new: its `base` is no `through` anyone stored.
 const UNREAD = Object.freeze({ from: 1, base: 'unread', through: 'unread', turns: [] });
 
@@ -190,4 +218,4 @@ function createFullReadGate() {
   };
 }
 
-module.exports = { createTurnText, turnsOf, diffTurns, readStoreTurns, createFullReadGate, MAX_TURN_CHARS, GATE_MAX };
+module.exports = { createTurnText, turnsOf, diffTurns, readStoreTurns, splitReport, createFullReadGate, MAX_TURN_CHARS, GATE_MAX };

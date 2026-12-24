@@ -121,7 +121,7 @@ test('the worker reply reconstructs the same rows the synchronous refresh writes
           deleteCachedFolder() {}, getCachedByFolder() { return []; },
           upsertCachedSessions(ss) { for (const s of ss) upserts.push(s.sessionId + '@' + s.folder); },
           deleteCachedSession() {}, replaceSessionMetrics() {},
-          deleteSearchFolder() {}, deleteSearchSession() {}, upsertSearchEntries() {},
+          deleteSearchSession() {},
           setFolderMeta(f, pp, m) { meta.set(f, { projectPath: pp, indexMtimeMs: m }); },
           getAllFolderMeta() { return meta; }, getAllMeta() { return new Map(); },
           getAllCached() { return []; }, getSetting() { return {}; },
@@ -169,7 +169,7 @@ function bootClient(client, { quitting = { v: false }, onFileApplied, fullReconc
     db: {
       upsertCachedSessions(ss) { for (const s of ss) upserts.push(s.sessionId); },
       deleteCachedSession(id) { deletes.push(id); }, replaceSessionMetrics() {},
-      deleteSearchFolder() {}, deleteSearchSession() {}, upsertSearchEntries() {},
+      deleteSearchSession() {},
       deleteCachedFolder() {}, getMeta() { return null; }, setName() {}, getProjectMeta() { return null; },
     },
   });
@@ -195,7 +195,7 @@ function reconcilePosts(posted) { return posted.filter(m => m.type === 'reconcil
 // A Claude folder reply that would upsert one session (as the worker produces).
 function folderReplyWithSession(sessionId, folder = 'proj-z') {
   return {
-    sessions: [{ sessionId, folder, projectPath: '/tmp/z', summary: '', textContent: '', dailyMetrics: [] }],
+    sessions: [{ sessionId, folder, projectPath: '/tmp/z', summary: '', dailyMetrics: [] }],
     seenIds: [sessionId], seenFiles: [], reReadFiles: [], skippedIds: [],
     folderStamps: [{ folder, projectPath: '/tmp/z', indexMtimeMs: 1 }],
     vanishedFolders: [], storeProjects: [], stats: { filesFull: 1, filesIncremental: 0, bytes: 10 }, changed: true,
@@ -238,7 +238,7 @@ function backendReplyEntry(sessionId, { backendId = 'codex', storeMissing = fals
   return {
     backendId, storeMissing,
     reply: {
-      sessions: [{ sessionId, folder: 'proj-b', projectPath: '/tmp/b', backendId, summary: '', textContent: '', dailyMetrics: [] }],
+      sessions: [{ sessionId, folder: 'proj-b', projectPath: '/tmp/b', backendId, summary: '', dailyMetrics: [] }],
       seenIds: [sessionId], seenFiles: [], skippedIds: [], storeProjects: [], incomplete: false, scanned: 1, skipped: 0,
     },
   };
@@ -294,7 +294,7 @@ test('delete-epoch guard also covers the file lane', () => {
   client.noteDeleted('sess-file-raced');
   // A file reply carrying the just-deleted id must not resurrect it.
   client._deliverReply({ type: 'reply', reqId: req.reqId, kind: 'file',
-    session: { sessionId: 'sess-file-raced', folder: 'proj-z', summary: '', textContent: '', dailyMetrics: [] },
+    session: { sessionId: 'sess-file-raced', folder: 'proj-z', summary: '', dailyMetrics: [] },
     sessionId: 'sess-file-raced' });
   assert.ok(!rec.upserts.includes('sess-file-raced'), 'the file-lane reply for a deleted id was dropped');
 });

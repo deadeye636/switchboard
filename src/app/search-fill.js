@@ -14,24 +14,63 @@
 // its rows stay, and later scans read them. A single session whose read failed is asked `UNREAD_READS` times per launch and then
 // left until it changes or the next launch.
 //
-// A FOLDER THE SCAN READ AND COULD NOT WRITE does hold it, until a reconcile has applied that folder.
+// A FOLDER THE SCAN READ AND COULD NOT WRITE does hold it, until a reconcile has applied that folder. So does a session whose report did
+// not fit and that is being read again in full (`index-writes.js`): its text is not complete, and that read is asked for a few times at most.
+//
+// THE OLD INDEX LOSES ITS SESSIONS HERE, at the start of an upgrade: only once the state is written as not filled, so that no launch can
+// take the empty index for a full one. If that write fails the old rows stay, unused, and the next launch tries again.
+//
+// A SESSION WHOSE TRANSCRIPT IS GONE cannot be read again, so nothing asks for it. While it has no entry it gets one from what is known: the
+// title and text the old index held, or the title alone. That is done before the old rows go; if it fails, they stay. The file may only be
+// away for a while (a drive that is not connected). When it is back the check has it read, and the full report replaces the entry.
 //
 // Electron-free, db-free, no IPC.
 'use strict';
 
-// THE SWITCH (#951, T7). False: the sessions are still searched in the old index, so the state is always "filled" and nothing here
-// runs. T7 sets it true in the commit that writes and searches the turn tables.
-const TURNS_IN_USE = false;
+const fs = require('fs');
+const path = require('path');
+
+// THE SWITCH (#951). True since the sessions are written to and searched in the turn tables. False makes the state always "filled" and
+// nothing here runs.
+const TURNS_IN_USE = true;
 
 const KEY = 'searchTurnsFilled';
 const UNREAD_READS = 3;
+const CARRY_CHARS = 100000;   // per transaction
+
+/**
+ * "Is this file gone?", asked for many files: one listing per folder. Only a folder or a file that is said not to exist counts as gone,
+ * one that cannot be asked does not.
+ */
+function goneFiles() {
+  const listed = new Map();   // folder -> its names; false: it does not exist; null: it cannot be said
+  const namesIn = (dir) => {
+    if (!listed.has(dir)) {
+      let names;
+      try { names = new Set(fs.readdirSync(dir)); } catch (err) { names = err.code === 'ENOENT' || err.code === 'ENOTDIR' ? false : null; }
+      listed.set(dir, names);
+    }
+    return listed.get(dir);
+  };
+  return (file) => {
+    const names = namesIn(path.dirname(file));
+    if (!names) return names === false;
+    if (names.has(path.basename(file))) return false;
+    try { fs.statSync(file); return false; } catch (err) { return err.code === 'ENOENT'; }   // a name in another spelling
+  };
+}
 
 /**
  * @param {object} ctx
  * @param {(key: string) => any} ctx.getSetting
  * @param {(key: string, value: any) => void} ctx.setSetting
  * @param {() => boolean} ctx.hasOldSessionRows  sessions in the old index: an upgrade, or an older version ran in between
- * @param {() => object[]} ctx.sessionsToCheck  cached sessions without usable turns: { sessionId, projectPath, backendId }
+ * @param {() => void} ctx.retireOldRows  takes them out
+ * @param {() => object[]} ctx.sessionsToCheck  cached sessions without usable turns, as cache rows
+ * @param {() => object[]} ctx.sessionsWithoutEntry  those the index has never heard of, as cache rows
+ * @param {(id: string) => { title: string, body: string } | null} ctx.oldEntry  what the old index holds of a session
+ * @param {(row: object) => string} ctx.titleOf  the title a session is indexed under
+ * @param {(entries: object[]) => void} ctx.carryOver  writes `{ sessionId, folder, title, body }`, all or none
  * @param {(backendId: string) => object | null} ctx.getBackend
  * @param {(projectPath: string) => boolean} ctx.isRemovedProject
  * @param {(ids: string[]) => void} ctx.markForReread
@@ -40,6 +79,7 @@ const UNREAD_READS = 3;
  * @param {() => { toRemove: number }} ctx.deleteUncached
  * @param {() => Promise<void>} ctx.indexWaiting  one pass of the filler
  * @param {() => number} ctx.rowsWaiting  rows of the turn index the filler still has to index; throws when it cannot say
+ * @param {() => number} ctx.sessionsMissing  sessions still to be read again because their report did not fit
  * @param {() => boolean} ctx.getAppQuitting
  * @param {object} ctx.log
  * @param {boolean} [ctx.inUse]  the switch, for the tests
@@ -59,26 +99,66 @@ function createSearchFill(ctx) {
   function start() {
     if (!inUse || started) return;
     started = true;
+    const isGone = goneTranscripts();
+    let carried = false;
+    try { carryGone(isGone); carried = true; } catch (err) { warn('keeping the sessions without a transcript', err); }
     try {
       const old = ctx.hasOldSessionRows();
       const filled = ctx.getSetting(KEY) === true;
       // Written first: whoever empties the old rows after this may be cut short, and the state must not read as filled then.
       if (old && filled) ctx.setSetting(KEY, false);
       pending = old || !filled;
+      // Read back, not assumed.
+      if (old && carried && ctx.getSetting(KEY) !== true) retire();
     } catch (err) { warn('reading the state', err); }
-    try { markMissing(); } catch (err) { warn('the check', err); }
+    try { markMissing(isGone); } catch (err) { warn('the check', err); }
   }
 
-  function markMissing() {
-    const removed = new Map();
-    const isRemoved = (p) => {
-      if (!removed.has(p)) removed.set(p, ctx.isRemovedProject(p));
-      return removed.get(p);
+  function retire() {
+    const from = Date.now();
+    try { ctx.retireOldRows(); } catch (err) { warn('emptying the old index', err); return; }
+    ctx.log.info(`[search-fill] the sessions of the old index were taken out in ${Date.now() - from} ms; they are indexed again by turn`);
+  }
+
+  const removed = new Map();
+  const isRemoved = (p) => {
+    if (!removed.has(p)) removed.set(p, ctx.isRemovedProject(p));
+    return removed.get(p);
+  };
+
+  /** Asks about a row's transcript. A backend that names no file for it says nothing about whether it exists. */
+  function goneTranscripts() {
+    const gone = goneFiles();
+    return (row) => {
+      const b = ctx.getBackend(row.backendId);
+      const file = b && typeof b.transcriptPathFor === 'function' ? b.transcriptPathFor(row) : null;
+      return !!file && gone(file);
     };
+  }
+
+  function carryGone(isGone) {
+    const rows = ctx.sessionsWithoutEntry().filter((row) => isGone(row) && !isRemoved(row.projectPath));
+    let batch = [];
+    let chars = 0;
+    const write = () => { if (batch.length) ctx.carryOver(batch); batch = []; chars = 0; };
+    for (const row of rows) {
+      const old = ctx.oldEntry(row.sessionId) || {};
+      // Tool output is not indexed any more; what of the old text is free of it only the backend can say.
+      const b = ctx.getBackend(row.backendId);
+      const body = old.body && typeof b.keepOldSearchText === 'function' ? b.keepOldSearchText(old.body) : '';
+      batch.push({ sessionId: row.sessionId, folder: row.folder, title: old.title || ctx.titleOf(row), body });
+      chars += body.length;
+      if (chars >= CARRY_CHARS) write();
+    }
+    write();
+    if (rows.length) ctx.log.info(`[search-fill] ${rows.length} sessions have no transcript any more; they are found by their title and what the old index held`);
+  }
+
+  function markMissing(isGone) {
     const ids = ctx.sessionsToCheck().filter((row) => {
       const b = ctx.getBackend(row.backendId);
       // Unknown is a deleted template: its sessions are read with their store.
-      return (!b || b.reportsTurns === true) && !isRemoved(row.projectPath);
+      return (!b || b.reportsTurns === true) && !isRemoved(row.projectPath) && !isGone(row);
     }).map((row) => row.sessionId);
     if (!ids.length) return;
     ctx.markForReread(ids);
@@ -126,6 +206,8 @@ function createSearchFill(ctx) {
       if (!pending || quitting()) return;
       const waiting = ctx.rowsWaiting();
       if (waiting) { ctx.log.info(`[search-fill] still pending: ${waiting} rows are not in the index`); return; }
+      const missing = ctx.sessionsMissing();
+      if (missing) { ctx.log.info(`[search-fill] still pending: ${missing} sessions have to be read again`); return; }
       ctx.setSetting(KEY, true);
       pending = false;
       ctx.log.info('[search-fill] the index is filled');

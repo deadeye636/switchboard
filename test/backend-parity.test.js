@@ -426,6 +426,25 @@ test('every backend answers reportsChanges, and the sessionChanges row agrees', 
   }
 });
 
+// A stored row is read again only when its parser's number moves (`.claude/rules/db.md`). #951 moved all five; a number that goes back, or
+// moves alone where a shared field changed, shows here.
+test('the version of every parser, pinned', () => {
+  const own = READY.filter((b) => !b.transcriptsOf);
+  assert.deepEqual(Object.fromEntries(own.map((b) => [b.id, b.PARSER_SCHEMA_VERSION])), { claude: 16, codex: 13, pi: 12, hermes: 6, agy: 5 });
+});
+
+// #951: what every backend keeps of the search text an older version stored, where nothing else is left of the session.
+test('every backend answers keepOldSearchText, pinned per backend, and a template gives its base\'s answer', () => {
+  const claude = 'one\n<bash-stdout>OUT</bash-stdout><bash-stderr></bash-stderr>\ntwo';
+  const codex = 'one\n<user_shell_command>\n<command>ls</command>\n<result>OUT</result>\n</user_shell_command>\ntwo';
+  const owner = { claude: ['one\n\ntwo', codex], codex: [claude, 'one\n<user_shell_command>\n<command>ls</command>\ntwo'], pi: ['', ''], hermes: ['', ''], agy: [claude, codex] };
+  for (const b of READY) {
+    const template = backends.profileToDescriptor({ id: `tpl-${b.id}`, name: 'A template', backendId: b.id });
+    for (const x of [b, template]) assert.deepEqual([claude, codex].map((t) => x.keepOldSearchText(t)), owner[b.transcriptsOf || b.id], x.id);
+  }
+  assert.equal(backends.get('codex').keepOldSearchText('one\n<user_shell_command><command>ls</command><result>cut'), 'one\n<user_shell_command><command>ls</command>');
+});
+
 // #951: every backend answers `reportsTurns` with a boolean: does its parser put the session's text per turn into
 // `row.searchTurns`? A driver gives its owner's answer, a template its base's.
 test('every backend answers reportsTurns, pinned per backend, and a template gives its base\'s answer', () => {

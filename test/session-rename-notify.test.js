@@ -44,8 +44,8 @@ test('rename fires projects-changed on first index, then stays quiet when unchan
       log: { info() {}, debug() {}, warn() {}, error() {} },
       db: {
         deleteCachedFolder() {}, getCachedByFolder() { return []; }, upsertCachedSessions() {},
-        deleteCachedSession() {}, replaceSessionMetrics() {}, deleteSearchFolder() {},
-        deleteSearchSession() {}, upsertSearchEntries() {},
+        deleteCachedSession() {}, replaceSessionMetrics() {},
+        deleteSearchSession() {},
         setFolderMeta() {}, getFolderMeta() { return null; }, getAllFolderMeta() { return new Map(); },
         getAllMeta() { return new Map(); }, getAllCached() { return []; }, getSetting() { return {}; },
         getMeta(id) { return names.has(id) ? { name: names.get(id) } : null; },
@@ -85,8 +85,8 @@ test('a later /rename to a new title notifies again', () => {
       log: { info() {}, debug() {}, warn() {}, error() {} },
       db: {
         deleteCachedFolder() {}, getCachedByFolder() { return []; }, upsertCachedSessions() {},
-        deleteCachedSession() {}, replaceSessionMetrics() {}, deleteSearchFolder() {},
-        deleteSearchSession() {}, upsertSearchEntries() {},
+        deleteCachedSession() {}, replaceSessionMetrics() {},
+        deleteSearchSession() {},
         setFolderMeta() {}, getFolderMeta() { return null; }, getAllFolderMeta() { return new Map(); },
         getAllMeta() { return new Map(); }, getAllCached() { return []; }, getSetting() { return {}; },
         getMeta(id) { return names.has(id) ? { name: names.get(id) } : null; },
@@ -134,8 +134,8 @@ test('a body change with an unchanged name writes but does NOT re-notify (#60 th
       db: {
         deleteCachedFolder() {}, getCachedByFolder() { return []; },
         upsertCachedSessions() { upserts++; },
-        deleteCachedSession() {}, replaceSessionMetrics() {}, deleteSearchFolder() {},
-        deleteSearchSession() {}, upsertSearchEntries() {},
+        deleteCachedSession() {}, replaceSessionMetrics() {},
+        deleteSearchSession() {},
         setFolderMeta() {}, getFolderMeta() { return null; }, getAllFolderMeta() { return new Map(); },
         getAllMeta() { return new Map(); }, getAllCached() { return []; }, getSetting() { return {}; },
         getMeta(id) { return names.has(id) ? { name: names.get(id) } : null; },

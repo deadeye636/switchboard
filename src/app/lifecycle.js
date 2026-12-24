@@ -167,10 +167,10 @@ function start(ctx) {
     // reconcile is queued right below, once the scan has settled, so the hand-over never waits for a
     // renderer `get-projects`.
     //
-    // What the gate stops doing on a warm launch, so it is on the record here too: FTS entries orphaned in a
-    // cleared folder are not cleared, and the folder's projectPath is the stored one rather than a freshly
-    // derived one. (A transcript deleted there IS pruned, by the reconcile.) The rebuild action and a
-    // recreated FTS table still run the unconditional pass that repairs both; a parser bump does NOT (#880):
+    // What the gate stops doing on a warm launch, so it is on the record here too: a cleared folder's projectPath
+    // is the stored one rather than a freshly derived one. (A transcript deleted there IS pruned, by the
+    // reconcile, and search text without a cached session goes with `search-fill.js`.) The rebuild action and a
+    // recreated FTS table still run the unconditional pass that repairs it; a parser bump does NOT (#880):
     // it re-reads only the folders holding a stale row, in this one pass, and resumes per folder.
     //
     // populateCacheViaWorker runs in a Worker thread and is non-blocking; concurrent callers share the

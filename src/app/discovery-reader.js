@@ -26,6 +26,8 @@ const UNAVAILABLE = 'Session discovery is not available right now.';
 const SEARCH_BUILDING = 'The search index is being built. Try again in a few minutes.';
 const NO_PROJECT = 'This session has no project, so there is nothing to list.';
 
+// Added while the text of a large write is still on its way into the index (#951).
+const SEARCH_PARTIAL = 'The index is being updated right now, so recent text may be missing; ask again in a minute.';
 // Said on every search answer: the index holds the start of a session, readSession the end of one (spec 35).
 const SEARCH_NOTE = 'Only the beginning of each session is searched, so no hit does not mean a text never came up. readSession returns the end of a session, so the matching passage may not be in it.';
 
@@ -74,6 +76,7 @@ function capabilityState(descriptor, id) {
  *   searchSessions     (ids, query, limit) => Promise<{ id, matchIn, snippet }[] | null> — the search index, asked only
  *                      about the ids handed in, best first; null when the search failed
  *   isSearchBuilding   optional () => boolean — the index is being filled for the first time, so an answer would be incomplete (#951)
+ *   isSearchPartial    optional () => boolean — some text is not in the index at the moment; the answer's note says so
  *   getSessionMeta     () => Map<sessionId, { name, archived }> — what the user decided
  *   activeSessions     Map<sessionId, { exited }> — the live-process map
  *   backends           the registry (`get(id)`) — the only source of a backend's label and transcript reader
@@ -190,6 +193,8 @@ function createDiscoveryReader(deps = {}) {
         const own = ownCallerId();
         const rows = matching.filter((e) => e.row.sessionId !== own);
         const limit = clamp(args.limit, LIMITS.hits.def, LIMITS.hits.max);
+        // Asked before the search, so a pass that ends in between is still said.
+        const partial = typeof deps.isSearchPartial === 'function' && deps.isSearchPartial();
         // One more than asked for, so the answer can say whether hits were left out.
         const hits = rows.length ? await deps.searchSessions(rows.map((e) => e.row.sessionId), args.query, limit + 1) : [];
         if (!Array.isArray(hits)) return unavailable('searchSessions: the search failed');
@@ -203,7 +208,7 @@ function createDiscoveryReader(deps = {}) {
             const { id, title, backend, lastActivity } = byId.get(h.id);
             return { id, title, backend, lastActivity, matchIn: h.matchIn, snippet: h.snippet };
           }),
-          note: SEARCH_NOTE,
+          note: partial ? `${SEARCH_NOTE} ${SEARCH_PARTIAL}` : SEARCH_NOTE,
         };
       } catch (err) {
         warn('searchSessions failed', err);

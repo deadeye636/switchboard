@@ -190,24 +190,6 @@ test('v6 VACUUM is placed inside the migration function body (not outside migrat
 // 5. Delete statements keep search_content in sync
 // ---------------------------------------------------------------------------
 
-test('searchDeleteBySession also cleans search_content rows', () => {
-  // Expect a prepared statement or inline DELETE targeting search_content
-  // keyed by session rowid
-  assert.match(
-    ftsSrc,
-    /DELETE FROM search_content WHERE rowid IN[\s\S]*?search_map[\s\S]*?session/,
-    'delete-by-session must purge search_content rows'
-  );
-});
-
-test('searchDeleteByFolder also cleans search_content rows', () => {
-  assert.match(
-    ftsSrc,
-    /DELETE FROM search_content WHERE rowid IN[\s\S]*?search_map[\s\S]*?folder/,
-    'delete-by-folder must purge search_content rows'
-  );
-});
-
 test('searchDeleteByType also cleans search_content rows', () => {
   assert.match(
     ftsSrc,
@@ -217,28 +199,12 @@ test('searchDeleteByType also cleans search_content rows', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5. searchUpdateTitle updates search_content, not search_fts directly
-//    (external-content tables are read-only via the FTS shadow tables;
-//     the content table is the authoritative store for the columns)
-// ---------------------------------------------------------------------------
-
-test('searchUpdateTitle targets search_content (not search_fts) for title update', () => {
-  // The UPDATE stmt for title should touch search_content, not search_fts
-  // (updating search_fts directly on an external-content table is not how it works)
-  assert.match(
-    ftsSrc,
-    /UPDATE search_content SET title/,
-    'searchUpdateTitle must UPDATE search_content.title (not search_fts)'
-  );
-});
-
-// ---------------------------------------------------------------------------
 // 6. searchQuery snippet() call still works (column index 1 = body column)
 // ---------------------------------------------------------------------------
 
 test('searchQuery uses snippet(search_fts, 1, ...) to extract body preview', () => {
   assert.match(
-    ftsSrc,
+    fs.readFileSync(path.join(__dirname, '..', 'src', 'db', 'search-query-util.js'), 'utf8'),
     /snippet\s*\(\s*search_fts\s*,\s*1\s*,/,
     'searchQuery must call snippet(search_fts, 1, ...) for the body column'
   );
@@ -293,34 +259,6 @@ function extractFunctionSrc(src, name) {
   return null;
 }
 
-test('deleteSearchSession: FTS delete issued before search_content delete', () => {
-  const fnSrc = extractFunctionSrc(ftsSrc, 'deleteSearchSession');
-  assert.ok(fnSrc, 'deleteSearchSession not found in db.js');
-  const ftsDel = fnSrc.indexOf('searchDeleteBySession');
-  const contentDel = fnSrc.indexOf('searchDeleteContentBySession');
-  assert.ok(ftsDel !== -1, 'searchDeleteBySession call not found');
-  assert.ok(contentDel !== -1, 'searchDeleteContentBySession call not found');
-  assert.ok(
-    ftsDel < contentDel,
-    'deleteSearchSession must delete from search_fts (searchDeleteBySession) BEFORE search_content ' +
-    '(external-content FTS5 protocol — ghost trigrams accumulate if order is reversed)'
-  );
-});
-
-test('deleteSearchFolder: FTS delete issued before search_content delete', () => {
-  const fnSrc = extractFunctionSrc(ftsSrc, 'deleteSearchFolder');
-  assert.ok(fnSrc, 'deleteSearchFolder not found in db.js');
-  const ftsDel = fnSrc.indexOf('searchDeleteByFolder');
-  const contentDel = fnSrc.indexOf('searchDeleteContentByFolder');
-  assert.ok(ftsDel !== -1, 'searchDeleteByFolder call not found');
-  assert.ok(contentDel !== -1, 'searchDeleteContentByFolder call not found');
-  assert.ok(
-    ftsDel < contentDel,
-    'deleteSearchFolder must delete from search_fts (searchDeleteByFolder) BEFORE search_content ' +
-    '(external-content FTS5 protocol — ghost trigrams accumulate if order is reversed)'
-  );
-});
-
 test('deleteSearchType: FTS delete issued before search_content delete', () => {
   const fnSrc = extractFunctionSrc(ftsSrc, 'deleteSearchType');
   assert.ok(fnSrc, 'deleteSearchType not found in db.js');
@@ -344,12 +282,10 @@ test('db.js module.exports still includes all required FTS function names', () =
   const exportsSrc = dbSrc.split('module.exports')[1] || '';
   for (const name of [
     'upsertSearchEntries',
-    'updateSearchTitle',
-    'deleteSearchSession',
-    'deleteSearchFolder',
     'deleteSearchType',
     'searchByType',
-    'isSearchIndexPopulated',
+    'hasSearchSessions',
+    'emptySearchSessions',
     'searchFtsRecreated',
   ]) {
     assert.match(

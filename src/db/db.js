@@ -164,17 +164,17 @@ module.exports = {
   getFolderMeta: sessionStore.getFolderMeta,
   getAllFolderMeta: sessionStore.getAllFolderMeta,
   setFolderMeta: sessionStore.setFolderMeta,
-  // --- full-text search (search-store.js) ---
+  // --- full-text search: the plans' index and both searches (search-store.js) ---
   upsertSearchEntries: searchStore.upsertSearchEntries,
-  updateSearchTitle: searchStore.updateSearchTitle,
-  deleteSearchSession: searchStore.deleteSearchSession,
-  deleteSearchFolder: searchStore.deleteSearchFolder,
   deleteSearchType: searchStore.deleteSearchType,
   searchByType: searchStore.searchByType,
   searchSessionsIn: searchStore.searchSessionsIn,
-  isSearchIndexPopulated: searchStore.isSearchIndexPopulated,
   hasSearchSessions: searchStore.hasSearchSessions,
-  // --- the sessions' index by turn (search-turn-store.js, #951); nothing writes or asks it yet ---
+  getOldSearchSession: searchStore.getOldSearchSession,
+  emptySearchSessions: searchStore.emptySearchSessions,
+  // --- the sessions' index by turn (search-turn-store.js, #951) ---
+  setLeftOverListener: searchTurnStore.setLeftOverListener,
+  hasTurnSessions: searchTurnStore.hasTurnSessions,
   applyTurnReports: searchTurnStore.applyTurnReports,
   updateTurnTitle: searchTurnStore.updateTurnTitle,
   deleteTurnSession: searchTurnStore.deleteTurnSession,
@@ -184,6 +184,8 @@ module.exports = {
   findTurnAt: searchTurnStore.findTurnAt,
   searchTurns: searchTurnStore.searchTurns,
   cachedWithoutTurns: searchTurnStore.cachedWithoutTurns,
+  cachedWithoutEntry: searchTurnStore.cachedWithoutEntry,
+  carryOver: searchTurnStore.carryOver,
   deleteUncachedTurns: searchTurnStore.deleteUncachedTurns,
   markTurnsStale: searchTurnStore.markTurnsStale,
   // The check and the repair of the two index sets (#959, #951); when they run is `src/app/search-repair.js`.

@@ -12,52 +12,54 @@ const { createSearchRepair } = require('../src/app/search-repair');
 const db = new Database(':memory:');
 const stub = (file, exports) => { const f = require.resolve(file); require.cache[f] = { id: f, filename: f, loaded: true, exports }; };
 stub('../src/db/connection', { db });
-db.exec("CREATE TABLE session_cache (sessionId TEXT, backendId TEXT)");
-stub('../src/db/session-store', {
-  backendScopeClause: ({ only }, col) => ({ sql: ` AND ${col} IN (${only.map(() => '?').join(',')})`, params: only }),
-  prepScoped: (sql) => db.prepare(sql),
-});
 const store = require('../src/db/search-store');
 const repair = createSearchIndexRepair(db);
 
 const NONE = { indexWithoutText: 0, textWithoutEntry: 0, entryWithoutText: 0, notIndexed: 0 };
-const entry = (id, body, over) => ({ id, type: 'session', folder: 'f', title: `title ${id}`, body, ...over });
-const ids = (query) => store.searchByType('session', query).map((r) => r.id).sort();
+const entry = (id, body, over) => ({ id, type: 'plan', folder: 'f', title: `title ${id}`, body, ...over });
+const ids = (query) => store.searchByType('plan', query).map((r) => r.id).sort();
 const healthy = () => { db.prepare("INSERT INTO search_fts(search_fts, rank) VALUES('integrity-check', 1)").run(); assert.deepEqual(repair.inspect(), NONE); };
 const rowOf = (id) => db.prepare('SELECT rowid FROM search_map WHERE id = ?').pluck().get(id);
 
 test.beforeEach(() => {
   repair.clean(true);
-  db.exec('DELETE FROM search_map; DELETE FROM search_content; DELETE FROM session_cache;');
+  db.exec('DELETE FROM search_map; DELETE FROM search_content;');
   store.upsertSearchEntries([entry('a', 'alpha walrus'), entry('b', 'bravo walrus'), entry('c', 'charlie penguin', { folder: 'g' })]);
 });
 
 test('ordinary writes keep the three tables in step', () => {
-  store.upsertSearchEntries([entry('a', 'alpha again')]);
-  store.updateSearchTitle('b', 'session', 'renamed otter');
-  store.deleteSearchSession('c');
+  store.upsertSearchEntries([entry('a', 'alpha again'), entry('n', 'november walrus', { type: 'note' })]);
   healthy();
-  assert.deepEqual(ids('walrus'), ['b']);
-  assert.deepEqual(ids('otter'), ['b']);
-  db.prepare("INSERT INTO session_cache VALUES ('a', 'x'), ('b', 'y')").run();
-  store.deleteSearchFolder('f', { only: ['x'] });
-  assert.deepEqual(ids('again').concat(ids('walrus')), ['b']);
-  store.deleteSearchFolder('f');
-  store.deleteSearchType('session');
+  assert.deepEqual([ids('walrus'), ids('again')], [['b'], ['a']]);
+  store.deleteSearchType('plan');
   healthy();
+  assert.deepEqual([ids('walrus'), store.searchByType('note', 'walrus').map((r) => r.id)], [[], ['n']]);
+});
+
+test('the sessions of an older version go in one piece; the plans stay and are indexed again by the filler (#951)', async () => {
+  assert.equal(store.hasSearchSessions(), false);
+  store.upsertSearchEntries([entry('s1', 'sierra walrus', { type: 'session' }), entry('s2', 'sierra heron', { type: 'session' })]);
+  db.prepare("INSERT INTO search_content(rowid, body) VALUES (900, 'text nothing points at')").run();
+  assert.equal(store.hasSearchSessions(), true);
+  store.emptySearchSessions();
+  assert.equal(store.hasSearchSessions(), false);
+  assert.deepEqual(repair.inspect(), { ...NONE, notIndexed: 3 }, 'nothing but plans, all of them waiting');
+  await createSearchRepair({ repair, pause: async () => {}, log: { info() {}, warn() {} } }).run({ merge: false });
+  healthy();
+  assert.deepEqual([ids('walrus'), ids('sierra'), ids('penguin')], [['a', 'b'], [], ['c']]);
 });
 
 test('a write that fails half way changes nothing, in every kind of write', () => {
-  for (const [table, event] of [['search_content', 'DELETE'], ['search_map', 'DELETE']]) {
-    db.exec(`CREATE TRIGGER boom BEFORE ${event} ON ${table} BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+  store.upsertSearchEntries([entry('s', 'sierra walrus', { type: 'session' })]);
+  for (const table of ['search_content', 'search_map']) {
+    db.exec(`CREATE TRIGGER boom BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
     try {
-      assert.throws(() => store.deleteSearchSession('a'), /interrupted/);
-      assert.throws(() => store.deleteSearchFolder('f'), /interrupted/);
-      assert.throws(() => store.deleteSearchType('session'), /interrupted/);
+      assert.throws(() => store.emptySearchSessions(), /interrupted/);
+      assert.throws(() => store.deleteSearchType('plan'), /interrupted/);
       assert.throws(() => store.upsertSearchEntries([entry('a', 'other')]), /interrupted/);
     } finally { db.exec('DROP TRIGGER boom'); }
     healthy();
-    assert.deepEqual(ids('walrus'), ['a', 'b']);
+    assert.deepEqual([ids('walrus'), store.hasSearchSessions()], [['a', 'b'], true]);
   }
 });
 
@@ -65,9 +67,9 @@ test('a busy database retries the whole write, not the half that was left', () =
   let failures = 1;
   db.function('maybe_busy', { deterministic: false }, () => { if (failures-- > 0) throw Object.assign(new Error('database is locked'), { code: 'SQLITE_BUSY' }); return 1; });
   db.exec('CREATE TRIGGER busy BEFORE DELETE ON search_content BEGIN SELECT maybe_busy(); END');
-  try { store.deleteSearchSession('a'); } finally { db.exec('DROP TRIGGER busy'); }
+  try { store.deleteSearchType('plan'); } finally { db.exec('DROP TRIGGER busy'); }
   healthy();
-  assert.deepEqual(ids('walrus'), ['b']);
+  assert.deepEqual(ids('walrus'), []);
 });
 
 // The damage found on a real database: an index row whose text is gone, and text that nothing points at.
@@ -93,7 +95,7 @@ test('a damaged index is recognised, and after the repair every search answers',
 
 test('writes during a rebuild are safe, and a rebuild cut short goes on at the next launch', async () => {
   damage();
-  store.upsertSearchEntries([entry('d', 'delta heron'), entry('e', 'echo heron'), entry('g', 'golf heron')]);
+  store.upsertSearchEntries([entry('d', 'delta heron'), entry('e', 'echo heron'), entry('g', 'golf heron'), entry('h', 'hotel heron')]);
   let quitting = false;
   let step = 0;
   const log = { info() {}, warn(l) { throw new Error(l); } };
@@ -102,8 +104,7 @@ test('writes during a rebuild are safe, and a rebuild cut short goes on at the n
     step += 1;
     if (step === 1) {
       assert.equal(first.isIndexing(), true);
-      store.deleteSearchSession('d');                              // not indexed yet
-      store.updateSearchTitle('e', 'session', 'renamed plover');   // not indexed yet
+      store.upsertSearchEntries([entry('d', 'delta gone'), entry('e', 'echo heron', { title: 'renamed plover' })]);   // not indexed yet
       store.upsertSearchEntries([entry('g', 'golf ibis')]);        // replaced while waiting
     }
     if (step === 2) quitting = true;
@@ -114,7 +115,7 @@ test('writes during a rebuild are safe, and a rebuild cut short goes on at the n
   quitting = false;
   await make(async () => {}).run();
   healthy();
-  assert.deepEqual([ids('heron'), ids('plover'), ids('ibis'), ids('penguin')], [['e'], ['e'], ['g'], ['c']]);
+  assert.deepEqual([ids('heron'), ids('plover'), ids('ibis'), ids('penguin')], [['e', 'h'], ['e'], ['g'], ['c']]);
 });
 
 test('a busy database is waited for, and a pass that gave up still counts as partial', async () => {

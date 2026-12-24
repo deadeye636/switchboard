@@ -183,7 +183,7 @@ chart rather than a row of zeroes.
   → [`docs/specs/34-switchboard-mcp-server.md`](docs/specs/34-switchboard-mcp-server.md)
 - **Session discovery tools for agy, Codex, Claude and Pi** — an opt-in launch option lets the agent list, filter and
   search the other sessions of its project, read the last turns of one, and list and read the project's handoffs.
-  Read-only and capped. The search covers the beginning of each session. Text from another session, possibly another vendor's, reaches the calling model, so it is off by
+  Read-only and capped. The search covers what the user and the agent wrote, not commands or tool output. Text from another session, possibly another vendor's, reaches the calling model, so it is off by
   default. Claude and Pi take them in the terminal and in the conversation view (Pi through its own MCP client, 1.1 or
   newer); Hermes cannot call them yet.
   → [`docs/specs/35-session-discovery-tools.md`](docs/specs/35-session-discovery-tools.md),
