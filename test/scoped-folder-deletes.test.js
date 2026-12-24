@@ -149,7 +149,7 @@ test('the deliberate history delete drops the user state per session, and the sc
     'project-refs has no per-project statement for change-tracking state: the deliberate deletes drop it per session');
   // removeProject's purge and the worktree delete drop it per session too.
   assert.match(bodyOf(projects, 'removeProject'), /deleteChangesStateForSession/, 'removeProject purges the user state of the rows it purges');
-  assert.match(main, /deleteTurnSession\(row\.sessionId\);\s*deleteChangesStateForSession\(row\.sessionId\)/,
+  assert.match(main, /deleteTurnSession\(row\.sessionId\);[^\n]*\s*deleteCachedSession\(row\.sessionId\);\s*deleteChangesStateForSession\(row\.sessionId\)/,
     'the worktree delete drops the user state of the sessions it deletes');
   assert.match(bodyOf(projects, 'dropRowsWithoutTranscript'), /deleteChangesStateForSession/,
     'the "clean up missing" action is a deliberate delete: the user state of the rows it drops goes with them');

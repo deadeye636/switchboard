@@ -592,6 +592,7 @@ indexWorker.init({
     if (changed || worktreeDirsMoved) notifyRendererProjectsChanged();
   },
   fullReconcilePosted: () => searchFill.fullReconcilePosted(),
+  onReconcileLost: () => indexSweep.queueLater(),
   // A per-file apply (watcher hot path) pushes projects-changed so the sidebar learns of a new/updated
   // session; it rides each file reply (coalesced in the client).
   onFileApplied: () => notifyRendererProjectsChanged(),
@@ -798,8 +799,8 @@ ipcMain.handle('delete-worktree', (_event, worktreePath) => {
           if (foreign.has(row.backendId || 'claude')) continue;
           // Stamp the delete-epoch so an in-flight worker reply can't reverse-resurrect this id.
           indexWorker.noteDeleted(row.sessionId);
+          deleteTurnSession(row.sessionId);   // first: the row is what the folder cleanup below still finds
           deleteCachedSession(row.sessionId);
-          deleteTurnSession(row.sessionId);
           deleteChangesStateForSession(row.sessionId); // a deliberate delete: the user's change-tracking rows go too (#870)
           removed++;
         }

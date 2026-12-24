@@ -423,11 +423,12 @@ function* indexResultSteps({ sessions = [], deleteIds = [], metricsMode = 'alway
   }
   flush();
 
-  // Per-id reconcile deletes: a cached row whose source is gone. Its own row + search entry.
+  // Per-id reconcile deletes: a cached row whose source is gone. Its search entry and its own row, in this order: a sweep finds what to
+  // delete by the row, so a failure in between is repeated.
   for (const id of deleteIds) {
     if (budget.full(DELETE_CHARS)) { yield; budget.renew(); }
-    deleteCachedSession(id);
     if (typeof deleteSearchSession === 'function') deleteSearchSession(id);
+    deleteCachedSession(id);
     forgetSession(id);
     budget.spend(DELETE_CHARS);
   }

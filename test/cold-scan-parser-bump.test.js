@@ -174,7 +174,7 @@ test('main.js: the index by turn is wired to the parts it means, and both answer
     "sessionsMissing: () => require('./index/index-writes').turnsMissing(),",
     'setLeftOverListener((work) => searchRepair.noteWaiting(work));',
     'sessionsWithoutEntry: cachedWithoutEntry,', 'oldEntry: getOldSearchSession,', "titleOf: (row) => require('./index/index-writes').buildSearchEntry(row).title, carryOver,",
-    'onFolderWaiting: () => indexSweep.queueLater(),',
+    'onFolderWaiting: () => indexSweep.queueLater(),', 'onReconcileLost: () => indexSweep.queueLater(),',
     'onTurnsMissed: (rows) => indexWorker.readInFull(rows),', 'onTurnsUnread: (sessionId) => searchFill.noteUnread(sessionId),',
   ]) assert.ok(src.includes(wired), wired);
   // A rename reaches the index, a purge of a project takes the text along, and a folder's text goes while the rows still say whose it is.

@@ -1595,6 +1595,23 @@ test('a missing Claude transcript does not block removal of an existing project'
   } finally { t.cleanup(); }
 });
 
+test('#951: a session is gone from the list although its search text could not be deleted; the next launch takes the text out', () => {
+  for (const onDisk of [true, false]) {
+    const t = makeCtx();
+    const projectPath = 'D:\\p';
+    const folder = encodeProjectPath(projectPath);
+    if (onDisk) {
+      fs.mkdirSync(path.join(t.store, folder), { recursive: true });
+      fs.writeFileSync(path.join(t.store, folder, 'gone.jsonl'), '{}\n');
+    }
+    t.setCachedRows([{ sessionId: 'gone', folder, projectPath, filePath: null, backendId: 'claude' }]);
+    t.ctx.db.deleteSearchSession = () => { throw new Error('SQLITE_BUSY'); };
+    projects.deleteProjectSessions(projectPath, ['claude']);
+    assert.deepStrictEqual(t.calls.deletedSessions, ['gone']);
+    t.cleanup();
+  }
+});
+
 test('#580: a backend with no sessions HERE is not a refusal — there was nothing to keep', () => {
   const t = makeCtx();
   try {

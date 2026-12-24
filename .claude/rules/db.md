@@ -165,6 +165,9 @@ write left waiting is asked for by the store itself (`setLeftOverListener` -> `n
 
 - **The search first, then the cache row.** The cache row is what makes the next scan skip a file. Written first, a process that ends in
   between leaves a session nobody can find and no scan reads again. `indexResultSteps` in `index-writes.js` is the one place that does both.
+  A sweep's delete has the same order: the row is what the next one finds an unfinished delete by. A delete the USER asked for
+  (`src/projects/projects.js`) tries each on its own, so the row goes in any case: no sweep looks at a folder that is gone, and the check of the
+  next launch takes out text without a row.
 - **In steps.** `indexResultSteps`, `claudeFolderSteps`, `scannedFolderSteps` and `backendReplySteps` are generators that yield whenever the
   budget of a step is spent (`STEP_CHARS`); `indexSteps` in `steps.js` runs one step per event-loop turn, for the cold scan and the index
   worker's replies together. So **what was true in the last step may not be true in this one**: a deleted session or a removed project is

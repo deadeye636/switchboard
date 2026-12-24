@@ -190,7 +190,7 @@ repository, it walked `dist/`, and `electron-builder` could no longer unlink `ap
 directory inside it by name), `plans-memory.js`, `path-completion.js` and `backends/resource-expand.js`. Deliberately NOT
 `backends/file-store.js`: a store walk that quietly returns fewer transcripts feeds a reconcile that
 purges history it only failed to read, #197),
-`index-sweep.js` (WHEN the index-repair sweep a `get-projects` asks for actually runs — #590; `queueLater` is the same for a folder that has to be looked at again, #951, at most one per floor; the
+`index-sweep.js` (WHEN the index-repair sweep a `get-projects` asks for actually runs — #590; `queueLater` is the same for a folder that has to be looked at again or a sweep lost with its worker, #951, at most one per floor; the
 decision left main.js so it is testable, and it exists because the app was answering its own push. A
 transcript append pushes `projects-changed`, the renderer refetches, and that refetch used to queue a
 full reconcile that found nothing — `refreshFilePrepare` had already stamped the folder. A

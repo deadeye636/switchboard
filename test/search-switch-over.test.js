@@ -84,6 +84,28 @@ test('the search is written before the cache row: a write that dies in between i
   assert.ok(m.stamp() > 0);
 });
 
+test('a delete that fails half way is repeated: the text goes before the row', async () => {
+  for (const lane of ['sweep', 'watcher']) {
+    for (const broken of ['deleteSearchSession', 'deleteCachedSession']) {
+      const m = machine();
+      m.write(uuid(2), [said(m.cwd, 'user', 'heron')]);
+      const file = m.write(uuid(1), [said(m.cwd, 'user', 'walrus')]);
+      await m.sweep();
+      let fail = true;
+      const real = { deleteSearchSession: turns.deleteTurnSession, deleteCachedSession: sessions.deleteCachedSession }[broken];
+      m.launch({ [broken]: (id) => { if (fail) throw new Error('SQLITE_BUSY'); return real(id); } });
+      fs.rmSync(file);
+      if (lane === 'watcher') client.postFile(m.folder, path.relative(m.store, file));
+      else await m.sweep();
+      const what = `${lane}, ${broken}`;
+      assert.ok(rowOf(uuid(1)), `${what}: the row is what the next sweep finds it by`);
+      fail = false;
+      await m.sweep();
+      assert.deepEqual([rowOf(uuid(1)), find('walrus'), find('heron')], [null, [], [uuid(2)]], what);
+    }
+  }
+});
+
 test('a folder that cannot be written does not take the others with it, and completes no sweep', async () => {
   const m = machine();
   const other = encodeProjectPath(path.join(m.root, 'other'));

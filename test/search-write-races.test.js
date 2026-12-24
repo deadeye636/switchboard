@@ -42,6 +42,8 @@ const {
   sessions, turns, sessionCache, client, storeIndexer, handleReconcile, handleFile, encodeProjectPath, uuid, said, find, rowOf, nextTurn, machine, healthy,
 } = require('./helpers/search-machine');
 
+const indexSweep = require('../src/app/index-sweep');
+
 console.error = () => {};   // the indexer's word on every folder that failed
 
 /** A folder with two indexed sessions, and a scan of all of it whose steps the test makes. */
@@ -181,6 +183,27 @@ test('A3: an index worker that ends by itself is replaced, whatever its exit cod
     second.emit('exit', code);
     assert.equal(client.ensureWorker(), second, 'nor is one replaced in a quit');
     client.terminate();
+  }
+});
+
+test('a sweep that was lost with its worker is asked for again, and a worker that dies every time makes no loop', async () => {
+  const { m } = await scanning();
+  storeIndexer.terminateScanWorker();
+  const posts = [];
+  client.init({
+    PROJECTS_DIR: m.store, log: { info() {}, debug() {}, warn() {} }, db: sessions, isAppQuitting: () => m.quitting, onReconcileLost: () => indexSweep.queueLater(),
+  });
+  indexSweep.init({ isAppQuitting: () => m.quitting, lastProjectsPushAt: () => 0, postReconcile: () => client.postReconcile() });
+  indexSweep._reset();
+  client._setTransport((msg) => { posts.push(msg.type); setImmediate(() => client.ensureWorker().emit('error', new Error('died'))); });
+  try {
+    client.postReconcile();
+    await new Promise((done) => setTimeout(done, 60));
+    assert.deepEqual([posts, indexSweep._floorArmed(), client._pendingSize()], [['reconcile', 'reconcile'], true, 0], 'one more at once, the next when the floor is over');
+  } finally {
+    client.init({ PROJECTS_DIR: m.store, log: { info() {}, debug() {}, warn() {} }, db: sessions, onReconcileLost: () => {} });
+    client.terminate();
+    indexSweep._reset();
   }
 });
 

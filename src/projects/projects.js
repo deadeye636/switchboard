@@ -1498,6 +1498,8 @@ function deleteProjectSessions(projectPath, backendIds, { quiet = false } = {}) 
       // #157 it can hold rows belonging to other projects — and they would disappear from the cache
       // while their transcripts sat untouched on disk, which no rescan would necessarily put back.
       for (const r of mine) {
+        // Each on its own (#951): text without a row is taken out at the next launch, a row that stays is found by no sweep once
+        // its store folder is gone.
         try { ctx.db.deleteCachedSession(r.sessionId); } catch { /* best effort */ }
         try { ctx.db.deleteSearchSession(r.sessionId); } catch { /* best effort */ }
         // The history was deleted on purpose, so the user's change-tracking rows for it go too (#870). Per session, here:

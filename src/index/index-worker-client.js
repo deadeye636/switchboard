@@ -29,6 +29,7 @@ let getAllCached, getAllFolderMeta, getFolderIndexMtimeMs;
 let isAppQuitting = () => false;
 let afterReconcile = () => {};   // main hook: syncRegistry + applyAutoHide + notify, run after an apply
 let fullReconcilePosted = () => null;   // main hook (#951): asked per unscoped sweep; its answer is called with the Claude folders of that sweep once it is applied
+let onReconcileLost = () => {};  // main hook (#951): a sweep went down with the worker, and a quiet app would not ask for another
 let onFileApplied = () => {};    // main hook: the rename/notify already runs in applyClaudeFileReply
 
 function init(ctx) {
@@ -40,6 +41,7 @@ function init(ctx) {
   if (typeof ctx.isAppQuitting === 'function') isAppQuitting = ctx.isAppQuitting;
   if (typeof ctx.afterReconcile === 'function') afterReconcile = ctx.afterReconcile;
   if (typeof ctx.fullReconcilePosted === 'function') fullReconcilePosted = ctx.fullReconcilePosted;
+  if (typeof ctx.onReconcileLost === 'function') onReconcileLost = ctx.onReconcileLost;
   if (typeof ctx.onFileApplied === 'function') onFileApplied = ctx.onFileApplied;
 }
 
@@ -196,17 +198,19 @@ function lookAgainAfterEmpty(p) {
 }
 
 // Crash → drop the handle and let the next request spawn a fresh one. The in-flight requests are settled so
-// no caller hangs; a lost reconcile is caught by the next sweep, a lost file event by the reconcile safety
-// net. The new worker starts with an EMPTY memo — one round of full re-reads, then incremental again (#194/
-// #200: full == incremental in result, only slower once).
+// no caller hangs; for a lost reconcile another one is asked for (#951), at most one per floor of `index-sweep.js`, so a worker that
+// crashes every time makes no loop; a lost file event is caught by the reconcile safety net. The new worker starts with an EMPTY
+// memo — one round of full re-reads, then incremental again (#194/#200: full == incremental in result, only slower once).
 function respawn() {
   const dead = worker;
   worker = null;
   if (dead) { try { dead.removeAllListeners(); dead.terminate(); } catch {} }
   unstampLostFileRequests();
+  const sweepLost = [...pending.values()].some((p) => p.kind !== 'file');
   for (const [, p] of pending) { forgetFolders(p); try { p.resolve(); } catch {} }
   pending.clear();
   clearReconcileGate();   // the gate-holding request is lost with the worker — don't wedge future sweeps
+  if (sweepLost) onReconcileLost();
 }
 
 function terminate() {
