@@ -32,7 +32,19 @@ test('it matches the synchronous reader on the same file', async () => {
   const f = write('same.jsonl', Array.from({ length: 50 }, (_, i) => `entry ${i}`).join('\n') + '\n');
   const size = fs.statSync(f).size;
   for (const bytes of [10, 80, size, size + 5]) {
-    assert.deepEqual(await readFileTailAsync(f, bytes), readFileTail(f, size, bytes));
+    const { start, ...rest } = await readFileTailAsync(f, bytes);
+    assert.deepEqual(rest, readFileTail(f, size, bytes));
+    assert.equal(start === undefined, !rest.partial);
+  }
+});
+
+test('a partial answer says at which byte its text begins, also when the cut falls into a character', async () => {
+  const bytes = Buffer.from(Array.from({ length: 6 }, (_, i) => `é😀 ${i}\n`).join(''));
+  const f = write('start.jsonl', bytes);
+  for (let window = 1; window < bytes.length; window++) {
+    const { text, start } = await readFileTailAsync(f, window);
+    assert.equal(bytes.toString('utf8', start), text, `window ${window}`);
+    assert.ok(start === bytes.length || bytes[start - 1] === 0x0a, 'the start of a line');
   }
 });
 
@@ -56,7 +68,7 @@ test('it never reads more than the window, however large the file', async () => 
 
 test('a window with no newline yields empty text, and an empty or zero window is safe', async () => {
   const f = write('oneline.txt', 'y'.repeat(500));
-  assert.deepEqual(await readFileTailAsync(f, 100), { text: '', partial: true });
+  assert.deepEqual(await readFileTailAsync(f, 100), { text: '', partial: true, start: 500 });
   const e = write('empty.txt', '');
   assert.deepEqual(await readFileTailAsync(e, 100), { text: '', partial: false });
   assert.equal((await readFileTailAsync(f, 0)).text, '');

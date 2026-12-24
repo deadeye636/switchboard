@@ -867,6 +867,8 @@ session (`.claude/rules/db.md`, "A scan's writes"): what a parser leaves out of 
   answers it (`''` where tool output cannot be told apart).
 - **`src/backends/turn-text.js` is the shared accumulator** and knows no format. The parser feeds it each complete line through the
   `messageOf` of its own `turn-digest.js`, required on first use because the digest requires the parser. Do not read the format a second time.
+- **A digest says how many turns open before its first message** (`digestOf` / `digestOfTail` there): `opened`, counted from the session's start or from the turn at
+  `since`, or `null` when no prompt was read. `readSession` numbers its turns by it and answers `n: null` for `null`; never put a guess there (spec 35).
 - **It keeps the open turn and what closed since the last report, nothing older.** So `forceChanges` reads the file in full once
   turns were reported. A row the store never takes (removed project, two files of one id) would cost that on every scan:
   `createFullReadGate` lets it happen once and then passes `turnsAsDelta`. Keep both in a new scan loop, and ask the gate only for a

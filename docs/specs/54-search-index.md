@@ -54,7 +54,7 @@ words, which the search does today). One set of tables for plans and sessions wa
 ## The query
 
 One `MATCH`, grouped to one result per session: its best row gives the order, its best turn the hit. `searchSessions` answers that
-turn's number (spec 35), the sidebar does not use it. `searchSessions` bounds the query to
+turn's number, and `readSession` hands out the turns around it from `search_turn_text` (spec 35, "Turn numbers"); the sidebar does not use it. `searchSessions` bounds the query to
 the sessions it may see. The sidebar asks for up to 200 sessions (it was 50); subagents count towards that. Main and the search worker run
 the same function, `createSearch` in `src/db/search-query-util.js`.
 
@@ -217,3 +217,4 @@ the same text as before. A second start read 5 sessions again and a third 2, on 
 - **A file rewritten to exactly the same length** whose full report was lost is not noticed.
 - **agy** walks every step of a conversation on each change, as before.
 - **Turn numbers move** after a branch change in Pi, a rewind in Hermes or a rewritten file.
+- **A file rewritten so that the same line stands at the same byte with another number of turns in front of it** gives the old number in `readSession` until it is read again.

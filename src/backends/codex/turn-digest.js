@@ -14,6 +14,7 @@
 // that, so a rollout's preamble is no turn 0.
 const fileStore = require('../file-store');
 const { messageText, looksLikeInjectedContext } = require('./parser');
+const { digestOfTail, entriesOf } = require('../turn-text');
 
 // The user's own `!` line: `<user_shell_command>` around a `<command>` and a `<result>`. Only the command is the user's text; what
 // it printed is tool output. Text behind the block is kept; the LAST closing tag ends it, so that output which holds one cannot
@@ -57,23 +58,14 @@ function messageOf(entry) {
   return null;
 }
 
-/** The neutral messages of a tail window, oldest first. Lines that are not JSON are skipped. */
-function messagesFromTail(text) {
-  const out = [];
-  for (const raw of String(text || '').split('\n')) {
-    if (!raw.trim()) continue;
-    let entry;
-    try { entry = JSON.parse(raw); } catch { continue; }
-    const m = messageOf(entry);
-    if (m) out.push(m);
-  }
-  return out;
-}
+// The neutral messages of a tail window with the place of their lines, oldest first. Lines that are not JSON are skipped.
+const saidIn = (text) => entriesOf(text).map(({ entry, place }) => ({ message: messageOf(entry), place })).filter((s) => s.message);
+const messagesFromTail = (text) => saidIn(text).map((s) => s.message);
 
 /**
  * @param {string|null} file the rollout's path
  * @param {{ maxMessages?: number, signal?: AbortSignal }} [opts]
- * @returns {Promise<{ messages: Array, partial: boolean }|null>} null when the file is missing or unreadable
+ * @returns {Promise<{ messages: Array, partial: boolean, opened: number|null, since?: object }|null>} `digestOf` in `../turn-text.js`; null when the file is missing or unreadable
  */
 async function readTurnDigest(file, opts = {}) {
   const { maxMessages, signal } = opts || {};
@@ -81,14 +73,7 @@ async function readTurnDigest(file, opts = {}) {
   let tail;
   try { tail = await fileStore.readFileTailAsync(file, fileStore.MAX_TAIL_BYTES); } catch { return null; }
   if (signal && signal.aborted) return null;
-  let messages = messagesFromTail(tail.text);
-  const cap = Math.floor(Number(maxMessages));
-  let partial = tail.partial === true;
-  if (Number.isFinite(cap) && cap > 0 && messages.length > cap) {
-    messages = messages.slice(messages.length - cap);
-    partial = true;   // older messages were left out here, whatever the window held
-  }
-  return { messages, partial };
+  return digestOfTail(tail, saidIn(tail.text), maxMessages);
 }
 
 module.exports = { dropPrinted, readTurnDigest, messagesFromTail, messageOf };

@@ -7,10 +7,12 @@
 //
 // PERFORMANCE (binding): asked on a click, in the main process. One async read of at most MAX_TAIL_BYTES from the
 // END of the transcript through `readFileTailAsync`, never the whole file and never a synchronous fs call.
-// `partial` is the tail's: true when the window did not start at byte 0 (its cut first line is already dropped).
+// `partial` is the tail's: true when the window did not start at byte 0 (its cut first line is already dropped), and true as well when
+// `maxMessages` left older messages out.
 const fileStore = require('../file-store');
 const { displayedLine, isTaskNotification, isPeerMessage } = require('./transcript-view');
 const { isUsersPrompt, shellPreface } = require('./session-reader');
+const { digestOfTail, entriesOf } = require('../turn-text');
 
 // What a user line says in words: a string, or its text blocks. A tool result, an image or any other block is not
 // the user's words and is left out.
@@ -73,23 +75,14 @@ function messageOf(line, { subagent = false } = {}) {
   return null;
 }
 
-/** The neutral messages of a tail window, oldest first. Lines that are not JSON are skipped. */
-function messagesFromTail(text, opts) {
-  const out = [];
-  for (const raw of String(text || '').split('\n')) {
-    if (!raw.trim()) continue;
-    let line;
-    try { line = JSON.parse(raw); } catch { continue; }
-    const m = messageOf(line, opts);
-    if (m) out.push(m);
-  }
-  return out;
-}
+// The neutral messages of a tail window with the place of their lines, oldest first. Lines that are not JSON are skipped.
+const saidIn = (text, opts) => entriesOf(text).map(({ entry, place }) => ({ message: messageOf(entry, opts), place })).filter((s) => s.message);
+const messagesFromTail = (text, opts) => saidIn(text, opts).map((s) => s.message);
 
 /**
  * @param {string|null} file the transcript's path
  * @param {{ maxMessages?: number, signal?: AbortSignal, subagent?: boolean }} [opts]
- * @returns {Promise<{ messages: Array, partial: boolean }|null>} null when the file is missing or unreadable
+ * @returns {Promise<{ messages: Array, partial: boolean, opened: number|null, since?: object }|null>} `digestOf` in `../turn-text.js`; null when the file is missing or unreadable
  */
 async function readTurnDigest(file, opts = {}) {
   const { maxMessages, signal, subagent = false } = opts || {};
@@ -97,14 +90,7 @@ async function readTurnDigest(file, opts = {}) {
   let tail;
   try { tail = await fileStore.readFileTailAsync(file, fileStore.MAX_TAIL_BYTES); } catch { return null; }
   if (signal && signal.aborted) return null;
-  let messages = messagesFromTail(tail.text, { subagent });
-  const cap = Math.floor(Number(maxMessages));
-  let partial = tail.partial === true;
-  if (Number.isFinite(cap) && cap > 0 && messages.length > cap) {
-    messages = messages.slice(messages.length - cap);
-    partial = true;   // older messages were left out here, whatever the window held
-  }
-  return { messages, partial };
+  return digestOfTail(tail, saidIn(tail.text, { subagent }), maxMessages);
 }
 
 module.exports = { dropPrinted, readTurnDigest, messagesFromTail, messageOf };

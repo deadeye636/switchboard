@@ -14,6 +14,7 @@
 // largest measured file (a walk of roughly 0.4 s) and checked at G2 of the #507 plan.
 const fs = require('fs');
 const parser = require('./parser');
+const { digestOf } = require('../turn-text');
 
 const MAX_EXPORT_BYTES = 32 * 1024 * 1024;
 
@@ -28,7 +29,7 @@ function messageOf(e) {
 /**
  * @param {string|null} file the conversation's `.db` path
  * @param {{ maxMessages?: number, signal?: AbortSignal, maxBytes?: number }} [opts]
- * @returns {Promise<{ messages: Array, partial: boolean }|null>} null when the store is missing, empty, or
+ * @returns {Promise<{ messages: Array, partial: boolean, opened: number }|null>} `digestOf` in `../turn-text.js`; null when the store is missing, empty, or
  *   above the size guard
  */
 async function readTurnDigest(file, opts = {}) {
@@ -41,10 +42,7 @@ async function readTurnDigest(file, opts = {}) {
   if (signal && signal.aborted) return null;
   const entries = parser.readMessages(file);
   if (!entries.length) return null;
-  const cap = Math.floor(Number(maxMessages));
-  const kept = Number.isFinite(cap) && cap > 0 ? entries.slice(-cap) : entries;
-  const messages = kept.map(messageOf).filter(Boolean);
-  return { messages, partial: kept.length < entries.length };
+  return digestOf(entries.map((e) => ({ message: messageOf(e) })).filter((s) => s.message), { maxMessages });
 }
 
 module.exports = { readTurnDigest, messageOf, MAX_EXPORT_BYTES };

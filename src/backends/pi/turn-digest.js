@@ -12,7 +12,8 @@
 // call, whose NAME goes to `tools`) is a message here; tool results, thinking, bash executions, summaries,
 // extension data and every unknown kind are skipped, never guessed.
 const fileStore = require('../file-store');
-const { normalizeTranscriptEntries } = require('./transcript-view');
+const { normalizeTranscriptEntries, activeEntries } = require('./transcript-view');
+const { digestOfTail, entriesOf } = require('../turn-text');
 
 function messageOf(entry) {
   if (!entry || entry.type !== 'message' || !entry.message) return null;
@@ -32,20 +33,18 @@ function messagesOfEntries(entries) {
   return normalizeTranscriptEntries(entries).map(messageOf).filter(Boolean);
 }
 
-/** The neutral messages of a tail window, oldest first. Lines that are not JSON are skipped. */
-function messagesFromTail(text) {
-  const entries = [];
-  for (const raw of String(text || '').split('\n')) {
-    if (!raw.trim()) continue;
-    try { entries.push(JSON.parse(raw)); } catch { /* a cut or live-written line */ }
-  }
-  return messagesOfEntries(entries);
+// The neutral messages of a tail window with the place of their lines, oldest first. Lines that are not JSON are skipped. Entry by entry on
+// the active branch, as the parser takes them. An entry's ancestors never change, so its turn has one number on every branch it is on.
+function saidIn(text) {
+  const places = new Map(entriesOf(text).map(({ entry, place }) => [entry, place]));
+  return activeEntries([...places.keys()]).flatMap((entry) => messagesOfEntries([entry]).map((message) => ({ message, place: places.get(entry) })));
 }
+const messagesFromTail = (text) => saidIn(text).map((s) => s.message);
 
 /**
  * @param {string|null} file the session file's path
  * @param {{ maxMessages?: number, signal?: AbortSignal }} [opts]
- * @returns {Promise<{ messages: Array, partial: boolean }|null>} null when the file is missing or unreadable
+ * @returns {Promise<{ messages: Array, partial: boolean, opened: number|null, since?: object }|null>} `digestOf` in `../turn-text.js`; null when the file is missing or unreadable
  */
 async function readTurnDigest(file, opts = {}) {
   const { maxMessages, signal } = opts || {};
@@ -53,14 +52,7 @@ async function readTurnDigest(file, opts = {}) {
   let tail;
   try { tail = await fileStore.readFileTailAsync(file, fileStore.MAX_TAIL_BYTES); } catch { return null; }
   if (signal && signal.aborted) return null;
-  let messages = messagesFromTail(tail.text);
-  const cap = Math.floor(Number(maxMessages));
-  let partial = tail.partial === true;
-  if (Number.isFinite(cap) && cap > 0 && messages.length > cap) {
-    messages = messages.slice(messages.length - cap);
-    partial = true;   // older messages were left out here, whatever the window held
-  }
-  return { messages, partial };
+  return digestOfTail(tail, saidIn(tail.text), maxMessages);
 }
 
 module.exports = { readTurnDigest, messagesFromTail, messagesOfEntries, messageOf };

@@ -301,7 +301,9 @@ test('a rename moves the title row alone', () => {
 
 test('a turn is found by its number and by its position', () => {
   apply('a', full(1, [turn(0, '', 'intro', { position: 0 }), turn(1, 'q', words('w', PART_CHARS + 9), { position: 7, tools: { Bash: 3 } }), turn(2, 'r', '', { position: '7' })]));
-  assert.deepEqual([store.findTurnAt('a', 0), store.findTurnAt('a', 7), store.findTurnAt('a', '7'), store.findTurnAt('a', 8), store.findTurnAt('b', 7)], [0, 1, 2, null, null]);
+  assert.deepEqual([store.findTurnAt('a', 0), store.findTurnAt('a', 7), store.findTurnAt('a', '7'), store.findTurnAt('a', 8), store.findTurnAt('b', 7)], [null, 1, 2, null, null], 'nothing opened turn 0');
+  assert.deepEqual([store.findTurnAt('a', 7, 't1'), store.findTurnAt('a', 7, 't9'), store.findTurnAt('a', 7, null)], [1, null, null], 'and its time, when it is given');
+  assert.deepEqual([store.hasTurn('a', 0), store.hasTurn('a', 2), store.hasTurn('a', 3), store.hasTurn('b', 1)], [true, true, false, false]);
   assert.deepEqual(store.getTurn('a', 0), { n: 0, position: 0, at: 't0', user: '', assistant: 'intro', tools: {} });
   assert.deepEqual([store.getTurn('a', 1).position, store.getTurn('a', 1).tools, store.getTurn('a', 2).position], [7, { Bash: 3 }, '7']);
   assert.deepEqual([store.getTurn('a', 3), store.getTurn('a', -1), store.getTurn('b', 1)], [null, null, null]);

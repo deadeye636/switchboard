@@ -80,6 +80,20 @@ test('leading assistant messages form turn 0 with an empty user text', () => {
   assert.equal(v.turns[1].user, 'q1');
 });
 
+test('the numbers count on from the turns that opened before, and there are none when nobody knows how many', () => {
+  const messages = [a('end of an answer'), u('q'), a('a'), u('r')];
+  const ns = (before) => buildTurnView(messages, { before }).turns.map((t) => t.n);
+  assert.deepEqual([ns(undefined), ns(0), ns(41), ns(null)], [[0, 1, 2], [0, 1, 2], [41, 42, 43], [null, null, null]]);
+});
+
+test('tool calls before the first prompt are no turn 0; inside a later turn they are part of it', () => {
+  const messages = [a('', ['Read']), u('q')];
+  assert.deepEqual(buildTurnView(messages).turns.map((t) => t.n), [1]);
+  assert.equal(buildTurnView(messages).omitted, 0);
+  assert.deepEqual(buildTurnView(messages, { before: 7 }).turns.map((t) => [t.n, t.tools]), [[7, { Read: 1 }], [8, {}]]);
+  assert.deepEqual(buildTurnView(messages, { before: null }).turns.map((t) => t.n), [null, null]);
+});
+
 test('partial passes through unchanged', () => {
   assert.equal(buildTurnView([u('q')], { partial: true }).partial, true);
   assert.equal(buildTurnView([u('q')], { partial: false }).partial, false);

@@ -199,6 +199,44 @@ function readStoreTurns(prev, store) {
   }
 }
 
+/**
+ * The end of a conversation as a `readTurnDigest` answers it: the newest `maxMessages` of `said` (`[{ message, place }]`, oldest first),
+ * and what the core needs to number their turns as a report does. `opened` says how many turns open in front of the first message:
+ *   from the start of the session, where `said` reaches back to it;
+ *   where it does not (`partial`), from the turn on that opens at `since`, the first one in `said` whose prompt was read. The search
+ *   index knows its number. `positionOf(place)` is its position there. `at` belongs to it: a rewritten file can have another line at that place;
+ *   null, when no prompt was read. Nobody can say the number then.
+ */
+function digestOf(said, { maxMessages, partial = false, positionOf } = {}) {
+  const cap = Math.floor(Number(maxMessages));
+  const cut = Number.isFinite(cap) && cap > 0 ? Math.max(0, said.length - cap) : 0;
+  const digest = {
+    messages: said.slice(cut).map((s) => s.message),
+    partial: partial || cut > 0,
+    opened: said.slice(0, cut).filter((s) => opensTurn(s.message)).length,
+  };
+  if (!partial) return digest;
+  const first = said.find((s) => opensTurn(s.message));
+  if (!first) return { ...digest, opened: null };
+  return { ...digest, since: { position: positionOf(first.place), at: first.message.at ?? null } };
+}
+
+/** The same for the tail of a file, `place` being the index in its text at which the line begins. */
+const digestOfTail = (tail, said, maxMessages) => digestOf(said, {
+  maxMessages, partial: tail.partial === true, positionOf: (place) => tail.start + Buffer.byteLength(tail.text.slice(0, place)),
+});
+
+/** The lines of a tail that are JSON: `[{ entry, place }]`. */
+function entriesOf(text) {
+  const out = [];
+  let place = 0;
+  for (const raw of String(text || '').split('\n')) {
+    if (raw.trim()) try { out.push({ entry: JSON.parse(raw), place }); } catch { /* a cut or live-written line */ }
+    place += raw.length + 1;
+  }
+  return out;
+}
+
 // A file whose row the store never takes (its project was removed, another file answers to the same id) comes back without a
 // stored row on every scan. The first time it is read in full; after that the reader is told `turnsAsDelta` and reads only what is
 // new. Whoever stores such a row finds its `base` missing and asks again.
@@ -218,4 +256,4 @@ function createFullReadGate() {
   };
 }
 
-module.exports = { createTurnText, turnsOf, diffTurns, readStoreTurns, splitReport, createFullReadGate, MAX_TURN_CHARS, GATE_MAX };
+module.exports = { createTurnText, turnsOf, diffTurns, readStoreTurns, splitReport, digestOf, digestOfTail, entriesOf, createFullReadGate, MAX_TURN_CHARS, GATE_MAX };

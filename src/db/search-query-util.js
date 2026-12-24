@@ -30,15 +30,21 @@ function buildFtsMatch(query, titleOnly) {
 
 const EXCERPT_CHARS = 200;
 
-/** Up to `max` characters of `text` around the first occurrence of `query` on one line, or null when it is not in there. */
-function excerptAround(text, query, max = EXCERPT_CHARS) {
-  const source = String(text || '');
+/** The first occurrence of `query` in `text` as the search finds it, any case: `{ index, length }`, or null. */
+function findIn(text, query) {
   const needle = String(query || '').slice(0, FTS_QUERY_MAX_CHARS);
   if (!needle) return null;
   // A pattern, not two lowercased copies: lowercasing can change a string's length, and the position with it.
-  const hit = new RegExp(needle.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'iu').exec(source);
+  const hit = new RegExp(needle.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'), 'iu').exec(text);
+  return hit && { index: hit.index, length: hit[0].length };
+}
+
+/** Up to `max` characters of `text` around the first occurrence of `query` on one line, or null when it is not in there. */
+function excerptAround(text, query, max = EXCERPT_CHARS) {
+  const source = String(text || '');
+  const hit = findIn(source, query);
   if (!hit) return null;
-  const room = Math.max(0, max - hit[0].length);
+  const room = Math.max(0, max - hit.length);
   const end = Math.min(source.length, Math.max(0, hit.index - Math.floor(room / 2)) + max);
   const start = Math.max(0, end - max);
   // A cut through a surrogate pair leaves half a character at either edge.
@@ -110,4 +116,4 @@ function createSearch(db) {
   };
 }
 
-module.exports = { FTS_QUERY_MAX_CHARS, buildFtsMatch, EXCERPT_CHARS, excerptAround, createTurnSearch, createSearch };
+module.exports = { FTS_QUERY_MAX_CHARS, buildFtsMatch, EXCERPT_CHARS, findIn, excerptAround, createTurnSearch, createSearch };

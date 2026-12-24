@@ -342,16 +342,25 @@ function getTurn(sessionId, n) {
   };
 }
 
-/** The number of the turn that opens at `position`, or null. */
-function findTurnAt(sessionId, position) {
-  return sql(`SELECT t.turn FROM search_session s JOIN search_turn t ON t.session = s.id
-    WHERE s.sessionId = ? AND t.turn >= 0 AND t.part = 0 AND t.position = ?`).pluck().get(sessionId, position) ?? null;
+/**
+ * The number of the turn that opens at `position`, or null. With `at` its time has to be the same as well: in a rewritten transcript another
+ * line can stand there. Turn 0 is no answer, nothing opened it. One line can open several turns (a compaction of Pi's repeats the last
+ * messages): the first.
+ */
+function findTurnAt(sessionId, position, at) {
+  const found = sql(`SELECT t.turn, t.at FROM search_session s JOIN search_turn t ON t.session = s.id
+    WHERE s.sessionId = ? AND t.turn > 0 AND t.part = 0 AND t.position = ? ORDER BY t.turn LIMIT 1`).get(sessionId, position);
+  return found && (at === undefined || at === found.at) ? found.turn : null;
 }
+
+/** Whether a session has this turn. Turn 0 exists only if there is text before the first prompt. */
+const hasTurn = (sessionId, n) => sql(`SELECT EXISTS (SELECT 1 FROM search_session s JOIN search_turn t ON t.session = s.id
+  WHERE s.sessionId = ? AND t.turn = ?)`).pluck().get(sessionId, n) === 1;
 
 module.exports = {
   setLeftOverListener, hasTurnSessions,
   applyTurnReports, updateTurnTitle, deleteTurnSession, deleteTurnFolder,
   cachedWithoutTurns, cachedWithoutEntry, carryOver, deleteUncachedTurns, markTurnsStale,
-  getTurnSession, getTurn, findTurnAt, searchTurns: createTurnSearch(db),
+  getTurnSession, getTurn, hasTurn, findTurnAt, searchTurns: createTurnSearch(db),
   splitParts, joinParts, PART_CHARS, OVERLAP_CHARS, INLINE_CHARS, INLINE_ROWS,
 };

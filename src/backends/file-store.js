@@ -159,6 +159,7 @@ function readFileTail(file, size, bytes) {
  * synchronous call. Same answer shape — the (probably cut) first line is dropped only when the file was
  * longer than the window. A file that cannot be opened or read rejects; the caller decides what that means.
  * The window is capped at MAX_TAIL_BYTES whatever a caller asks, so no caller can turn it into a whole-file read.
+ * A partial answer also says at which byte of the file its text begins (`start`, #951).
  */
 const MAX_TAIL_BYTES = 256 * 1024;
 async function readFileTailAsync(file, bytes) {
@@ -171,7 +172,8 @@ async function readFileTailAsync(file, bytes) {
     const text = buf.toString('utf8', 0, bytesRead);
     if (want >= size) return { text, partial: false };
     const nl = text.indexOf('\n');
-    return { text: nl === -1 ? '' : text.slice(nl + 1), partial: true };
+    // Counted on the bytes: the line that is dropped may begin in the middle of a character.
+    return { text: nl === -1 ? '' : text.slice(nl + 1), partial: true, start: size - want + (nl === -1 ? bytesRead : buf.indexOf(0x0A) + 1) };
   } finally {
     await fh.close();
   }

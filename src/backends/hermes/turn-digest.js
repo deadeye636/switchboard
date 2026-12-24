@@ -8,10 +8,12 @@
 // in a JSON column this reader does not decode, and a second decoder is not worth it for a name list.
 //
 // Cost guard (R1): `readMessages` takes a SQL `LIMIT` on the newest rows, so the work is bounded by the number
-// of rows asked for, never by the store. One more row than wanted is read, which is how `partial` is known.
+// of rows asked for, never by the store. One more row than wanted is read, which is how `partial` is known. Only then the prompts in front of
+// them are read too, to count the turns (`promptsBefore`, #951).
 // Measured 2026-10-21 over a local store: a 14-message session read in under 10 ms. MAX_READ_MESSAGES is
 // provisional and is checked at G2 of the #507 plan.
 const reader = require('./reader');
+const { opensTurn } = require('../../session/turn-view');
 
 const MAX_READ_MESSAGES = 500;
 
@@ -69,7 +71,8 @@ function messageOf(e) {
 /**
  * @param {string|null} sessionId the Hermes session id (`sessions.id`)
  * @param {{ maxMessages?: number, signal?: AbortSignal }} [opts]
- * @returns {Promise<{ messages: Array, partial: boolean }|null>} null when the session names nothing readable
+ * @returns {Promise<{ messages: Array, partial: boolean, opened: number|null }|null>} `opened`: how many turns open in front of the first
+ *   message, null when the store changed in between. null when the session names nothing readable
  */
 async function readTurnDigest(sessionId, opts = {}) {
   const { maxMessages, signal } = opts || {};
@@ -79,8 +82,11 @@ async function readTurnDigest(sessionId, opts = {}) {
   const entries = reader.readMessages(String(sessionId), { limit: cap + 1, turns: true });
   if (!entries.length) return null;
   const partial = entries.length > cap;
-  const messages = entries.slice(-cap).map(messageOf).filter(Boolean);
-  return { messages, partial };
+  const kept = entries.slice(-cap);
+  const messages = kept.map(messageOf).filter(Boolean);
+  if (!partial) return { messages, partial, opened: 0 };
+  const older = reader.promptsBefore(String(sessionId), kept[0].id);
+  return { messages, partial, opened: older && older.map(messageOf).filter((m) => m && opensTurn(m)).length };
 }
 
 module.exports = { readTurnDigest, messageOf, MAX_READ_MESSAGES };

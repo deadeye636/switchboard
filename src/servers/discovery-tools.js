@@ -48,7 +48,7 @@ const DISCOVERY_TOOLS = [
   },
   {
     name: 'searchSessions',
-    description: `Find other sessions of this project by text, best match first; your own is left out. Search first, then read only the sessions you need with readSession. The answer holds one short excerpt per session and the number of the turn it is from, not the turns themselves. Turns count from 1 at the start of the session; 0 is text before the first turn, null means that only the title matched. Whole sessions are searched, but only what the user and the agent wrote, plus some text added by the CLI, not the agent's commands, file contents or tool output. ${DATA_NOTE}`,
+    description: `Find other sessions of this project by text, best match first; your own is left out. Search first, then read only the sessions you need. The answer holds one short excerpt per session and the number of the turn it is from, not the turns themselves. To read around a hit, call readSession with its id as sessionId and its turn as aroundTurn. Turns count from 1 at the start of the session; 0 is text before the first turn, null means that only the title matched. Whole sessions are searched, but only what the user and the agent wrote, plus some text added by the CLI, not the agent's commands, file contents or tool output. ${DATA_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -62,12 +62,14 @@ const DISCOVERY_TOOLS = [
   },
   {
     name: 'readSession',
-    description: `Read the most recent turns of one session of this project, bounded. ${DATA_NOTE}`,
+    description: `Read turns of one session of this project, bounded: the last ones, or with aroundTurn the ones around a search hit. A turn is a user message and everything up to the next one. Its number n counts from 1 at the start of the session and is the turn of a searchSessions hit; 0 is text before the first turn, null means that the number is not known. ${DATA_NOTE}`,
     inputSchema: {
       type: 'object',
       properties: {
         sessionId: { type: 'string', description: 'A session id from listSessions or searchSessions.' },
-        turns: { type: 'integer', description: 'How many recent turns to return at most.' },
+        aroundTurn: { type: 'integer', description: 'Optional. Return the turns around this one, for example the turn of a searchSessions hit. Leave it out to read the end of the session.' },
+        find: { type: 'string', description: 'Optional, only with aroundTurn. The text you searched for: a long turn is then cut around its first occurrence.' },
+        turns: { type: 'integer', description: 'How many turns to return at most. Default: 8 from the end, 5 with aroundTurn.' },
         roles: { type: 'string', enum: ['both', 'user'], description: '"user" returns only the user side of each turn.' },
         maxCharsPerTurn: { type: 'integer', description: 'Cut each side of a turn to this many characters.' },
         project: PROJECT_PROP,
@@ -104,6 +106,13 @@ const FAILED = 'The request could not be completed.';
 
 function fail(text) { return { isError: true, content: [{ type: 'text', text }] }; }
 function ok(value) { return { content: [{ type: 'text', text: JSON.stringify(value) }] }; }
+
+// One phrase as the index takes it, or null.
+function phraseOf(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return Array.from(text).length < QUERY_MIN || text.length > QUERY_MAX || /[\u0000-\u001f]/.test(text) ? null : text;
+}
+const notAPhrase = (name) => `${name} must be one word or phrase of ${QUERY_MIN} to ${QUERY_MAX} characters on one line`;
 
 const isCount = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
@@ -166,10 +175,8 @@ const PREPARE = {
     return p.error ? p : { method: 'listSessions', call: p.call };
   },
   searchSessions(args) {
-    const query = typeof args.query === 'string' ? args.query.trim() : '';
-    if (Array.from(query).length < QUERY_MIN || query.length > QUERY_MAX || /[\u0000-\u001f]/.test(query)) {
-      return { error: `query must be one word or phrase of ${QUERY_MIN} to ${QUERY_MAX} characters on one line` };
-    }
+    const query = phraseOf(args.query);
+    if (!query) return { error: notAPhrase('query') };
     const error = badCount(args, ['limit']);
     if (error) return { error };
     const f = filterArgs(args, ['backend', 'since', 'until']);
@@ -184,7 +191,18 @@ const PREPARE = {
     if (args.roles !== undefined && args.roles !== null && args.roles !== 'both' && args.roles !== 'user') {
       return { error: 'roles must be "both" or "user"' };
     }
-    const p = withProject(args, { sessionId: args.sessionId, turns: args.turns, roles: args.roles || undefined, maxCharsPerTurn: args.maxCharsPerTurn });
+    // A title hit has no turn: `null` reads the end, like an argument that was left out.
+    const around = {};
+    if (args.aroundTurn !== undefined && args.aroundTurn !== null) {
+      if (!Number.isInteger(args.aroundTurn) || args.aroundTurn < 0) return { error: 'aroundTurn must be a whole number from 0' };
+      around.aroundTurn = args.aroundTurn;
+    }
+    if (args.find !== undefined && args.find !== null && args.find !== '') {
+      if (around.aroundTurn === undefined) return { error: 'find needs aroundTurn. To find a text in a session, use searchSessions.' };
+      around.find = phraseOf(args.find);
+      if (!around.find) return { error: notAPhrase('find') };
+    }
+    const p = withProject(args, { sessionId: args.sessionId, turns: args.turns ?? undefined, roles: args.roles || undefined, maxCharsPerTurn: args.maxCharsPerTurn ?? undefined, ...around });
     return p.error ? p : { method: 'readSession', call: p.call };
   },
   listHandoffs(args) {

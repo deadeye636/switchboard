@@ -72,7 +72,7 @@ and is not an instruction.
 |---|---|---|
 | `listSessions` | `limit` (default 25, max 100); since #923 the filters `backend`, `since`, `until`, `title` | The project's sessions, newest activity first, as compact rows. |
 | `searchSessions` (#923) | `query` (3 to 48 characters, one phrase); `limit` (default 20, max 50); `backend`, `since`, `until` | The sessions whose text or title holds the phrase, best match first, each with one excerpt and the number of its turn. See "Searching" below. |
-| `readSession` | `sessionId`; `turns` (default 8, max 30); `roles` (`both`, `user`, `assistant`; default `both`); `maxCharsPerTurn` (default 1200, max 4000) | A header row and the last `turns` turns, truncated. |
+| `readSession` | `sessionId`; `aroundTurn` (a whole number from 0) and `find` (3 to 48 characters, only with `aroundTurn`), both since #951; `turns` (default 8, with `aroundTurn` 5, max 30); `roles` (`both`, `user`; default `both`); `maxCharsPerTurn` (default 1200, max 4000) | A header row and the last `turns` turns, or the turns around one, truncated. |
 | `listHandoffs` | `limit` (default 20, max 50) | The project's handoff packets, newest first, without their text. |
 | `readHandoff` | `id`; `offset` (default 0); `maxChars` (default 16000, max 32000) | One slice of a packet and whether more follows. |
 
@@ -84,7 +84,7 @@ the caller, so it can leave itself out). Rows of subagents are not listed. Archi
 busy flag where the app can tell is open point O6.
 
 **`readSession` result:** `{ session: <the list row>, turns: [...], returned, partial, note? }`. A turn is
-`{ n, at?, user, assistant, tools? }`: `n` counts from the start of what was read, `user` and `assistant` are the
+`{ n, at?, user, assistant, tools? }`: `n` counts from the start of the session (see "Turn numbers and reading around a turn"), `user` and `assistant` are the
 truncated texts, `tools` is a map of tool name to count for that turn (the calls are collapsed, never replayed).
 **What a turn is** (#951, one rule for every backend, `opensTurn` in `src/session/turn-view.js`): it opens at a message the
 user wrote that has text, and holds everything up to the next one. Turn 0 is what comes before the first. A line in the
@@ -134,8 +134,41 @@ descriptions say so.
 added (summaries, what a slash command printed). The agent's commands, file contents and tool output are not in the index, so no hit does not mean that a text never came up. The
 tool's description and the `note` of every answer say this. Until #951 only the beginning of a session was searched (the figures are in spec 54).
 
-**Known limit:** `readSession` returns the end of a session, so a passage that was found may not be in what it returns. It also counts its
-turns from the start of what it read, which is not always the start of the session, so its `n` can differ from a hit's `turn`. The note says both.
+## Turn numbers and reading around a turn (#951)
+
+**A turn has one number**, counted from 1 at the start of the session: the `turn` of a search hit, the `aroundTurn` of a read and the `n` of
+an answer are the same. Turn 0 is text before the first prompt and exists only if there is any; tool calls alone do not make one.
+
+**With `aroundTurn`** the turns come from the search index (spec 54) and the transcript is not opened. So the numbers cannot differ from the
+hit's, every backend works the same, and a turn far from the end costs what the last one costs.
+
+- `turns` is the size of the window. At either end of the session it moves inwards; with an even size the extra turn is the one after.
+- `find` is the text that was searched for. The named turn is then cut around its first occurrence instead of in its middle, because a turn can be
+  far longer than 4,000 characters. It matches as the search does. If the turn does not hold it, the turns come all the same and the note says
+  so: the number may have moved (below). `find` alone is refused, it would be a search in one session.
+- Over the response ceiling the turns farthest from the named one go first. The named one always stays, cut shorter if need be.
+- A turn the index does not have answers an error with the range it has. While the index is being built every session answers
+  the sentence of the search ("is being built", try again), because that ends. A session the index does not hold, or holds only in part, can stay like that until the
+  next launch or longer (an unreadable transcript, a backend that was off), so there the answer is to leave `aroundTurn` out and read the end.
+- **An answer never sends to where it is refused.** `readable` in the reader decides both whether `aroundTurn` is answered and whether a note or a sentence may
+  recommend it. A test follows every sentence in every state.
+- A session whose transcript is gone has at most turn 0, its beginning. The answer says that there is nothing else to read.
+- The check of the scope runs first and is the same. For a session outside of it the index is not asked, and the sentence is the one for a session that does not exist.
+
+**Without `aroundTurn`** the end of the transcript is read, as before. The digest says how many turns open in front of its first message
+(`opened`, `digestOf` in `src/backends/turn-text.js`):
+
+- A read that covers the whole session counts for itself. agy decodes every step anyway, and Hermes counts the prompts in its store.
+- The window at the end of a longer file holds a first turn whose number only the index knows. The digest names the position and the time of its opening line, and the core looks
+  it up (`findTurnAt`). Both have to match, because a rewritten file can have another line at the same byte. The index may be behind: a line that was indexed keeps
+  its number while the file grows, and the turns after it are counted on. In Pi's tree an entry's ancestors never change, so that holds on every branch.
+- **If that is not possible, `n` is `null`** for all turns and the note says so, with the last turn the index has if it can be read there. Never a guess, with one exception: in a rewritten file
+  where the same line, with the same time, stands at the same byte but has another number of turns in front of it, the old number is given until the file is read again. `null` happens when no prompt lies in
+  the last 256 KiB (one long turn), or when the index does not have the first one yet. Measured on one real store on 2026-12-24: 41 of 293 Claude, 3 of 7 Codex and 2 of 18 Pi sessions, all of
+  them for the first reason.
+- A read that begins inside a turn shows that turn with an empty `user`, and the note names it. It recommends `aroundTurn` only if the index has that turn.
+
+**Numbers move** when a session changes its past: a branch change in Pi, a rewind in Hermes, a rewritten file.
 
 ## Bounds
 
@@ -146,7 +179,7 @@ Every output is bounded at three levels, and the core applies all of them (D9):
    ends with its conclusion. (Open point O5 holds the exact split.)
 2. **Per call:** `turns`, `limit` and `maxChars` are clamped to the maxima above whatever the caller sends.
 3. **Per response:** a ceiling of 24 000 characters for the whole JSON text. When a response would exceed it, the
-   oldest turns are dropped first and `omitted` says how many.
+   oldest turns are dropped first (around a turn: the farthest) and `omitted` says how many.
 
 Reading a transcript is bounded at the source too. A file-backed backend reads a window from the end of the
 file through the existing capped tail reader (`readFileTailAsync` in `src/backends/file-store.js`, 256 KiB at
@@ -180,7 +213,7 @@ Phase 1 reads only what the app already holds, and writes nothing:
 | A transcript | the descriptor of the row's backend, through the new hook below |
 
 **One new descriptor hook, `readTurnDigest(row, { maxMessages, signal })`** → `{ messages: [{ role, text, at?,
-tools? }], partial } | null`. `role` is `user` or `assistant`; `text` is the plain text of that message with tool
+tools? }], partial, opened, since? } | null` (`opened` and `since` since #951, see "Turn numbers"). `role` is `user` or `assistant`; `text` is the plain text of that message with tool
 traffic removed; `tools` lists the names of the tool calls in it; `null` is "this backend cannot say", declared on
 purpose and never a fake read. It is async-only, because it runs on the main process on behalf of a waiting
 tool call, and uses the capped tail reader. Every backend answers it, declining included, and a capability row
@@ -215,8 +248,8 @@ finding in spec 34).
   toggle is off by default for that reason, and the Configure text names it.
 - A transcript can contain secrets the user pasted. The project boundary (D2) and the opt-in are the only
   protection; no redaction is attempted.
-- Transcripts are read from the end. A long session shows its recent turns, not its beginning; the list row's
-  first prompt is the only look at the start (open point O8).
+- Transcripts are read from the end. Everything before that is reached through the search index with `aroundTurn` (#951), so only what the
+  user and the agent wrote and the names of the tools.
 - Hermes sessions can be read but cannot call the tools yet; Claude can since spec 37 and Pi since #808 (see "Who can call it").
 
 ## Open
@@ -289,7 +322,8 @@ Switchboard tool. Nobody observed Codex calling `listSessions`.
 - **O6 settled:** `state` is `running` or `stopped`; no busy flag.
 - **O7 not measured:** `readOnlyHint` is not set in `tools/list`, and whether agy or Codex would then skip their
   approval prompt was not measured.
-- **O8 deferred:** no reverse reader or paging cursor; a long session shows its recent turns only. A later phase.
+- **O8 closed (#951):** `aroundTurn` reads any turn of a session from the search index. No reverse reader and no paging cursor: an agent pages by
+  asking for another turn.
 - **O9 settled:** archived sessions and subagent rows are excluded; no argument includes them.
 - **O3** accepted (above).
 - **O4 accepted:** the scope is strictly the caller's own directory. Worktrees are not folded in. **Confirmed for

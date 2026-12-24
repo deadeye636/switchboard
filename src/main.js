@@ -206,7 +206,7 @@ const {
   getFolderMeta, getAllFolderMeta, setFolderMeta,
   upsertSearchEntries, deleteSearchType, searchByType, searchSessionsIn, searchFtsRecreated, searchIndexRepair,
   hasSearchSessions, emptySearchSessions,
-  applyTurnReports, getTurnSession, updateTurnTitle, deleteTurnSession, deleteTurnFolder, hasTurnSessions, setLeftOverListener,
+  applyTurnReports, getTurnSession, getTurn, hasTurn, findTurnAt, updateTurnTitle, deleteTurnSession, deleteTurnFolder, hasTurnSessions, setLeftOverListener,
   cachedWithoutTurns, cachedWithoutEntry, carryOver, getOldSearchSession, deleteUncachedTurns, markTurnsStale, forgetParserVersion,
   getSetting, setSetting, deleteSetting, listSettings,
   listSavedVariables, listAllSavedVariables, getSavedVariable, saveSavedVariable, deleteSavedVariable, touchSavedVariable,
@@ -2628,7 +2628,7 @@ spawn.init({
   // #918: one access check per registration that has a group using it (null when cross-project access is off).
   projectAccessFor: (opts) => projectAccessWiring.forCaller(opts),
   // #507: the project-scoped reader behind the discovery tools, one per registration ({ projectPath, callerSessionId }).
-  createDiscoveryReader: (scope) => require('./app/discovery-reader').createDiscoveryReader({ ...scope, getCachedSessions: getAllCached, searchSessions: async (ids, query, limit) => (hasTurnSessions() ? searchClient.searchSessionsIn(ids, query, limit) : null), // an index not built yet is a failure, not "no hits"
+  createDiscoveryReader: (scope) => require('./app/discovery-reader').createDiscoveryReader({ ...scope, getCachedSessions: getAllCached, turnIndex: { getTurnSession, getTurn, hasTurn, findTurnAt }, searchSessions: async (ids, query, limit) => (hasTurnSessions() ? searchClient.searchSessionsIn(ids, query, limit) : null), // an index not built yet is a failure, not "no hits"
     isSearchBuilding: () => searchFill.isPending(), isSearchPartial: () => searchRepair.isIndexing(searchIndexRepair[1]), getSessionMeta: getAllMeta, activeSessions, backends, handoffs, isForeignNetworkFile: (p) => isForeignNetworkFile(p), log }),
   // Spec 39: the review runner behind the review tools, one per registration ({ projectPath, callerTag }).
   createReviewRunner: (scope) => require('./app/review-runner').createReviewRunner({ ...scope, maxMs: Number(process.env.SWITCHBOARD_REVIEW_MAX_MS) || undefined, ctx: { listTargets: () => require('./backends/review-targets').reviewTargets(backends.list(), backends.launchableIds()), openTerminal: (...args) => spawn.openTerminal(...args), agentRpc, activeSessions, stopSession, timeline, linkSession: (childId, parentId, kind) => setSpawnedBy(childId, parentId, kind), storedModel: (backendId, projectPath) => { const b = backends.get(backendId); return b ? (spawn.spawnOptionsFor(b, projectPath, {}).model || '') : ''; }, storedOptions: (backendId, projectPath) => { const b = backends.get(backendId); return b ? spawn.spawnOptionsFor(b, projectPath, {}) : {}; }, listModels: (backendId) => backendModels.listModels(backendId, ''), notifyProjectsChanged: () => notifyRendererProjectsChanged(), getAppQuitting: () => appQuitting, log } }),

@@ -2,7 +2,7 @@
 // The reader behind the session-discovery tools (#507 Phase 1, spec 35).
 //
 // For ONE project — the caller session's — it answers five questions: which sessions the project has
-// (across backends), which of them mention a text (#923), a bounded view of one session's recent turns, which handoff packets the project
+// (across backends), which of them mention a text (#923), a bounded view of one session's recent turns or of the turns around one (#951), which handoff packets the project
 // keeps, and one slice of a packet. It reads only what the app already indexes, spawns nothing, writes
 // nothing and has no IPC handler: the bridge handler calls it through `entry.discovery` (spec 35, D8).
 //
@@ -18,7 +18,8 @@ const path = require('path');
 const { samePath, pathKey } = require('./path-containment');
 // The one refusal sentence; a project named without a usable access object gets the same one.
 const { REFUSAL: NO_ACCESS } = require('./project-access');
-const { buildTurnView, DEFAULTS: TURN_DEFAULTS, MAXIMA: TURN_MAXIMA } = require('../session/turn-view');
+const { findIn } = require('../db/search-query-util');
+const { buildTurnView, buildTurnWindow, windowAround, DEFAULTS: TURN_DEFAULTS, MAXIMA: TURN_MAXIMA } = require('../session/turn-view');
 
 const NO_SUCH_SESSION = 'No such session in this project.';
 const NO_SUCH_HANDOFF = 'No such handoff in this project.';
@@ -28,8 +29,15 @@ const NO_PROJECT = 'This session has no project, so there is nothing to list.';
 
 // Added while the text of a large write is still on its way into the index (#951).
 const SEARCH_PARTIAL = 'The index is being updated right now, so recent text may be missing; ask again in a minute.';
-// Said on every search answer: what the index leaves out, and that readSession returns the end of a session (specs 35 and 54).
-const SEARCH_NOTE = 'Whole sessions are searched, but only what the user and the agent wrote, plus some text added by the CLI. Commands the agent ran, file contents and tool output are not searched, so no hit does not mean a text never came up. Of some old sessions whose transcript is gone, only the title or the beginning (turn 0) can be found. readSession returns the last turns and may number them differently, so the matching passage may not be in what it returns.';
+// Said on every search answer: what the index leaves out, and how to read around a hit (specs 35 and 54).
+const SEARCH_NOTE = 'Whole sessions are searched, but only what the user and the agent wrote, plus some text added by the CLI. Commands the agent ran, file contents and tool output are not searched, so no hit does not mean a text never came up. Of some old sessions whose transcript is gone, only the title or the beginning (turn 0) can be found. To read around a hit, call readSession with its id as sessionId and its turn as aroundTurn (leave aroundTurn out when turn is null).';
+
+// What `through` says of a session in the index (`src/db/search-turn-store.js`): its text is stored in part only, or its transcript is gone.
+const INCOMPLETE = '';
+const CARRIED = 'carried';
+const GONE = 'The transcript of this session is gone.';
+const NOT_COMPLETE = 'The search index does not hold this session completely. Leave aroundTurn out to read its end.';
+const NO_NUMBERS = 'The turns have no number here (n is null), because it is not known how many turns come before them.';
 
 const LIMITS = Object.freeze({
   sessions: { def: 25, max: 100 },
@@ -77,6 +85,8 @@ function capabilityState(descriptor, id) {
  *                      about the ids handed in, best first; null when the search failed
  *   isSearchBuilding   optional () => boolean — the index is being filled for the first time, so an answer would be incomplete (#951)
  *   isSearchPartial    optional () => boolean — some text is not in the index at the moment; the answer's note says so
+ *   turnIndex          { getTurnSession, getTurn, hasTurn, findTurnAt } — the turns in the search index, asked only about a session
+ *                      of the listing (#951)
  *   getSessionMeta     () => Map<sessionId, { name, archived }> — what the user decided
  *   activeSessions     Map<sessionId, { exited }> — the live-process map
  *   backends           the registry (`get(id)`) — the only source of a backend's label and transcript reader
@@ -231,6 +241,60 @@ function createDiscoveryReader(deps = {}) {
       }
     }
 
+    /** What the index holds of a session, or null when that is nothing or only a part. */
+    function held(id) {
+      const stored = deps.turnIndex ? deps.turnIndex.getTurnSession(id) : null;
+      return stored && stored.through !== INCOMPLETE ? stored : null;
+    }
+
+    /** Whether `aroundTurn` can read a session now: `{ stored }`, else `{ error }`. Asked by the read itself and by every sentence that sends there. */
+    function readable(id) {
+      if (typeof deps.isSearchBuilding === 'function' && deps.isSearchBuilding()) return { error: SEARCH_BUILDING };
+      const stored = held(id);
+      return stored ? { stored } : { error: NOT_COMPLETE };
+    }
+
+    const whatIsLeft = (id) => `${GONE} ${deps.turnIndex.hasTurn(id, 0) ? 'Only its beginning was kept: read it with aroundTurn 0.' : 'Only its title was kept.'}`;
+
+    /** The turns around one, from the index (#951): the number is the one a search hit names, and the transcript is not opened. */
+    function readAround(id, session, { aroundTurn: n, find, turns, roles, maxCharsPerTurn }) {
+      const index = deps.turnIndex;
+      if (!index) return unavailable('readSession: the turn index is missing');
+      const { stored, error } = readable(id);
+      if (error) return { ok: false, error };
+      const first = index.hasTurn(id, 0) ? 0 : 1;
+      const last = stored.turns;
+      const gone = stored.through === CARRIED;
+      if (n < first || n > last) {
+        if (gone) return { ok: false, error: whatIsLeft(id) };
+        if (last < first) return { ok: false, error: 'The search index has no turns of this session. Leave aroundTurn out to read its end.' };
+        return { ok: false, error: `The search index has no turn ${n} of this session. It has ${first === last ? `only turn ${first}` : `turns ${first} to ${last}`}.` };
+      }
+      const { from, to } = windowAround(n, turns, { first, last });
+      const whole = [];
+      for (let i = from; i <= to; i++) whole.push(index.getTurn(id, i));
+      const named = whole[n - from];
+      const passage = (side) => { const at = find ? findIn(named[side], find) : null; return at && { side, ...at }; };
+      const inUser = passage('user');
+      const inAgent = inUser ? null : passage('assistant');
+      const view = buildTurnWindow(whole, { around: n, focus: inUser || inAgent, roles, maxCharsPerTurn, partial: from > first || to < last });
+      const notes = [];
+      if (gone) notes.push(`${GONE} Only its beginning was kept, as turn 0. There is nothing else to read.`);
+      else if (view.partial) notes.push(`The session has turns ${first} to ${last}. Use another aroundTurn to read the others.`);
+      if (find && !inUser && !inAgent) notes.push(`The text of find is not in turn ${n}. Turn numbers can change when a session is rewritten, so search again.`);
+      if (inAgent && roles === 'user') notes.push(`The text of find is in what the agent wrote in turn ${n}, which roles "user" leaves out.`);
+      if (stored.truncated !== null && stored.truncated <= to) notes.push(`Turn ${stored.truncated} is very long and stored without its end; a later one may be too.`);
+      return { ok: true, session, available: true, ...view, ...(notes.length ? { note: notes.join(' ') } : {}) };
+    }
+
+    /** How many turns open in front of a digest's first message, or null (#951). Never a guess: a digest that does not say so has no number. */
+    function turnsBefore(id, { opened, since, partial }) {
+      if (!Number.isInteger(opened)) return partial === true || opened === null ? null : 0;
+      if (!since) return opened;
+      const n = held(id) ? deps.turnIndex.findTurnAt(id, since.position, since.at) : null;
+      return n === null ? null : n - 1 + opened;
+    }
+
     async function readSession(args = {}) {
       if (!hasProject) return { ok: false, error: NO_PROJECT };
       try {
@@ -243,6 +307,8 @@ function createDiscoveryReader(deps = {}) {
         if (!hit) return { ok: false, error: NO_SUCH_SESSION };
         // The row's project is the caller's by the key compare above; the real-path compare is the guard.
         if (!samePath(hit.row.projectPath, projectPath)) return { ok: false, error: NO_SUCH_SESSION };
+
+        if (Number.isInteger(args.aroundTurn)) return readAround(id, hit.view, args);
 
         const descriptor = deps.backends && deps.backends.get(hit.row.backendId);
         const state = capabilityState(descriptor, 'turnDigest');
@@ -259,6 +325,8 @@ function createDiscoveryReader(deps = {}) {
           return { ok: true, session: hit.view, available: false, reason: 'The transcript could not be read.' };
         }
         if (!digest || !Array.isArray(digest.messages)) {
+          const { stored } = readable(id);
+          if (stored && stored.through === CARRIED) return { ok: true, session: hit.view, available: false, reason: whatIsLeft(id) };
           return { ok: true, session: hit.view, available: false, reason: 'No transcript view is available for this session.' };
         }
         const view = buildTurnView(digest.messages, {
@@ -266,14 +334,25 @@ function createDiscoveryReader(deps = {}) {
           roles: args.roles,
           maxCharsPerTurn: args.maxCharsPerTurn,
           partial: digest.partial === true,
+          before: turnsBefore(id, digest),
         });
         const result = {
           ok: true, session: hit.view, available: true,
           turns: view.turns, returned: view.returned, omitted: view.omitted, partial: view.partial,
         };
-        if (view.partial || view.omitted > 0) {
-          result.note = 'Older history exists that this call did not return.';
+        const notes = [];
+        if (view.partial || view.omitted > 0) notes.push('Older history exists that this call did not return.');
+        const oldest = view.turns[0];
+        const numbered = !!oldest && oldest.n !== null;
+        if (oldest && !numbered) notes.push(NO_NUMBERS);
+        // The read began inside this turn.
+        const headless = numbered && oldest.n > 0 && !oldest.user;
+        if (headless || (view.partial && !numbered)) {
+          const last = (readable(id).stored || { turns: 0 }).turns;
+          if (headless) notes.push(`The beginning of turn ${oldest.n} was not read${oldest.n <= last ? `; aroundTurn ${oldest.n} returns it` : ''}.`);
+          else if (last > 0) notes.push(`The search index has this session up to turn ${last}: aroundTurn ${last} reads there.`);
         }
+        if (notes.length) result.note = notes.join(' ');
         return result;
       } catch (err) {
         warn('readSession failed', err);

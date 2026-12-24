@@ -18,7 +18,7 @@ test('every reading tool takes an optional string project, and its arguments are
   assert.deepEqual(Object.keys(byName.listSessions.inputSchema.properties), ['limit', 'backend', 'since', 'until', 'title', 'project']);
   assert.deepEqual(Object.keys(byName.searchSessions.inputSchema.properties), ['query', 'limit', 'backend', 'since', 'until', 'project']);
   assert.deepEqual(byName.searchSessions.inputSchema.required, ['query']);
-  assert.deepEqual(Object.keys(byName.readSession.inputSchema.properties), ['sessionId', 'turns', 'roles', 'maxCharsPerTurn', 'project']);
+  assert.deepEqual(Object.keys(byName.readSession.inputSchema.properties), ['sessionId', 'aroundTurn', 'find', 'turns', 'roles', 'maxCharsPerTurn', 'project']);
   assert.deepEqual(Object.keys(byName.listHandoffs.inputSchema.properties), ['limit', 'project']);
   assert.deepEqual(Object.keys(byName.readHandoff.inputSchema.properties), ['id', 'offset', 'maxChars', 'project']);
   assert.deepEqual(byName.listProjects.inputSchema, { type: 'object', properties: {} });
@@ -29,9 +29,10 @@ test('the search says what it covers and what a turn number is, in the descripti
   for (const text of [description, SEARCH_NOTE]) {
     assert.match(text, /Whole sessions are searched, but only what the user and the agent wrote/);
     assert.match(text, /commands.*file contents.*tool output/i);
-    assert.doesNotMatch(text, /Only the beginning of each/);
+    assert.match(text, /To read around a hit, call readSession with its id as sessionId and its turn as aroundTurn/);
+    assert.doesNotMatch(text, /number them differently/);
   }
-  assert.match(description, /Turns count from 1 .* 0 is .* null means/);
+  for (const text of [description, byName.readSession.description]) assert.match(text, /counts? from 1 at the start of the session.* 0 is .* null means/);
 });
 
 test('an omitted project reaches the reader with the call object of before', async () => {

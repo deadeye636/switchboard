@@ -1008,7 +1008,7 @@ function readMessages(sessionId, { limit = 2000, turns = false } = {}) {
     // assistant row whose "content" is a tool call is not the packet.
     const f = rowFilters(db);
     const rows = db.all(
-      (turns ? turnRowsSql(f, turnColumns(f)) : "SELECT role, content, timestamp FROM messages"
+      (turns ? turnRowsSql(f, `id, ${turnColumns(f)}`) : "SELECT role, content, timestamp FROM messages"
       + " WHERE session_id = ? AND content IS NOT NULL AND content <> ''"
       + " AND role IN ('user', 'assistant')"
       + f.content)
@@ -1016,9 +1016,24 @@ function readMessages(sessionId, { limit = 2000, turns = false } = {}) {
       sessionId, limit
     );
     rows.reverse();   // back into chronological order for the viewer
-    return rows.map(entryOf);
+    return rows.map((r) => ({ ...entryOf(r), ...(turns ? { id: r.id } : {}) }));
   } catch {
     return [];
+  } finally {
+    db.close();
+  }
+}
+
+/** The rows in the user's role in front of row `id`, by the rule of `turns` above, or null when that row is not there any more (a rewind). */
+function promptsBefore(sessionId, id) {
+  const db = openDb();
+  if (!db) return null;
+  try {
+    const f = rowFilters(db);
+    const rows = db.all(turnRowsSql(f, `id, ${turnColumns(f)}`) + " AND (id = ? OR (role = 'user' AND id < ?)) ORDER BY id", sessionId, id, id);
+    return rows.length && rows.pop().id === id ? rows.map(entryOf) : null;
+  } catch {
+    return null;
   } finally {
     db.close();
   }
@@ -1027,7 +1042,7 @@ function readMessages(sessionId, { limit = 2000, turns = false } = {}) {
 module.exports = {
   PARSER_SCHEMA_VERSION,
   hermesHome, setHome, dbPath, dbExists,
-  discoverSessions, parseSession, parseSessionIncremental, watchTargets, readMessages, readLiveState, readLiveStateGated,
+  discoverSessions, parseSession, parseSessionIncremental, watchTargets, readMessages, promptsBefore, readLiveState, readLiveStateGated,
   listLiveCandidates, sessionExists, followTarget, followNewSession,
   _clearLiveStateCache,
   openDb,

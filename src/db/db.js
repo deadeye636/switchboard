@@ -181,6 +181,7 @@ module.exports = {
   deleteTurnFolder: searchTurnStore.deleteTurnFolder,
   getTurnSession: searchTurnStore.getTurnSession,
   getTurn: searchTurnStore.getTurn,
+  hasTurn: searchTurnStore.hasTurn,
   findTurnAt: searchTurnStore.findTurnAt,
   searchTurns: searchTurnStore.searchTurns,
   cachedWithoutTurns: searchTurnStore.cachedWithoutTurns,

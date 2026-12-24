@@ -988,7 +988,7 @@ The only backend whose history is **not** in files — the reason the discovery 
   descriptor prints a hint.
 
 ### Conversation digest (#507)
-Measured 2026-10-21 over the local store: `readTurnDigest` reuses `reader.readMessages`, which takes the newest rows by `LIMIT` (the `user` and `assistant` rows with content). A 14-message session read in about 7 ms. The hook asks for one row more than wanted, capped at 500 (`MAX_READ_MESSAGES` in `hermes/turn-digest.js`, provisional until G2), so the work never depends on the store's size. Tool-call rows have no content and are dropped, so `tools` stays empty.
+Measured 2026-10-21 over the local store: `readTurnDigest` reuses `reader.readMessages`, which takes the newest rows by `LIMIT` (the `user` and `assistant` rows with content). A 14-message session read in about 7 ms. The hook asks for one row more than wanted, capped at 500 (`MAX_READ_MESSAGES` in `hermes/turn-digest.js`, provisional until G2), so the work never depends on the store's size. Since #951 a read that leaves older rows out also reads the prompts among them, to number the turns from the start (`promptsBefore`; on a synthetic session of 10,000 rows, most of them archived, 37 ms instead of 3). Tool-call rows have no content and are dropped, so `tools` stays empty.
 
 ### The last model of a session, for a resume (#754)
 Declined. `sessions.model` (one value) and `session_model_usage` (per model, with `task` and `last_seen`) are
