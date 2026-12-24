@@ -11,6 +11,7 @@
 //   meta-store.js     — what the USER decided: renames, stars, archive, favourites, auto-hide, register.
 //   session-store.js  — what the SCANNER derived: the session cache, metrics, folder bookkeeping.
 //   search-store.js   — the FTS5 index, its backing tables and every query against them.
+//   search-turn-store.js — the sessions' index by turn (#951): reports, deletes, lookups.
 //   tags-store.js     — bookmarks, session tags, project tags, tag defs.
 //   tasks-store.js    — tasks.
 //   settings-store.js — settings blobs and saved variables.
@@ -60,6 +61,8 @@ const metaStore = require('./meta-store');
 const projectRefs = require('./project-refs');
 const sessionStore = require('./session-store');
 const searchStore = require('./search-store');
+const searchTurnStore = require('./search-turn-store');
+const searchRepairs = require('./search-index-repair');
 const timelineStore = require('./timeline-store');
 const worktreeStore = require('./worktree-store');
 const maintenanceStore = require('./maintenance-store');
@@ -169,8 +172,17 @@ module.exports = {
   searchByType: searchStore.searchByType,
   searchSessionsIn: searchStore.searchSessionsIn,
   isSearchIndexPopulated: searchStore.isSearchIndexPopulated,
-  // The check and the repair of the index (#959); when they run is `src/app/search-repair.js`.
-  searchIndexRepair: require('./search-index-repair').createSearchIndexRepair(db),
+  // --- the sessions' index by turn (search-turn-store.js, #951); nothing writes or asks it yet ---
+  applyTurnReports: searchTurnStore.applyTurnReports,
+  updateTurnTitle: searchTurnStore.updateTurnTitle,
+  deleteTurnSession: searchTurnStore.deleteTurnSession,
+  deleteTurnFolder: searchTurnStore.deleteTurnFolder,
+  getTurnSession: searchTurnStore.getTurnSession,
+  getTurn: searchTurnStore.getTurn,
+  findTurnAt: searchTurnStore.findTurnAt,
+  searchTurns: searchTurnStore.searchTurns,
+  // The check and the repair of the two index sets (#959, #951); when they run is `src/app/search-repair.js`.
+  searchIndexRepair: [searchRepairs.createSearchIndexRepair(db), searchRepairs.createTurnIndexRepair(db)],
   // A snapshot of what THIS run's migrations did — a value, not a getter, exactly as it always was.
   searchFtsRecreated,
   // --- settings + saved variables (settings-store.js) ---

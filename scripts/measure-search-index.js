@@ -8,7 +8,8 @@
 //   node scripts/measure-search-index.js <command> --out=<dir> [options]      (no argument prints the commands)
 //
 // Usual order: extract, summary, build, query, append, clean. `size` adds the app's index of today, `check` compares two
-// ways of reading turns.
+// ways of reading turns. `fill` builds the index of the REAL store module from the parsers' reports; `query` and `append` measure it
+// as `--index=store`.
 //
 // THE OUTPUT FOLDER HOLDS TRANSCRIPT TEXT. The extract and the indexes contain what you and the agent wrote, so --out is
 // required and refused inside a git checkout, an app data folder or a CLI's store. `clean` removes the files this script
@@ -28,6 +29,8 @@
 //
 // The prototype is one text row per turn in an external-content trigram table. It has no title rows and does not split
 // long turns, so its numbers are a baseline for the real store module, not a measurement of it.
+//
+// `store` runs the app's own `src/db/db.js` on a database in a folder of its own under --out. One process opens one such folder.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -59,9 +62,13 @@ const FILES = {
   appCopy: 'search-measure-app-copy.db',
   append: 'search-measure-append.db',
 };
+// Folders of their own: `src/db/db.js` decides the file's name.
+const STORE_DIRS = { store: 'search-measure-store', append: 'search-measure-store-append' };
+const STORE_DB = 'switchboard.db';
 const INDEXES = ['all', 'main', 'today'];
 const SIDECARS = ['', '-wal', '-shm', '-journal'];
-const OWN_FILES = [...SHARDS.map(FILES.extract), ...INDEXES.map(FILES.index), FILES.appCopy, FILES.append]
+const OWN_FILES = [...SHARDS.map(FILES.extract), ...INDEXES.map(FILES.index), FILES.appCopy, FILES.append,
+  ...Object.values(STORE_DIRS).map((d) => path.join(d, STORE_DB))]
   .flatMap((name) => SIDECARS.map((s) => name + s));
 
 /** A refusal in this script's own words. Its message is printed; any other error's is not, it may quote a path. */
@@ -76,8 +83,10 @@ function usage() {
   size    --out=<dir> --db=<file>       copy an app database into <dir> and report its size and its search tables
   build   --out=<dir> [--index=<name>]  build an index: all (default), main (no subagents) or today (the texts the app
                                         has indexed now, from the copy \`size\` made)
-  query   --out=<dir> [--index=<name>]  time searches on one index, or on every one there is; \`app\` is the copy itself
-  append  --out=<dir> [--index=<name>]  time growing sessions on a scratch copy of index all (default) or main
+  fill    --out=<dir>                   build the index of the app's own store module from what its parsers report
+  query   --out=<dir> [--index=<name>]  time searches on one index, or on every one there is; \`app\` is the copy itself,
+                                        \`store\` what \`fill\` built (asked only by name)
+  append  --out=<dir> [--index=<name>]  time growing sessions on a scratch copy of index all (default), main or store
   check   [--a=<source>] [--b=<source>] [--every=<n>]
                                         compare two turn sources over whole transcripts, every n-th file (default 4) for
                                         at most ${CHECK_BUDGET_MS / 1000} seconds. Sources: ${Object.keys(TURN_SOURCES).join(', ')}
@@ -592,10 +601,289 @@ function searcher(db, isApp) {
   };
 }
 
+// --- the app's own store module --------------------------------------------------------------------------------------------
+
+/** `src/db/db.js` on a database under --out. It opens its file when it loads, so the folder is set first and checked after. */
+function openStore(dir, which) {
+  if (require.cache[require.resolve('../src/db/connection')]) throw new Refusal('A database module was loaded too early.');
+  process.env.SWITCHBOARD_DATA_DIR = path.join(dir, STORE_DIRS[which]);
+  const app = require('../src/db/db');
+  if (!isAtOrInside(app.DB_PATH, dir)) throw new Refusal('The store module opened another database.');
+  return { app, db: require('../src/db/connection').db };
+}
+
+const ms = (values) => { const v = ascending(values.slice()); return v.length ? { times: v.length, p50ms: +at(v, 0.5).toFixed(2), p95ms: +at(v, 0.95).toFixed(2), maxMs: +v[v.length - 1].toFixed(1), sumS: +(v.reduce((a, b) => a + b, 0) / 1000).toFixed(2) } : { times: 0 }; };
+
+/** How busy the whole machine was since the last call, in percent: this process and every other. */
+let cpuBefore = null;
+function machineLoad() {
+  const now = os.cpus().reduce((a, c) => ({ idle: a.idle + c.times.idle, all: a.all + Object.values(c.times).reduce((x, y) => x + y, 0) }), { idle: 0, all: 0 });
+  const was = cpuBefore || { idle: 0, all: 0 };
+  cpuBefore = now;
+  return Math.round(100 * (1 - (now.idle - was.idle) / Math.max(1, now.all - was.all)));
+}
+
+/** Every session as the entry the write sink will hand to the store, in the batches it comes in: a Claude folder, else one session. */
+function* reportedBatches() {
+  const batches = new Map();
+  for (const t of [...listTranscripts(), ...listStoreSessions()]) {
+    const inClaude = t.backend === 'claude' && path.relative(storeRoot.claude(), t.file).split(path.sep);
+    const key = inClaude ? inClaude[0] : `${t.backend} ${t.file}`;
+    if (!batches.has(key)) batches.set(key, []);
+    batches.get(key).push({ ...t, folder: inClaude ? inClaude[0] : t.backend, parentSessionId: inClaude && t.kind === 'sub' ? inClaude[1] : undefined });
+  }
+  for (const batch of batches.values()) {
+    yield batch.map(({ backend, file, folder, parentSessionId }) => {
+      let row = null;
+      try {
+        row = backend === 'claude' ? claudeReader.readSessionFile(file, folder, REPO, parentSessionId ? { parentSessionId } : {})
+          : backend === 'hermes' ? hermesReader.parseSession({ kind: 'db', sessionId: file })
+            : { codex: codexParser, pi: piParser, agy: agyParser }[backend].parseSession({ kind: 'file', path: file });
+      } catch { /* unreadable */ }
+      const name = row && (row.customTitle || row.aiTitle);
+      return row && { sessionId: row.sessionId, folder, source: file, title: `${name ? `${name} ` : ''}${row.summary || ''}`, report: row.searchTurns };
+    }).filter(Boolean);
+  }
+}
+
+function tableSizes(db) {
+  const of = db.prepare('SELECT COALESCE(sum(pgsize), 0) FROM dbstat WHERE name = ?').pluck();
+  const names = ['search_session', 'sqlite_autoindex_search_session_1', 'search_turn', 'sqlite_autoindex_search_turn_1', 'search_turn_text',
+    'search_turn_fts_data', 'search_turn_fts_idx', 'search_turn_fts_docsize'];
+  return Object.fromEntries([...names.map((n) => [n, MB(of.get(n))]), ['all of them', MB(names.reduce((sum, n) => sum + of.get(n), 0))]]);
+}
+
+/** The filler as the app runs it, with the time of every slice. */
+async function runFiller(app, opts) {
+  const repair = app.searchIndexRepair[1];
+  const spent = { indexNext: [], removeNext: [], mergeNext: [], clean: [], inspect: [] };
+  const watched = Object.fromEntries(Object.entries(repair).map(([name, fn]) => [name, (...args) => { const [t, v] = timed(() => fn(...args)); spent[name].push(t); return v; }]));
+  const warned = [];
+  const started = Date.now();
+  await require('../src/app/search-repair').createSearchRepair({ repair: watched, log: { info() {}, warn: (l) => warned.push(l) } }).run(opts);
+  if (warned.length) throw new Refusal('The filler failed.');
+  return { wallS: seconds(started), spent };
+}
+
+async function fill(dir) {
+  fs.mkdirSync(path.join(dir, STORE_DIRS.store), { recursive: true });
+  removeDb(dir, path.join(STORE_DIRS.store, STORE_DB));
+  const { app, db } = openStore(dir, 'store');
+  machineLoad();
+  const started = Date.now();
+  const calls = [];
+  const counts = { sessions: 0, applied: 0, foreign: 0, none: 0, gap: 0, reportedTurns: 0, batches: 0 };
+  let largest = { MB: 0 };
+  let told = Date.now();
+  for (const batch of reportedBatches()) {
+    const [t, answer] = timed(() => app.applyTurnReports(batch));
+    calls.push(t);
+    counts.batches++;
+    counts.sessions += batch.length;
+    for (const r of answer.results) counts[r.result]++;
+    let chars = 0;
+    for (const e of batch) for (const turn of e.report ? e.report.turns : []) { counts.reportedTurns++; chars += turn.user.length + turn.assistant.length; }
+    if (MB(chars) > largest.MB) largest = { MB: MB(chars), sessions: batch.length, ms: Math.round(t) };
+    if (Date.now() - told > PROGRESS_MS) { told = Date.now(); console.log(`${counts.sessions} sessions, ${seconds(started)} s`); }
+  }
+  console.log(`written in ${seconds(started)} s, reading the transcripts included; machine load ${machineLoad()} %`);
+  console.table([counts]);
+  console.log('one call per batch (a Claude folder, else a session), on the thread that writes:');
+  console.table([ms(calls)]);
+  console.log('the batch with the most text:');
+  console.table([largest]);
+  db.pragma('wal_checkpoint(TRUNCATE)');
+  const file = () => MB(fs.statSync(app.DB_PATH).size);
+  const beforeFill = file();
+  const { wallS, spent } = await runFiller(app);
+  console.log(`filler: ${wallS} s with its pauses; machine load ${machineLoad()} %`);
+  console.table({ 'index slice': ms(spent.indexNext), 'merge step': ms(spent.mergeNext), 'check': ms(spent.inspect) });
+  db.pragma('wal_checkpoint(TRUNCATE)');
+  const beforeVacuum = file();
+  const [vacuumMs] = timed(() => app.fullVacuum());
+  db.pragma('wal_checkpoint(TRUNCATE)');
+  console.table([{ fileMB: beforeFill, filledAndMergedMB: beforeVacuum, vacuumS: +(vacuumMs / 1000).toFixed(1), afterVacuumMB: file() }]);
+  console.table([tableSizes(db)]);
+  const n = (sql) => db.prepare(sql).pluck().get();
+  console.table([{ sessions: n('SELECT count(*) FROM search_session'), turns: n('SELECT count(*) FROM search_turn WHERE turn >= 0 AND part = 0'),
+    rows: n('SELECT count(*) FROM search_turn'), titles: n('SELECT count(*) FROM search_turn WHERE turn < 0'), laterParts: n('SELECT count(*) FROM search_turn WHERE part > 0'),
+    cutSessions: n('SELECT count(*) FROM search_session WHERE truncated IS NOT NULL'), textMB: MB(n('SELECT sum(octet_length(title) + octet_length(body)) FROM search_turn_text')) }]);
+  console.log(`out of step: ${JSON.stringify(app.searchIndexRepair[1].inspect())}`);
+  app.closeDb();
+}
+
+/** Take a file out of the system's cache. On Windows an unbuffered open does that, when nobody else holds the file. */
+function dropFromCache(file) {
+  if (process.platform !== 'win32') return false;
+  try { fs.closeSync(fs.openSync(file, 0x02000000)); return true; } catch { return false; }   // libuv's UV_FS_O_DIRECT
+}
+
+/** Reads at random places, to see whether `dropFromCache` did anything: the median time of one, in ms. */
+function randomRead(file) {
+  const fd = fs.openSync(file, 'r');
+  const buffer = Buffer.alloc(4096);
+  const pages = Math.floor(fs.fstatSync(fd).size / 4096);
+  const times = Array.from({ length: 200 }, (_, i) => timed(() => fs.readSync(fd, buffer, 0, 4096, ((i * 7919) % pages) * 4096))[0]);
+  fs.closeSync(fd);
+  return +at(ascending(times), 0.5).toFixed(3);
+}
+
+function queryStore(dir) {
+  const { createTurnSearch } = require('../src/db/search-query-util');
+  const file = path.join(dir, STORE_DIRS.store, STORE_DB);
+  if (!fs.existsSync(file)) throw new Refusal('Nothing to search: run `fill` first.');
+  const ROUNDS = 5;
+  const COLD_TERMS = 6;
+  // The module takes one phrase, as the app's search does.
+  const terms = Object.fromEntries(Object.entries(drawTerms(dir)).map(([kind, list]) => [kind, list.filter((p) => p.length === 1).map(([p]) => p)]).filter(([, l]) => l.length));
+  // As the search worker opens it: read-only and no pragma. The second connection has the main one's.
+  const open = () => new Database(file, { readonly: true });
+  const worker = open();
+  const main = open();
+  for (const p of ['cache_size=-16000', 'mmap_size=268435456']) main.pragma(p);
+  // `searchSessions` leaves subagents out, so its bound names main sessions only.
+  const MAIN = "sessionId NOT LIKE 'sub:%'";
+  const folders = worker.prepare(`SELECT folder, count(*) n FROM search_session WHERE ${MAIN} GROUP BY 1 ORDER BY 2`).all();
+  const scopeOf = (f) => JSON.stringify(worker.prepare(`SELECT sessionId FROM search_session WHERE folder = ? AND ${MAIN}`).pluck().all(f.folder));
+  const large = folders[folders.length - 1];
+  const middle = folders[Math.floor(folders.length / 2)];
+  const variants = {
+    'worker, 50': [worker, {}], 'worker, 200': [worker, { limit: 200 }], 'main\'s pragmas, 50': [main, {}],
+    [`largest project (${large.n}), 20`]: [worker, { limit: 20, ids: scopeOf(large) }],
+    [`middle project (${middle.n}), 20`]: [worker, { limit: 20, ids: scopeOf(middle) }],
+    'titles only, 50': [worker, { titleOnly: true }],
+  };
+  const searches = Object.entries(variants).map(([name, [db, opts]]) => [name, createTurnSearch(db), opts]);
+  // The prototype beside it, when `build` made one: same words, same minute, same load.
+  const prototype = fs.existsSync(path.join(dir, FILES.index('all'))) ? openOwn(dir, FILES.index('all'), 'build') : null;
+  if (prototype) {
+    prototype.pragma('mmap_size=268435456');
+    const ask = searcher(prototype, false);
+    searches.push(['prototype, 50', ({ query: term }) => ask([term]), {}]);
+  }
+  const times = {};
+  const hits = {};
+  machineLoad();
+  for (let round = 0; round <= ROUNDS; round++) {
+    for (const [kind, list] of Object.entries(terms)) {
+      for (const [i, term] of list.entries()) {
+        for (const [name, search, opts] of searches) {
+          const [t, found] = timed(() => search({ query: term, ...opts }));
+          if (!round) { ((hits[name] ||= {})[kind] ||= []).push(found.length); continue; }   // the first round fills the caches
+          (((times[name] ||= {})[kind] ||= [])[i] ||= []).push(t);
+        }
+      }
+    }
+  }
+  const table = {};
+  for (const [name] of searches) {
+    const row = table[name] = {};
+    let worst = 0;
+    for (const [kind, list] of Object.entries(times[name])) {
+      const typical = ascending(list.map((v) => { worst = Math.max(worst, ...v); return at(ascending(v), 0.5); }));
+      row[kind] = `${at(typical, 0.5).toFixed(1)} / ${typical[typical.length - 1].toFixed(1)} (${at(ascending(hits[name][kind]), 0.5)})`;
+    }
+    row.worstSingle = +worst.toFixed(1);
+  }
+  console.log(`ms: median / slowest term (median of sessions found); a term's time is its median over ${ROUNDS} rounds, variants in turn; machine load ${machineLoad()} %`);
+  console.table(table);
+  for (const db of [worker, main, prototype]) if (db) db.close();
+
+  const warm = randomRead(file);
+  if (!dropFromCache(file)) { console.log('no cold run: the cache cannot be emptied here'); return; }
+  console.log(`cold: the file is dropped from the system's cache before every search. One random read ${randomRead(file)} ms then, ${warm} ms before`);
+  const cold = {};
+  for (const [kind, list] of Object.entries(terms)) {
+    const all = { open: [], search: [] };
+    for (const term of list.slice(0, COLD_TERMS)) {
+      dropFromCache(file);
+      const [opening, db] = timed(open);
+      all.open.push(opening);
+      all.search.push(timed(() => createTurnSearch(db)({ query: term }))[0]);
+      db.close();
+    }
+    const v = ascending(all.search);
+    cold[kind] = { p50ms: +at(v, 0.5).toFixed(1), maxMs: +v[v.length - 1].toFixed(1) };
+  }
+  console.table(cold);
+}
+
+async function appendStore(dir) {
+  const source = path.join(dir, STORE_DIRS.store, STORE_DB);
+  if (!fs.existsSync(source)) throw new Refusal('Nothing to append to: run `fill` first.');
+  fs.mkdirSync(path.join(dir, STORE_DIRS.append), { recursive: true });
+  removeDb(dir, path.join(STORE_DIRS.append, STORE_DB));
+  fs.copyFileSync(source, path.join(dir, STORE_DIRS.append, STORE_DB));   // `fill` closed it after a checkpoint
+  const { app, db } = openStore(dir, 'append');
+  const TIMES = 200;
+  const filler = db.prepare('SELECT substr(body, 100, 400) FROM search_turn_text WHERE octet_length(body) > 2000 ORDER BY rowid LIMIT 500').pluck().all();
+  const sessions = db.prepare(`SELECT s.sessionId id, s.turns, sum(octet_length(x.body)) bytes, sum(t.turn = s.turns) parts, sum(CASE WHEN t.turn = s.turns THEN octet_length(x.body) ELSE 0 END) openBytes
+    FROM search_session s JOIN search_turn t ON t.session = s.id JOIN search_turn_text x ON x.rowid = t.rowid WHERE t.turn > 0 GROUP BY s.id ORDER BY bytes`).all();
+  const table = {};
+  const left = { toIndex: 0, toRemove: 0 };
+  let through = 1e12;
+  const grow = (id, next) => {
+    const s = app.getTurnSession(id);
+    const last = app.getTurn(id, s.turns);
+    const turn = next ? { ...last, n: s.turns + 1, position: ++through, user: filler[through % filler.length], assistant: '' } : { ...last, assistant: `${last.assistant}\n\n${filler[through % filler.length]}` };
+    through += 400;
+    return { sessionId: id, report: { from: turn.n, base: s.through, through, turns: [turn] } };
+  };
+  const series = (name, step, times = TIMES) => {
+    table[name] = ms(Array.from({ length: times }, (_, i) => {
+      const entry = step(i);
+      const [t, answer] = timed(() => (typeof entry === 'function' ? entry() : app.applyTurnReports([entry])));
+      left.toIndex += answer.toIndex;
+      left.toRemove += answer.toRemove;
+      return t;
+    }));
+  };
+  machineLoad();
+  const longest = sessions[sessions.length - 1];
+  const longOpen = sessions.reduce((a, b) => (b.openBytes > a.openBytes ? b : a));
+  const typical = sessions.slice(Math.floor(sessions.length * 0.45), Math.floor(sessions.length * 0.55));
+  series('open turn of a middle session grows by 400', (i) => grow(typical[i % typical.length].id, false));
+  series(`open turn of the longest session (${MB(longest.bytes)} MB, ${longest.turns} turns) grows`, () => grow(longest.id, false));
+  series(`longest open turn (${longOpen.openBytes} bytes, ${longOpen.parts} parts) grows`, () => grow(longOpen.id, false));
+  series('new turn of 400 in the longest session', () => grow(longest.id, true));
+  series('nothing new', (i) => { const { id } = sessions[(i * 37) % sessions.length]; const s = app.getTurnSession(id); return { sessionId: id, report: { from: s.turns + 1, base: s.through, through: s.through, turns: [] } }; });
+  series('title change', (i) => () => app.updateTurnTitle(sessions[(i * 37) % sessions.length].id, `${filler[i % filler.length].slice(0, 80)} ${i}`));
+  console.log(`one write each; machine load ${machineLoad()} %; left for the filler: ${JSON.stringify(left)}`);
+  console.table(table);
+
+  // A rebuild that finds nothing changed: every turn of the folder with the most text is read back and compared.
+  const folder = db.prepare(`SELECT s.folder FROM search_session s JOIN search_turn t ON t.session = s.id JOIN search_turn_text x ON x.rowid = t.rowid
+    GROUP BY 1 ORDER BY sum(octet_length(x.body)) DESC LIMIT 1`).pluck().get();
+  const entries = db.prepare('SELECT sessionId, through FROM search_session WHERE folder = ?').all(folder).map((s) => ({
+    sessionId: s.sessionId, report: { from: 0, base: 0, through: s.through, turns: Array.from({ length: app.getTurnSession(s.sessionId).turns + 1 }, (_, n) => app.getTurn(s.sessionId, n)).filter(Boolean) } }));
+  // Every row SQLite wrote on this connection, the index's own tables included.
+  const rowsWritten = () => db.prepare('SELECT total_changes()').pluck().get();
+  const writtenBefore = rowsWritten();
+  const again = Array.from({ length: 3 }, () => timed(() => app.applyTurnReports(entries)));
+  const written = rowsWritten() - writtenBefore;
+  console.log(`the largest folder again, nothing changed: ${entries.length} sessions, ${again.map(([t]) => Math.round(t)).join(' / ')} ms, rows written ${written}`);
+
+  await runFiller(app, { merge: false });
+  const removal = async (name, step) => {
+    const [t, answer] = timed(step);
+    const { wallS, spent } = await runFiller(app, { merge: false });
+    console.log(`${name}: call ${t.toFixed(1)} ms, rows left ${answer.toRemove}, then ${JSON.stringify(ms(spent.removeNext))}, ${wallS} s with the pauses`);
+  };
+  await removal('delete the longest session', () => app.deleteTurnSession(longest.id));
+  await removal('delete a middle session', () => app.deleteTurnSession(typical[0].id));
+  await removal('delete the largest folder', () => app.deleteTurnFolder(folder));
+  const { wallS, spent } = await runFiller(app);
+  console.log(`merge afterwards: ${JSON.stringify(ms(spent.mergeNext))}, ${wallS} s with the pauses`);
+  console.log(`out of step: ${JSON.stringify(app.searchIndexRepair[1].inspect())}; machine load ${machineLoad()} %`);
+  app.closeDb();
+  removeDb(dir, path.join(STORE_DIRS.append, STORE_DB));
+}
+
 function query(dir, opts) {
+  if (opts.index === 'store') return queryStore(dir);
   const fileOf = (name) => (name === 'app' ? FILES.appCopy : FILES.index(name));
   const known = [...INDEXES, 'app'];
-  if (opts.index && !known.includes(opts.index)) throw new Refusal(`--index is one of ${known.join(', ')}.`);
+  if (opts.index && !known.includes(opts.index)) throw new Refusal(`--index is one of ${known.join(', ')}, store.`);
   const names = (opts.index ? [opts.index] : known).filter((n) => fs.existsSync(path.join(dir, fileOf(n))));
   if (!names.length) throw new Refusal('Nothing to search: run `build` (or `size` for `app`) first.');
   const terms = drawTerms(dir);
@@ -631,7 +919,8 @@ function query(dir, opts) {
 
 function append(dir, opts) {
   const index = opts.index || 'all';
-  if (index !== 'all' && index !== 'main') throw new Refusal('--index is all or main.');
+  if (index === 'store') return appendStore(dir);
+  if (index !== 'all' && index !== 'main') throw new Refusal('--index is all, main or store.');
   const source = path.join(dir, FILES.index(index));
   if (!fs.existsSync(source)) throw new Refusal('Nothing to append to: run `build` first.');
   removeDb(dir, FILES.append);
@@ -730,6 +1019,7 @@ function clean(dir) {
   for (const name of OWN_FILES) {
     try { fs.unlinkSync(path.join(dir, name)); removed++; } catch (err) { if (err.code !== 'ENOENT') failed++; }
   }
+  for (const d of Object.values(STORE_DIRS)) { try { fs.rmdirSync(path.join(dir, d)); } catch { /* not there, or something else is in it */ } }
   console.log(`${removed} files removed${failed ? `, ${failed} could not be removed` : ''}`);
   if (failed) process.exitCode = 1;
 }
@@ -743,6 +1033,7 @@ const COMMANDS = {
   summary: [summary, ['out']],
   size: [size, ['out', 'db']],
   build: [build, ['out', 'index']],
+  fill: [fill, ['out']],
   query: [query, ['out', 'index']],
   append: [append, ['out', 'index']],
   check: [check, ['a', 'b', 'every']],

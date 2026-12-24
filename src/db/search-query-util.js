@@ -69,4 +69,40 @@ function scopedHits(rows, query) {
   });
 }
 
-module.exports = { FTS_QUERY_MAX_CHARS, buildFtsMatch, SCOPED_SESSION_SQL, EXCERPT_CHARS, excerptAround, scopedHits };
+// The search over whole sessions, one row per turn (#951). One MATCH, then one result per session: its best row, title included,
+// gives the order and the limit, and its best TURN gives the hit. A title row has `turn = -1`. The FTS table is asked once, in a
+// CTE of its own: joined directly, the planner may ask it per session. The text comes with the hit, for the rows returned alone:
+// read by a second statement, it could be gone, because main writes between the two.
+const turnSearchSql = (scoped) => `
+  WITH hit AS MATERIALIZED (SELECT rowid AS row, rank AS score FROM search_turn_fts WHERE search_turn_fts MATCH ?),
+  matched AS MATERIALIZED (
+    SELECT t.session, t.turn, hit.row, hit.score FROM hit JOIN search_turn t ON t.rowid = hit.row
+    ${scoped ? 'WHERE t.session IN (SELECT id FROM search_session WHERE sessionId IN (SELECT value FROM json_each(?)))' : ''}
+  ),
+  best AS (SELECT session, min(score) AS score, row FROM matched GROUP BY session ORDER BY 2, 1 LIMIT ?),
+  inTurn AS (SELECT session, turn, row, min(score) FROM matched WHERE turn >= 0 AND session IN (SELECT session FROM best) GROUP BY session)
+  SELECT s.sessionId AS id, inTurn.turn AS turn, x.title, x.body
+  FROM best JOIN search_session s ON s.id = best.session LEFT JOIN inTurn ON inTurn.session = best.session
+  LEFT JOIN search_turn_text x ON x.rowid = COALESCE(inTurn.row, best.row)
+  ORDER BY best.score, best.session
+`;
+
+/**
+ * The turn search on one connection, for main and for the read-only worker. `ids` is a JSON array of session ids that bounds it.
+ * Answers `[{ id, turn, matchIn, snippet }]`, `turn` null for a hit in the title alone. THROWS on a failure. Prepares on first
+ * use, so a database without the turn tables can still be opened.
+ */
+function createTurnSearch(db) {
+  const prepared = {};
+  const stmt = (sql) => (prepared[sql] ||= db.prepare(sql));
+  return ({ query, limit = 50, titleOnly = false, ids = null }) => {
+    const bound = ids === null ? [limit] : [ids, limit];
+    return stmt(turnSearchSql(ids !== null)).all(buildFtsMatch(query, titleOnly), ...bound).map(({ id, turn, title, body }) => {
+      // Damage, not a race: the hit and its text are of one snapshot. The code is what SQLite answers for it, and starts the repair.
+      if (body === null) throw Object.assign(new Error('a hit of the turn index has no text'), { code: 'SQLITE_CORRUPT_VTAB' });
+      return { id, turn, matchIn: turn === null ? 'title' : 'text', snippet: excerptAround(turn === null ? title : body, query) || '' };
+    });
+  };
+}
+
+module.exports = { FTS_QUERY_MAX_CHARS, buildFtsMatch, SCOPED_SESSION_SQL, EXCERPT_CHARS, excerptAround, scopedHits, createTurnSearch };

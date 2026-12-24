@@ -12,11 +12,16 @@
 // the middle leaves rows without an index entry, which the next launch picks up. As long as rows are missing, whether a pass
 // is running or gave up, a search can miss them, and `isIndexing()` is how its answer says so.
 //
+// There are two index sets, one repair each (#951): the plans' and the sessions' by turn. A pass takes them one after the other, and
+// damage in one leaves the other alone. The second also has texts of deleted sessions to take out and a merge that runs in
+// steps, both after the rows are in; neither makes an answer partial.
+//
 // Electron-free, db-free, no IPC.
 'use strict';
 
 const SLICE_CHARS = 60000;   // about 30 ms of index work, measured
 const PAUSE_MS = 15;
+const MERGE_PAGES = 200;    // about 20 ms a step, measured
 const BUSY_PAUSE_MS = 500;    // another connection is writing: wait longer, and not for ever
 const BUSY_TRIES = 20;
 const RESUME_DELAY_MS = 10000;   // after the first render
@@ -27,7 +32,7 @@ const isBusy = (err) => /^SQLITE_(BUSY|LOCKED)/.test((err && err.code) || '');  
 
 /**
  * @param {object} ctx
- * @param {{ inspect, clean, indexNext }} ctx.repair
+ * @param {object | object[]} ctx.repair  one per index set: { inspect, clean, indexNext, removeNext?, mergeNext? }
  * @param {() => boolean} [ctx.getAppQuitting]  asked before every slice: the database closes at `will-quit` (#76)
  * @param {object} ctx.log
  * @param {(ms: number) => Promise<void>} [ctx.pause]
@@ -35,34 +40,60 @@ const isBusy = (err) => /^SQLITE_(BUSY|LOCKED)/.test((err && err.code) || '');  
 function createSearchRepair(ctx) {
   const pause = ctx.pause || ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   const quitting = () => !!(ctx.getAppQuitting && ctx.getAppQuitting());
-  let missing = false;   // rows with text are not in the index
+  const sets = [].concat(ctx.repair);
+  const missing = new Set();   // the sets with rows of text that are not in the index
   let rebuiltAfterFailure = false;
   let tail = Promise.resolve();
 
-  async function pass(rebuild) {
-    if (quitting()) return;
+  async function pass(rebuild, merging) {
+    for (const set of sets) {
+      if (quitting()) return;
+      try {
+        if (await fill(set, rebuild) && merging && set.mergeNext) await merge(set);
+      } catch (err) {
+        ctx.log.warn(`[search-repair] failed: ${(err && (err.code || err.message)) || err}`);
+      } finally { lookAgain(); }
+    }
+  }
+
+  // Slices until there is nothing left: how many rows, or -1 when the app quits first.
+  async function inSlices(slice) {
+    for (let rows = 0; ;) {
+      await pause(PAUSE_MS);
+      if (quitting()) return -1;
+      const done = await whenFree(slice);
+      if (done === null) return -1;   // the quit came while waiting
+      if (!done) return rows;
+      rows += done;
+    }
+  }
+
+  // Bring one set into step. False when the app quits first.
+  async function fill(set, rebuild) {
     const started = Date.now();
-    try {
-      const found = ctx.repair.inspect();
-      const total = Object.values(found).reduce((a, b) => a + b, 0);
-      if (!total && !rebuild) return;
-      const whole = rebuild || found.indexWithoutText > 0;
-      missing = whole || found.notIndexed > 0;
-      await whenFree(() => ctx.repair.clean(whole), CLEAN_TRIES);
-      let rows = 0;
-      for (;;) {
-        await pause(PAUSE_MS);
-        if (quitting()) { ctx.log.info(`[search-repair] stopped by the quit after ${rows} rows; the next launch goes on`); return; }
-        const done = await whenFree(() => ctx.repair.indexNext(SLICE_CHARS));
-        if (done === null) continue;   // the quit came while waiting: said above
-        if (!done) break;
-        rows += done;
-      }
-      ctx.log.info(`[search-repair] ${whole ? 'rebuilt' : 'repaired'} in ${Date.now() - started} ms: ${rows} rows indexed, `
-        + `found ${Object.entries(found).map(([k, n]) => `${k}=${n}`).join(' ')}`);
-    } catch (err) {
-      ctx.log.warn(`[search-repair] failed: ${(err && (err.code || err.message)) || err}`);
-    } finally { lookAgain(); }
+    const found = set.inspect();
+    const total = Object.values(found).reduce((a, b) => a + b, 0);
+    if (!total && !rebuild) return true;
+    const whole = rebuild || found.indexWithoutText > 0;
+    if (whole || found.notIndexed > 0) missing.add(set);
+    await whenFree(() => set.clean(whole), CLEAN_TRIES);
+    const rows = await inSlices(() => set.indexNext(SLICE_CHARS));
+    if (rows >= 0) lookAgain();   // what is left to take out does not make an answer partial
+    const removed = rows >= 0 && set.removeNext ? await inSlices(() => set.removeNext(SLICE_CHARS)) : 0;
+    if (rows < 0 || removed < 0) { ctx.log.info('[search-repair] stopped by the quit; the next launch goes on'); return false; }
+    ctx.log.info(`[search-repair] ${whole ? 'rebuilt' : 'repaired'} in ${Date.now() - started} ms: ${rows} rows indexed, `
+      + (removed ? `${removed} taken out, ` : '') + `found ${Object.entries(found).map(([k, n]) => `${k}=${n}`).join(' ')}`);
+    return true;
+  }
+
+  // What `optimize` does, in steps (#951). Cut short, it leaves an index that is only less merged.
+  async function merge(set) {
+    let first = true;
+    await inSlices(() => {
+      const more = set.mergeNext(first, MERGE_PAGES);
+      first = false;
+      return more ? 1 : 0;
+    });
   }
 
   // One write, tried again while another connection holds the database. Null when the app quits meanwhile.
@@ -79,18 +110,21 @@ function createSearchRepair(ctx) {
   // Whether rows are still missing. An index that cannot be asked keeps the last answer.
   function lookAgain() {
     if (quitting()) return;
-    try { missing = ctx.repair.inspect().notIndexed > 0; } catch { /* as it was */ }
+    for (const set of sets) {
+      try { if (set.inspect().notIndexed > 0) missing.add(set); else missing.delete(set); } catch { /* as it was */ }
+    }
   }
 
   /** At start: a rebuild the last quit cut short goes on soon, and until then the search says it is partial. */
   function resume() {
     lookAgain();
-    if (missing) pause(RESUME_DELAY_MS).then(() => run());
+    if (missing.size) pause(RESUME_DELAY_MS).then(() => run({ merge: false }));   // the launch's own pass merges
   }
 
   // One pass at a time: a failed query can ask for one while the launch's own is running.
-  function run({ rebuild = false } = {}) {
-    tail = tail.then(() => pass(rebuild));
+  // `merge: false` is for a pass that only has to index what a write left waiting: a merge rewrites most of the index.
+  function run({ rebuild = false, merge: merging = true } = {}) {
+    tail = tail.then(() => pass(rebuild, merging));
     return tail;
   }
 
@@ -102,7 +136,7 @@ function createSearchRepair(ctx) {
     run({ rebuild: true });
   }
 
-  return { run, resume, noteFailure, isIndexing: () => missing };
+  return { run, resume, noteFailure, isIndexing: () => missing.size > 0 };
 }
 
 module.exports = { createSearchRepair };

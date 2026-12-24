@@ -104,6 +104,20 @@ probe('deleteCachedFolder(folder, scope)', () => {
   db.deleteCachedFolder('__probe_no_such_folder__', { only: ['claude'] });
   return 'ok';
 });
+probe('the turn index: write, search, rename, look up, delete (#951)', () => {
+  const id = '__probe_turns__';
+  const turns = [{ n: 1, position: 7, at: null, user: 'probewalrus', assistant: 'probeheron', tools: {} }];
+  const { results, toIndex } = db.applyTurnReports([{ sessionId: id, folder: '__probe_no_such_folder__', source: 'probe', title: 'one', report: { from: 0, base: 0, through: 9, turns } }]);
+  const hit = db.searchTurns({ query: 'probewalrus', ids: JSON.stringify([id]) })[0];
+  db.updateTurnTitle(id, 'probeotter');
+  const renamed = db.searchTurns({ query: 'probeotter', titleOnly: true }).length;
+  const read = [db.getTurn(id, 1).assistant, db.findTurnAt(id, 7), db.getTurnSession(id).turns];
+  db.deleteTurnFolder('__probe_no_such_folder__', { only: ['claude'] });   // no cache row owns it: it stays
+  const kept = !!db.getTurnSession(id);
+  db.deleteTurnSession(id);
+  return `${results[0].result} toIndex=${toIndex} turn=${hit.turn} ${hit.matchIn} renamed=${renamed} ${read.join(' ')} kept=${kept} left=${db.searchTurns({ query: 'probewalrus' }).length}`;
+});
+probe('the index checks', () => db.searchIndexRepair.map((r) => JSON.stringify(r.inspect())).join(' '));
 probe('createTask({sessionId}) resolving its own projectPath', () => {
   const t = db.createTask({ sessionId: '__probe__', entryIndex: 1, title: 'probe', note: '', quote: '' });
   const id = t && (t.id ?? t);

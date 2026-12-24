@@ -27,7 +27,7 @@ const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
 // Find every call to the folder-wide delete functions and capture its argument list.
 function folderDeleteCalls(src) {
   const out = [];
-  const re = /\b(deleteCachedFolder|deleteSearchFolder)\s*\(([^)]*)\)/g;
+  const re = /\b(deleteCachedFolder|deleteSearchFolder|deleteTurnFolder)\s*\(([^)]*)\)/g;
   let m;
   while ((m = re.exec(src))) {
     const line = src.slice(0, m.index).split('\n').length;

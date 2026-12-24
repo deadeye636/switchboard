@@ -52,7 +52,8 @@ function freeSpace() {
 }
 
 // Merge the FTS index. Cheap when it is already merged — that is what makes it safe to run every
-// launch without asking whether it is needed.
+// launch without asking whether it is needed. The sessions' index by turn is not merged here but in steps, before this runs
+// (`mergeNext` in search-index-repair.js, #951): in one statement it would hold the main thread for the whole index.
 function optimizeSearchIndex() {
   const started = Date.now();
   try {
