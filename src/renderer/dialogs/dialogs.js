@@ -187,7 +187,7 @@ async function forkSession(session, project, extra = null) {
   // `pi --fork <our-uuid>` just says "No session found". Ask first, so the user gets a sentence instead
   // of a dead tab.
   try {
-    const can = await window.api.backends.canFork(session.sessionId);
+    const can = await window.api.backends.canFork((extra && extra.forkFrom) || session.sessionId);
     if (can && can.ok === false) {
       showControlMessage({ title: 'Cannot fork this session yet', message: can.reason, tone: 'warning' });
       return;
@@ -197,7 +197,25 @@ async function forkSession(session, project, extra = null) {
   const options = await resolveLaunchOptionsFor(project, backendId);
   options.forkFrom = session.sessionId;
   if (extra && extra.accountChoice) options.accountChoice = extra.accountChoice;
-  launchNewSession(project, options);
+  if (extra && extra.forkAt) options.forkAt = extra.forkAt;
+  if (extra && extra.forkFrom) options.forkFrom = extra.forkFrom;
+  return launchNewSession(project, options);
+}
+
+/**
+ * The conversation as it was before one of its prompts, in a session of its own (#924, spec 55). `forkAt` is the last
+ * message the copy keeps; without one the prompt was the first, so nothing is kept and a new session is started on the
+ * same options. `forkFrom` is the session to copy when it is not this one: a fork that had no turn yet has no transcript, so
+ * its parent is copied. The prompt's words go into the input, unsent: going back is for asking something else.
+ */
+async function forkSessionBefore(session, { forkAt, forkFrom, text } = {}) {
+  const project = { projectPath: session.projectPath };
+  const backendId = (typeof sessionBackendId === 'function' ? sessionBackendId(session) : null) || firstLaunchableId();
+  const newId = forkAt
+    ? await forkSession(session, project, { forkAt, forkFrom })
+    : await launchNewSession(project, await resolveLaunchOptionsFor(project, backendId));
+  const entry = newId ? openSessions.get(newId) : null;
+  if (entry && entry.conversation && text) entry.conversation.insertText(text);
 }
 
 /**

@@ -275,6 +275,7 @@ one that does not exist give the same sentence. Since #918 T5 a call may name a 
 `ssh-hosts.js` (the SSH hosts agents may use — #954, spec 53: the list, its rules on save and on read, the grants and the added folders; the one writer of `sshHosts`, `sshAccess`, `sshPath`, `sshAgent`, which `settings.js` re-attaches and an import drops. #40 needs the same list),
 `ssh-exec.js` (runs the installed `ssh` / `scp` / `ssh-add`: the config per run, the known keys, cutting, ending the process tree; asks nobody and knows no session),
 `ssh-service.js` (one object per registration over those two and `consent.js`: the questions, the jobs that answer after 45 s with an id, the local path check, the record without the command; and the settings pages' IPC. The question of a page's Test is drawn in the settings window, so `settings.html` loads `project-access-ask.js`),
+`file-restore.js` (a session's files back to before one of its prompts — #924, spec 55: the preview, the restore the CLI carries out through `agent-rpc.js`, and the undo, which is the app's own copies under `file-restores` in the data folder, one folder per restore; a restore and an undo are good only for the list that was confirmed, and a request the CLI never answered keeps its copies. Electron-free, db-free, names no backend),
 `flow-app-events.js` (the browser's and the SSH hosts' recorded questions as steps of a flow snapshot, called by `session-flow.js`),
 `review-runner.js` (one agent asks another backend for a read-only second opinion — #507 slice 2b, spec 39; a factory
 per registration like the discovery reader. It opens the review session through `openTerminal` with the target's
@@ -683,6 +684,7 @@ line there, in the same commit.
 | The CPU and memory of a session's process tree, sampled only when the sidebar asks (#834) | `src/app/process-usage.js` |
 | What other projects' sessions may reach in a project (the grant `mcpAccess`, its settings door, the project picker and the answer to its in-app question, #918) | `src/app/project-access.js` (`mcp-access-get`, `mcp-access-set`, `mcp-access-projects`, `project-access-answer`; `settings.js` re-attaches the stored grant on every `project:` write) |
 | What a session changed since the last review: the Changes group, Details, Clear, the timeline, a diff by row id (#870) | `src/app/session-changes.js` |
+| A session's files back to before one of its prompts, and the undo (#924) | `src/app/file-restore.js` |
 | A project's VS Code tasks, read-only, as plain rows for the launch popover (#616) | `src/app/vscode-tasks.js` |
 | The built-in browser: its pages and the pane's place and controls / its address lists (#952) | `src/app/browser-view.js` / `src/app/browser-access.js` |
 | The SSH hosts agents may use: the list, the test, the folders, the program (#954) | `src/app/ssh-service.js` |

@@ -279,7 +279,7 @@ function instanceOf(rpc, spawn) {
  * backend's transcript read, see `attachFromTranscript`). Answers the PTY-shaped process spawn.js stores as
  * `session.pty`. Throws if the child cannot be started, so spawn.js's own catch releases what it allocated.
  */
-function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, forkFrom, options, appliedOptions, backendId, init: launchInit, mcpLaunchRows = null }) {
+function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, forkFrom, forkAt, options, appliedOptions, backendId, init: launchInit, mcpLaunchRows = null }) {
   if (!ctx) throw new Error('agent-rpc is not initialised');
   // The link is the instance's way back into this session (#734): the same `write` and `request` the core uses. Both are
   // declared further down and read `state`, so until the session runs (`linked`, set once `state` exists) the link
@@ -322,6 +322,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     label: label || 'The agent',
     cwd,                     // the session's project: what an `@` in its input completes against
     forkFrom: forkFrom || null, // the session this one was forked from, for a transcript read before its first turn
+    forkAt: forkAt || null,     // the last message such a fork keeps, when it ends before the parent's end (#924)
     // The session's directory goes to the decoder: a runtime may name a file relative to it (#755, Pi's `read`).
     decoder: rpc.createDecoder({ cwd }),
     pending: new Map(),      // request id -> { resolve, timer }
@@ -786,7 +787,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // Every place that delivers a carry is a moment the session may have become free, so an app turn is tried there too.
     if (!state.shellCarry.length) { deliverAppTurn(); return; }
     if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length) return;
-    if (state.turnInFlight || state.maintenance || state.reloading || state.bootError) return;
+    if (state.turnInFlight || state.maintenance || state.reloading || state.restoring || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     send({ text: '', mode: 'prompt', carryOnly: true }).then((res) => {
       if (state.exited || (res && res.success !== false)) return;
@@ -810,7 +811,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // Not over something the user is typing: the next Send would only be held behind it (as idle maintenance waits too).
     if (state.draft) return;
     if (state.exited || state.stopping || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length) return;
-    if (state.turnInFlight || state.maintenance || state.reloading || state.bootError) return;
+    if (state.turnInFlight || state.maintenance || state.reloading || state.restoring || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     // One its sender no longer wants (the agent fetched the result meanwhile) is dropped unsent.
     while (state.appTurns.length && !stillWanted(state.appTurns[0])) state.appTurns.shift();
@@ -1278,6 +1279,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
           const at = state.appTurnTexts.indexOf(rpc.promptTextOf(op.entry));
           if (at >= 0) { state.appTurnTexts.splice(at, 1); op = { ...op, entry: { ...op.entry, appTurn: true } }; }
         }
+        op = withRestorePoint(rpc, op);
         state.documents.note(op.entry);
         const key = typeof rpc.entryKey === 'function' && op.entry ? rpc.entryKey(op.entry) : null;
         if (key) {
@@ -1307,7 +1309,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         state.documents.clear();
         state.documents.noteAll(op.entries);
         flushPartial();
-        sendOp(state, op);
+        sendOp(state, Array.isArray(op.entries) ? { ...op, entries: stampRestorePoints(rpc, op.entries) } : op);
         return;
       default:
         flushPartial();
@@ -1539,7 +1541,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // never goes through `sendTurn` or `send`: it must not be held and sent later as if the user had typed it, and it must
   // not take the user's finished shell lines with it. What the action is, and how it ends, is the backend's answer.
   function maintenanceOpen(manual = false) {
-    if (state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.reloading || state.turnInFlight) return false;
+    if (state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.reloading || state.restoring || state.turnInFlight) return false;
     // A review follows its one turn through the edges (spec 39), and a warm turn's edge would end the review.
     if (state.observer) return false;
     if (state.heldPaused || state.heldInFlight || state.held.length || state.asks.size) return false;
@@ -1619,7 +1621,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     busy: () => state.busy,
     // Nothing is going on that a tool change under it would disturb: not busy, no open ask, nothing held (spec 50, O4).
     // A draft in the composer does not count; a review's turn is followed through the edges and is never reloaded under.
-    settled: () => !(state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.reloading || state.turnInFlight
+    settled: () => !(state.exited || state.stopping || state.boot || state.busy || state.maintenance || state.reloading || state.restoring || state.turnInFlight
       || state.observer || state.heldPaused || state.heldInFlight || state.held.length || state.asks.size),
     notice: (level, text) => { if (!state.exited) sendOp(state, { op: 'notice', level, text }); },
     reloadMcp: (plan) => reloadMcp(state.handle.sessionId(), plan),
@@ -1676,7 +1678,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   //     instead of the rest sitting there with nothing to move them.
   function flushHeld() {
     if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || !state.held.length) return;
-    if (state.turnInFlight || state.maintenance || state.reloading || state.bootError) return;
+    if (state.turnInFlight || state.maintenance || state.reloading || state.restoring || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     const item = state.held.shift();
     state.heldInFlight = true;
@@ -1888,7 +1890,7 @@ async function attach(askedId) {
     ctx.log.info(`[agent-rpc] attach ${sessionId} failed (${reason}) ${Date.now() - state.startedAt} ms after the start`);
     return { ok: false, error: attachFailure(reason, Date.now() - state.startedAt) };
   }
-  const entries = stampMaintenanceTurns(state, sessionId, state.rpc.entriesFromMessages(res, { cwd: state.cwd }));
+  const entries = stampRestorePoints(state.rpc, stampMaintenanceTurns(state, sessionId, state.rpc.entriesFromMessages(res, { cwd: state.cwd })));
   // The documents of the conversation so far, as `attachFromTranscript` notes its own (#755 verifier G1): a
   // resumed session's earlier reads are drawn as cards, and their open has to find them.
   state.documents.noteAll(entries);
@@ -1943,7 +1945,7 @@ async function attachFromTranscript(sessionId, state) {
   if (typeof rpc.entriesFromTranscript !== 'function') {
     return { ok: false, error: 'This session cannot load its conversation.' };
   }
-  return attachFromRead(sessionId, state, () => rpc.entriesFromTranscript({ sessionId, cwd: state.cwd, forkFrom: state.forkFrom }));
+  return attachFromRead(sessionId, state, () => rpc.entriesFromTranscript({ sessionId, cwd: state.cwd, forkFrom: state.forkFrom, forkAt: state.forkAt }));
 }
 
 // Both reads that are not one moment, the file and the pages: `read` answers the entries, sync or a Promise.
@@ -1986,7 +1988,7 @@ async function attachFromRead(sessionId, state, read) {
     }
   }
   // Stamped over the merged list, so a question still only in `recentAppends` is seen by the look-ahead.
-  const stamped = stampMaintenanceTurns(state, sessionId, out);
+  const stamped = stampRestorePoints(rpc, stampMaintenanceTurns(state, sessionId, out));
   stamped.push(...carriedEntries(state));
   return {
     ok: true,
@@ -2145,6 +2147,8 @@ async function sendTurn(sessionId, payload) {
   const { images } = checked;
   if (!text.trim() && !images.length) return { ok: false, error: 'Nothing to send.' };
   const mode = SEND_MODES.has(payload && payload.mode) ? payload.mode : 'prompt';
+  // Only a prompt waits while files are put back (#924): a shell line, which is never held, could write the same files.
+  if (state.restoring && /^\s*!/.test(text)) return { ok: false, error: 'Files are being restored. Run the command when that is done.' };
   // A command the app answers itself (#719) goes nowhere near the runtime, busy or not. A shell line among them
   // (#786) is recorded as the composer's first, like every line sent from here, or the `shell` op refuses it.
   const own = (!images.length || state.rpc.commandsNow) && typeof state.rpc.appCommandOp === 'function' ? state.rpc.appCommandOp(text) : null;
@@ -2212,7 +2216,7 @@ async function sendTurn(sessionId, payload) {
   const shellLine = /^\s*!/.test(text) && (typeof state.rpc.shellCommand === 'function' || typeof state.rpc.shellLineResult === 'function');
   // The user sent something: a Stop's hold on the app's messages is over, and they go after this turn (#941).
   if (mode === 'prompt' && !shellLine) { state.appTurnsPaused = false; state.tellAppWait(); }
-  if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || (state.held.length && !state.heldPaused))) {
+  if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || state.restoring || (state.held.length && !state.heldPaused))) {
     const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, skill, at: Date.now() };
     state.held.push(item);
     state.tellHeld();
@@ -2306,6 +2310,74 @@ function heldAction(sessionId, action, id) {
     return { ok: true };
   }
   return { ok: false, error: 'Unknown action.' };
+}
+
+// --- files back to before a turn (#924, spec 55) ---
+
+// A half that can put files back declares how a prompt is named (`restorePointOf`), the request, its answer and what the
+// transcript says around a prompt, all four or none. The prompts then carry `restorePoint`, and the view offers a button there.
+function canRestoreFiles(rpc) {
+  return typeof rpc.restorePointOf === 'function' && typeof rpc.restoreFilesCommand === 'function'
+    && typeof rpc.restoreFilesResult === 'function' && typeof rpc.restoreContext === 'function';
+}
+function restorePointOf(rpc, entry) {
+  // A turn the app sent while the session sat idle changes no file.
+  if (!entry || entry.maintenance || !canRestoreFiles(rpc)) return null;
+  return rpc.restorePointOf(entry) || null;
+}
+function withRestorePoint(rpc, op) {
+  const point = restorePointOf(rpc, op.entry);
+  return point ? { ...op, entry: { ...op.entry, restorePoint: point } } : op;
+}
+function stampRestorePoints(rpc, entries) {
+  if (!Array.isArray(entries) || !canRestoreFiles(rpc)) return entries;
+  return entries.map((e) => { const point = restorePointOf(rpc, e); return point ? { ...e, restorePoint: point } : e; });
+}
+// How long the CLI may take over putting files back. Long, because a request given up on is not taken back: it stays in the
+// pipe and is carried out later.
+const RESTORE_TIMEOUT_MS = 5 * 60 * 1000;
+const RESTORE_LIST_TIMEOUT_MS = 60 * 1000;
+// An answer that is no refusal: the request may have been carried out, or still be.
+const RESTORE_UNANSWERED = new Set(['no answer', 'not started', 'not running', 'exited']);
+
+// No turn runs, no question is open whose answer goes on with one, and no shell line. A background task does not count: it
+// can run for days, so the question names it instead (`backgroundTasks`).
+function filesAtRest(state) {
+  return !state.exited && !state.stopping && !state.boot && !state.busy && !state.turnInFlight && !state.maintenance && !state.reloading
+    && !state.asks.size && !state.shellRuns.size && !state.localCommands.size;
+}
+/** -> { ok, files, insertions, deletions, skipped } | { ok: false, error, unknown }. The paths stay in main. */
+async function restoreFiles(sessionId, point, { dryRun = true } = {}) {
+  const state = stateFor(sessionId);
+  if (!state) return { ok: false, error: 'This session is not running. Resume it first.' };
+  if (!canRestoreFiles(state.rpc)) return { ok: false, error: 'This session cannot put files back.' };
+  if (!filesAtRest(state)) return { ok: false, error: 'Wait for the current turn to finish before restoring files.' };
+  const res = await state.request((rid) => state.rpc.restoreFilesCommand(rid, { point, dryRun }),
+    { timeoutMs: dryRun ? RESTORE_LIST_TIMEOUT_MS : RESTORE_TIMEOUT_MS });
+  const out = state.rpc.restoreFilesResult(res);
+  if (!out.ok) ctx.log.info(`[agent-rpc] files not restored${dryRun ? ' (dry run)' : ''}: ${out.detail || 'refused'}`);
+  return out.ok ? out : { ok: false, error: out.error, unknown: !res || (res.success === false && RESTORE_UNANSWERED.has(res.error)) };
+}
+// The user's prompts wait while files are put back, as during a reload, and go out on release.
+function holdForRestore(sessionId) {
+  const state = stateFor(sessionId);
+  if (!state) return () => {};
+  state.restoring = true;
+  return () => {
+    state.restoring = false;
+    if (!state.exited) { state.flushHeld(); state.deliverShellCarry(); }
+  };
+}
+/** What the transcript says around a prompt, with the session's folder: `{ found, forkAt, forkFrom, forkBlocked, edits, cwd }`. */
+async function restoreContext(sessionId, point) {
+  const state = stateFor(sessionId);
+  if (!state || !canRestoreFiles(state.rpc)) return { found: false, forkAt: null, forkBlocked: null, edits: [], cwd: '' };
+  try {
+    return { ...(await state.rpc.restoreContext({ sessionId, cwd: state.cwd, forkFrom: state.forkFrom, point })), cwd: state.cwd };
+  } catch (err) {
+    ctx.log.info(`[agent-rpc] the transcript around a prompt was not read: ${err.code || err.message}`);
+    return { found: false, forkAt: null, forkBlocked: null, edits: [], cwd: state.cwd };
+  }
 }
 
 // --- the branch tree (#646) ---
@@ -2896,6 +2968,11 @@ module.exports = {
     state.queueAppTurn(line, typeof wanted === 'function' ? wanted : null);
     return { ok: true };
   },
+  // What `app/file-restore.js` asks (#924). A session that is not running holds nothing up.
+  restoreFiles, restoreContext, holdForRestore,
+  backgroundTasks: (sessionId) => { const state = stateFor(sessionId); return state && Array.isArray(state.tasks) ? state.tasks.length : 0; },
+  filesAtRest: (sessionId) => { const state = stateFor(sessionId); return !state || filesAtRest(state); },
+  cwdOf: (sessionId) => { const state = stateFor(sessionId); return state ? state.cwd : ''; },
   // The sender of a waiting message knows its `wanted()` may have changed (#944): the hint in the view goes with it.
   recheckAppTurns: (sessionId) => {
     const state = stateFor(sessionId);

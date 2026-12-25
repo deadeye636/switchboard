@@ -3617,6 +3617,29 @@ html body .terminal-container.conversation-container:not(.visible) {
   white-space: pre-wrap;
   color: #a0a0b8;
 }
+/* The button on a prompt that files can be put back to (#924): quiet until the prompt is pointed at or tabbed to. */
+.conversation-restorable { position: relative; }
+.conversation-restore-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #7a7a90;
+  cursor: pointer;
+  opacity: 0;
+}
+.conversation-restorable:hover > .conversation-restore-btn,
+.conversation-restore-btn:focus-visible { opacity: 1; }
+.conversation-restore-btn:hover { color: #d0d0e8; background: rgba(255,255,255,0.08); }
+.conversation-restore-btn:focus-visible { outline: none; border-color: #7c8cff; }
 .conversation-notice-error { color: #f0a0a0; }
 .conversation-notice-warning { color: #e0c080; }
 

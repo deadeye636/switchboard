@@ -507,6 +507,11 @@ contextBridge.exposeInMainWorld('api', {
     stopTask: (id, taskId) => ipcRenderer.invoke('agent-stop-task', id, taskId),
     taskOutput: (id, taskId) => ipcRenderer.invoke('agent-task-output', id, taskId),
     cycleMode: (id) => ipcRenderer.invoke('agent-cycle-mode', id),
+    // Files back to before a prompt (#924, spec 55): the list, the restore of the list confirmed, and its undo.
+    restorePreview: (id, point) => ipcRenderer.invoke('file-restore-preview', id, point),
+    restoreFiles: (id, point, token) => ipcRenderer.invoke('file-restore-run', id, point, token),
+    restoreUndo: (id, restoreId, token) => ipcRenderer.invoke('file-restore-undo', id, restoreId, token),
+    restorePending: (id) => ipcRenderer.invoke('file-restore-pending', id),
     // The model of the running session (#865): what it offers, and the switch to one of those.
     models: (id) => ipcRenderer.invoke('agent-models', id),
     setModel: (id, value) => ipcRenderer.invoke('agent-set-model', id, value),

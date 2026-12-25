@@ -28,6 +28,7 @@ const PINNED = {
     task: 'no',     // spec 41: a task runs on a pipe; Claude's pipe driver is claude-native
     idleMaintenance: 'no', // spec 45 E2: the pipe driver is claude-native
     sessionFlow: 'limited', // spec 46: main and subagent lanes, risk marks; a background agent's end and approvals not read
+    restoreFiles: 'no', // spec 55: see its descriptor
     sessionChanges: 'yes', // spec 47: read from the transcript by the parser
     usageWindows: 'yes', // spec 48 V11: window length and reset time reported
     turnDigest: 'yes',   // #507: a bounded tail read of its JSONL
@@ -47,6 +48,7 @@ const PINNED = {
     task: 'no',     // spec 41: no pipe driver
     idleMaintenance: 'no', // spec 45 E2: no pipe driver
     sessionFlow: 'limited', // spec 46: main plus child lanes, risk marks; approvals only as the guardian's verdict
+    restoreFiles: 'no', // spec 55: see its descriptor
     sessionChanges: 'limited', // spec 47: edits from apply-patch text only; commits and pushes only from one-command scripts
     usageWindows: 'limited', // spec 48 V11: window length and reset time, as fresh as the last turn
     turnDigest: 'yes',   // #507: a bounded tail read of its rollout
@@ -66,6 +68,7 @@ const PINNED = {
     task: 'no',     // spec 41: no pipe driver
     idleMaintenance: 'no', // spec 45 E2: no pipe driver
     sessionFlow: 'no', // spec 46: declined: SQLite rows, nothing measured
+    restoreFiles: 'no', // spec 55: see its descriptor
     sessionChanges: 'no', // spec 47: declined for now
     usageWindows: 'no', // spec 48 V11: declined, see its descriptor
     turnDigest: 'yes',   // #507: the viewer's SQL reader, bounded by a row limit
@@ -93,6 +96,7 @@ const PINNED = {
     task: 'no',     // spec 41: a task runs on a pipe; Pi's pipe driver is pi-native
     idleMaintenance: 'no', // spec 45 E2: the pipe driver is pi-native
     sessionFlow: 'limited', // spec 46: one lane, agents as a summary step, no approval step in a terminal
+    restoreFiles: 'no', // spec 55: see its descriptor
     sessionChanges: 'limited', // spec 47: a delegated agent (the subagent tool) runs without a session file, so its changes are not seen
     usageWindows: 'no', // spec 48 V11: declined, see its descriptor
     turnDigest: 'yes',   // #507: a bounded tail read of its session file
@@ -117,6 +121,7 @@ const PINNED = {
     task: 'yes',    // spec 41: taskProfile, asks shown on the row
     idleMaintenance: 'limited', // spec 45: the hit verdict is best effort
     sessionFlow: 'limited', // spec 46: read through its owner Pi
+    restoreFiles: 'no', // spec 55: see its descriptor
     sessionChanges: 'limited', // spec 47: through its owner Pi (a delegated agent is not seen)
     usageWindows: 'no', // spec 48 V11: declined, see its descriptor
     turnDigest: 'yes',   // #507: Pi's answer, over the same store
@@ -140,6 +145,7 @@ const PINNED = {
     task: 'yes',    // spec 41: taskProfile, asks shown on the row
     idleMaintenance: 'limited', // spec 45: the hit verdict is best effort
     sessionFlow: 'limited', // spec 46: read through its owner Claude
+    restoreFiles: 'limited', // spec 55: through Claude's checkpoints; shell and subagent edits stay
     sessionChanges: 'yes', // spec 47: read from the transcript by the parser
     usageWindows: 'no', // spec 48 V11: declined, see its descriptor
     turnDigest: 'yes',   // #507: Claude's reader, over the same store
@@ -161,6 +167,7 @@ const PINNED = {
     task: 'yes',    // spec 41: taskProfile, asks before every command and patch (#939)
     idleMaintenance: 'limited', // spec 45: one sample per gap
     sessionFlow: 'limited', // spec 46: read through its owner Codex
+    restoreFiles: 'no', // spec 55: see its descriptor
     sessionChanges: 'limited', // spec 47: through its owner Codex
     usageWindows: 'no', // spec 48 V11: declined, see its descriptor
     turnDigest: 'yes',
@@ -180,6 +187,7 @@ const PINNED = {
     task: 'no',     // spec 41: no pipe driver
     idleMaintenance: 'no', // spec 45 E2: no pipe driver
     sessionFlow: 'no', // spec 46: declined: protobuf, no token counts
+    restoreFiles: 'no', // spec 55: see its descriptor
     sessionChanges: 'no', // spec 47: declined for now
     usageWindows: 'no', // spec 48 V11: declined, see its descriptor
     turnDigest: 'limited', // #507: whole-database walk, so it declines above a size guard

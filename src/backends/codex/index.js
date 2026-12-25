@@ -422,6 +422,7 @@ description:
     idleMaintenance: { state: 'no', note: 'it needs a pipe; Codex (GUI) does it' },
     sessionFlow: { state: 'limited', note: 'one lane with steps, an AGENTS.md block (not per file), context checkpoints, compactions and permission changes; one lane per spawned subagent, found by scanning later rollouts; risk marks are a built-in pattern list on the shell calls (heuristic) plus escalation requests and a policy without a sandbox, and the only approval read is the guardian\'s verdict on an escalated call (spec 46)' },
     usageWindows: { state: 'limited', note: 'read from the last rollout, so only as fresh as the last turn' },
+    restoreFiles: { state: 'no', note: 'Codex can cut the conversation back, but does not put files back' },
     sessionChanges: { state: 'limited', note: 'edits only from apply-patch text (shell writes are not attributed); a script that catches a failed patch itself still reports success; commits and pushes only from a script or call holding exactly one command, and only the first when that command runs in a loop' },
     resourceDiscovery: 'yes',
     resourceDepth: 'yes',

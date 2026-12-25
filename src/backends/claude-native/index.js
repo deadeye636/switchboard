@@ -29,6 +29,7 @@ const { findOnPath } = require('../file-store');
 const { encodeProjectPath } = require('../../session/encode-project-path');
 const { TRANSPORT, TRANSPORT_ENTRYPOINT_ENV, TRANSPORT_ENTRYPOINT } = require('../claude/transport-marker');
 const protocol = require('./rpc-protocol');
+const rewind = require('./rewind');
 const { MIN_VERSION, olderThan, installedVersion } = require('./version');
 
 // The permission modes a piped session can start in (#653 E6). Claude's own list without the skip flag, which
@@ -144,7 +145,7 @@ function launchMode(options) {
  * A fork names its new id too (`--session-id` beside `--fork-session`, measured on 2.1.283): the tab is then
  * keyed on the fork from the first frame, and nothing has to re-key it once the stream names the id.
  */
-function buildLaunch({ cwd, resume, sessionId, forkFrom, options } = {}) {
+function buildLaunch({ cwd, resume, sessionId, forkFrom, forkAt, options } = {}) {
   const opts = options || {};
   const fork = forkFrom != null ? forkFrom : opts.forkFrom;
   const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
@@ -152,6 +153,8 @@ function buildLaunch({ cwd, resume, sessionId, forkFrom, options } = {}) {
   if (fork) {
     args.push(`--resume=${fork}`, '--fork-session');
     if (sessionId) args.push(`--session-id=${sessionId}`);
+    // A fork that ends at a message of its parent's (#924): everything after it is left out of the copy.
+    if (forkAt) args.push(`--resume-session-at=${forkAt}`);
   } else if (resume) args.push(`--resume=${sessionId}`);
   else args.push(`--session-id=${sessionId}`);
   const mode = sentMode(opts);
@@ -174,7 +177,8 @@ function buildLaunch({ cwd, resume, sessionId, forkFrom, options } = {}) {
     args,
     // The transport marker (#658): Claude Code writes this variable's value into every transcript line it
     // writes, and Claude's reader turns that into the row's `transport`.
-    env: { [TRANSPORT_ENTRYPOINT_ENV]: TRANSPORT_ENTRYPOINT },
+    // Without the second one Claude keeps no copies of the files it edits, and no turn can be gone back to (#924).
+    env: { [TRANSPORT_ENTRYPOINT_ENV]: TRANSPORT_ENTRYPOINT, [rewind.CHECKPOINT_ENV]: 'true' },
     cwd,
     spawnMode: 'argv',
   };
@@ -202,11 +206,12 @@ async function findTranscript(root, sessionId, cwd) {
 // history together with that turn, not at start. Until then its conversation IS its parent's, line for line
 // and under the same uuids (measured), so the parent's file answers — and once the fork's own file exists it
 // answers instead, with the keys the view already holds.
-async function entriesFromTranscript({ sessionId, cwd, forkFrom } = {}) {
+async function entriesFromTranscript({ sessionId, cwd, forkFrom, forkAt } = {}) {
   if (!sessionId) return [];
   const root = claude._roots()[0];
   let file = await findTranscript(root, sessionId, cwd);
-  if (!file && forkFrom) file = await findTranscript(root, forkFrom, cwd);
+  const parents = !file && !!forkFrom;
+  if (parents) file = await findTranscript(root, forkFrom, cwd);
   // A session that has not written its file yet has an empty conversation, which is the truth about it.
   if (!file) return [];
   let text = '';
@@ -216,7 +221,18 @@ async function entriesFromTranscript({ sessionId, cwd, forkFrom } = {}) {
     if (!raw.trim()) continue;
     try { lines.push(JSON.parse(raw)); } catch { /* a line being written */ }
   }
-  return protocol.conversationEntries(lines);
+  return protocol.conversationEntries(parents && forkAt ? rewind.linesUpTo(lines, forkAt) : lines);
+}
+
+// What the transcript says around a prompt the user wants the files back from (#924). A fork without a file of its own
+// is answered from its parent's, as its conversation is.
+async function restoreContext({ sessionId, cwd, forkFrom, point } = {}) {
+  const root = claude._roots()[0];
+  let file = sessionId ? await findTranscript(root, sessionId, cwd) : null;
+  // Such a fork cannot be forked itself (measured: "No conversation found"), so a copy starts from the parent too.
+  const from = !file && forkFrom ? forkFrom : null;
+  if (from) file = await findTranscript(root, from, cwd);
+  return { ...(await rewind.restoreContext(file, point)), forkFrom: from };
 }
 
 // The capability matrix (#439). Where the answer is the binary's or the store's, it is Claude's; where
@@ -237,6 +253,7 @@ const capabilities = {
   mcpReload: { state: 'limited', note: 'a server added to or dropped from the project list reaches the running session at its next idle moment (mcp_set_servers, no restart, the turn is not repeated); a server the launch gave cannot be removed or changed while it runs, so that gives a restart notice' },
   review: { state: 'yes', note: 'a review runs here in plan mode; every ask is refused' },
   task: { state: 'yes', note: 'a task runs here in the default permission mode, sent as a flag; each ask is shown on the row of the task' },
+  restoreFiles: { state: 'limited', note: 'through Claude\'s own checkpoints: what its file tools changed goes back to the state before a prompt; a file only a shell command or a subagent changed stays, and prompts sent before this was added have no checkpoint' },
   idleMaintenance: { state: 'limited', note: 'a cache miss was never measured here, so a hit is best effort and a miss cannot be called' },
   sessionFlow: { state: 'limited', note: 'read through the terminal Claude backend: a main lane and one lane per subagent, with checkpoints; a background subagent never shows its end, and risk marks are a built-in pattern list on the shell tools (heuristic) plus the permission mode and blocked or denied calls, and approvals are not read; the window comes from the session settings first, the model name is the fallback (spec 46)' },
   planDirSetting: { state: 'no', note: 'set up through the terminal Claude backend, which reads the same settings' },
@@ -330,6 +347,11 @@ module.exports = {
     // `identity` op. No `messagesCommand`: the conversation is read from the transcript.
     entriesFromTranscript,
     entryKey: protocol.entryKey,
+    // Files back to their state before a prompt (#924, spec 55).
+    restorePointOf: rewind.restorePointOf,
+    restoreFilesCommand: rewind.restoreFilesCommand,
+    restoreFilesResult: rewind.restoreFilesResult,
+    restoreContext,
     // The text of an assistant entry, for a core observer such as the review runner (spec 39).
     assistantTextOf: protocol.assistantTextOf,
     // A question or plan-approval line takes a maintenance turn over: its reply text is drawn (spec 45, #855).

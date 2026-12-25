@@ -15,7 +15,8 @@ Nothing is ever dropped: the start, every Clear, every `/clear` typed in the CLI
 timeline, a range picks which part to show, and a view toggle shows it as one list (**All**) or split at each push
 (**Split**). See "Timeline, range and views".
 
-It is review only. It never blocks, gates or undoes anything, and it never writes to the repository.
+It is review only. It never blocks, gates or undoes anything, and it never writes to the repository. Putting files back to before a
+prompt is an action of the conversation view, carried out by the CLI (#924, spec 55); it did not change this rule.
 
 ## Decided by the owner (2026-11-12, issue comment)
 

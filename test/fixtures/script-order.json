@@ -112,6 +112,7 @@
     "composer-actions.js",
     "shell-line-status.js",
     "branch-tree-dialog.js",
+    "file-restore.js",
     "servers-dialog.js",
     "conversation-view.js",
     "sidebar-groups.js",

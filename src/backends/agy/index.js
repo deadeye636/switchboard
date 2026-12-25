@@ -378,6 +378,7 @@ module.exports = {
     task: { state: 'no', note: 'a task runs on a pipe, and agy has no pipe driver here' },
     idleMaintenance: { state: 'no', note: 'it needs a pipe, and agy has no pipe driver here' },
     sessionFlow: 'no',
+    restoreFiles: { state: 'no', note: 'not measured for this CLI' },
     sessionChanges: 'no',
     usageWindows: { state: 'no', note: 'reports no window length; its cadence would be guessed from a label' },
     resourceDiscovery: 'yes',

@@ -1188,6 +1188,9 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   index is being built. Spec: [`specs/54-search-index.md`](specs/54-search-index.md).
 - **From a search hit to its place (#960)** — a found session shows its best hit as an excerpt with the turn's number, and a click on it opens the
   transcript at that message with the words marked. A hit in the title only, or a session whose transcript is gone, says so instead. Same spec.
+- **Files back to before a prompt (#924)** — in Claude (GUI) a prompt has a button that puts the files the session edited back to how they were
+  before it. It lists them first and marks the ones changed since, keeps copies for an undo, and can take the conversation back too, in a fork. Files
+  only a shell command or a subagent changed stay. Spec: [`specs/55-restore-files.md`](specs/55-restore-files.md).
 
 ### Infra / hardening / tooling
 - **Build provenance in About** — every build is stamped (`scripts/gen-build-info.js` → bundled `build-info.json`) with its git branch @ short-commit and a `dirty` flag, shown in the About pane so an installation is traceable to its source commit.

@@ -1080,6 +1080,8 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         sessionId,
         resumeRef,
         forkFrom: sessionOptions?.forkFrom,
+        // The last message of the parent's the fork keeps (#924); a backend that cannot cut a fork ignores it.
+        forkAt: sessionOptions?.forkFrom ? sessionOptions.forkAt : undefined,
         // What the app started this session for, 'review' or 'task', read back on a resume (#939): a thread may have kept the
         // permissions that kind started with, which only its backend knows. Null for a session of the user's.
         startedAs: spawnKind,
@@ -1689,6 +1691,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           env: ptyEnv,
           label: backend.label || backend.id,
           forkFrom: sessionOptions?.forkFrom || null,
+          forkAt: (sessionOptions?.forkFrom && sessionOptions.forkAt) || null,
           // The options `buildLaunch` was handed, for a mode the launch set before the runtime names one (#730).
           options: launchOptions,
           // …and the options the spawn-applied hooks were handed (the per-spawn extension above), for a backend

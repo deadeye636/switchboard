@@ -2547,6 +2547,21 @@ const documents = require('./app/documents');
 documents.init({ shell, isSensitivePath, registryFor: (id) => agentRpc.documentRegistryOf(id), getGlobalSettings: () => getSetting('global') || {}, log });
 documents.registerIpc(ipcMain);
 
+// #924: the files of a session back to before one of its prompts, through its CLI, and the undo, which is the app's.
+const fileRestore = require('./app/file-restore');
+fileRestore.init({
+  dataDir: require('./db/connection').DATA_DIR,
+  restoreFiles: (id, point, opts) => agentRpc.restoreFiles(id, point, opts),
+  restoreContext: (id, point) => agentRpc.restoreContext(id, point),
+  sessionFree: (id) => agentRpc.filesAtRest(id),
+  hold: (id) => agentRpc.holdForRestore(id),
+  backgroundTasks: (id) => agentRpc.backgroundTasks(id),
+  cwdOf: (id) => agentRpc.cwdOf(id) || (getCachedSession(id) || {}).projectPath || '',
+  isForeignNetworkFile,
+  log,
+});
+fileRestore.registerIpc(ipcMain);
+
 // #834: the CPU and memory of a session's process tree, measured only when the session sidebar asks.
 const processUsage = require('./app/process-usage');
 processUsage.init({ activeSessions: () => activeSessions, log });

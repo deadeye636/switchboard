@@ -1628,6 +1628,43 @@ what a level the model does not list does (the last bullet but one); everything 
 
 ---
 
+## Going back to a turn: files and conversation (#924)
+
+What a CLI offers a driver on a pipe, measured with `scripts/measure-claude-rewind.js` (Claude Code 2.1.357, Haiku, 2026-12-25, one run per case)
+and read from Codex' app-server schema (0.179.0) and Pi's documentation. The contract of `rewind_files` is typed in the public
+Agent SDK (`Query.rewindFiles`); `rewind_conversation` is named in its changelog only.
+
+**Claude, files: `{ subtype: 'rewind_files', user_message_id, dry_run? }`.**
+
+- It needs `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true` in the environment of the process that made the turn and of the one asked.
+  Without it: `canRewind: false`, "File rewinding is not enabled."; a turn made without it has "No file checkpoint found for this message."
+- `user_message_id` is the uuid of a prompt. The files go to their state **before** that prompt. An own uuid sent on the `user` line is taken.
+- `dry_run` changes nothing and answers `filesChanged` (absolute paths), `insertions` and `deletions` in total, not per file. A real
+  rewind answers `canRewind` and `skippedLinks` and no list.
+- Covered is what Write, Edit and NotebookEdit changed: an edited file goes back, a created one is deleted. A file that only a shell
+  command wrote stayed. By the documentation a subagent's edits are not covered either.
+- **A line added by hand to a covered file is lost without a word**, also from the dry run, which only counts it. A file Claude never touched stays.
+- Forward works too: after going back to turn 2, asking for turn 3 brought turn 2's edits back. That is no undo: the hand-made line
+  stayed lost, and the last checkpoint is the START of the last turn, so what that turn did has none.
+- A tracked file that had become a hard link was still listed by the dry run, and the real rewind left it and answered `skippedLinks: 1`.
+  A dry run can also answer `skippedForFailedBackup` (typed in the SDK, not seen).
+- It works after a resume before any prompt is sent. By the documentation the last 100 checkpoints are kept, for about 30 days.
+
+**Claude, conversation.**
+
+- `{ subtype: 'rewind_conversation', target_message_uuid }` cut only the LAST prompt; an earlier one was refused with `stale_target`.
+  Repeated, it went back one turn at a time. It answers `rewound`, `prefillText` (the prompt's words) and `removedUserMessageUuids`, is
+  refused with `turn_running` while a turn runs, and holds after a resume. The files are not touched.
+- `--resume=<id> --fork-session --session-id=<new> --resume-session-at=<uuid of the last message to keep>` starts a fork that ends there, at any
+  turn. The parent's transcript did not change. The fork took `rewind_files` for the parent's turns, the cut ones included. The message may
+  be the assistant's or a prompt: a fork that ended at a prompt started and ran its turn.
+- A fork that had no turn of its own has no transcript, and a fork OF it ends with "No conversation found with session ID".
+
+**The others.** Codex: `thread/revert` cuts the conversation and, by its own description, "does not revert local file changes".
+Pi: no file checkpoints of its own; its documentation has an example extension that uses git stash. Hermes and agy: not looked at.
+
+---
+
 ## How full the context window is (#620)
 
 What each store says about the LAST turn's input and the window it ran against. Measured on real installs

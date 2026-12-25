@@ -681,6 +681,7 @@ module.exports = {
     idleMaintenance: { state: 'no', note: 'it needs a pipe, and the pipe driver of this CLI is pi-native' },
     sessionFlow: { state: 'limited', note: 'one lane: a delegated agent writes no session file, so it is one summary step; no permission mode, no approval step in a terminal; risk marks are a built-in pattern list on bash and powershell calls (heuristic), and a pi-native refusal shows as a denied call (spec 46)' },
     usageWindows: { state: 'no', note: 'reports no usage reading' },
+    restoreFiles: { state: 'no', note: 'Pi keeps no copies of the files it edits' },
     sessionChanges: { state: 'limited', note: 'edits, commits and pushes from its own transcript (every branch); a delegated agent (the subagent tool) runs without a session file, so what it changes is not seen' },
     resourceDiscovery: 'yes',
     resourceDepth: 'yes',

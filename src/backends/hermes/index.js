@@ -428,6 +428,7 @@ module.exports = {
     task: { state: 'no', note: 'a task runs on a pipe, and Hermes has no pipe driver here' },
     idleMaintenance: { state: 'no', note: 'it needs a pipe, and Hermes has no pipe driver here' },
     sessionFlow: 'no',
+    restoreFiles: { state: 'no', note: 'not measured for this CLI' },
     sessionChanges: 'no',
     usageWindows: { state: 'no', note: 'reports no usage reading' },
     resourceDiscovery: { state: 'limited', note: 'global only — it keeps no per-project configuration' },

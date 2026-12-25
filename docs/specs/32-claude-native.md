@@ -137,11 +137,13 @@ The launch, in `buildLaunch`:
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose
        --include-partial-messages --replay-user-messages --permission-prompt-tool stdio
-       --session-id=<id> | --resume=<id> | --resume=<parent> --fork-session --session-id=<new>
+       --session-id=<id> | --resume=<id> | --resume=<parent> --fork-session --session-id=<new> [--resume-session-at=<message>]
        [--permission-mode <mode>] [--model <model>]
 ```
 
-Each flag is there for a measured reason, and the reasons are in the comment above `buildLaunch`. Session
+Each flag is there for a measured reason, and the reasons are in the comment above `buildLaunch`. The environment carries the
+transport marker and `CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true`, without which no file can be put back to before a prompt (#924,
+spec 55); a fork that ends at a message is that feature's too. Session
 values are passed as `--flag=value`, so an id can never be read as a flag. The child is started with argv
 and no shell (`spawnMode: 'argv'`). On Windows that needs the native `claude.exe`, because an npm
 `claude.cmd` cannot start without a shell, and the probe says so rather than failing at spawn.

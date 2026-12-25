@@ -160,6 +160,8 @@ chart rather than a row of zeroes.
 - **MCP servers that change while a session runs** — in Claude (GUI), Codex (GUI) and Pi (GUI), `/mcp` shows the session's servers
   with a *Reload servers* button, and an edit to the project's MCP server list reaches the running sessions without a restart where
   the CLI allows it; otherwise the conversation says to restart. → [spec 50](docs/specs/50-mcp-live-reload.md)
+- **Files back to before a prompt** — in Claude (GUI), a button on a prompt puts the files the session edited back to how they were before it,
+  after showing the list. The restore can be undone, and the conversation can go back too, in a fork.
 - **One row per CLI** — Claude and Claude (GUI), Codex and Codex (GUI), Pi and Pi (GUI) are one row in Settings with a mode badge (Terminal,
   GUI or Both, click to change), one launch-defaults page, and one pane per project. Fields both modes share, such as the model, are set once.
   The New Session list and the welcome tour group them the same way. With both modes on, the row starts the mode you

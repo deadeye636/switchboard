@@ -708,6 +708,12 @@ answers instead of the core learning its format:
   spec 50, #910) is the live reload of the servers: `rows` are neutral (the core leaves the launch-given ones out), `null` is a
   reload of the runtime's own configuration; the builder is pure (the core calls it twice, probe and real), and the error text
   goes through `safeError` in `rpc-shared.js`. The descriptor's `mcpReload()` answer says what the core may do with it.
+- `restorePointOf(entry)` + `restoreFilesCommand(id, { point, dryRun })` + `restoreFilesResult(response)` →
+  `{ ok, files, insertions, deletions, skipped } | { ok: false, error, detail }` + `restoreContext({ sessionId, cwd, forkFrom, point })` →
+  `{ found, forkAt, forkFrom, forkBlocked, edits: [{ path, at }] }` — optional, all four or none (#924, spec 55). The files a session edited, back to
+  before one of its prompts, by the CLI's own means. The core stamps `restorePoint` on such a prompt; the undo is the app's. `forkAt` is
+  the last message a fork that ends before the prompt keeps, handed to `buildLaunch` and `entriesFromTranscript`; `forkFrom` the session to
+  copy when it is not this one. `files` goes out as the CLI answered it: the core refuses a list it cannot read whole. claude-native only.
 - A `!` shell line, two ways (#643, #786). A runtime with a shell command of its own declares `shellCommand` +
   `shellResult` (+ `shellAbortCommand`): the decoder raises a `shell` op and the runtime runs the line and books
   its output (pi-native). One without declares `shellLineResult(line)` instead, and its `appCommandOp` answers

@@ -886,7 +886,7 @@ test('the launch: print mode, stream-json both ways, approvals over the pipe, th
     '--include-partial-messages', '--replay-user-messages', '--permission-prompt-tool', 'stdio']);
   assert.ok(fresh.args.includes('--session-id=abc'), 'a value is joined to its flag');
   assert.equal(fresh.spawnMode, 'argv');
-  assert.deepEqual(fresh.env, { [TRANSPORT_ENTRYPOINT_ENV]: TRANSPORT_ENTRYPOINT });
+  assert.deepEqual(fresh.env, { [TRANSPORT_ENTRYPOINT_ENV]: TRANSPORT_ENTRYPOINT, CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 'true' });
   assert.ok(d.buildLaunch({ sessionId: 'abc', resume: true }).args.includes('--resume=abc'));
   const fork = d.buildLaunch({ sessionId: 'new', forkFrom: 'old' }).args;
   assert.ok(fork.includes('--resume=old') && fork.includes('--fork-session'));

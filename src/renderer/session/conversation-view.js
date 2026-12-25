@@ -28,7 +28,8 @@
 // read when a view is built), createComposerActions (session/composer-actions.js, #920 — the "+" menu),
 // formatBinding (shell/shortcuts.js — the chords the menu shows), setIcon (lib/icons.js — its icon), composerFilePath and composerPathToken (session/composer-completion.js, #699, #922 —
 // how a pasted or dropped file is named, by the setting `conversationFileInsert`), richPasteSegments / richPasteImageBytes / MAX_RICH_IMAGES (lib/rich-paste.js,
-// #779 — a pasted mail with its pictures), showBranchTreeDialog (session/branch-tree-dialog.js, #646), openSessionServers
+// #779 — a pasted mail with its pictures), showBranchTreeDialog (session/branch-tree-dialog.js, #646), createFileRestore
+// (session/file-restore.js, #924 — the button on a prompt, its question and the undo), openSessionServers
 // (session/servers-dialog.js, #728),
 // clearTerminalAttentionNotice (terminal/terminal-attention-notice.js, #666), terminalRightClickMode
 // (terminal/terminal-context-menu.js, #690), sessionHealthOptions (app.js, #691 — the handoff threshold
@@ -524,6 +525,13 @@ function createConversationView(getSession, container) {
     subagentIdFor, openSubagent: (subagentId, toolUseId) => openAgent(subagentId, toolUseId),
   };
 
+  // Files back to before a prompt (#924): main stamps the prompts that can be gone back to.
+  const fileRestore = typeof createFileRestore !== 'function' ? null : createFileRestore({
+    session: getSession,
+    promptText: (entry) => userTextOf(entry) || '',
+    notice: (level, text, actions) => { notice(level, text, null, null, actions); follow(); renderJump(); },
+  });
+
   function renderOne(index) {
     const entry = view.entries[index];
     // A fresh map per draw: `renderJsonlEntry` CLAIMS the results it draws under a call by deleting them,
@@ -547,6 +555,7 @@ function createConversationView(getSession, container) {
         : entry.prompt === true ? 'Maintenance: sent by Switchboard while idle' : 'Maintenance: the reply';
       el.append(summary, drawn);
     }
+    if (drawn && entry.restorePoint && fileRestore) fileRestore.decorate(drawn, entry);
     if (el) el.dataset.entryIndex = String(index);
     return el;
   }
@@ -2529,7 +2538,8 @@ function createConversationView(getSession, container) {
   // than a `links` entry with a `file:` address, because the two go to different places for different
   // reasons: a page is handed to the OS browser, a file to the OS default application, and main guards
   // the second against sensitive paths. Neither field says which backend asked.
-  function notice(level, text, links, files) {
+  // `acts` are [{ label, run }]; a `run` that answers true has used its offer up, and the button goes.
+  function notice(level, text, links, files, acts) {
     // Drawn even while hidden, so it lands after what arrived before it (#723). Notices are rare.
     flushDeferred();
     const div = document.createElement('div');
@@ -2539,7 +2549,8 @@ function createConversationView(getSession, container) {
     div.appendChild(line);
     const pages = Array.isArray(links) ? links.filter(l => l && /^https?:\/\//i.test(String(l.url || ''))) : [];
     const docs = Array.isArray(files) ? files.filter(f => f && String(f.path || '')) : [];
-    if (pages.length || docs.length) {
+    const offers = Array.isArray(acts) ? acts : [];
+    if (pages.length || docs.length || offers.length) {
       const actions = document.createElement('div');
       actions.className = 'conversation-ask-actions';
       for (const l of pages) {
@@ -2558,6 +2569,18 @@ function createConversationView(getSession, container) {
         b.textContent = String(f.label || 'Open the file');
         b.title = String(f.path);
         b.addEventListener('click', () => { window.api.openPath(String(f.path)); });
+        actions.appendChild(b);
+      }
+      for (const a of offers) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'new-session-secondary-btn';
+        b.textContent = String(a.label);
+        b.addEventListener('click', async () => {
+          b.disabled = true;
+          let done = false;
+          try { done = await a.run(); } finally { if (done === true) b.remove(); else b.disabled = false; }
+        });
         actions.appendChild(b);
       }
       div.appendChild(actions);
@@ -3497,6 +3520,7 @@ function createConversationView(getSession, container) {
     // What the session said at its start (#754: "resumed on <model>", "started a new one instead"): the reset
     // above cleared every notice, and these belong after the conversation they comment on.
     for (const n of Array.isArray(res.notices) ? res.notices : []) if (n && n.text) notice(n.level, n.text);
+    if (fileRestore && view.entries.some(e => e && e.restorePoint)) fileRestore.offerPending();
     toEnd();
     // What happened after the snapshot was taken, in order. Older ops are already in it.
     const since = Number(res.seq) || 0;

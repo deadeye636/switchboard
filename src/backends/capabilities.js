@@ -120,6 +120,14 @@ const CATALOG = [
     declaredBy: 'reportsChanges',
   },
   {
+    // Spec 55 (#924): the CLI's own rewind, asked for over the pipe. The declaring field is the driver's protocol half.
+    id: 'restoreFiles',
+    group: 'sessions',
+    label: 'Restore files to before a turn',
+    description: 'Put the files a session edited back to how they were before one of its prompts, from the conversation view.',
+    declaredBy: 'rpc',
+  },
+  {
     id: 'modelList',
     group: 'models',
     label: 'Pick a model from a list',

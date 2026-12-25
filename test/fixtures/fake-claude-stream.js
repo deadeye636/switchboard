@@ -143,6 +143,14 @@ process.stdin.on('data', (chunk) => {
           : { subtype: 'error', request_id: msg.request_id, error: `Server not found: ${msg.request.serverName}` } });
         continue;
       }
+      // #924, measured on 2.1.357: a prompt the CLI has a checkpoint for, any other uuid refused inside a success.
+      if (sub === 'rewind_files') {
+        const known = String(msg.request.user_message_id) === 'u1';
+        emit({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response: !known
+          ? { canRewind: false, error: 'No file checkpoint found for this message.' }
+          : msg.request.dry_run ? { canRewind: true, filesChanged: [path.join(dir, 'a.txt')], insertions: 1, deletions: 3 } : { canRewind: true, skippedLinks: 0 } } });
+        continue;
+      }
       const response = sub === 'initialize' ? { commands: [{ name: 'compact', description: 'Clear the conversation  but keep a summary', argumentHint: '' }] }
         : sub === 'interrupt' ? { still_queued: [] }
           : sub === 'mcp_status' ? { mcpServers: [
