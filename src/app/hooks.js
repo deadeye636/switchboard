@@ -295,7 +295,8 @@ function isReviewSession(sessionId) {
  * classification, then the turn-hold, then the three deliveries. A second copy of this is how the two would
  * start to disagree about when a session counts as finished.
  *
- * `hook` is the binding's own shape: `{ kind: 'busy'|'idle'|'waiting'|'interrupted', pending?, turn_start?, prompt_kind?, by? }`.
+ * `hook` is the binding's own shape: `{ kind: 'busy'|'idle'|'waiting'|'interrupted', pending?, turn_start?, prompt_kind?, by?, settled? }`.
+ * `settled` says the producer has waited out an interrupt itself.
  */
 function deliverBindSignal(sessionId, hook) {
   if (!sessionId || !hook) return;
@@ -362,7 +363,8 @@ function deliverBindSignal(sessionId, hook) {
     };
     // A prompt queued behind the stopped turn runs at once and announces nothing: whether one does is asked a moment later
     // (`turn-hold.js`). This also takes the place of a "finished" held for the stopped turn.
-    if (ctx.settleInterrupt) ctx.settleInterrupt(sessionId, deliver);
+    // A producer that waited itself (`terminal/program-status.js`) says `settled`.
+    if (ctx.settleInterrupt && hook.settled !== true) ctx.settleInterrupt(sessionId, deliver);
     else deliver();
     return;
   }

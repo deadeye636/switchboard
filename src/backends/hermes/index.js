@@ -493,6 +493,9 @@ description:
   liveRefFor,
   followLiveSession,
   liveState,
+  // Hermes 1.0 states idle, working, blocked, done and error through OSC 7501, unasked and through ConPTY (#936, measured on 1.1.1;
+  // `display.program_status`, on by default). 0.23 sends nothing, and `liveState` above answers as before.
+  programStatus: { app: 'hermes' },
   // MEASURED on 0.23.1 (#864): the row is created when the CLI or TUI launches (message_count 0), ~4 s after
   // the spawn with a warm gateway daemon and 14-18 s cold. 'spawn' is therefore right, and the 60 s grace of
   // the missing-record notice covers the cold start.

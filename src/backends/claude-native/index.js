@@ -263,6 +263,7 @@ const capabilities = {
 
 module.exports = {
   id: 'claude-native',
+  programStatus: null, // #936: no terminal
   label: 'Claude (GUI)',
   // What tells this backend from its owner in a pair: the renderer reads it, naming no backend (#761).
   modeLabel: 'GUI',

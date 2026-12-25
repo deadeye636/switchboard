@@ -308,7 +308,31 @@ is set only for a session the user is not looking at and is settled by focusing 
 (`clearNotifications`, `dismissAttentionItem` in `app.js`), never by input. That holds for a terminal session
 too.
 
-## OSC 7501, the Program Status Protocol: measured, not usable under ConPTY (#774)
+## OSC 7501, the Program Status Protocol: Hermes reports, Claude and Pi stay silent under ConPTY (#774, #936)
+
+**Hermes 1.0 and later sends its state unasked**, so ConPTY has nothing to drop (measured on 1.1.1, classic CLI, Windows, 2026-12-25):
+`state=idle:app=hermes` at the start, `working`, `blocked` with `kind=permission` or `question` and the question as a base64 `msg`,
+`done`, `error` with the message, and `idle` for a turn the user stopped with Ctrl+C. Read in its source, not run: `kind=auth` (a password or a
+sign-in) and the TUI, which has the same code. macOS and Linux were not measured. `display.program_status: false` in its `config.yaml` switches it off.
+
+How it is used (`src/app/terminal/program-status.js`): a backend declares `programStatus: { app }`, and only reports naming that
+program count, without an `id`. `working` is busy, `blocked` is waiting, `done` and `error` are idle, and they go through `deliverBindSignal` like the
+reports of a terminal binding, so the attention rules are the same. From the first report on, the store is not asked for that
+session's state (`src/watch/adopt.js`); a version that reports nothing stays with the store, with no version check. An idle that
+ends no turn (at the start, after an answered `/new`) is not delivered, because it would read as "the agent finished". The message is
+dropped: it is the command or the question and can hold a secret. Such a session also gets no "no store record" notice, because its tab does show a state. What it brings is the open question, which Hermes' store
+does not show: until then a session waiting for an approval read as running.
+
+- **The end of a turn waits 400 ms.** Hermes says `done` before it takes a prompt queued with Tab or sent into the running turn, and `working`
+  110 to 197 ms later (`scripts/measure-hermes-session.js --case=queue`). Told at once, that would be a "Ready" for a session that works on. A report within the wait
+  drops the end. The wait is in `program-status.js` and not in `turn-hold.js`, because Hermes has no `readTurnQueue`, and the id is looked up
+  after the wait, when the session may have moved to another record. It does not cover a `/goal` run: Hermes asks a judge between two of its turns,
+  and where that takes longer, a background tab shows "Ready" and then "Working" again (read, not run).
+- **A turn that ends in `idle` was stopped by the user** and is told like Claude's `Interrupt` (above): no "Ready", "Interrupted" in the timeline.
+  Hermes also says `idle` for a turn whose result it lost or that never got set up (read, not run). Those read as interrupted too, and that is
+  accepted: the protocol does not tell them apart.
+
+**Claude Code and Pi** were measured in #774:
 
 Claude Code (2.1.295 and later) and Pi (1.1.0) can report working, idle, blocked, done and error through OSC
 7501. Measured on Windows on 2026-10-13 with Claude Code 2.1.296 (Haiku) and Pi 1.1.0, each started in
@@ -330,9 +354,9 @@ node-pty the way the app starts a terminal, with the system ConPTY and the bundl
 
 Consequences, for whoever picks #774 up again:
 
-- On Windows the only CLI that can report is Pi, and only when the launch sets `PI_PROGRAM_STATUS=1`. A Pi
+- On Windows neither of the two can report but Pi, and only when the launch sets `PI_PROGRAM_STATUS=1`. A Pi
   terminal already reports busy and idle exactly through its binding extension, so that adds little.
 - On macOS and Linux the PTY passes input through, so an answer from xterm's parser (an OSC 7501 handler that
   writes the reply before xterm answers the batch's closing query) would let Claude report. Not built and not
   measured there.
-- The heuristics above (OSC 0 title, OSC 9;4, OSC 9) and the attention hook stay the sources for a terminal.
+- The heuristics above (OSC 0 title, OSC 9;4, OSC 9) and the attention hook stay the sources for a terminal of these two.

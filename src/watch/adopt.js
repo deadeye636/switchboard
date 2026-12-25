@@ -284,6 +284,9 @@ function followLiveMove(sessionId, session, backend, ref) {
   return next.ref;
 }
 
+/** The CLI has reported its state in its terminal (OSC 7501, `src/app/terminal/program-status.js`). */
+const statesItself = (session) => !!(session._programStatus && session._programStatus.reporting);
+
 /**
  * @param {Map<string, Set<string>|null>} [changedPaths]  which files of which backend just changed, from
  *   the store watcher's own event (#210). Omitted — the 30 s ticker, and the tests — means "ask the
@@ -332,6 +335,11 @@ function updateBackendLiveStates(changedPaths) {
         firstTurnAt: session._firstTurnAt,
       })) {
         session._noRecordNoticed = true;
+        // A tab that states its own state shows it without a record (#936), so the sentence would be wrong there.
+        if (statesItself(session)) {
+          ctx.log.info(`[${backend.id}] session=${liveId} has no store record — its state comes from its terminal`);
+          continue;
+        }
         const message = missingRecordMessage(backend.label || backend.id);
         ctx.log.warn(`[${backend.id}] session=${liveId} has no store record — reporting no busy/idle state`);
         // Published as a STATE rather than sent as a toast (#460): the condition outlives any message
@@ -349,6 +357,9 @@ function updateBackendLiveStates(changedPaths) {
       ctx.clearMissingStoreRecord(liveId);
       if (sessionId !== liveId) ctx.clearMissingStoreRecord(sessionId);
     }
+
+    // The CLI states its own state in its terminal (#936); the store lags behind that and knows no open question.
+    if (statesItself(session)) continue;
 
     let state;
     try { state = backend.liveState(ref, { lastOutputMs: session._lastOutputAt || 0 }); } catch { state = null; }

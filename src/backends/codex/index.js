@@ -250,6 +250,8 @@ const codexDirFor = resources.createDirFor({ codexHome });
 
 module.exports = {
   id: 'codex',
+  // #936: declined, nothing measured.
+  programStatus: null,
   // #878: the account's model catalog with the reasoning levels per model (`./models.js`).
   // The home variable comes along, so an isolated instance neither asks nor writes the real one.
   listModels: () => require('./models').listModels({ env: { ...process.env, ...(cliHomeEnv() || {}) } }),

@@ -476,6 +476,8 @@ function liveState(ref, ctx = {}) {
 
 module.exports = {
   id: 'pi',
+  // #936: declined. Pi waits for an answer to its query as Claude does, and its binding extension reports exactly.
+  programStatus: null,
   // Where this CLI publishes what changed (#528). The core knows none of these pages; it asks each
   // backend, and a backend without a public changelog simply declares nothing.
   changelogSource,

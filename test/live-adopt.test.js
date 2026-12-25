@@ -233,6 +233,40 @@ test('Claude and plain terminals are skipped — they own their id and report th
   assert.equal(asked, 0);
 });
 
+// #936: a CLI that states its own state in its terminal is not asked through its store as well. Until its first report it is,
+// so a version that reports nothing keeps what it had, and the session is still adopted and followed either way.
+test('a session that reports its own state is adopted, but its busy is not read from the store', () => {
+  const { createProgramStatus } = require('../src/app/terminal/program-status');
+  const own = createProgramStatus({ app: 'x' }, () => {});
+  let state = 'busy';
+  const { sent, activeSessions } = setup({
+    sessions: [['temp-1', live({ _programStatus: own })]],
+    backend: fakeBackend({ matchLiveSession: () => ({ sessionId: 'real-1', ref: 'real-1' }), liveRefFor: () => 'real-1', liveState: () => state }),
+  });
+  const edges = () => sent.filter((m) => m[0] === 'cli-busy-state').map((m) => m[2]);
+  adopt.updateBackendLiveStates();
+  assert.ok(activeSessions.has('real-1'));
+  assert.deepEqual(edges(), [true], 'nothing reported yet: the store answers');
+  own.read('\x1b]7501;state=working:app=x\x07');
+  state = 'idle';
+  adopt.updateBackendLiveStates();
+  assert.deepEqual(edges(), [true], 'the store says idle while the CLI says it works');
+});
+
+// The sentence says the tab cannot show whether the session works. A tab that reports its own state can.
+test('a session that reports its own state gets no "no record" notice', () => {
+  const { createProgramStatus } = require('../src/app/terminal/program-status');
+  const own = createProgramStatus({ app: 'x' }, () => {});
+  own.read('\x1b]7501;state=idle:app=x\x07');
+  const { noticed } = setup({
+    sessions: [['reports', live({ _openedAt: Date.now() - 60_000, _programStatus: own })], ['silent', live({ _openedAt: Date.now() - 60_000, _programStatus: createProgramStatus({ app: 'x' }, () => {}) })]],
+    backend: fakeBackend({ matchLiveSession: () => null }),
+  });
+  adopt.updateBackendLiveStates();
+  assert.deepEqual(noticed.map(([id]) => id), ['silent']);
+  assert.equal(adopt.hasUnclaimedStoreSession(), false, 'and the walk of the store does not go on for it');
+});
+
 // #527: two unpaired sessions of one backend in one project. The correlation knows a directory and a
 // time window, so the session opened FIRST is offered every record — including the one the second
 // session's own turn produced. Everything downstream then follows the wrong identity: busy/idle on the

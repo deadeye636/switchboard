@@ -870,6 +870,30 @@ The only backend whose history is **not** in files — the reason the discovery 
   11. **`--checkpoints`** is a top-level flag in 0.23 and part of `_CHAT_PASSTHROUGH`, but it stays OFF the launch
       options: no real launch with it has been run yet, and a session that dies at spawn is what #548 was.
       `scripts/check-hermes-help.js` keeps it as audited-excluded.
+- **Hermes 1.1.1 (#936), measured 2026-12-25** with an installation and homes of its own and a stand-in model server
+  (`scripts/measure-hermes-session.js`), classic CLI, Windows. The storage code was rewritten into a package (`persistence/`), the store was not:
+  still `state.db`, `schema_version` 35. Against 33 nothing is gone or renamed; `sessions` gained `prompt_cache_clock` and
+  `project_id`, `session_admissions` gained `transcript_mark`, `delivery_obligations` gained `routing_metadata`, and the tables `tool_attempts`,
+  `sessions_change_journal` and `message_rare_rows` (a lookup index, no message moved into it) are new. The reader needed no change. A store 0.23.1 had made with a `/branch` in
+  it went from 33 to 35 on the first start of 1.1.1, and its rows, messages, prompt counts and the move of the tab read the same before and after.
+  - A session id is `local-` and 64 hex digits. A delegated child keeps the old form (`20261225_174356_b67279`).
+  - A turn, a title, `/new`, `/branch`, a resume with `-r`, a rewind that edits (`active = 0`), and `f` in the rewind (a child of a
+    parent that ended `branched`, as after `/branch`) read as on 0.23. A child can start seconds BEFORE its parent is ended, so its
+    `_branched_from` marker is what ties the tab to it. `/new` still leaves the row without a directory and writes the breadcrumb.
+  - A delegated child carries `_delegate_from` and is left out; its result arrives as an `async_delegation_complete` row. A
+    subagent that is continued copies the marker (`agent/subagents/continuation.py`, read, not run).
+  - A compression that produced a child was not reached with the stand-in model ("No changes from compression"). Its rule,
+    `_CHAIN_STEP_SQL`, gained a subagent clause in 1.1.1 and is otherwise the one the reader copies (read, not run).
+  - `hermes chat -q` writes `created_source = 'oneshot'`, as on 0.23, and stays out: it is no session of a terminal.
+  - **The gateway is still one per `HERMES_HOME`.** Two homes had two, each with its own `gateway.pid` naming its home, started with
+    `--idle-exit`; a 0.23.1 and a 1.1.1 running at the same time kept their turns apart. A client finds its gateway through a pipe
+    named by a hash of the home's path. Starting at login is something the installer and `hermes gateway install` set up; no start of `hermes` did.
+    So a demo or an isolated launch talks to its own.
+  - Every flag this app sends is still taken (`npm run hermes:help-check` with 1.1.1 on the path).
+  - It states its state through OSC 7501, unasked: spec 05. OSC 7577 (a command to reopen the session) is sent only to a
+    terminal that put `OSC7577_TOKEN` into the environment, which this app does not; nothing was sent.
+  - Switchboard reads and writes no key of `config.yaml`, so the keys 1.0 changed concern nobody here but `display.program_status`,
+    which switches the reports off.
 - **Contention with a live CLI is fine, measured** (#535, after 0.20.4's SessionDB fixes): 301 writes and
   301 discovery+parse reads interleaved on one WAL database produced no exception, no empty answer, no
   short answer and no null parse. The failure mode to watch for is a silent EMPTY result — `openDb`

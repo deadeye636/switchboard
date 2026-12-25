@@ -388,6 +388,8 @@ function profileToDescriptor(p) {
     // gateway its stop must not take down (#864). Both are plain declarations of the base.
     ...(base && typeof base.followLiveSession === 'function' ? { followLiveSession: base.followLiveSession } : {}),
     ...(base && base.sharedDescendants ? { sharedDescendants: base.sharedDescendants } : {}),
+    // The same binary in the same kind of terminal, so the same reports (#936).
+    programStatus: base ? base.programStatus : null,
     // WHEN the record appears is a property of the STORE, and a template writes into its base's store —
     // so it answers what the base answers (#512, #527). Left off, a template's sessions were dated from
     // their spawn while the base's were dated from their first turn, which put the two back on different

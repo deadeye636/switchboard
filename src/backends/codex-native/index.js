@@ -101,6 +101,7 @@ const capabilities = {
 
 module.exports = {
   id: 'codex-native',
+  programStatus: null, // #936: no terminal
   label: 'Codex (GUI)',
   // What tells this backend from its owner in a pair: the renderer reads it, naming no backend (#761).
   modeLabel: 'GUI',

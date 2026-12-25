@@ -704,6 +704,7 @@ The small decision modules beside `src/app/terminal/spawn.js` own no handler eit
 - `live-record-notice.js` — when to say that a backend has no record of a live session (spec 09).
 - `missing-cwd.js` — a resume whose folder is gone (#862, spec 30).
 - `osc-busy.js` — what an OSC 9;4 progress level does to the busy flag (#120).
+- `program-status.js` — a CLI's own OSC 7501 reports as busy, idle, waiting and interrupted, for a backend that declares `programStatus`; the end of a turn waits 400 ms there (#936, spec 05).
 - `resume-options.js` — the launch options a resume carries (#754, spec 09).
 
 If a handler really belongs in `main.js`, add its name to the allow-list in that test **with the

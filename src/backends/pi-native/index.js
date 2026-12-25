@@ -108,6 +108,7 @@ const capabilities = {
 
 module.exports = {
   id: 'pi-native',
+  programStatus: null, // #936: no terminal
   label: 'Pi (GUI)',
   // What tells this backend from its owner in a pair: the renderer reads it, naming no backend (#761).
   modeLabel: 'GUI',

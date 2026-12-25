@@ -466,6 +466,9 @@ test('a turn the user stopped is told as such: no busy edge and no ready (#937)'
   assert.deepEqual(settling.sent, [], 'a queued prompt may run on: `turn-hold.js` decides');
   late();
   assert.equal(settling.sent[0].payload.kind, 'interrupted');
+  settling.sent.length = 0;
+  hooks.deliverBindSignal('sess-9', { kind: 'interrupted', by: 'user', settled: true });
+  assert.equal(settling.sent[0].payload.kind, 'interrupted', 'a producer that waited itself is not made to wait again (#936)');
   const again = makeCtx({ adoptSessionId: () => null, readBindSignal: (_id, p) => (p.hook_event_name === 'Interrupt' ? { kind: 'interrupted', by: p.source } : null), log: { info() {}, warn() {}, debug() {}, error() {} } });
   await post(BIND_URL, { session_id: 'sess-9', hook_event_name: 'Interrupt', source: 'session' }, TOKEN);
   assert.deepEqual(again.sent.map(s => s.channel), ['cli-busy-state', 'attention-signal'], 'stopped by somebody else: idle, and attention');

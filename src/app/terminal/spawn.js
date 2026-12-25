@@ -41,6 +41,7 @@ const COMMAND_LINE_MAX_CHARS = 30000;
 const { classifyAttentionSignal } = require('../../shared/attention-source');
 const { appendToOutputBuffer, MAX_BUFFER_SIZE } = require('./output-buffer');
 const { decideOsc94 } = require('./osc-busy');
+const { createProgramStatus } = require('./program-status');
 const { afkTimeoutToEnvMs, resolveAfkTimeoutSec } = require('./afk-timeout');
 const { encodeProjectPath } = require('../../session/encode-project-path');
 const { readableError } = require('../readable-error');
@@ -321,6 +322,15 @@ async function openTerminal(sessionId, projectPath, isNew, sessionOptions) {
   } finally {
     endOpen();
   }
+}
+
+/** One change of a session's own OSC 7501 state (#936). The end of a turn comes late, so the id is looked up here, after any re-key. */
+function tellProgramStatus(session, openedAs, change) {
+  if (session.exited || ctx.getAppQuitting()) return;
+  const id = session.realSessionId || openedAs;
+  ctx.liveBusy.set(id, change.kind === 'busy');
+  ctx.log.info(`[OSC 7501] session=${id} → ${change.kind.toUpperCase()}`);
+  if (typeof ctx.deliverBindSignal === 'function') ctx.deliverBindSignal(id, { ...change, settled: true });
 }
 
 async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
@@ -1769,6 +1779,10 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
     // "working" forever while it sits at its prompt. Every other backend reports its own state through
     // `liveState`; this heuristic exists precisely because Claude does not.
     _oscTitleState: oscTitleState,
+    // #936: a CLI whose backend declares `programStatus` may state its own busy, idle and waiting through OSC 7501. From its first
+    // report on, that is this session's state and the store is no longer asked for it (`src/watch/adopt.js`).
+    _programStatus: launchBackend && launchBackend.programStatus && !launchBackend.transport
+      ? createProgramStatus(launchBackend.programStatus, (change) => tellProgramStatus(session, sessionId, change)) : null,
     // #223: this terminal's stable identity for live re-binding, and whatever the backend created for it.
     // On the session (not in a side map) so a re-key carries them along for free — the record moves to
     // the new id, and the terminal keeps the same tag through every clear.
@@ -1956,6 +1970,13 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
       session._silenceTimer = null;
     }
 
+    // The CLI's own word about its state (#936). Read before the test below, because a report can be cut between two chunks.
+    if (session._programStatus) {
+      session._programStatus.read(data, { busy: ctx.liveBusy.get(currentId) === true });
+      // "No state can be shown" was said before the first report (a slow start): wrong from here on.
+      if (session._noRecordNoticed && session._programStatus.reporting && ctx.clearMissingStoreRecord) ctx.clearMissingStoreRecord(currentId);
+    }
+
     // Parse OSC sequences (title changes, progress, notifications, etc.)
     if (data.includes('\x1b]')) {
       const oscMatches = data.matchAll(/\x1b\](\d+);([^\x07\x1b]*)(?:\x07|\x1b\\)/g);
@@ -2092,6 +2113,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
     session._silenceTimer = null;
     clearTimeout(session._noticeTimer);
     session._noticeTimer = null;
+    if (session._programStatus) session._programStatus.stop();
     // During quit the DB is already closed (getSetting below would throw) and
     // before-quit has shut down MCP + killed the PTYs — skip the cleanup.
     if (ctx.getAppQuitting()) return;

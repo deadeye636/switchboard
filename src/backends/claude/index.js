@@ -723,6 +723,8 @@ const claudeDirFor = resources.createDirFor({ claudeHome });
 
 module.exports = {
   id: 'claude',
+  // #936: declined. Claude Code reports through OSC 7501 only after an answer to its query, which ConPTY drops (spec 05).
+  programStatus: null,
   listModels,
   // Where this CLI publishes what changed (#528). The core knows none of these pages; it asks each
   // backend, and a backend without a public changelog simply declares nothing.

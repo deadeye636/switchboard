@@ -963,6 +963,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   inside the alternate screen buffer instead of emitting the OSC-0 title spinner the busy
   detection relied on, so such sessions showed *Running* and never *Working*. A
   `UserPromptSubmit` hook now marks the turn start; the existing `Stop` hook clears it.
+- **Hermes says when it waits for you (#936)** — Hermes 1.0 and later reports working, done and an open question itself, so its tab turns to
+  *Needs You* at an approval instead of staying on *Running*. Older versions keep the state read from Hermes' store.
 - **Live subagent status** — a running indicator on a subagent's nested sidebar item plus an
   "N running" badge on the parent caret, driven by the `subagent-spawned`/`-completed` signals.
 - **Subagent activity overlay** — while a subagent works, the parent keeps its own status

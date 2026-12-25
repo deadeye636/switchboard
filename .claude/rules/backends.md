@@ -104,6 +104,9 @@ before the first pairing tick pairs the tab with the child (its parent was born 
 client of a home shares is protected by the `sharedDescendants` declaration: in argv mode (where `pty.pid` is the CLI's
 launcher) the quit's escalation ends that process, not its tree; through a shell the tree kill stays. Reasoning: spec 09 and the Hermes section of `docs/backend-formats.md`.
 
+**Hermes 1.0 and later states its own state** through OSC 7501 (`programStatus: { app }`, #936, spec 05). From the first report on, that
+is the session's busy, idle and waiting, and the ledger above is not asked; a 0.23 that reports nothing stays with it.
+
 ## A directory is listed; `expandResource` reads it (#440)
 
 `listResources` names a customization directory as ONE row. What is inside it comes from
