@@ -4,7 +4,7 @@ Issues #804 (start a task session), #805 (worktree isolation), #806 to #810 (the
 **in progress**. Built: the worktree service (#805), the task target declaration, the task runner with its approval policy,
 the `tasks` tool group and the task's row (#804), each under "Built" below, Codex, agy and Pi as callers (#808) and the
 cost roll-up (#809, spec 48). Open: #806 (resume and the lifecycle of children), #807 (attention and "Open as tab") and
-#810 (messages). The working plan is
+#962 (messages between sessions; it took over #810). The working plan is
 `docs/plans/507-mcp-orchestration/PLAN.md` (local); its step T1 produced the measurements. The design sections are
 written as each build phase starts.
 
@@ -28,7 +28,7 @@ decision was answered as recommended. Each issue's first comment lists its own.
 | E12 | Tasks get their own caps (constants), with a longer time cap than a review. |
 | E13 | agy and Codex may call `review` and `tasks` once their tool-call timeouts are known; Pi as its own step. |
 | E14 | Privacy text in the backend's settings; the worktree is the visible boundary. |
-| E15 | Messaging is deferred. |
+| E15 | Messaging is deferred. **Superseded on 2026-12-25:** #962 plans it (its E1 to E14), and #810 is closed. |
 | E16 | Cost is rolled up on read through `spawnedBy`. |
 
 ## Measurements (T1, 2026-11-03)
