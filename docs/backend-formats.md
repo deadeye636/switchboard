@@ -1603,6 +1603,28 @@ what a level the model does not list does (the last bullet but one); everything 
   1 s and differed from the bundled one: `gpt-5.5` was gone and several default levels moved. `gpt-5.5`, still in
   the bundled list, was refused at the turn: "The 'gpt-5.5' model is not supported when using Codex with a ChatGPT
   account." The refreshed list is the one to offer, the bundled one a fallback when the refresh fails.
+- **Codex: the level `persistent` (#948, codex-cli 0.179.0, 2026-12-25, `scripts/measure-codex-persistent.js`).** Only
+  `gpt-6.3-astra` lists it, in the bundled and in the account's catalog. It is a way of working, not a deeper level.
+  The catalog entry's `model_messages` holds what the model is told: `persistent_turn_budget` with `budget_seconds` 86400
+  and `refresh_interval_seconds` 43200 (a deadline of 24 hours, renewed every 12), and `persistent_instructions` (go on until more
+  work changes little, take up useful follow-up work, keep the turn open while something is monitored, resume
+  outstanding work after an answer). Upstream sends the API the value `disabled` for it (openai/codex #40799), and the
+  TUI has a `/persistent` toggle (#67312).
+  Measured on a real account through app-server, one run each, ephemeral threads:
+
+  | Prompt | `low` | `persistent` |
+  |---|---|---|
+  | "Reply with only the word: ok" | 6.5 s, 16,914 tokens | 13.5 s, 19,885 tokens |
+  | write a small `add.js` | 60 s, 113,365 tokens | 56 s, 125,366 tokens |
+  | tell me when `done.txt` exists | still open at 240 s | still open at 100 s |
+
+  Both bounded turns ended by themselves with `turn/completed`. The monitoring turn stayed open on either level, so
+  that is the request's doing and not the level's alone. `turn/interrupt` ended it in 0.06 to 0.3 s. The next turn on
+  the same thread ran at `low` when sent with it. After an interrupted turn, the app's keep-alive prompt sent at `persistent` answered `ok` in
+  5 s, did not take the work up again, and read 21,645 of 22,206 input tokens from the cache. `codex exec -c
+  model_reasoning_effort=persistent` takes the level; on `gpt-6-luna`, which does not list it, the turn ran too. Not
+  measured: an open-ended goal, which by the instructions can run for hours, and its cost; the interactive TUI, of
+  which only the launch argument was run, through `codex exec`.
 
 ---
 

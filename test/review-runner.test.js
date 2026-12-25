@@ -737,6 +737,31 @@ for (const [id, option, words] of [['claude-native', 'effort', (l) => l.args.inc
   });
 }
 
+test('a level for sessions only reaches no review and no task, stored or released (#948)', async () => {
+  const native = require('../src/backends/codex-native');
+  const { reviewTargets, taskTargets } = require('../src/backends/review-targets');
+  const models = [{ id: 'one', effortLevels: ['low', 'persistent'] }];
+  const stored = { 'codex-native': { model: 'one', effort: 'persistent', callerModels: 'one', callerEfforts: 'low\npersistent' } };
+  for (const list of [reviewTargets, taskTargets]) {
+    const targets = list([native], new Set(['codex-native']));
+    const start = async (args) => {
+      forgetRunning();
+      const w = world({ targets, stored, models });
+      const res = await w.runner.start({ backend: 'codex-native', prompt: 'x', ...args });
+      return { res, w, opts: w.calls.open[0] && w.calls.open[0].opts };
+    };
+    for (const args of [{}, { model: 'one' }]) {
+      const { res, opts } = await start(args);
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.deepEqual([opts.model, 'effort' in opts], ['one', false], 'the run is left to the CLI\'s own setting');
+    }
+    const named = await start({ effort: 'persistent' });
+    assert.match(String(named.res.error), /has no effort level "persistent"/);
+    assert.equal(named.opts, undefined, 'nothing starts');
+    assert.deepEqual(named.w.runner.targets()[0].released.efforts, ['low'], 'the caller is not shown a level it cannot have');
+  }
+});
+
 test('a stored effort never replaces one the profile sets (#947)', async () => {
   const w = world({ targets: [{ ...CHOOSING[0], options: { ...CHOOSING[0].options, effort: 'low' } }], stored: { 'claude-native': { effort: 'high' } } });
   await startOk(w, 'claude-native');

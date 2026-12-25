@@ -44,7 +44,7 @@ function reviewTools(targets) {
           prompt: { type: 'string', description: `What to review and what to look for. At most ${MAX_PROMPT} characters; name the files.` },
           project: { type: 'string', description: 'Optional. Another project, by an id from listProjects or by its exact name, to start there instead of in this project. Needs the user\'s start grant on that project; a refusal is final. Omit it for this project.' },
           model: { type: 'string', description: `Optional. A model for this review, only one the user released for that backend: ${releasedText(targets, 'models')}. Omit it for the model set in Switchboard.` },
-          effort: { type: 'string', description: `Optional. An effort level for this review, only one the user released for that backend: ${releasedText(targets, 'efforts')}. Omit it for the level set in Switchboard.` },
+          effort: { type: 'string', description: `Optional. An effort level for this review, only one the user released for that backend: ${releasedText(targets, 'efforts')}. Omit it for the level set in Switchboard, or the backend's own where none is set that a review can take.` },
         },
         required: ['backend', 'prompt'],
       },

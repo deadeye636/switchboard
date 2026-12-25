@@ -8,10 +8,12 @@
 // What a form writes, and nothing else:
 //   - the model input:  `data-model-discovery="<backendId>" data-model-field="<field id>"` and a `list` attribute
 //     naming its datalist (as before);
-//   - the narrowed select: `data-choices-per-model="<field id>" data-model-backend="<backendId>"`.
+//   - the narrowed select: `data-choices-per-model="<field id>" data-model-backend="<backendId>"`, and
+//     `data-choices-if-listed="<level> <level>"` for a field that declares `choicesIfListed` (#948).
 // `bind(root)` wires both by delegation, once per root. The list comes from main (`window.api.backends.listModels`),
 // whose rows may carry `effortLevels`: the levels that model takes, `[]` for none. A model without that field, a
-// model typed by hand and an empty field narrow nothing — the backend's whole list is offered, as before.
+// model typed by hand and an empty field narrow nothing — the backend's whole list is offered, as before, except the
+// levels of `choicesIfListed`: those need a chosen model whose row names them.
 // The empty choice ("the CLI decides") is always offered, and a stored level the model does not list stays
 // selected and says so rather than vanishing: the form shows what a launch sends.
 //
@@ -38,6 +40,7 @@
   const lists = new Map(); // backendId -> { at, models } | { pending: Promise }
 
   const NOT_OFFERED = ' (not offered by this model)';
+  const NEEDS_MODEL = ' (needs a model that lists it)';
 
   function escapeAttr(s) {
     return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -86,14 +89,19 @@
     return row && Array.isArray(row.effortLevels) ? row.effortLevels : null;
   }
 
-  /** Show only the levels in `levels` (all of them for null); the empty choice and the selected one always stay. */
-  function narrowSelect(select, levels) {
+  /**
+   * Show only the levels in `levels`; for null all of them but the ones that need a model listing them. The empty choice
+   * and the selected one always stay. `listed: false` says the backend's list is not here yet, so nothing is marked.
+   */
+  function narrowSelect(select, levels, { listed = true } = {}) {
+    const ifListed = (select.dataset.choicesIfListed || '').split(' ').filter(Boolean);
     for (const option of Array.from(select.options)) {
       if (option.dataset.label == null) option.dataset.label = option.textContent;
-      const offered = option.value === '' || levels == null || levels.includes(option.value);
+      const offered = option.value === '' || (levels == null ? !ifListed.includes(option.value) : levels.includes(option.value));
       const keep = offered || option.selected;
+      const mark = levels == null ? NEEDS_MODEL : NOT_OFFERED;
       option.hidden = !keep;
-      option.textContent = offered ? option.dataset.label : option.dataset.label + NOT_OFFERED;
+      option.textContent = offered || !listed ? option.dataset.label : option.dataset.label + mark;
     }
   }
 
@@ -125,18 +133,22 @@
     for (const select of selectsFor(root, input)) narrowSelect(select, levelsFor(models, input.value));
   }
 
-  /** Narrow every linked select whose backend's list is already here. No request. */
+  /** Narrow every linked select, by its backend's list where that is already here. No request. */
   function refresh(root) {
     root.querySelectorAll('select[data-choices-per-model]').forEach((select) => {
       const models = cached(select.dataset.modelBackend);
       const input = modelInputFor(root, select);
-      if (models && input) narrowSelect(select, levelsFor(models, input.value));
+      narrowSelect(select, input ? levelsFor(models, input.value) : null, { listed: !!models });
     });
   }
 
-  /** Wire a form root once: the datalist on focus, the narrowing on focus and on every change of the model. */
+  /**
+   * Wire a form root once: the datalist on focus, the narrowing on focus and on every change of the model. A form that
+   * redraws its fields calls it again, and the new fields are then brought up to date without a second listener.
+   */
   function bind(root) {
-    if (!root || root.dataset.modelChoicesBound === '1') return;
+    if (!root) return;
+    if (root.dataset.modelChoicesBound === '1') { refresh(root); refreshNotes(root); return; }
     root.dataset.modelChoicesBound = '1';
     root.addEventListener('focusin', (e) => {
       const t = e.target;
@@ -221,6 +233,7 @@
   function selectAttrs(field, backendId) {
     return field && field.choicesPerModel
       ? ` data-choices-per-model="${escapeAttr(field.choicesPerModel)}" data-model-backend="${escapeAttr(backendId)}"`
+        + (Array.isArray(field.choicesIfListed) && field.choicesIfListed.length ? ` data-choices-if-listed="${escapeAttr(field.choicesIfListed.join(' '))}"` : '')
       : '';
   }
 
@@ -279,5 +292,5 @@
 
   function _reset() { lists.clear(); }
 
-  return { bind, bindHelp, refresh, refreshNotes, load, levelsFor, narrowSelect, normalise, selectAttrs, inputAttrs, notesAttrs, helpButtonHtml, moreHtml, NOT_OFFERED, _reset };
+  return { bind, bindHelp, refresh, refreshNotes, load, levelsFor, narrowSelect, normalise, selectAttrs, inputAttrs, notesAttrs, helpButtonHtml, moreHtml, NOT_OFFERED, NEEDS_MODEL, _reset };
 }));

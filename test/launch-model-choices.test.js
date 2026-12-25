@@ -4,6 +4,8 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const claudeModels = require('../src/backends/claude/models');
@@ -154,6 +156,70 @@ test('a stored level the model does not list stays selected and says so', () => 
   assert.equal(max.textContent, 'Max' + modelChoices.NOT_OFFERED);
   modelChoices.narrowSelect(select, null);
   assert.equal(max.textContent, 'Max', 'the mark goes once the level is offered again');
+});
+
+// #948: Codex' `persistent` is offered for a model whose list names it, never where the model is unknown.
+test('a level that needs a listing model is offered for that model only', () => {
+  const effort = codex.configFields.find((f) => f.id === 'effort');
+  assert.deepEqual(effort.choicesIfListed, ['persistent']);
+  const dom = new JSDOM(`<div id="root"><input data-model-discovery="codex" data-model-field="model" value="">
+    <select id="e"${modelChoices.selectAttrs(effort, 'codex')}>${effort.choices.map((c) => `<option value="${c}">${effort.choiceLabels[c] || c}</option>`).join('')}</select></div>`);
+  const select = dom.window.document.getElementById('e');
+  const last = () => Array.from(select.options).find((o) => o.value === 'persistent');
+  const shown = () => Array.from(select.options).filter((o) => !o.hidden).map((o) => o.value);
+  modelChoices.narrowSelect(select, ['low', 'persistent']);
+  assert.deepEqual(shown(), ['', 'low', 'persistent']);
+  modelChoices.narrowSelect(select, ['low', 'ultra']);
+  assert.deepEqual(shown(), ['', 'low', 'ultra']);
+  modelChoices.narrowSelect(select, null);
+  assert.deepEqual(shown(), effort.choices.filter((c) => c !== 'persistent'), 'an empty or hand-typed model offers every other level');
+  // A stored one stays, and is marked only once the list is here to say so.
+  select.value = 'persistent';
+  modelChoices.narrowSelect(select, null, { listed: false });
+  assert.deepEqual([last().hidden, last().textContent], [false, 'Persistent']);
+  modelChoices.narrowSelect(select, null);
+  assert.deepEqual([last().hidden, last().textContent], [false, 'Persistent' + modelChoices.NEEDS_MODEL]);
+  modelChoices.narrowSelect(select, ['low', 'persistent']);
+  assert.equal(last().textContent, 'Persistent');
+});
+
+test('a form that opens before the list is here hides such a level, with or without a model input beside it', () => {
+  modelChoices._reset();
+  for (const input of ['<input data-model-discovery="b" data-model-field="model" value="x">', '']) {
+    const dom = new JSDOM(`<div id="root">${input}<select data-choices-per-model="model" data-model-backend="b" data-choices-if-listed="far">
+      <option value="">Default</option><option value="low">Low</option><option value="far">Far</option></select></div>`);
+    const before = global.CSS;
+    global.CSS = { escape: String };
+    try { modelChoices.refresh(dom.window.document.getElementById('root')); } finally { global.CSS = before; }
+    assert.deepEqual(Array.from(dom.window.document.querySelectorAll('option')).filter((o) => !o.hidden).map((o) => o.value), ['', 'low']);
+  }
+});
+
+test('a bound form that redraws its fields narrows the new ones too', () => {
+  modelChoices._reset();
+  const doc = new JSDOM('<div id="root"></div>').window.document;
+  const root = doc.getElementById('root');
+  const effort = codex.configFields.find((f) => f.id === 'effort');
+  const model = codex.configFields.find((f) => f.id === 'model');
+  const shown = () => Array.from(root.querySelectorAll('option')).filter((o) => !o.hidden).map((o) => o.value);
+  const before = global.CSS;
+  global.CSS = { escape: String };
+  try {
+    // The dialogs draw again when the user switches between terminal and GUI, on the root they have bound.
+    for (const id of ['codex', 'codex-native']) {
+      root.innerHTML = `<input${modelChoices.inputAttrs(model, id, 'l')} value=""><select${modelChoices.selectAttrs(effort, id)}>${effort.choices.map((c) => `<option value="${c}">${c}</option>`).join('')}</select>`;
+      modelChoices.bind(root);
+      assert.deepEqual(shown(), effort.choices.filter((c) => c !== 'persistent'), id);
+    }
+  } finally { global.CSS = before; }
+});
+
+test('the backend forms ask for a select and its model input as the same backend', () => {
+  // The template editor draws its controls under a name of its own and asks as the template's base; a select linked to that
+  // name finds no model input, and a level that needs a listing model could then never be chosen.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'panels', 'backends-panel.js'), 'utf8');
+  assert.match(src, /modelChoices\.selectAttrs\(field, askAs\)/);
+  assert.match(src, /modelChoices\.inputAttrs\(field, askAs,/);
 });
 
 test('the attributes a form writes link a select to its model input, and a plain field gets none', () => {

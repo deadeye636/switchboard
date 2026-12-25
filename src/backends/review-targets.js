@@ -21,8 +21,9 @@ function profileOf(descriptor, hook = 'reviewProfile') {
  * What a calling session may pick for a run on this backend (#940): the descriptor's `childChoices` —
  * `{ model: { option, releasedBy }, effort: { option, releasedBy } }`, each half optional — checked against its own
  * `configFields`: `option` is the launch option the value goes into, `releasedBy` the field of lines that releases
- * values. The effort half also carries the levels the option's select offers. A half that names a field the backend
- * does not declare is left out, so nothing can be released through it.
+ * values. The effort half also carries the levels the option's select offers, without the ones the field declares as
+ * `choicesNotForRuns` (#948): those are listed as `notForRuns`, so that a stored one is not sent along either. A half that
+ * names a field the backend does not declare is left out, so nothing can be released through it.
  */
 function callerChoicesOf(d) {
   const declared = d && d.childChoices;
@@ -36,7 +37,11 @@ function callerChoicesOf(d) {
     const option = field(c.option);
     if (!option || !field(c.releasedBy)) continue;
     const half = { option: c.option, releasedBy: c.releasedBy };
-    if (kind === 'effort') half.levels = (Array.isArray(option.choices) ? option.choices : []).filter((v) => typeof v === 'string' && v);
+    if (kind === 'effort') {
+      const notForRuns = Array.isArray(option.choicesNotForRuns) ? option.choicesNotForRuns : [];
+      half.levels = (Array.isArray(option.choices) ? option.choices : []).filter((v) => typeof v === 'string' && v && !notForRuns.includes(v));
+      if (notForRuns.length) half.notForRuns = [...notForRuns];
+    }
     out[kind] = half;
   }
   return Object.keys(out).length ? out : null;

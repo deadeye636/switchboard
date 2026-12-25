@@ -181,7 +181,7 @@
       const unknown = value !== undefined && value !== null && !choices.some(c => String(c) === String(value));
       // A field whose levels depend on the chosen model (#878) is linked to that model's input; lib/model-choices.js
       // narrows it once the backend's list is here.
-      return `<select class="settings-select backend-default-input" data-backend="${esc(backendId)}" data-opt="${esc(field.id)}" data-type="select" id="${esc(name)}"${window.modelChoices.selectAttrs(field, backendId)} ${dis}>
+      return `<select class="settings-select backend-default-input" data-backend="${esc(backendId)}" data-opt="${esc(field.id)}" data-type="select" id="${esc(name)}"${window.modelChoices.selectAttrs(field, askAs)} ${dis}>
         ${choices.map(c => `<option value="${esc(c)}" ${String(value) === String(c) ? 'selected' : ''}>${esc(labels[c] || c)}</option>`).join('')}
         ${unknown ? `<option value="${esc(value)}" selected>${esc(`${value} (not available)`)}</option>` : ''}
       </select>`;
@@ -1162,6 +1162,7 @@
         const base = baseOf(baseId);
         optionsTitle.textContent = base ? `Launch options — ${base.label}` : 'Launch options';
         optionsBox.innerHTML = optionsHtml();
+        window.modelChoices.refresh(optionsBox);
         window.modelChoices.refreshNotes(optionsBox);
       };
       paintOptions();

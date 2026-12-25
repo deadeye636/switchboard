@@ -501,6 +501,12 @@ ordinary session names none and is not checked.
 the profile's. The model list is `codex debug models`, so a model Codex hides or does not list is refused even when released (without an answer from the account it is the list bundled with the installed Codex). Codex itself does
 not refuse a level its model does not list (measured), so the app's check is the only one.
 
+**The level `persistent` (#948)** is for sessions, not for a review or a task: it gives a turn a budget of 24 hours and tells the
+model to go on, against a cap of 10 or 30 minutes here. A review or task on a stored `persistent` starts without an effort, and Codex' own
+setting decides; one set in the user's `config.toml` still applies there. In a running session the level comes with the list of the
+model in use, as every other. The keep-alive turn of the idle schedule is sent with it unchanged: measured once, after a stopped
+turn, it answered `ok`, ended by itself and read its prompt from the cache.
+
 **A finished task that is resumed.** Codex keeps a thread's policy, sandbox and reviewer, and a resume replaces each alone
 (measured). With nothing set in Switchboard the task goes on asking about everything. With only an approval policy set it
 became `on-request` without a sandbox, which asks about nothing, so the launch then adds the sandbox field's default

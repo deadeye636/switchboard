@@ -30,7 +30,8 @@ const items = require('./items');
 const { IMAGE_INPUT } = require('../rpc-shared');
 
 // #940, #946: what a calling session may pick for a review or task on this backend, released in its settings.
-const CALLER_CHOICES = appToolTexts.callerChoiceFields({ effortOption: 'effort', effortWord: 'Reasoning effort', fixed: 'approval policy and the sandbox' });
+const CALLER_CHOICES = appToolTexts.callerChoiceFields({ effortOption: 'effort', effortWord: 'Reasoning effort', fixed: 'approval policy and the sandbox',
+  effortNote: 'Persistent cannot be released, because a review or task has a time limit.' });
 
 // Codex' skill marker: `$name`, standing as a word of its own. What may follow it is a space, the end, or punctuation.
 const MARKER_END = '(?=$|[\\s,;!?)]|[.:](?:\\s|$))';

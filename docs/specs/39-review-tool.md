@@ -126,7 +126,9 @@ reads the target project's settings, and its refusal says so. The
 choice replaces the stored model or effort for that run only; what the caller does not name is the value stored for the target, and
 where none is stored the CLI decides (the stored effort is sent since #947; before, only the stored model was). It never sets an option of the profile: an effort option the profile
 sets is refused, and the profile and the policy's launch options are merged after the choice, so the permission mode, the
-approval gate and Codex' policy, sandbox and reviewer stay. An effort named without a model, where none is stored either, is
+approval gate and Codex' policy, sandbox and reviewer stay. A level the effort option declares as `choicesNotForRuns` (Codex'
+`persistent`, #948) is for sessions only: it can be neither released nor named, and where it is the stored one the run is started without
+an effort, so the CLI's own setting decides. An effort named without a model, where none is stored either, is
 checked against the select only: which model the CLI then takes is its own configuration's answer. A plain start (neither argument) asks no
 model list and launches on the stored model and effort, also when that model does not list the level: an ordinary session from the
 same settings sends the same pair.

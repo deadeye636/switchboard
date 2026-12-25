@@ -106,7 +106,8 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
       try { stored = ctx.storedOptions(t.id, projectPath) || {}; } catch { stored = {}; }
       const released = {
         models: t.choices.model ? lines(stored[t.choices.model.releasedBy]) : [],
-        efforts: t.choices.effort ? lines(stored[t.choices.effort.releasedBy]) : [],
+        // A level a run never takes is not shown as released (#948): naming it would only be refused.
+        efforts: t.choices.effort ? lines(stored[t.choices.effort.releasedBy]).filter((l) => !(t.choices.effort.notForRuns || []).includes(l)) : [],
       };
       return { ...t, released };
     });
@@ -275,10 +276,12 @@ function createChildRunner(policy, { projectPath, callerTag, callerIsChild = fal
     try { return (typeof ctx.storedOptions === 'function' ? ctx.storedOptions(target.id, startPath) : null) || {}; } catch { return {}; }
   }
   // The effort stored for the target (#947), where the target says which option that is and its profile does not set it.
+  // A level that is for sessions only (`notForRuns`, #948) is not sent: the run gets the CLI's own setting.
   function storedEffortOf(target, stored) {
     const option = target.choices && target.choices.effort ? target.choices.effort.option : null;
     if (!option || Object.prototype.hasOwnProperty.call(target.options || {}, option)) return '';
-    return typeof stored[option] === 'string' ? stored[option] : '';
+    const level = typeof stored[option] === 'string' ? stored[option] : '';
+    return (target.choices.effort.notForRuns || []).includes(level) ? '' : level;
   }
   const effortOptions = (target, effort) => (effort ? { [target.choices.effort.option]: effort } : {});
   /** What a start runs on when the caller names nothing. */

@@ -35,6 +35,7 @@ test('only the model and the effort are a caller\'s to pick, from what the user 
   const choices = callerChoicesOf(codexNative);
   assert.deepEqual([choices.model.option, choices.effort.option], ['model', 'effort']);
   assert.deepEqual(choices.effort.levels, ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+  assert.deepEqual(choices.effort.notForRuns, ['persistent'], 'a session may have it, a run with a time limit may not (#948)');
   for (const [what, options] of PROFILES) for (const c of [choices.model, choices.effort]) assert.equal(c.option in options, false, `${what} fixes ${c.option}`);
   for (const id of ['callerModels', 'callerEfforts']) assert.equal(codexNative.configFields.find((f) => f.id === id).default, '', 'nothing is released by default');
 });

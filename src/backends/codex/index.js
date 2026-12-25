@@ -85,12 +85,19 @@ const configFields = [
   // the model does not list is not refused — `ultra` on a model whose highest is `max` ran the turn.
   // `none` and `minimal` are left out: the binary knows the words, but no model in the measured catalog (bundled or
   // refreshed) listed either, so offering them would offer a level nothing takes. Add them when a model lists them.
+  //
+  // `persistent` (#948) is a way of working, not a deeper level: the model gets a time budget of 24 hours for a turn
+  // and is told to go on until more work changes little (docs/backend-formats.md, "The level `persistent`"). The two
+  // bounded turns measured ended by themselves and a Stop ended an open one, so a session may have it. Two limits come with it:
+  //   - `choicesIfListed`: offered only for a chosen model whose list names it, never for an empty or hand-typed one,
+  //     because Codex does not refuse it on another model.
+  //   - `choicesNotForRuns`: a review or task has a cap of minutes and would be cut off, so it never takes the level.
   { id: 'effort', label: 'Reasoning effort', type: 'select',
-    choices: ['', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-    choiceLabels: { '': 'Codex\' default', xhigh: 'Extra high' },
-    default: '', choicesPerModel: 'model',
+    choices: ['', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'],
+    choiceLabels: { '': 'Codex\' default', xhigh: 'Extra high', persistent: 'Persistent' },
+    default: '', choicesPerModel: 'model', choicesIfListed: ['persistent'], choicesNotForRuns: ['persistent'],
     description: 'How hard the model reasons before it answers.',
-    more: 'Only the levels the chosen model takes are offered. Empty uses Codex\' own setting (config.toml, else the model\'s default).' },
+    more: 'Only the levels the chosen model takes are offered. Empty uses Codex\' own setting (config.toml, else the model\'s default). Persistent is offered only once a model that lists it is chosen: Codex then keeps working on its own and can hold one turn open for hours, which uses more of your limits. Stop ends it. Reviews and tasks do not take Persistent and run on Codex\' own setting instead.' },
   // #617 — the CLI dropped `untrusted` and `on-failure`. Measured against codex-cli 0.153.2 and 0.154.0:
   // `-a, --ask-for-approval` lists on-request and never and nothing else, so a session launched with
   // either of the old values dies at spawn ("invalid value 'untrusted' for --ask-for-approval", exit 2).
