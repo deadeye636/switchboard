@@ -22,6 +22,7 @@ const { isForeignNetworkPath, networkShareOf } = require('./network-path');
 const WORKER_FILE = path.join(__dirname, '..', 'workers', 'docs-worker.js');
 const RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 });
 const TIMEOUT_MS = 15000;
+const MAX_WAIT_FACTOR = 3;   // times the time limit: the longest a call waits, however many other answers come
 const IDLE_MS = 5 * 60 * 1000;
 const MAX_FILE_NAME_CHARS = 1024;
 const MAX_LINK_HOPS = 40;
@@ -125,8 +126,11 @@ function ask(entry, op, args) {
     clearTimeout(entry.idle);
     const id = nextId++;
     let timer = null;
+    let last = null;
+    const limit = ctx.timeoutMs || TIMEOUT_MS;
     const finish = (outcome) => {
       clearTimeout(timer);
+      clearTimeout(last);
       resolve(outcome);
       if (!entry.pending.size && entry.worker) {
         clearTimeout(entry.idle);
@@ -141,13 +145,20 @@ function ask(entry, op, args) {
         debug('a request timed out');
         endWorker(entry, 'failed');
         finish({ code: 'timeout' });
-      }, ctx.timeoutMs || TIMEOUT_MS);
+      }, limit);
       if (timer.unref) timer.unref();
     };
     try {
       const worker = workerOf(entry);
       entry.pending.set(id, { finish, arm });
       arm();
+      // The worker answers others, so it stays: only this call is given up.
+      last = setTimeout(() => {
+        entry.pending.delete(id);
+        debug('a request waited too long');
+        finish({ code: 'timeout' });
+      }, limit * MAX_WAIT_FACTOR);
+      if (last.unref) last.unref();
       worker.postMessage({ id, op, args });
     } catch {
       entry.pending.delete(id);

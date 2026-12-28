@@ -437,5 +437,56 @@ test('G4: a project folder that now leads elsewhere gets another worker', async 
 // --- G5: the whole argument list ---
 
 test('G5: the file list is asked with these arguments and no others', () => {
-  assert.deepEqual(git.listFilesArgs(), ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--stage', '--cached', '--others', '--exclude-standard']);
+  assert.deepEqual(git.listFilesArgs(),
+    ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '-t', '-z', '--stage', '--cached', '--others', '--exclude-standard']);
+});
+
+// --- H1, H2: what a nested repository's config may hold ---
+
+function withConfig(t, text) {
+  const dir = manyRepos(t, 1);
+  fs.appendFileSync(path.join(dir, 'r0', '.git', 'config'), text);
+  return git.configNamesNetwork(path.join(dir, 'r0'));
+}
+
+test('H1: %(prefix) and an include behind another header are not let through', (t) => {
+  assert.equal(withConfig(t, '[core]\n\texcludesFile = %(prefix)///host.invalid/share/x\n'), true);
+  assert.equal(withConfig(t, '[core] [include] path = extra\n'), true);
+  assert.equal(withConfig(t, '[core] [includeIf "gitdir:x"] path = extra\n'), true);
+});
+
+test('H2: a remote on a file server does not leave the repository out', (t) => {
+  assert.equal(withConfig(t, '[remote "origin"]\n\turl = //nas.invalid/git/x.git\n\tpushURL = //nas.invalid/git/x.git\n'), false);
+  assert.equal(withConfig(t, '[url "//nas.invalid/git/"]\n\tinsteadOf = //old.invalid/git/\n\tpushInsteadOf = //old.invalid/git/\n'), false);
+  assert.equal(withConfig(t, '[remote "origin"] url = //nas.invalid/git/x.git\n'), false);
+});
+
+// --- H3: a file named like a line of the tracked list ---
+
+test('H3: an untracked name is taken as it is, and a stage line needs a full hash', () => {
+  const line = (n) => `100644 ${'a'.repeat(n)} 0\tlocal.md`;
+  assert.deepEqual(git.parseListEntry(`? ${line(40)}`), { file: line(40) });
+  assert.deepEqual(git.parseListEntry(`H ${line(40)}`), { file: 'local.md' });
+  assert.deepEqual(git.parseListEntry(`S ${line(64)}`), { file: 'local.md' });
+  assert.equal(git.parseListEntry('H 100644 aa 0\tlocal.md'), null);
+  assert.equal(git.parseListEntry(line(40)), null);
+  assert.deepEqual(git.parseListEntry(`H 160000 ${'a'.repeat(40)} 0\tsub`), { repo: 'sub' });
+  assert.deepEqual(git.parseListEntry('? inner/'), { repo: 'inner' });
+});
+
+// --- the longest a call waits ---
+
+test('a call that gets no answer ends although the worker keeps answering others', async (t) => {
+  const workers = setup(t, { timeoutMs: 300 }, "const { parentPort } = require('worker_threads'); parentPort.on('message', (m) => { if (m.end) return parentPort.close(); if (m.args.query !== 'stuck') parentPort.postMessage({ id: m.id, result: { ok: true, hits: [] } }); })");
+  const docs = reader.createDocsReader({ projectPath: folder(t) });
+  let stuck = null;
+  const from = Date.now();
+  docs.search({ query: 'stuck' }).then((r) => { stuck = r; });
+  while (!stuck && Date.now() - from < 5000) {
+    assert.equal((await docs.search({ query: 'x' })).ok, true);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.deepEqual(stuck, { ok: false, text: reader.MSG.timeout });
+  assert.ok(Date.now() - from < 2500, `${Date.now() - from} ms`);
+  assert.equal(workers.length, 1);
 });

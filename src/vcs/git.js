@@ -135,21 +135,25 @@ function parse(raw, opts) {
   return parseGitStatus(raw, opts);
 }
 
-// Argv for everything git knows or would add below `cwd`, NUL separated (#973). `--stage` gives the mode, which tells a
-// submodule from a file; no pathspec, because one for file names would drop the folders that are repositories.
+// Argv for everything git knows or would add below `cwd`, NUL separated (#973). `-t` puts a tag before every entry, so an
+// untracked file whose name reads like a stage line is never taken for one. `--stage` gives the mode, which tells a submodule
+// from a file; no pathspec, because one for file names would drop the folders that are repositories.
 function listFilesArgs() {
   // `core.fsmonitor` off: it names a program, and a repository found inside a project's folder brings its own config.
-  return ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--stage', '--cached', '--others', '--exclude-standard'];
+  return ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '-t', '-z', '--stage', '--cached', '--others', '--exclude-standard'];
 }
 
 // One entry of that list: `{ file }`, or `{ repo }` for a folder with a list of its own (a submodule, mode 160000, or an
-// untracked repository, named with a trailing slash).
+// untracked repository, named with a trailing slash). Null for a line of neither shape.
 function parseListEntry(entry) {
-  const staged = /^(\d{6}) [0-9a-f]+ \d\t/.exec(entry);
-  const name = staged ? entry.slice(staged[0].length) : entry;
-  if (staged && staged[1] === '160000') return { repo: name };
-  if (!staged && name.endsWith('/')) return { repo: name.slice(0, -1) };
-  return { file: name };
+  if (entry.startsWith('? ')) {
+    const name = entry.slice(2);
+    return name.endsWith('/') ? { repo: name.slice(0, -1) } : { file: name };
+  }
+  const staged = /^[A-Za-z] (\d{6}) (?:[0-9a-f]{40}|[0-9a-f]{64}) \d\t/.exec(entry);
+  if (!staged) return null;
+  const name = entry.slice(staged[0].length);
+  return staged[1] === '160000' ? { repo: name } : { file: name };
 }
 
 // Whether the configuration of the repository at `dir` makes git open a network path (`core.excludesFile`, `core.worktree`,
@@ -178,12 +182,20 @@ function configNamesNetwork(dir) {
     return configs.some((file) => read(file).replace(/\\\r?\n/g, '').split(/\r?\n/).some((raw) => {
       let line = raw.trim();
       if (!line || line[0] === '#' || line[0] === ';') return false;
-      if (/^\[\s*include/i.test(line)) return true;
-      line = line.replace(/^\[(?:"(?:\\.|[^"])*"|[^\]"])*\]/, '');
+      // Several headers can stand on one line, so an include is looked for anywhere in a line that starts with one.
+      if (line[0] === '[' && /\[\s*include/i.test(line)) return true;
+      while (line[0] === '[') {
+        const rest = line.replace(/^\[(?:"(?:\\.|[^"])*"|[^\]"])*\]/, '').trim();
+        if (rest === line) break;
+        line = rest;
+      }
       const eq = line.indexOf('=');
       if (eq < 0) return false;
+      // Where a remote lies: a file list contacts none.
+      if (/^(url|pushurl|insteadof|pushinsteadof)$/i.test(line.slice(0, eq).trim())) return false;
       const value = line.slice(eq + 1).replace(/\\(.)|"/g, (_m, c) => c || '').trim();
-      return !!networkShareOf(value);
+      // `%(prefix)/…` is git's own expansion, and `%(prefix)///host/share` ends up as a network path.
+      return value.includes('%(prefix)') || !!networkShareOf(value);
     }));
   } catch {
     return true;

@@ -145,10 +145,10 @@ function versionedList(provider, cwd, running, timeout = LIST_TIMEOUT_MS) {
         const files = new Set();
         const repos = new Set();
         for (const line of String(stdout).split('\0')) {
-          if (!line) continue;
-          const { file, repo } = provider.parseListEntry(line);
-          if (repo) repos.add(repo);
-          else if (isMarkdown(file)) files.add(file);
+          const found = line && provider.parseListEntry(line);
+          if (!found) continue;
+          if (found.repo) repos.add(found.repo);
+          else if (isMarkdown(found.file)) files.add(found.file);
         }
         resolve({ files: [...files], repos: [...repos].sort() });
       });

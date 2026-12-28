@@ -179,15 +179,15 @@ worker.
 - Repositories inside the project (submodules, untracked inner repositories, at any depth, and those in a plain folder) are read through
   their own list, so what each ignores stays unread; an inner repository the outer one ignores stays out. Four are listed at once, at
   most 50, under one time limit of 4 s; what is past a bound, fails, or is reached through a link is left out and counted.
-- Before git runs in an inner repository its configuration is read as text. A value that is a network path, or any include (not
-  followed), leaves the repository out, counted. The project's own repository is not looked at this way, like the status poller.
+- Before git runs in an inner repository its configuration is read as text. A value that is a network path or uses `%(prefix)`, or any
+  include (not followed), leaves the repository out, counted; remote addresses are not looked at, a file list contacts none. The project's own repository is not looked at this way, like the status poller.
 - Measured with 55 small repositories: first call 1.3 to 1.6 s, later calls about 1 to 1.4 s, six at once 2.2 to 3 s.
 - Links in the project folder's own path are resolved first, one step at a time; a link that leads to a network share no project is on is
   refused before anything follows it. They are looked at on every call, so a changed link moves to another index. A folder mounted from a volume without a drive letter is refused the same way.
 - What is left out is said: files over a limit, files and folders that could not be read, repositories, sections over the bound per file or
   in total, and a query of which only the first words were searched.
 - git runs beside the worker's loop; ending the worker kills it. Requests that wait together share one update, and every answer of
-  the worker restarts the time limit of those still waiting.
+  the worker restarts the time limit of those still waiting, up to three times that limit per call.
 - The switch is the launch option `docsTools` (claude, codex, agy, pi and their GUI drivers), with a global switch under Settings →
   Switchboard tools. Off by default, no consent prompt: the tools only read, below the session's own folder. A session a review or task
   started gets none, and neither does a project check.
