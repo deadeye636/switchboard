@@ -230,6 +230,10 @@ chart rather than a row of zeroes.
   you see in the sidebar and can decide in time to write a handoff. In a GUI session it can also ask for a compaction and leave itself a
   prompt for afterwards, so a long run goes on without you. Whether it may do that is a setting: off, ask each time or automatic. It is off by default.
   → [`docs/specs/56-session-context.md`](docs/specs/56-session-context.md)
+- **Documentation by section** — another opt-in launch option on the same backends as the session discovery tools. The agent searches the
+  project's Markdown and reStructuredText files and reads the one section that answers, instead of whole files. It only reads, leaves out
+  what git ignores except the folders you name in the project's settings, stores nothing and asks no model. It is off by default.
+  → [`docs/specs/59-code-and-doc-lookup.md`](docs/specs/59-code-and-doc-lookup.md)
 - **Reach another project from a session** — the app's own MCP tools can list projects, read the sessions and handoffs of
   another project, and start a review or a task there, but only where that project's settings grant the calling project
   (read and start separately). A call without a grant asks you (unless you set the app to refuse such calls without asking), and "Allow always" writes the grant; you manage the

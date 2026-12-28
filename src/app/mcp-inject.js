@@ -55,7 +55,8 @@ async function collectRows(sources, ctx, log, externalRows) {
 // cross-project check (#918, spec 51, `project-access.js` `forCaller`), released with it. `browser` is the session's browser for the
 // `browser` group (#952, spec 52); releasing it ends the page. `ssh` is the same for the `ssh` group (#954, spec 53); releasing it ends what still runs. `context` is the
 // session's own context for the `context` group (#963, spec 56); releasing it closes an open question. `check` is the project check this session runs (#964, spec 57).
-function ownServerSource({ backend, groups, discovery, review, tasks, browser, ssh, context, check, access, notifySession, registerSession, sessionId, projectPath, getWindow, log } = {}) {
+// `docs` is the project's documentation reader for the `docs` group (#973, spec 59); releasing it may end the index worker.
+function ownServerSource({ backend, groups, discovery, review, tasks, browser, ssh, context, check, docs, access, notifySession, registerSession, sessionId, projectPath, getWindow, log } = {}) {
   const groupList = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
   const lg = { debug: noop, info: noop, warn: noop, ...(log || {}) };
   let registration = null;
@@ -72,6 +73,7 @@ function ownServerSource({ backend, groups, discovery, review, tasks, browser, s
     if (groupList.includes('ssh')) reg.ssh = ssh;
     if (groupList.includes('context')) reg.context = context;
     if (groupList.includes('check')) reg.check = check;
+    if (groupList.includes('docs')) reg.docs = docs;
     const got = await registerSession(reg);
     if (!got || got.unavailable || !got.url || !got.token) {
       lg.info(`[mcp-inject] own server unavailable: ${(got && got.reason) || 'no answer'}`);
@@ -119,6 +121,12 @@ function ownServerSource({ backend, groups, discovery, review, tasks, browser, s
     check = null;
     if (run && typeof run.release === 'function') {
       try { run.release(); } catch (err) { lg.warn(`[mcp-inject] the check tools could not be released: ${err && err.name}`); }
+    }
+    // And its documentation reader (#973): the last one of a project ends that project's worker.
+    const reader = docs;
+    docs = null;
+    if (reader && typeof reader.release === 'function') {
+      try { reader.release(); } catch (err) { lg.warn(`[mcp-inject] the documentation tools could not be released: ${err && err.name}`); }
     }
     // The registration's cross-project answers (#918, spec 51) go with it; once, on every path like the runners.
     const projectAccess = access;

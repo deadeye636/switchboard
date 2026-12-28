@@ -1,6 +1,6 @@
 # 59 — Code and documentation lookup for agents
 
-Issue #971. Status: **measured and decided** (O3); nothing is built. Read first: spec 34 (the app's MCP server and its tool groups), spec 38
+Issue #971. Status: **measured and decided** (O3); the documentation tools are built, off by default (#973). Read first: spec 34 (the app's MCP server and its tool groups), spec 38
 (the catalog of external servers).
 
 An agent that can ask for a symbol, its callers or one section of a document does not have to read whole files. This spec holds what kinds of
@@ -77,6 +77,9 @@ The model used the search in every run that had it. It gains on questions where 
 tokens against 34 000) and nothing where the first search hits; the first question even cost more. **Limits:** 24 runs a side, one model, one
 repository, short questions with an exact term in them. A bigger model may search better by itself.
 
+**Repeated with the built tools (#973):** 24 of 24 right on both sides, 30 610 tokens (median 26 931) against 27 001 (21 320), 3.9 against 3.5 turns, $0.0018 against
+$0.0015. The saving is 12 % this time and 24 % the first time, so count on ten to twenty-five.
+
 ### Whole agent runs on code (2026-12-28)
 
 The same setup with eight questions about the source: three ask for every caller of a function, five for a constant or a function described in
@@ -95,6 +98,40 @@ Unmentioned, the model did not call either server once and still paid for the de
 almost always checked with Grep afterwards, so the calls came on top. Neither server saved anything here. **Limits:** one model, one repository
 with consistent and searchable names, short questions. Call chains over several levels, renames, and languages where a name says little were
 not measured; that is where a call graph should help most.
+
+### Finding the place of a bug in a large repository (2026-12-28)
+
+The questions above are easy ones. Here Haiku got sixteen real bug reports of two large public repositories it was not told anything about, one in
+Python (about 1500 source files) and one in TypeScript (about 6000), and had to name up to five files the fix changes. The right answer is what the
+fix did change, two to six source files. Four runs per report and variant, 192 in all; the servers with the sentence that says to use them.
+`scripts/measure-bug-lookup.js` picks the reports by a fixed rule and repeats the run. The sources were pandas at 7188e5ed and
+Angular at 3afe9e6f (`--base`), with the servers' file limits raised.
+
+| Mean per run | First file right | Files found | Tokens read | Turns | Time | Cost |
+|---|---|---|---|---|---|---|
+| Read, Grep, Glob | 67 % | 69 % | 129 574 | 10.2 | 26 s | $0.0076 |
+| with A | 67 % | 63 % | 209 746 | 11.9 | 30 s | $0.0086 |
+| with B | 67 % | 67 % | 121 260 | 9.6 | 22 s | $0.0065 |
+
+Against plain search, compared per report, with a 95 % range:
+
+- **B** costs 14 % less (3 to 22 % less). Tokens read and files found do not differ measurably.
+- **A** finds 6 points fewer files (0.4 to 12) and costs 14 % more (0.4 to 29 % more).
+
+So an index can pay off on harder work, by a small amount, and it depends on the server. Neither made the answers better. B is the one a company has
+to pay for; its file limit had to be raised for the TypeScript repository (2000 files by default), and it does not index `.pyx` files. **Limits:**
+one small model, two repositories, finding only: nothing was fixed. The time also depends on what else ran on the machine.
+
+### What others measured
+
+- Claude Code with Haiku 4.5 and maps of the code ([arXiv 2611.07286](https://arxiv.org/abs/2611.07286)): 25 to 39 % fewer tokens when finding the place
+  of a fault, 17 to 26 % fewer when repairing at about the same success, more tokens when writing tests.
+- The same agent with and without a structural index, Opus 4.7 ([arXiv 2606.22417](https://arxiv.org/abs/2606.22417)): 50.4 against 41.9 % solved; against another
+  agent that uses grep well the lead is not significant. The authors measure their own product.
+- Tools that shorten output for Claude Code ([arXiv 2607.12161](https://arxiv.org/abs/2607.12161)): 38 % less tool output, 6.8 % higher cost. Tokens saved in one answer are
+  not money saved in a run.
+
+Vendors' figures above 90 % compare one lookup with reading whole files and leave the tool definitions out.
 
 ## What an external server brings along
 
@@ -127,6 +164,49 @@ Seen on A, the strongest of the three, and worth checking on any other:
 What the tool group would contain: group `docs`, off by default, one more switch in "Switchboard tools" (#970). `searchDocs` (query, at most five
 sections with file, line and excerpt), `readDocSection` (one section) and `docOutline` (the headings of a file). Read-only, Markdown files of the
 session's own project, containment through `src/app/path-containment.js`, network paths refused as in `src/app/network-path.js`.
+
+## As built (#973)
+
+`src/servers/docs-tools.js` (the three tools), `src/app/docs-reader.js` (one per registration; refusals, sharing, teardown) and
+`src/workers/docs-worker.js` (list, parse, search; one per project root, index in memory). The bounds are named constants at the top of the
+worker.
+
+- Every call lists the files anew and compares size and times, so there is no watcher and nothing on disk.
+- A file reached through any link below the project root is not read, also when the link stays inside the project.
+- In Markdown only `#` headings start a section; an underlined heading does not.
+- `.rst` files (#974): a text line with an underline of one punctuation character at least as wide (wide characters count two columns)
+  or at least four characters long, as docutils takes a short one with a warning, optionally the same line above; a level per style in order of appearance. Indented lines, so literal blocks and directive and comment
+  bodies, quoted literal blocks, transitions, simple and grid tables make none. No check backtracks.
+- Folders a project names (#974, `docsFolders`, `src/app/docs-folders.js`) are read by the bounded walk without asking git, so what git
+  ignores there is read, repositories inside included; `.git` and the folders of `build-dirs.js` are not entered. The names are checked
+  when saved and again at every read: inside the project, no link, no network path, never the project itself. They are read after the
+  project's own files, so a bound cuts them first, and the notes count the folders missing, refused and cut. A worktree takes its
+  project's list and reads its own checkout. A change applies at the next call.
+- Measured with 1200 `.rst` files (9.6 MB, in a named folder) beside 300 Markdown files: first call 1.1 to 2.2 s, once 13.7 s on a cold
+  start of the app's runtime; later calls 0.3 to 0.5 s; the main thread waits under 20 ms. In a later call the real-path check of each file
+  takes the largest part (about 0.2 s for 1200), the git list, the walk and `lstat` together under 0.1 s.
+- With git but no usable list (git missing or failing) the tools answer with an error instead of walking the folder, and so they do when a
+  `.git` is there that cannot be read.
+- Repositories inside the project (submodules, untracked inner repositories, at any depth, and those in a plain folder) are read through
+  their own list, so what each ignores stays unread; an inner repository the outer one ignores stays out. Four are listed at once, at
+  most 50, under one time limit of 4 s; what is past a bound, fails, or is reached through a link is left out and counted.
+- Before git runs in an inner repository its configuration is read as text. A value that is a network path or uses `%(prefix)`, or any
+  include (not followed), leaves the repository out, counted; remote addresses are not looked at, a file list contacts none. The project's own repository is not looked at this way, like the status poller.
+- Measured with 55 small repositories: first call 1.3 to 1.6 s, later calls about 1 to 1.4 s, six at once 2.2 to 3 s.
+- Links in the project folder's own path are resolved first, one step at a time; a link that leads to a network share no project is on is
+  refused before anything follows it. They are looked at on every call, so a changed link moves to another index. A folder mounted from a volume without a drive letter is refused the same way.
+- What is left out is said: files over a limit, files and folders that could not be read, repositories, sections over the bound per file or
+  in total, and a query of which only the first words were searched.
+- git runs beside the worker's loop; ending the worker kills it. Requests that wait together share one update, and every answer of
+  the worker restarts the time limit of those still waiting, up to three times that limit per call.
+- The switch is the launch option `docsTools` (claude, codex, agy, pi and their GUI drivers), with a global switch under Settings →
+  Switchboard tools. Off by default, no consent prompt: the tools only read, below the session's own folder. A session a review or task
+  started gets none, and neither does a project check.
+- The folder is the one the session is started in, so a session in a git worktree reads that checkout. A terminal session started with the
+  CLI's own worktree option moves itself after the start; until it is resumed the tools read the folder it was started in.
+- The project's settings say what the tools can search: one line on the Project page with the number of documentation files and, per reason,
+  those left out, and what the named folders add, shown whether the switch is on or off. `get-docs-status` answers numbers only, for a listed project; the reader is
+  released at once, so the worker stays only while a session holds one. There is no reindex button: every call is current.
 
 ## Open
 

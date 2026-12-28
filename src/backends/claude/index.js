@@ -188,6 +188,8 @@ const configFields = [
     ...appToolTexts.sshTools({ approval: 'its own permission rules still apply' }) },
   { id: 'contextTools', label: 'Offer the context tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.contextTools({ approval: 'its own permission rules still apply' }) },
+  { id: 'docsTools', label: 'Offer the documentation tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.docsTools({ approval: 'its own permission rules still apply' }) },
   // Named for what it does NOW (#559). The CLI stopped auto-continuing a question by default and grew a
   // setting of its own for it, so this field no longer switches that behaviour off — it switches it on,
   // for one session, which is the thing the CLI can only do globally. `0` and empty are NOT the same

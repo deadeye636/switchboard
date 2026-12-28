@@ -60,9 +60,45 @@
     else { try { window.close(); } catch {} }
   }
 
+  // The project page's line about the documentation tools (#973): numbers from main, put into words here.
+  function docsStatusText(res) {
+    if (!res || !res.ok || typeof res.files !== 'number') return (res && res.text) || 'The documentation could not be read.';
+    const notes = res.notes || {};
+    const named = notes.folders || {};
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    const reasons = [['tooLarge', 'over the size limit'], ['overTotal', 'over the total size limit'], ['overFiles', 'over the file limit']]
+      .filter(([key]) => notes[key] > 0);
+    const out = reasons.reduce((n, [key]) => n + notes[key], 0);
+    const also = (notes.unreadable > 0 ? ` ${notes.unreadable} could not be read.` : '')
+      + (notes.reposLeftOut > 0 ? ` ${count(notes.reposLeftOut, 'repository', 'repositories')} inside the folder left out.` : '');
+    const folders = (named.read > 0 ? ` ${count(named.files, 'file is', 'files are')} from ${count(named.read, 'named folder', 'named folders')}.` : '')
+      + (named.missing > 0 ? ` ${count(named.missing, 'named folder is', 'named folders are')} missing.` : '')
+      + (named.refused > 0 ? ` ${count(named.refused, 'named folder is', 'named folders are')} not read: a link, or not inside the project.` : '')
+      + (named.cut > 0 ? ` ${count(named.cut, 'named folder is', 'named folders are')} cut: not everything in it is searched.` : '');
+    const cut = also + (notes.sectionsCut ? ' Not every section is searched.' : '') + (notes.listCut ? ' The folder was not walked completely.' : '') + folders;
+    // "No documentation files" only when nothing was left unlooked at.
+    if (!res.files && !out) {
+      return notes.unreadable > 0 || notes.reposLeftOut > 0 || notes.listCut || named.missing > 0 || named.refused > 0 || named.cut > 0
+        ? `No documentation file can be searched.${cut}` : `This project has no documentation files.${folders}`;
+    }
+    const why = reasons.length === 1 ? reasons[0][1] : reasons.map(([key, words]) => `${notes[key]} ${words}`).join(', ');
+    return `${count(res.files, 'documentation file', 'documentation files')} can be searched${out ? `, ${out} left out (${why})` : ''}.${cut}`;
+  }
+
+  // Writes into the line of the render that asked. A later render replaced that line, so its late answer is dropped.
+  async function fillDocsStatus(projectPath, generation) {
+    const line = settingsViewerBody.querySelector('#sv-docs-status');
+    if (!line) return;
+    let res = null;
+    try { res = await window.api.getDocsStatus(projectPath); } catch { res = null; }
+    if (viewerGeneration !== generation || !line.isConnected) return;
+    line.textContent = docsStatusText(res);
+  }
+
   async function openSettingsViewer(scope, projectPath) {
     settingsGotoHandler = null;   // the previous render's handler addresses a body that is being replaced
     viewerGeneration++;
+    const renderGeneration = viewerGeneration;
     // Every render of the panel binds a few listeners to `document` (the click-away that
     // commits a colour). They outlive the DOM they were bound for — their closures keep the
     // whole replaced settings form alive — and the panel is now re-rendered on every Apply,
@@ -839,6 +875,26 @@
           </div>
         </div>
 
+        <div class="settings-section">
+          <div class="settings-section-title">Documentation</div>
+          <div class="settings-field">
+            <div class="settings-field-info">
+              <div class="settings-field-header"><span class="settings-label">Documentation tools</span>${help}</div>
+              <div class="settings-description" id="sv-docs-status">Counting the documentation files…</div>
+              <div class="settings-more">Documentation is every Markdown (.md, .markdown) and reStructuredText (.rst) file of this project folder. Files that git ignores are left out, except in the folders named below; without git, folders with generated files are skipped. The files are read as they are at each call, so there is nothing to reindex. The tools are switched on per backend or under Switchboard tools.</div>
+            </div>
+          </div>
+          <div class="settings-field">
+            <div class="settings-field-info">
+              <div class="settings-field-header"><span class="settings-label">Extra documentation folders</span>${help}</div>
+              <div class="settings-description">Folders the tools read although git ignores them.</div>
+              <div class="settings-more">Names relative to the project folder, separated by commas, for example a framework manual cloned into the project. Everything in them that is documentation is read, repositories inside included; folders with generated files are skipped. A link is not followed, and the project folder itself cannot be named. A git worktree reads its own copy of these folders. A settings export does not carry them.</div>
+            </div>
+            <div class="settings-field-control">
+              <input type="text" class="settings-input" id="sv-docs-folders" placeholder="vendor-docs, manual" value="${escapeHtml((Array.isArray(current.docsFolders) ? current.docsFolders : []).join(', '))}" autocomplete="off" spellcheck="false">
+            </div>
+          </div>
+        </div>
 
         <div class="settings-section">
           <div class="settings-section-title">Issues</div>
@@ -1094,6 +1150,8 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         </div>
       </div>`;
       wireTwoPane();
+      // Not awaited: the page is usable while the files are counted.
+      fillDocsStatus(projectPath, renderGeneration);
       window.settingsExternalMcp.bind(settingsViewerBody, listenerSignal, projectPath);
       // #803: the Plugins group (the views, the Marketplace with "Add to this project", the counts).
       pluginsCtl = window.settingsPlugins.bind(settingsViewerBody, listenerSignal, { scope, projectPath, restoreCat });
@@ -1524,6 +1582,17 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         }
         if (mcp.list !== undefined) settings[window.settingsExternalMcp.SETTING_KEY] = mcp.list;
         settings[window.settingsExternalMcp.PRUNE_KEY] = mcp.prune === true;
+        // The documentation folders (#974) are checked by main before anything is written, like the list above.
+        const named = (settingsViewerBody.querySelector('#sv-docs-folders')?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+        if (named.length) {
+          const checked = await window.api.checkDocsFolders(projectPath, named);
+          if (!checked || !checked.ok) {
+            settingsViewerBody.querySelector('.settings-nav-item[data-cat="project"]')?.click();
+            showControlMessage({ title: 'Documentation folders', message: (checked && checked.text) || 'The folders could not be checked.' });
+            return false;
+          }
+          settings.docsFolders = checked.folders || named;
+        }
         // Only save fields where "use global" is unchecked
         settingsViewerBody.querySelectorAll('.use-global-cb').forEach(cb => {
           if (!cb.checked) {

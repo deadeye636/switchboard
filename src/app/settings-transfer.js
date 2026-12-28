@@ -47,7 +47,8 @@ const NON_PORTABLE_KEYS = ['windowBounds', 'detachedWindows', 'db_version'];
 // you must not open a project to an agent. The stored grant stays: the merge keeps keys the file does not carry.
 // `browserAccess` (#952) lets an agent's browser open addresses without a question, so a file must not bring entries either.
 // `sshHosts`, `sshAccess`, `sshPath` and `sshAgent` (#954): hosts and folders an agent may use, a program that runs, and paths of this machine.
-const IMPORT_DROPPED_KEYS = ['externalMcpServers', 'externalMcpPrune', 'forgeGhPath', 'forgeGlabPath', 'mcpAccess', 'browserAccess', 'sshHosts', 'sshAccess', 'sshPath', 'sshAgent'];
+// `docsFolders` (#974) is a project key that opens ignored folders to an agent; a file must not set it anywhere.
+const IMPORT_DROPPED_KEYS = ['externalMcpServers', 'externalMcpPrune', 'forgeGhPath', 'forgeGlabPath', 'mcpAccess', 'browserAccess', 'sshHosts', 'sshAccess', 'sshPath', 'sshAgent', 'docsFolders'];
 
 function isPlainObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);

@@ -147,6 +147,13 @@ test('export keeps appToolDefaults and an import carries it, like the toggles in
 // Parity (#970 A8). The descriptor side is what a launch actually gates on in spawn.js: a toggle that opens a group of
 // the app's server is exactly a `declares('<id>')` in front of `mcpGroups.push`. A marker on the field could be
 // forgotten on a new one; a group cannot open without its gate.
+test('every backend that can offer the discovery tools offers the documentation tools (#973)', () => {
+  const has = (b, id) => (b.configFields || []).some((f) => f.id === id);
+  const offering = BUILT_INS.filter((b) => has(b, 'discoveryTools'));
+  assert.ok(offering.length > 3);
+  for (const b of offering) assert.ok(has(b, 'docsTools'), b.id);
+});
+
 test('the list, the launch gates and the descriptors name the same tool groups', () => {
   const src = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'terminal', 'spawn.js'), 'utf8'));
   const gated = [...src.matchAll(/mcpOptions\.(\w+) === true && declares\('(\w+)'\)\) mcpGroups\.push\(/g)];

@@ -144,6 +144,31 @@ for (const [shape, make] of Object.entries(SHAPES)) {
     assert.deepEqual(resumed.ctx.registered.map((r) => r.groups), [['check']], 'resumed');
   });
 
+  test(`[${shape}] the documentation tools (#973): off by default, on by the option or the global switch`, async () => {
+    const built = [];
+    const extra = { createDocsReader: (scope) => { built.push(scope); return { release() {} }; } };
+    for (const [options, global] of [[{}, {}], [{ docsTools: false }, { appToolDefaults: { docsTools: true } }], [{}, { appToolDefaults: { docsTools: true }, backendDefaults: { claude: { docsTools: false } } }]]) {
+      assert.equal((await launch(make(), options, { global, ctx: extra })).ctx.registered.length, 0);
+    }
+    assert.equal(built.length, 0, 'no reader while off');
+    for (const [options, global] of [[{ docsTools: true }, {}], [{}, { appToolDefaults: { docsTools: true } }]]) {
+      const { ctx } = await launch(make(), options, { global, ctx: extra });
+      assert.deepEqual(ctx.registered.map((r) => r.groups), [['docs']]);
+      assert.ok(ctx.registered[0].docs, 'the reader is handed over');
+      assert.equal(built.at(-1).projectPath, CWD);
+    }
+  });
+
+  test(`[${shape}] no documentation tools for a session a review or task started (#973)`, async () => {
+    const built = [];
+    const ctx = { createDocsReader: () => { built.push(1); return { release() {} }; } };
+    for (const spawnKind of ['review', 'task']) {
+      const r = await launch(make(), { docsTools: true, spawnedBy: 'parent-session', spawnKind }, { global: { appToolDefaults: { docsTools: true } }, ctx });
+      assert.equal(r.ctx.registered.length, 0, spawnKind);
+    }
+    assert.equal(built.length, 0);
+  });
+
   test(`[${shape}] toggle off or absent: argv and env byte-identical to a launch with no injection at all`, async () => {
     const absent = await launch(make(), {});
     const without = await launch({ ...make(), providesMcpInjection: false }, {});

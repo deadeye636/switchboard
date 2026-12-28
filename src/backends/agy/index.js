@@ -145,6 +145,8 @@ const configFields = [
     ...appToolTexts.browserTools({ approval: 'agy\'s own approval prompt still runs' }) },
   { id: 'sshTools', label: 'Offer the SSH tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.sshTools({ approval: 'agy\'s own approval prompt still runs' }) },
+  { id: 'docsTools', label: 'Offer the documentation tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.docsTools({ approval: 'agy\'s own approval prompt still runs' }) },
   // No `contextTools` (#963): its context fill is not readable (`contextFill` below) and it cannot be compacted from here, so both
   // tools could only answer "unknown" and "no".
 ];

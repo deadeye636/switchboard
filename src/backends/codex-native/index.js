@@ -39,11 +39,11 @@ const SKILL_MARKER = new RegExp(`(?:^|\\s)\\$([A-Za-z0-9](?:[\\w.:-]*[\\w-])?)${
 
 // Codex' own declarations, so a list or a caveat changed there reaches this dialog too, and the values are stored once for
 // both modes (src/shared/backend-modes.js). Each of the first four has a field in app-server's protocol; the terminal's other
-// options are flags of its command line, and none of them has been measured here (spec 49 O4). The four tool-group toggles
+// options are flags of its command line, and none of them has been measured here (spec 49 O4). The tool-group toggles
 // open a group of the per-spawn MCP server (spec 49, "The app's MCP servers", #911); a group opens only for a toggle declared here.
 // `diffTool` is back since #912: a decision later than Codex waits reaches it as a message (spec 49, "The diff group").
 const configFields = [
-  ...['model', 'effort', 'approvalMode', 'sandbox', 'diffTool', 'discoveryTools', 'reviewTools', 'taskTools', 'browserTools', 'sshTools', 'contextTools']
+  ...['model', 'effort', 'approvalMode', 'sandbox', 'diffTool', 'discoveryTools', 'reviewTools', 'taskTools', 'browserTools', 'sshTools', 'contextTools', 'docsTools']
     .map(id => codex.configFields.find(f => f.id === id)).filter(Boolean),
   // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
   appToolTexts.runEndMessagesField(),

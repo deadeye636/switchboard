@@ -345,6 +345,11 @@ function isForeignNetworkFile(filePath, resolved = path.resolve(String(filePath 
   return isForeignNetworkPath(filePath, projects) || isForeignNetworkPath(resolved, projects);
 }
 setMcpPathGuard((p) => isForeignNetworkFile(p));
+// The reader behind the documentation tools (#973, spec 59); it asks the same network question.
+const docsReader = require('./app/docs-reader');
+// `skills` is required further down; the question is only asked once the app runs.
+docsReader.init({ isForeignNetworkPath: (p) => isForeignNetworkFile(p), projectAllowed: (p) => skills.projectAllowed(p), docsFolders: (p) => (settings.getProjectBlob(p) || {}).docsFolders, log });
+docsReader.registerIpc(ipcMain);
 
 // (getIndexedProjectRoots + isAllowedMemoryPath moved to src/app/plans-memory.js with the memory
 // handlers — #227. The allowlist is now sourced from the register + each backend's declared home dirs.)
@@ -2732,6 +2737,8 @@ spawn.init({
   createSsh: (scope) => sshService.forSession(scope),
   // #963: and what it may ask about its own context.
   createSessionContext: (scope) => sessionContext.forSession(scope),
+  // #973: and the reader of its project's documentation.
+  createDocsReader: (scope) => docsReader.createDocsReader(scope),
   // #964: and the project check it runs, when it was started as one.
   isCheckSession: (launch) => checkRun.isCheck(launch),
   createCheck: (scope) => checkRun.forSession(scope),
@@ -2932,6 +2939,7 @@ const lifecycleCtx = {
   terminateScanWorker: () => sessionCache.terminateScanWorker(),
   terminateIndexWorker: () => indexWorker.terminate(),
   terminateSessionFlow: () => flowRead.terminateAll(),
+  stopDocsReader: () => docsReader.stop(),
   destroyFlowPdf: () => require('./app/flow-pdf').destroyPending(),
   shutdownSearchClient: () => searchClient.shutdown(),
   // Both viewer-side watches (#452): the per-file ones the panels hold and the plans-directory one

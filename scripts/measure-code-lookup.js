@@ -8,7 +8,7 @@
 //   node scripts/measure-code-lookup.js grep|own --work=<dir>
 //   node scripts/measure-code-lookup.js index|ask --work=<dir> --server=<adapter.js>
 //
-// `grep` is ripgrep, `own` a prototype: SQLite full text over Markdown sections, no server. Any MCP server over stdio is measured
+// `grep` is ripgrep, `own` the app's documentation tools without a server. Any MCP server over stdio is measured
 // through an adapter, a small module that is not part of this repository:
 //
 //   module.exports = ({ work, code, docs }) => ({
@@ -172,32 +172,17 @@ function grepOption() {
   };
 }
 
-/** The prototype of an own documentation reader: a section is a heading and the text up to the next one. */
+/** The app's own documentation tools (#973), called without a server. */
 function ownOption() {
-  const { DatabaseSync } = require('node:sqlite');
-  const db = new DatabaseSync(':memory:');
-  db.exec("create virtual table s using fts5(file unindexed, title, body, line unindexed, tokenize='porter unicode61')");
-  const insert = db.prepare('insert into s values (?, ?, ?, ?)');
-  const t = performance.now();
-  let count = 0;
-  db.exec('begin');
-  for (const f of listed(DOC)) {
-    let title = f, body = [], at = 1, fence = false;
-    const flush = () => { if (body.join('').trim()) { insert.run(f, title, body.join('\n'), at); count++; } };
-    fs.readFileSync(path.join(DOC, f), 'utf8').split('\n').forEach((l, i) => {
-      if (/^\s*```/.test(l)) fence = !fence;
-      if (!fence && /^#{1,6} /.test(l)) { flush(); title = l.replace(/^#+ /, ''); body = []; at = i + 1; } else body.push(l);
-    });
-    flush();
-  }
-  db.exec('commit');
-  console.log(`own    index: ${count} sections in ${Math.round(performance.now() - t)} ms, in memory`);
-  const find = db.prepare("select file, title, line, snippet(s, 2, '', '', ' … ', 24) as cut from s where s match ? order by bm25(s, 0, 6, 1) limit 5");
+  const { run } = require('../src/servers/docs-tools');
+  const reader = require('../src/app/docs-reader');
+  reader.init({});
+  const docs = reader.createDocsReader({ projectPath: DOC });
   return {
-    doc: (q) => {
+    doc: async (q) => {
       const from = performance.now();
-      const rows = find.all(wordsOf(q).map((w) => `"${w}"`).join(' OR '));
-      return { ms: performance.now() - from, text: rows.map((r) => `${r.file}:${r.line} ${r.title}\n  ${r.cut.replace(/\s+/g, ' ')}`).join('\n') };
+      const r = await run('searchDocs', { query: q }, { docs });
+      return { ms: performance.now() - from, text: r.content[0].text };
     },
   };
 }
