@@ -204,7 +204,8 @@ function createDecoder({ cwd, onMcpReport } = {}) {
           const why = String(msg.errorMessage || '');
           return [{ op: 'notice', level: 'error', text: !why ? 'Compaction failed.' : /^compaction failed/i.test(why) ? why : `Compaction failed: ${why}`, about: 'compaction' }];
         }
-        return [{ op: 'notice', level: 'info', text: NOTICES.compacted, about: 'compaction' }];
+        // `compacted`: the figures drawn so far are from before it (#963).
+        return [{ op: 'notice', level: 'info', text: NOTICES.compacted, about: 'compaction' }, { op: 'compacted' }];
       case 'auto_retry_start':
         return [{ op: 'notice', level: 'warning', text: `Retrying (${msg.attempt}/${msg.maxAttempts}) after: ${msg.errorMessage || 'an error'}` }];
       case 'auto_retry_end':

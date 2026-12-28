@@ -283,6 +283,8 @@ window stayed hidden to the renderer); and on Pi a prompt right after `/session`
 
 ## Known gaps
 
+- A compaction the session's agent asked for (#963, spec 56) uses this gate and is as quiet (`maintain({ by: 'agent' })`), but the schedule does
+  not count it: it can compact again after its own idle time. Its records (kinds `agent-compact`, `agent-prompt`) are compared by time.
 - Pi's `/compact` through its runtime extension: not measured, and not used here.
 - Whether Pi's `abort` stops a running compaction, and whether the view offers Stop during one (its `busy` is false then).
 - A Claude `ai-title` written later, in a longer session, or under claude-native's entrypoint (none in about 20 seconds).

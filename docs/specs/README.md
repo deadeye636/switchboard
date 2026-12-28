@@ -70,6 +70,7 @@ below). Every one of them is built unless its row says **planned** or **in progr
 | 53 | [SSH hosts for agents](53-ssh-hosts.md) — **built**; a list of SSH hosts an agent uses by name through the app's MCP server, with keys that stay in the password manager; what the installed `ssh` can do, measured | #954 | Yes |
 | 54 | [The search index](54-search-index.md) — **built** (#951); every session is indexed as a whole, one entry per turn, subagents included, without tool input and output; how a growing session is updated, what a lost update, a quit, a downgrade or a second copy of a transcript leads to, what the first launch after the update does, and what all of it costs; the excerpt on a found session in the sidebar and how a click finds its place in the transcript (#960) | #951, #960 | Yes |
 | 55 | [Files back to before a prompt](55-restore-files.md) — **built** for Claude (GUI); the CLI's own checkpoints put the files back, the app keeps the copies for the undo, a fork takes the conversation back too | #924 | No — touches the pipe core and the fork launch |
+| 56 | [A session's own context](56-session-context.md) — **built**; an agent reads how full its context is, with the sidebar's figures, and can have its session compacted after the turn, with a prompt it wrote for itself; the user's setting decides, off by default | #963 | No — touches the pipe core and the parsers |
 
 ## Shared architecture (read once, applies to all specs)
 

@@ -50,7 +50,8 @@ const messageOf = (entry) => (_messageOf ||= require('./turn-digest').messageOf)
 //   v11: push events carry the pushed SHA (#870)
 //   v12: the row says whether the thread was started over app-server (`transport`, #734)
 //   v13: the session's text goes to the search index turn by turn (`searchTurns`, #951)
-const PARSER_SCHEMA_VERSION = 13;
+//   v14: the row says when the usage report behind `lastInputTokens` was written (`lastInputAt`, #963)
+const PARSER_SCHEMA_VERSION = 14;
 
 // Bytes of the already-consumed tail we fingerprint to detect a rewritten/truncated file.
 const FINGERPRINT_BYTES = 64;
@@ -89,6 +90,8 @@ function createParseState() {
     // window's figure, so until then `lastInputTokens` is the fill from before. The `compacted` line's own
     // `latest_token_usage_record` is the summarising call, not the fill. The next non-zero report clears it.
     compactedSinceLastTurn: false,
+    // When that report was written (#963).
+    lastInputAt: null,
     // rollout tail state for busy/idle (deriveState reads these)
     lastTaskEvent: null, // 'task_started' | one of state.js's TURN_END_EVENTS | null
 
@@ -291,6 +294,7 @@ function applyEntry(st, entry) {
         const lastInput = last && typeof last === 'object' ? Number(last.input_tokens || 0) : 0;
         if (lastInput > 0) {
           st.lastInputTokens = lastInput;
+          st.lastInputAt = typeof timestamp === 'string' && timestamp ? timestamp : null;
           st.compactedSinceLastTurn = false;
           st.lastModel = st.model;
           // A report without a window of its own falls back to the last one seen, rather than to none.
@@ -418,6 +422,7 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
     lastContextWindow: st.lastContextWindow || 0,
     // That figure is from before a compaction (#703); `contextFillFor` marks the fill.
     compactedSinceLastTurn: !!st.compactedSinceLastTurn,
+    lastInputAt: st.lastInputAt || null,
     // Feeds session_metrics -> the Stats heatmap / daily bars / per-model tokens (#154).
     dailyMetrics: Object.values(st.dailyMetrics),
     ...(changes ? { changes } : {}),

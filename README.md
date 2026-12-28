@@ -220,6 +220,10 @@ chart rather than a row of zeroes.
   action, and an unknown host shows its fingerprint first. Files are copied only within the project and folders you add. It
   is no barrier for an agent that has a shell.
   → [`docs/specs/53-ssh-hosts.md`](docs/specs/53-ssh-hosts.md)
+- **An agent that knows how full its context is** — another opt-in launch option for Claude, Codex and Pi. The agent reads the figures
+  you see in the sidebar and can decide in time to write a handoff. In a GUI session it can also ask for a compaction and leave itself a
+  prompt for afterwards, so a long run goes on without you. Whether it may do that is a setting: off, ask each time or automatic. It is off by default.
+  → [`docs/specs/56-session-context.md`](docs/specs/56-session-context.md)
 - **Reach another project from a session** — the app's own MCP tools can list projects, read the sessions and handoffs of
   another project, and start a review or a task there, but only where that project's settings grant the calling project
   (read and start separately). A call without a grant asks you (unless you set the app to refuse such calls without asking), and "Allow always" writes the grant; you manage the

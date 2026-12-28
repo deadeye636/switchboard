@@ -99,18 +99,32 @@ function commandOpenerFor(row) {
  * and the renderer says what it is; a stale high figure must not raise a handoff badge.
  */
 function contextFillFor(row, windowOf) {
-  if (!row || row.parentSessionId) return null;
-  const usedTokens = Number(row.lastInputTokens) || 0;
-  if (usedTokens <= 0) return null;
-  const backend = backends.get(row.backendId || LEGACY_SESSION_BACKEND);
-  const answer = windowOf(row, backend);
-  const windowTokens = answer ? Number(answer.windowTokens) : 0;
-  if (!(windowTokens > 0)) return null;
-  const fill = { usedTokens, windowTokens, percent: Math.round((usedTokens / windowTokens) * 100) };
+  if (!row || row.parentSessionId || !(Number(row.lastInputTokens) > 0)) return null;
+  const { usedTokens, windowTokens, percent, compactAtTokens, compacted } = contextFiguresFor(row, windowOf);
+  if (!windowTokens) return null;
   // Where the CLI will compact (#957): beside the fill, whose base stays the full window.
-  if (Number(answer.compactAtTokens) > 0) fill.compactAtTokens = Number(answer.compactAtTokens);
-  if (Number(row.compactedSinceLastTurn) === 1 || row.compactedSinceLastTurn === true) fill.compacted = true;
-  return fill;
+  return { usedTokens, windowTokens, percent, ...(compactAtTokens ? { compactAtTokens } : {}), ...(compacted ? { compacted: true } : {}) };
+}
+
+// The same figures one by one, each null where it is not known: a session with a fill and no window still has a fill (#963).
+function contextFiguresFor(row, windowOf) {
+  const usedTokens = Number(row.lastInputTokens) > 0 ? Number(row.lastInputTokens) : null;
+  const answer = windowOf(row, backends.get(row.backendId || LEGACY_SESSION_BACKEND));
+  const windowTokens = answer && Number(answer.windowTokens) > 0 ? Number(answer.windowTokens) : null;
+  return {
+    usedTokens,
+    windowTokens,
+    percent: usedTokens && windowTokens ? Math.round((usedTokens / windowTokens) * 100) : null,
+    compactAtTokens: windowTokens && Number(answer.compactAtTokens) > 0 ? Number(answer.compactAtTokens) : null,
+    compacted: Number(row.compactedSinceLastTurn) === 1 || row.compactedSinceLastTurn === true,
+  };
+}
+
+/** The figures of ONE stored session, for a caller outside the sidebar build (#963). `reportedWindowOf` as in the resolver. */
+function contextFiguresOf(row, { reportedWindowOf } = {}) {
+  if (!row || row.parentSessionId) return null;
+  const resolver = createContextWindowResolver(getSetting, { liveWindowOf, launchedOptionsOf, reportedWindowOf, listBackends: () => backends.list() });
+  return contextFiguresFor(row, resolver.windowOf);
 }
 
 function newerOf(a, b) {
@@ -621,4 +635,5 @@ module.exports = {
   buildProjectsFromCache,
   buildProjectsAdmin,
   shouldAutoHide,
+  contextFiguresOf,
 };

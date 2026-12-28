@@ -551,7 +551,9 @@ function createConversationView(getSession, container) {
       el = document.createElement('details');
       el.className = 'conversation-maintenance-entry';
       const summary = document.createElement('summary');
-      summary.textContent = entry.appTurn ? 'Message sent by Switchboard'
+      summary.textContent = entry.appTurnBy === 'agent' ? 'Follow-up prompt written by the agent, sent after its compaction'
+        : entry.appTurnBy === 'agent-compact' ? 'Compaction requested by the agent'
+        : entry.appTurn ? 'Message sent by Switchboard'
         : entry.prompt === true ? 'Maintenance: sent by Switchboard while idle' : 'Maintenance: the reply';
       el.append(summary, drawn);
     }

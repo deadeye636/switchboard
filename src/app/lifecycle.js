@@ -305,6 +305,7 @@ function registerQuitHandlers(ctx) {
     // `will-quit` closed the database threw "The database connection is not open" — the #76 class.
     try { ctx.stopVcsPoll?.(); } catch { /* best effort */ }
     try { ctx.stopIdleMaintenance?.(); } catch { /* best effort */ }
+    try { ctx.stopSessionContext?.(); } catch { /* best effort */ }
     try { ctx.stopMcpReload?.(); } catch { /* best effort */ }
     // A cross-project ask (#918) waiting or showing: refused and its box closed, so no dialog holds the quit and no answer
     // reads the settings after `closeDb()`.

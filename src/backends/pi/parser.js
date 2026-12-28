@@ -45,7 +45,8 @@ const { messagesOfEntries } = require('./turn-digest');
 // 12 (#951): the session's text goes to the search index turn by turn (`searchTurns`): what the user and the agent wrote, no tool
 // output, thinking or summaries.
 // 13 (#961): the session's name is the last one in the file, whatever branch it stands on, as in Pi itself.
-const PARSER_SCHEMA_VERSION = 13;
+// 14 (#963): the row says when the usage record behind `lastInputTokens` was written (`lastInputAt`).
+const PARSER_SCHEMA_VERSION = 14;
 
 const FINGERPRINT_BYTES = 64;
 
@@ -87,6 +88,8 @@ function createParseState() {
     // compaction (spec 28). Decided in visibleState, because only the visible branch counts; the next
     // assistant record with a non-zero input clears it.
     compactedSinceLastTurn: false,
+    // When that record was written (#963).
+    lastInputAt: null,
     // Raw entries after the session header. Pi JSONL is a TREE, not an append-only linear chat: the last
     // appended entry is the current leaf, and the visible conversation is the parent walk back to root.
     // Keep the parsed entries so buildRow can reconstruct that active branch (and incremental parsing can
@@ -426,6 +429,8 @@ function applyMessageToVisible(st, entry) {
       : 0;
     if (input > 0) {
       st.lastInputTokens = input;
+      st.lastInputAt = typeof entry.timestamp === 'string' && entry.timestamp ? entry.timestamp
+        : Number.isFinite(m.timestamp) ? new Date(m.timestamp).toISOString() : null;
       st.compactedSinceLastTurn = false;
       st.lastModel = (typeof m.model === 'string' && m.model) || st.model || null;
       st.lastProvider = (typeof m.provider === 'string' && m.provider) || st.provider || null;
@@ -499,6 +504,7 @@ function buildRow(st, filePath, opts = {}, fullParse = true) {
     lastProvider: visible.lastProvider || null,
     // That figure is from before a compaction (#703); `contextFillFor` marks the fill.
     compactedSinceLastTurn: !!visible.compactedSinceLastTurn,
+    lastInputAt: visible.lastInputAt || null,
     // How the session was last driven (#568). The registry's `openerFor` reads it; the row stays Pi's.
     transport: visible.transport || null,
     // Feeds session_metrics -> the Stats heatmap / daily bars / per-model tokens (#154).

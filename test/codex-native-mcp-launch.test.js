@@ -205,6 +205,28 @@ test('a spawned child (spawnedBy) gets no groups and so no project access', asyn
   assert.equal(ctx.accesses.length, 0);
 });
 
+test('the context tools (#963): their object reaches the registration and is released with it, and a spawned child gets none', async () => {
+  const ctx = setup();
+  const built = [];
+  ctx.createSessionContext = (scope) => { const c = { scope, released: 0, release() { this.released++; } }; built.push(c); return c; };
+  spawn.init(ctx);
+  assert.equal((await open('cn-ctx-1', { discoveryTools: false, contextTools: true })).ok, true);
+  const reg = ctx.registered.at(-1);
+  assert.deepEqual(reg.groups, ['context']);
+  assert.equal(reg.context, built[0]);
+  assert.equal(built[0].scope.projectPath, CWD);
+  assert.equal(built[0].scope.sessionId(), 'cn-ctx-1');
+  ctx.activeSessions.get('cn-ctx-1').realSessionId = 'thread-ctx';
+  assert.equal(built[0].scope.sessionId(), 'thread-ctx', 'the id it has now');
+  fakePty.exit(0);
+  assert.equal(built[0].released, 1);
+
+  await open('cn-ctx-2', { discoveryTools: false });
+  await open('cn-ctx-3', { discoveryTools: false, contextTools: true, spawnedBy: 'parent-session' });
+  assert.equal(built.length, 1, 'neither without the option nor for a child');
+  assert.equal(ctx.registered.length, 1);
+});
+
 test('a factory that answers null leaves the reader without access and the session starts', async () => {
   const ctx = setup();
   ctx.projectAccessFor = () => null;
