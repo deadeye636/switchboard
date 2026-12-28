@@ -471,6 +471,84 @@ test('a reader of the changes does not end a second applying, and a defect the u
   assert.equal(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), '1');
 });
 
+test('keeping the changes closes what was done and opens the rest again', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-keep-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const write = (name, text) => fs.writeFileSync(path.join(project, name), text);
+  for (const name of ['CLAUDE.md', 'B.md', 'C.md', 'D.md']) write(name, 'long');
+  const h = setup({ project });
+  const known = async () => { for (let i = 0; i < 200; i++) { const res = await checkRun.changesOf(project); if (!res.pending) return res.changes; await new Promise((r) => setTimeout(r, 5)); } return null; };
+  await h.start({ issues: 'off' });
+  await h.call('reportFindings', { findings: ['CLAUDE.md', 'B.md', 'C.md', 'D.md'].map((file) => finding({ file, title: file })) });
+  assert.match((await checkRun.keep(project, {})).reason, /Nothing was applied/);
+  await checkRun.apply(project, { ids: ['F1', 'F2', 'F3'], mode: 'recommended' });
+  h.edge('busy');
+  assert.match((await checkRun.keep(project, {})).reason, /Wait until/);
+  write('CLAUDE.md', 'short');
+  write('B.md', 'short');
+  h.always = 80;
+  await h.call('reportResult', { results: [{ id: 'F1', done: true }, { id: 'F2', done: true }, { id: 'F3', done: false, note: 'unclear' }], files: ['CLAUDE.md', 'B.md'] });
+  h.edge('idle');
+  const b = (await known()).files.find((f) => f.name === 'B.md');
+  await checkRun.takeBack(project, { ids: [b.id], back: true });
+  assert.equal((await checkRun.keep(project, { done: ['F3'] })).ok, true);
+  const run = h.run();
+  assert.deepEqual([run.state, run.accepted, run.results, run.closed.map((c) => c.id)], ['reported', undefined, [], ['F1']]);
+  assert.deepEqual(run.findings.map((f) => [f.id, f.tried]), [['F2', { how: 'back' }], ['F3', { how: 'skipped', note: 'unclear' }], ['F4', undefined]], 'what the session said is not the user\'s to change here');
+  assert.deepEqual(run.findings.map((f) => f.line), [null, 4, 4], 'a line counted before the file changed is not shown');
+  assert.deepEqual([run.before[0].always, run.after], [80, []], 'the next round is measured against now');
+  assert.equal((await known()), null, 'the copies are gone');
+  assert.equal(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), 'short');
+  for (const [name, args] of [['reportFindings', { findings: [finding()] }], ['reportResult', { results: [{ id: 'F1', done: true }], files: [] }]]) {
+    assert.match((await h.call(name, args)).text, /closed this round.*Stop here/, `${name} too late`);
+  }
+
+  // The next round ends without a word: nothing is taken for done but what the user says.
+  await checkRun.apply(project, { ids: ['F2', 'F3'], mode: 'recommended' });
+  assert.match(h.sent.at(-1), /the user took the file back/);
+  h.edge('busy');
+  write('B.md', 'short');
+  h.edge('idle');
+  await known();
+  assert.deepEqual([h.run().state, h.run().findings.map((f) => f.tried && f.tried.how)], ['stopped', ['unsure', 'unsure', undefined]]);
+  await checkRun.apply(project, { ids: ['F3'], mode: 'recommended' });
+  assert.match(h.sent.at(-1), /An earlier attempt ended in the middle/);
+  h.edge('busy');
+  await h.call('reportResult', { results: [{ id: 'F3', done: true }], files: [] });
+  h.edge('idle');
+  await known();
+  assert.equal(h.run().findings[0].tried.how, 'unsure', 'another attempt does not make it certain');
+  assert.equal((await checkRun.keep(project, { done: ['F2', 'F4'] })).ok, true);
+  assert.deepEqual([h.run().closed.map((c) => c.id), h.run().findings.map((f) => f.id)], [['F1', 'F2', 'F3'], ['F4']], 'one nobody accepted is not closed');
+});
+
+test('a file taken back while the changes are kept is not closed as done, and a kept round is never taken back later', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-race-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const file = path.join(project, 'CLAUDE.md');
+  fs.writeFileSync(file, 'one');
+  const h = setup({ project });
+  const known = async () => { for (let i = 0; i < 200; i++) { const res = await checkRun.changesOf(project); if (!res.pending) return res.changes; await new Promise((r) => setTimeout(r, 5)); } return null; };
+  const round = async (ids, text) => {
+    await checkRun.apply(project, { ids, mode: 'recommended' });
+    h.edge('busy');
+    fs.writeFileSync(file, text);
+    await h.call('reportResult', { results: ids.map((id) => ({ id, done: true })), files: ['CLAUDE.md'] });
+    h.edge('idle');
+    return known();
+  };
+  await h.start({ issues: 'off' });
+  await h.call('reportFindings', { findings: [finding({ title: 'a' }), finding({ title: 'b', file: './CLAUDE.md' })] });
+  const { touched } = await round(['F1'], 'two');
+  assert.deepEqual(touched.map((f) => f.changed), [['CLAUDE.md'], ['CLAUDE.md']], 'however the finding writes the file');
+  const both = await Promise.all([checkRun.keep(project, {}), checkRun.takeBack(project, { ids: null, back: true })]);
+  assert.deepEqual(both.map((r) => r.ok), [true, false], 'one click at a time');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two');
+  await round(['F2'], 'three');
+  await checkRun.takeBack(project, { ids: null, back: true });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'two', 'back to the round before, not further');
+});
+
 test('a discarded result is gone with its copies, the choice stays, and the session is told', async (t) => {
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-discard-'));
   t.after(() => fs.rmSync(project, { recursive: true, force: true }));
@@ -597,7 +675,8 @@ test('a prompt that waits behind another turn is taken back by a stop', async ()
   await h.call('reportFindings', { findings: [finding()], other: [defect()] });
   h.held = 'p1';
   await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
-  assert.deepEqual([(await checkRun.stop(PROJECT)).ok, h.dropped, h.run().state, h.aborts], [true, 'p1', 'stopped', undefined], 'the turn before it goes on');
+  assert.deepEqual([(await checkRun.stop(PROJECT)).ok, h.dropped, h.run().state, h.aborts], [true, 'p1', 'reported', undefined], 'the turn before it goes on, and what was never sent is not in doubt');
+  assert.equal(h.run().accepted, undefined);
   h.held = 'p2';
   await checkRun.record(PROJECT, ['D1']);
   assert.equal(h.run().filing, true);

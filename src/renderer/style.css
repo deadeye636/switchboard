@@ -11931,6 +11931,7 @@ body.pane-sashing .terminal-container { pointer-events: none; }
 .pc-card { padding: 16px 18px; }
 .pc-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; padding-bottom: 12px; }
 .pc-card-head .pc-hint { margin: 0; }
+.pc-card-does { display: flex; flex-wrap: wrap; gap: 8px; }
 .pc-card-title { margin: 0; font-size: 14px; font-weight: 600; color: #e6e6f0; }
 .pc-hint { margin: 0 0 6px; font-size: 12px; line-height: 1.5; color: #9494aa; }
 .pc-text { color: #a8a8bc; }

@@ -109,6 +109,8 @@ function applyPrompt(accepted, mode, choice) {
       `   Problem: ${f.problem}`,
       `   Change: ${f.proposal}`,
       f.byHand ? `   Not yours, the user does it by hand: ${f.byHand}` : null,
+      f.tried && f.tried.how === 'unsure' ? '   An earlier attempt ended in the middle: this may be done already, in full or in part. Look first, and call it done when nothing is left to do.' : null,
+      f.tried && f.tried.how === 'back' ? '   This was done once, and the user took the file back. Do it anew.' : null,
       f.question ? `   Question: ${f.question}` : null,
       f.question ? `   Answer: ${f.answer || f.recommendation}` : null,
     )),

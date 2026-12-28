@@ -37,12 +37,12 @@ async function setup(run) {
       getEffectiveSettings: async () => { if (h.slow) await new Promise((res) => setTimeout(res, h.slow)); return {}; },
       projectCheck: {
         state: async () => ({ ok: true, target: TARGET, run: h.run, choice: h.choice || null }), activity: async () => ({ ok: true, activity: h.activity || null }), answer: log('answer', { ok: true }), stop: log('stop', { ok: true }), discard: async (p) => { h.calls.push(['discard', p]); h.choice = h.run.choice; h.run = null; h.changed(p); await new Promise((res) => setTimeout(res, 5)); return { ok: true }; }, prepare: log('prepare', { ok: true, prompt: 'P', options: { gate: 'read', projectCheck: true } }),
-        apply: log('apply', { ok: true }), record: log('record', { ok: true }), changes: async () => ({ ok: true, changes: h.changes || null }), diff: async (p, id) => ({ ok: true, text: `@@ ${id} @@` }), take: log('take', { ok: true }), onChanged: (cb) => { h.changed = cb; },
+        apply: log('apply', { ok: true }), record: log('record', { ok: true }), changes: async () => ({ ok: true, changes: h.changes || null, pending: h.pending }), diff: async (p, id) => ({ ok: true, text: `@@ ${id} @@` }), take: log('take', { ok: true }), keep: log('keep', { ok: true }), onChanged: (cb) => { h.changed = cb; },
       },
     },
     getBackend: () => ({ id: 'x', configFields: [{ id: 'level', label: 'Level', type: 'select', choices: ['', 'low'], default: '' }] }),
     storedDefaultsFor: () => ({ level: 'low' }), modelChoices: { selectAttrs: () => '', bind() {} }, sessionMap: new window.Map([['s1', { sessionId: 's1' }]]),
-    openSession: log('open'), launchNewSession: log('launch', undefined), openProjectCheck: log('page'), showControlToast: (t) => h.calls.push(['toast', t.message]),
+    openSession: log('open'), launchNewSession: log('launch', undefined), openProjectCheck: log('page'), measureProjectCheck: log('measure'), showControlToast: (t) => h.calls.push(['toast', t.message]),
     renderDiff, formatElapsedMs, sidebarShortName: (p) => p, findProjectGroup: () => null,
   });
   vm.runInContext(fs.readFileSync(CARD, 'utf8'), dom.getInternalVMContext(), { filename: CARD });
@@ -278,7 +278,7 @@ test('the step the check stands at says what happens or what to do', async () =>
   assert.equal(await names({ state: 'running', findings: [], other: [] }), 'Measured | Checking | Pick | Apply');
   assert.equal(await names({}), 'Measured | Checked | Your pick | Apply');
   assert.match(h.host.querySelector('.pc-run-state').textContent, /Tick what you want and apply it\. Until then nothing is changed\./);
-  for (const [state, name] of [['applying', 'Applying'], ['waiting', 'Your answer'], ['stopped', 'Stopped']]) assert.equal(await names({ state, accepted: ['F1'] }), `Measured | Checked | Picked | ${name}`);
+  for (const [state, name] of [['applying', 'Applying'], ['waiting', 'Your answer'], ['stopped', 'Not finished']]) assert.equal(await names({ state, accepted: ['F1'] }), `Measured | Checked | Picked | ${name}`);
   assert.equal(await names({ state: 'done', accepted: ['F1'] }), 'Measured | Checked | Picked | Applied');
 });
 
@@ -336,7 +336,7 @@ test('a permission and a question in words are answered on the page', async () =
 test('a result is discarded after a question, and the page starts over with the same choice', async () => {
   const h = await setup({ ...RUN, state: 'applying', accepted: ['F1'] });
   assert.equal(h.button('Discard the result'), undefined, 'not while it is under way');
-  h.run = RUN;
+  h.run = { ...RUN, at: 2 };
   await h.changed('/p');
   h.calls.length = 0;
   const press = (text) => { h.button(text).focus(); h.button(text).click(); };
@@ -421,7 +421,7 @@ test('what changed is listed with its change and the way back; a file changed si
 test('defects are offered once at the end, the severe ones ticked', async () => {
   const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: 'cut' }], before: [{ key: 'a', label: 'A', always: 1000 }], after: [{ key: 'a', label: 'A', always: 900 }] });
   assert.match(h.host.textContent, /1 finding applied, 0 skipped\. Nothing was committed\./);
-  assert.deepEqual(titles(h), ['What was done', 'Not accepted', 'Outside the project', 'Possible defects found on the way']);
+  assert.deepEqual(titles(h), ['What was done', 'What changed', 'Not accepted', 'Outside the project', 'Possible defects found on the way']);
   assert.equal(h.host.querySelector('[data-action="apply"]'), null);
   assert.deepEqual([...h.host.querySelectorAll('.pc-other input')].map((c) => c.checked), [true, false]);
   h.button('File 1 defect').click();
@@ -504,4 +504,110 @@ test('no findings is said, a refusal too, and a report elsewhere brings a notice
   h.run = RUN;
   await h.changed('/q');
   assert.deepEqual(h.calls.at(-1), ['toast', 'Project check · /q: 3 findings.']);
+});
+
+test('a run that did not finish says so, and nothing is taken for done', async () => {
+  const tried = (f) => (f.id === 'F3' ? f : { ...f, tried: { how: 'unsure' } });
+  const h = await setup({ ...RUN, state: 'stopped', accepted: ['F1', 'F2'], findings: RUN.findings.map(tried) });
+  const text = () => h.document.body.textContent;
+  assert.match(text(), /This run did not finish\. The session stopped before it said what became of the 2 findings you picked: some may be done/);
+  assert.ok(h.document.querySelector('.pc-run-head.pc-ask'), 'it stands out');
+  assert.match(h.host.steps.querySelector('[aria-current]').textContent, /Not finished/);
+  assert.match(text(), /Picked, but not confirmed/);
+  assert.match(text(), /The app knows of no changed file/);
+  assert.equal(h.document.querySelectorAll('.pc-finding input:checked').length, 0, 'none is ticked by itself');
+  assert.doesNotMatch(text(), /What was done/);
+
+  h.run = { ...RUN, state: 'stopped', findings: [], other: [] };
+  h.changed('/p');
+  await settle();
+  assert.match(text(), /The check did not finish\. .* no result, and nothing was changed/);
+  assert.equal(h.button('Keep the changes'), undefined);
+
+  h.run = { ...h.run, at: 9 };
+  h.show('/q');
+  await settle();
+  h.calls.length = 0;
+  h.changed('/p');
+  h.changed('/p');
+  await settle();
+  assert.deepEqual(h.calls.filter(([n]) => n === 'toast'), [['toast', 'Project check · /p: did not finish.']], 'said once');
+});
+
+test('the changes are kept after a look at what that means; what the session left open is the user\'s to say', async () => {
+  const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: 'ok' }], other: [] });
+  const of = (id, more) => ({ id, changed: [], back: [], lost: [], ...more });
+  h.changes = { files: [{ id: 'c1', name: 'A.md', kind: 'changed', state: 'applied' }], lost: ['B.md'], touched: [of('F1', { changed: ['A.md'] }), of('F2', { lost: ['B.md'] })] };
+  h.changed('/p');
+  await settle();
+  const text = () => h.document.body.textContent;
+  h.pending = true;
+  h.changed('/p');
+  await settle();
+  assert.equal(h.button('Keep the changes'), undefined, 'not while the app still notes them');
+  h.pending = false;
+  h.changed('/p');
+  await settle();
+  h.button('Keep the changes').click();
+  assert.match(text(), /1 finding is done and leaves the list, 1 stays open to be ticked again\. After this the files cannot be taken back here/);
+  assert.equal(h.calls.some(([n]) => n === 'keep'), false, 'asked first');
+  const { touched } = h.changes;
+  h.changes = { ...h.changes, touched: [of('F1', { back: ['A.md'] })] };
+  h.changed('/p');
+  await settle();
+  assert.match(text(), /0 findings are done and leave the list, 2 stay open to be ticked again\. A finding whose file you took back stays open/);
+  h.changes = { ...h.changes, touched };
+  h.changed('/p');
+  await settle();
+  h.document.querySelector('[data-action="keep-not"]').click();
+  assert.equal(h.document.querySelector('[data-action="keep-go"]'), null);
+
+  h.run = { ...RUN, state: 'stopped', accepted: ['F1', 'F2'], other: [], findings: RUN.findings.map((f) => (f.id === 'F3' ? f : { ...f, tried: { how: 'unsure' } })) };
+  h.changed('/p');
+  await settle();
+  h.button('Keep the changes').click();
+  const ticks = [...h.document.querySelectorAll('.pc-changes .pc-ask input')];
+  assert.deepEqual(ticks.map((t) => [t.dataset.id, t.checked]), [['keep-F1', false], ['keep-F2', false]], 'the app does not guess');
+  assert.deepEqual([...h.document.querySelectorAll('.pc-changes .pc-row .pc-hint')].map((e) => e.textContent), ['Changed: A.md', 'Changed, or possibly so: B.md']);
+  ticks[0].click();
+  assert.match(text(), /1 finding is done and leaves the list, 1 stays open/);
+  h.run = { ...RUN, closed: [{ id: 'F1', title: 'Plans' }], other: [], findings: [{ ...RUN.findings[1], tried: { how: 'unsure' } }, RUN.findings[2]] };
+  h.changes = null;
+  h.document.querySelector('[data-action="keep-go"]').click();
+  await settle();
+  assert.deepEqual(h.calls.filter(([n]) => n === 'keep'), [['keep', '/p', { done: ['F1'] }]]);
+  assert.match(text(), /1 done, 1 still open\. Tick what you want/);
+  assert.match(text(), /Not confirmed/);
+  assert.match(h.host.steps.querySelector('[aria-current]').textContent, /Your pick/);
+  assert.equal(h.document.querySelectorAll('.pc-finding input:checked').length, 0);
+  assert.match(h.document.querySelector('[data-action="closed"]').textContent, /1 done/);
+
+  h.run = { ...h.run, closed: [{ id: 'F1', title: 'Plans' }, { id: 'F2', title: 'p' }], findings: [] };
+  h.changed('/p');
+  await settle();
+  assert.match(text(), /2 findings are done\. Nothing is left open/);
+  assert.equal(h.host.steps.querySelectorAll('.pc-step-done').length, 4);
+});
+
+test('every round starts with nothing ticked and a closed panel; a refused one keeps the ticks', async () => {
+  const open = { ...RUN, other: [], at: 5, closed: [{ id: 'F9', title: 'x' }], round: 1, findings: RUN.findings.map((f) => (f.id === 'F1' ? { ...f, tried: { how: 'unsure' } } : f)) };
+  const h = await setup(open);
+  const show = async (run) => { h.run = run; h.changed('/p'); await settle(); };
+  const ticked = () => [...h.document.querySelectorAll('.pc-finding input:checked')].map((b) => b.dataset.id);
+  assert.deepEqual(ticked(), []);
+  h.document.querySelector('.pc-finding [data-id="F1"]').click();
+  const applying = { ...open, state: 'applying', accepted: ['F1'], round: 2 };
+  await show(applying);
+  await show(open);
+  assert.deepEqual(ticked(), ['F1'], 'the session did not take it');
+  await show(applying);
+  h.calls.length = 0;
+  await show({ ...applying, state: 'stopped' });
+  assert.deepEqual(ticked(), []);
+  h.button('Go on with the findings').click();
+  await show({ ...applying, round: 3 });
+  await show({ ...applying, state: 'stopped', round: 3 });
+  assert.equal(h.document.querySelector('[data-action="keep-go"]'), null, 'opened by the user alone');
+  await show(open);
+  assert.deepEqual(h.calls.filter(([n]) => n === 'toast').map(([, m]) => m), ['Project check · /p: did not finish.', 'Project check · /p: did not finish.'], 'once a round, and none for what the user kept');
 });

@@ -194,6 +194,15 @@ known to be new because the folders around the copied files were listed. A file 
 - While the findings are applied, a change of the user's own to one of these files cannot be told from the session's.
 - The copies lie in `check-changes/` in the data folder, those of the last applying per project. Older than 30 days they go at the next start or the next applying. A new check replaces the result, and with it the way back; the page says so.
 
+**Keeping the changes closes a round** (owner, 2026-12-28: after applying, the findings nobody had picked could only be reached by a new check). "Keep the changes" says first what it means and then closes what was done: those findings leave
+the list and stand in one folded line, and the copies are dropped, so nothing can be taken back there any more. Everything else can be ticked again and applied by the same session: what was not picked, what the session skipped, with
+its note, and what was done to a file the user took back. Nothing is ticked by itself in a later round, because the user has decided about these once. A finding in a file that has changed loses its line number, and the token
+figures start from what is measured now.
+
+**A run that did not finish says so** (owner, 2026-12-28: the user must not take what is there for a result). When the session ends before its report, the head stands out and says it did not finish and that some of the
+picked findings may be done, others half or not at all. The step is called "Not finished", and a notice says it where the page is not open. The app does not guess: each picked finding is marked "Not confirmed" and not ticked, and
+stays so through later rounds until the session reports on it. When the changes are kept, the user says which of them are done; beside each one stands which of its files changed. Applied again, the session is told to look first what is there already.
+
 **What is kept** is the last run of a project, as the settings row `projectCheck:<owner>` (`src/app/check-run.js`). There is no history and no comparison of runs.
 The user can discard it, after a question that names what is lost: the findings, defects that were not filed and the way to take changes back. The files stay, and what was chosen for the check is kept for the next one.
 A session that ends its turn without its report, or whose app was closed, leaves a stopped run; a late report still counts. Asked before each point, the session ends its turn with

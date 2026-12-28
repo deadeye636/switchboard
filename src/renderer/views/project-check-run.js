@@ -40,6 +40,7 @@
   let project = null;    // { path, label }
   let shown = null;      // the last answer of `projectCheck.state`
   let changed = null;    // what applying changed (`projectCheck.changes`), null while there is nothing to show
+  let pending = true;    // whether that is still to come
   const drafts = new Map(); // project path -> what the user picked for the run `draft.of` names
   let busy = false;      // a start or a send is on its way
   let error = '';
@@ -112,12 +113,16 @@
   const groupOf = (f) => f.group || (f.effort === 'large' ? 'larger' : 'now');
 
   function draftFor(run) {
-    // A run is drawn before it has findings; the pick starts with them.
-    const of = `${project.path}|${run.at}|${run.findings.length}`;
+    // A run is drawn before it has findings; the pick starts with them, and anew when what is open is not the same any more.
+    // A round that was applied begins with nothing ticked; while it goes on the pick stays, in case it is refused.
+    const of = `${project.path}|${run.at}|${(run.round || 0) - (underWay(run) ? 1 : 0)}|${run.findings.map((f) => f.id + (f.tried ? f.tried.how : '')).join()}`;
     let draft = drafts.get(project.path);
     if (!draft || draft.of !== of) {
-      draft = { of, way: WAYS[0][0], answers: {},
-        picked: new Set(run.findings.filter((f) => !f.outside && groupOf(f) === 'now').map((f) => f.id)), other: null, open: null, deciding: null, later: false, diffs: new Map(), ask: null, discard: false, reply: '' };
+      // Once the user has decided about the findings, none is ticked by itself again.
+      const first = !run.accepted && !run.closed;
+      const same = draft && draft.at === run.at ? { way: draft.way, answers: draft.answers, other: draft.other } : {};
+      draft = { of, at: run.at, way: WAYS[0][0], answers: {}, other: null, ...same,
+        picked: new Set(run.findings.filter((f) => first && !f.outside && groupOf(f) === 'now').map((f) => f.id)), open: null, deciding: null, later: false, diffs: new Map(), ask: null, discard: false, keep: null, closed: false, reply: '' };
       drafts.set(project.path, draft);
     }
     // While the user decides, a question must not hide: its finding starts open. Afterwards the results do, one line each.
@@ -301,6 +306,10 @@
     return box;
   }
 
+  // What became of a finding that is open again: the session ended without a word, it skipped it, or the user took its file back.
+  const TRIED = { unsure: 'Not confirmed', skipped: 'Skipped before', back: 'Taken back' };
+  const isUnsure = (run) => (f) => !!f.tried && f.tried.how === 'unsure' && !(run.results || []).some((r) => r.id === f.id);
+
   /** One line per finding: what is wrong, where, what it saves. The rest opens below it. */
   function findingCard(f, run, pick) {
     const card = make('div', 'pc-finding');
@@ -325,11 +334,13 @@
     head.addEventListener('click', () => { if (open) pick.open.delete(f.id); else pick.open.add(f.id); render(); });
     const where = make('div', 'pc-finding-where');
     if (result) where.appendChild(make('span', `pc-level ${result.done ? 'pc-level-done' : 'pc-level-depends'}`, result.done ? 'Done' : 'Skipped'));
+    else if (f.tried && !underWay(run)) where.appendChild(make('span', 'pc-level pc-level-depends', TRIED[f.tried.how]));
     if (GAINS[f.gain]) where.appendChild(make('span', `pc-level pc-gain-${f.gain}`, `${GAINS[f.gain]} · ${HELPS[f.helps] || ''}`));
     where.append(make('span', 'pc-tag', CHECKS[f.check] || f.check), place(f));
     if (!open && canApply(run) && isOpenQuestion(f, pick)) where.appendChild(make('span', 'pc-level pc-level-depends', 'Question'));
     main.append(head, where);
-    if (result && result.note) main.appendChild(make('p', 'pc-part-text', result.note));
+    const note = result ? result.note : f.tried && f.tried.note;
+    if (note) main.appendChild(make('p', 'pc-part-text', note));
     if (open) {
       const more = make('div', 'pc-finding-more');
       more.append(part('Why it matters', f.problem), part('Change', f.proposal));
@@ -347,9 +358,12 @@
   function findingGroups(run, pick) {
     const inside = run.findings.filter((f) => !f.outside);
     const taken = new Set(run.accepted || []);
+    const unsure = inside.filter(isUnsure(run));
+    const open = (group) => inside.filter((f) => groupOf(f) === group && !unsure.includes(f));
     const groups = canApply(run)
-      ? [['Quick and worth it', '', inside.filter((f) => groupOf(f) === 'now')], ['Worth it, but larger', 'Not ticked: each one is a decision of its own.', inside.filter((f) => groupOf(f) === 'larger')],
-        ['Can wait', 'Little gain, so not ticked.', inside.filter((f) => groupOf(f) === 'later'), true]]
+      ? [['Picked, but not confirmed', 'It is not known whether these are done.', unsure],
+        ['Quick and worth it', '', open('now')], ['Worth it, but larger', 'Not ticked: each one is a decision of its own.', open('larger')],
+        ['Can wait', 'Little gain, so not ticked.', open('later'), true]]
       : [[run.state === 'done' ? 'What was done' : 'Accepted', '', inside.filter((f) => taken.has(f.id))], ['Not accepted', '', inside.filter((f) => !taken.has(f.id))]];
     groups.push(['Outside the project', 'Only shown. A change there affects your other projects too.', run.findings.filter((f) => f.outside)]);
     return groups.filter(([, , list]) => list.length).map(([title, hint, list, folded]) => {
@@ -503,17 +517,24 @@
   }
 
   /** Every file that is another one than before, with its change and the way back. */
-  function changesPart(pick) {
-    if (!changed || !(changed.files.length || changed.lost.length)) return [];
-    const { files, lost } = changed;
+  function changesPart(run, pick) {
+    if (!run.accepted || works(run) || pending) return [];
+    const { files, lost } = changed || { files: [], lost: [] };
     const box = make('section', 'pc-card pc-changes');
     const head = make('div', 'pc-card-head');
     head.appendChild(make('h2', 'pc-card-title', 'What changed'));
+    const does = make('div', 'pc-card-does');
     if (files.length) {
       const back = files.some((f) => f.state !== 'back');
-      head.appendChild(takeButton(back ? 'Take back all' : 'Put all changes back', 'all', { ids: null, back }, pick));
+      does.appendChild(takeButton(back ? 'Take back all' : 'Put all changes back', 'all', { ids: null, back }, pick));
     }
+    const go = button(keepText(), () => { pick.keep = pick.keep || new Set(); pick.discard = false; render(); }, { main: !canApply(run) });
+    go.dataset.action = 'keep';
+    does.appendChild(go);
+    head.appendChild(does);
     box.appendChild(head);
+    if (pick.keep) box.appendChild(keepPart(run, pick));
+    if (!files.length && !lost.length) box.appendChild(make('p', 'pc-hint', 'The app knows of no changed file.'));
     if (pick.ask) {
       const { names, ...choice } = pick.ask;
       const ask = make('div', 'pc-ask');
@@ -528,6 +549,72 @@
     }
     box.append(...files.map((f) => changeRow(f, pick)));
     if (lost.length) box.appendChild(make('p', 'pc-hint pc-lost', `Changed, or possibly so. There is no copy from before, so take these back by hand: ${lost.join(', ')}.`));
+    return [box];
+  }
+
+  const keepText = () => (changed && changed.files.length ? 'Keep the changes' : 'Go on with the findings');
+  // Main says which changed files are whose (`touched`), so the page and the keeping cannot tell it differently.
+  const touchedBy = (f) => (changed && changed.touched.find((t) => t.id === f.id)) || { changed: [], back: [], lost: [] };
+  function touchedText(f) {
+    if (!changed) return 'No changed file is known';
+    const { changed: now, back, lost } = touchedBy(f);
+    const said = [now.length ? `Changed: ${now.join(', ')}` : '', back.length ? `Taken back: ${back.join(', ')}` : '', lost.length ? `Changed, or possibly so: ${lost.join(', ')}` : ''].filter(Boolean);
+    return said.join(' · ') || 'None of its files changed';
+  }
+
+  /** Before the changes are kept: what leaves the list, and what the user has to say because the session did not. */
+  function keepPart(run, pick) {
+    const inside = run.findings.filter((f) => !f.outside);
+    const unsure = inside.filter(isUnsure(run));
+    const isDone = (f) => run.results.some((r) => r.id === f.id && r.done) || (unsure.includes(f) && pick.keep.has(f.id));
+    const reopened = inside.some((f) => isDone(f) && touchedBy(f).back.length);
+    const done = inside.filter((f) => isDone(f) && !touchedBy(f).back.length).length;
+    const left = inside.length - done;
+    const box = make('div', 'pc-ask');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', keepText());
+    if (unsure.length) {
+      box.append(make('p', 'pc-question', 'Which of these are done? The session did not say.'));
+      for (const f of unsure) {
+        const row = make('label', 'pc-row');
+        const tick = make('input');
+        tick.type = 'checkbox';
+        tick.checked = pick.keep.has(f.id);
+        tick.dataset.id = `keep-${f.id}`;
+        tick.addEventListener('change', () => { if (tick.checked) pick.keep.add(f.id); else pick.keep.delete(f.id); render(); });
+        row.append(tick, make('span', 'pc-text', titleOf(f)), make('span', 'pc-hint', touchedText(f)));
+        box.appendChild(row);
+      }
+    }
+    box.appendChild(make('p', 'pc-hint', [`${count(done, 'finding is', 'findings are')} done and leave${done === 1 ? 's' : ''} the list${left ? `, ${left} stay${left === 1 ? 's' : ''} open to be ticked again` : ', none stays open'}.`,
+      reopened ? 'A finding whose file you took back stays open.' : '', changed && changed.files.length ? 'After this the files cannot be taken back here any more.' : ''].filter(Boolean).join(' ')));
+    const row = make('div', 'pc-start-row');
+    const go = button(keepText(), () => during(async () => {
+      const res = await window.api.projectCheck.keep(project.path, { done: [...pick.keep] });
+      if (res && res.ok) {
+        pick.keep = null;
+        window.measureProjectCheck(); // the next round starts from what is there now
+      }
+      return res;
+    }), { main: true });
+    go.dataset.action = 'keep-go';
+    const not = button('Not yet', () => { pick.keep = null; render(); });
+    not.dataset.action = 'keep-not';
+    row.append(go, not);
+    box.appendChild(row);
+    return box;
+  }
+
+  /** What earlier rounds of this check finished, in one line. */
+  function closedPart(run, pick) {
+    if (!run.closed || !run.closed.length) return [];
+    const box = make('details', 'pc-card');
+    const head = make('summary', 'pc-card-head');
+    head.dataset.action = 'closed';
+    head.append(make('h2', 'pc-card-title', `${run.closed.length} done`));
+    box.open = pick.closed;
+    box.addEventListener('toggle', () => { pick.closed = box.open; });
+    box.append(head, ...run.closed.map((c) => make('p', 'pc-part-text', c.title)));
     return [box];
   }
 
@@ -548,6 +635,9 @@
     return box;
   }
 
+  /** The session ended before it said what it was to say. The user must not take what is there for a result. */
+  const unfinished = (run) => run.state === 'stopped' && (!run.findings.length || !!run.accepted);
+
   function sayState(run) {
     const { findings, state } = run;
     if (works(run) && waits(run)) return answersHere(run) ? 'The session waits for your answer.' : 'The session waits for you. It goes on when you have answered there.';
@@ -555,10 +645,18 @@
     if (state === 'running') return 'The session is reading the project. You can leave this page; you are told when it is done.';
     if (state === 'applying') return `The session is working on ${count(run.accepted.length, 'finding', 'findings')}. You are asked here before it deletes a file or runs a command.`;
     if (state === 'done') return `${count(run.results.filter((r) => r.done).length, 'finding', 'findings')} applied, ${run.results.filter((r) => !r.done).length} skipped. Nothing was committed.`;
+    if (unfinished(run)) {
+      if (!findings.length) return 'The check did not finish. The session stopped before it reported, so there is no result, and nothing was changed. You can start it again below.';
+      const some = run.accepted.length === 1 ? 'the finding you picked: it may be done, only half or not at all.' : `the ${run.accepted.length} findings you picked: some may be done, others only half or not at all.`;
+      return `This run did not finish. The session stopped before it said what became of ${some} Look at what changed before you go on.`;
+    }
+    if (run.closed && state === 'reported') {
+      const left = findings.filter((f) => !f.outside).length;
+      return left ? `${run.closed.length} done, ${left} still open. Tick what you want and apply it. Until then nothing is changed.` : `${count(run.closed.length, 'finding is', 'findings are')} done. Nothing is left open.`;
+    }
     if (onlyShown(run) && !run.accepted) return `${count(findings.length, 'finding', 'findings')}, all outside the project, so they are only shown here.`;
     if (state === 'reported') return findings.length ? `${count(findings.length, 'finding', 'findings')}, sorted by what they bring. Tick what you want and apply it. Until then nothing is changed.` : 'Nothing to do. The setup fits.';
-    if (findings.length) return run.accepted ? `The session stopped before it said what became of the findings.${canApply(run) ? ' You can apply them again.' : ''}` : 'These are the findings of the last check.';
-    return 'The session stopped without a report.';
+    return 'These are the findings of the last check.';
   }
 
   /**
@@ -675,12 +773,12 @@
   /** Where the check stands, in the page's head. */
   function drawSteps(run) {
     let at = 1;
-    if (run && run.state === 'done') at = STEPS.length;
+    if (run && (run.state === 'done' || (run.state === 'reported' && run.closed && !run.findings.some((f) => !f.outside)))) at = STEPS.length;
     else if (run && (run.state === 'applying' || run.state === 'waiting' || run.accepted)) at = 3;
     else if (run && (run.state === 'reported' || run.findings.length)) at = 2;
     const over = run && run.state === 'reported' && (!run.findings.length || onlyShown(run)); // nothing to do: no step is waiting
     host.steps.classList.toggle('pc-works', works(run) && !waits(run));
-    const now = works(run) && waits(run) ? 'Your answer' : { running: 'Checking' }[run && run.state] || (at === 3 && run.state === 'stopped' ? 'Stopped' : '');
+    const now = works(run) && waits(run) ? 'Your answer' : { running: 'Checking' }[run && run.state] || (run && unfinished(run) ? 'Not finished' : '');
     host.steps.replaceChildren(...STEPS.map((names, i) => {
       const current = i === at && !over;
       const name = current ? now || names[1] : names[i < at ? 2 : 0];
@@ -726,8 +824,9 @@
         halt.dataset.action = 'stop';
         head.append(sign, said, show, halt);
       } else {
+        if (unfinished(run)) head.classList.add('pc-ask');
         head.append(state, show);
-        const drop = button('Discard the result', () => { pick.discard = true; render(); });
+        const drop = button('Discard the result', () => { pick.discard = true; pick.keep = null; render(); });
         drop.dataset.action = 'discard';
         head.appendChild(drop);
       }
@@ -738,7 +837,7 @@
       // First what became of the findings, then the files, then the rest.
       const groups = findingGroups(run, pick);
       if (!canApply(run)) body.push(...groups.splice(0, 1));
-      body.push(...changesPart(pick), ...groups);
+      body.push(...changesPart(run, pick), ...groups, ...closedPart(run, pick));
       if (canApply(run) && run.findings.some((f) => !f.outside)) body.push(applyRow(run, pick));
       if (run.other.length && !underWay(run) && (!canApply(run) || !pick.picked.size)) body.push(otherPart(run, pick));
     }
@@ -767,7 +866,8 @@
     const all = (attr) => [host, ...(form ? [form] : [])].flatMap((el) => [...el.querySelectorAll(attr)]);
     const again = key ? all(`[data-${key}]`).find((el) => el.dataset[key] === name)
       // The question is answered and its buttons are gone.
-      || (key === 'take' && all('[data-take="all"]')[0]) || (/^discard|^stop$/.test(name) && all('[data-action="discard"], [data-action="start"]')[0]) : null;
+      || (key === 'take' && all('[data-take="all"]')[0]) || (/^discard|^stop$/.test(name) && all('[data-action="discard"], [data-action="start"]')[0])
+      || (/^keep/.test(name) && all('[data-action="keep"], .pc-finding input, [data-action="closed"], [data-action="later"]').find((el) => el.tagName === 'SUMMARY' || !el.closest('details:not([open])'))) : null;
     held = again && again.disabled ? [key, name] : null;
     if (onCard && host.contains(onCard) && document.activeElement !== onCard) onCard.focus({ preventScroll: true });
     if (again && document.activeElement !== again) {
@@ -783,17 +883,22 @@
     try { res = await window.api.projectCheck.state(project.path); } catch { /* said below */ }
     if (ticket !== asked) return;
     let files = null;
+    let open = true;
     let does = null;
     if (res && res.ok && works(res.run)) {
       try { does = await window.api.projectCheck.activity(project.path, known()); } catch { /* the next one tells */ }
       if (ticket !== asked) return;
     }
     if (res && res.ok && res.run && res.run.accepted && !underWay(res.run)) {
-      try { files = (await window.api.projectCheck.changes(project.path)).changes || null; } catch { /* then there is no list */ }
+      let known = null;
+      try { known = await window.api.projectCheck.changes(project.path); } catch { /* then there is no list */ }
+      files = (known && known.changes) || null;
+      open = !known || !known.ok || !!known.pending;
       if (ticket !== asked) return;
     }
     shown = res && res.ok ? res : { target: null, run: null };
     changed = files;
+    pending = open;
     takeActivity(does);
     if (!res || !res.ok) { error = (res && res.reason) || 'The last check could not be read.'; errorAt = ''; }
     // Built anew when a backend came or went, and when the result did: the form says which one it runs on, or how to get one.
@@ -827,20 +932,28 @@
     return host;
   }
 
+  const told = new Map(); // project -> the round whose end without a result was said
+
   window.api.projectCheck?.onChanged(async (projectPath) => {
     const here = project && project.path === projectPath && host && host.isConnected && host.offsetParent !== null;
     if (project && project.path === projectPath && host) await refresh();
     if (here) {
-      if (shown && shown.run && shown.run.after.length) window.measureProjectCheck(); // the figures below are from before
+      if (shown && shown.run && (shown.run.after.length || (unfinished(shown.run) && shown.run.accepted))) window.measureProjectCheck(); // the figures are from before
       return;
     }
     let run = null;
     try { ({ run } = await window.api.projectCheck.state(projectPath)); } catch { return; }
-    if (!run || !['reported', 'done'].includes(run.state) || run.after.length) return;
+    if (run && run.state === 'reported' && run.closed) return; // the user's own doing, not a result
+    if (!run || run.after.length || !(['reported', 'done'].includes(run.state) || unfinished(run))) return;
+    if (unfinished(run)) { // main says more than once that a run has ended
+      const round = `${run.at}|${run.round || 0}`;
+      if (told.get(projectPath) === round) return;
+      told.set(projectPath, round);
+    }
     const group = findProjectGroup(window.sidebarProjects || [], projectPath);
     const label = group ? (group.displayName || window.sidebarShortName(projectPath)) : window.sidebarShortName(projectPath);
     showControlToast({
-      message: run.state === 'done' ? `Project check · ${label}: applied.` : `Project check · ${label}: ${count(run.findings.length, 'finding', 'findings')}.`,
+      message: unfinished(run) ? `Project check · ${label}: did not finish.` : run.state === 'done' ? `Project check · ${label}: applied.` : `Project check · ${label}: ${count(run.findings.length, 'finding', 'findings')}.`,
       actionLabel: 'Show', onAction: () => window.openProjectCheck(projectPath, label),
     });
   });

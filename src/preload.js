@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('api', {
     activity: (projectPath, known) => ipcRenderer.invoke('project-check-activity', projectPath, known),
     answer: (projectPath, answer) => ipcRenderer.invoke('project-check-answer', projectPath, answer),
     stop: (projectPath) => ipcRenderer.invoke('project-check-stop', projectPath),
+    keep: (projectPath, choice) => ipcRenderer.invoke('project-check-keep', projectPath, choice),
     discard: (projectPath) => ipcRenderer.invoke('project-check-discard', projectPath),
     onChanged: (callback) => { ipcRenderer.on('project-check-changed', (_event, projectPath) => callback(projectPath)); },
   },

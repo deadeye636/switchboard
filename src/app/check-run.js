@@ -23,6 +23,7 @@ const { checkPrompt, applyPrompt, recordPrompt, MODES, AREAS, ISSUES, LEVELS, FO
 let ctx = null;
 const prepared = new Map(); // owner -> { before, choice, loaders } of the run that is about to start
 const noting = new Map();   // owner -> the work of noting what applying changed
+const acting = new Set();   // owners whose files or result a click is working on right now (`alone`)
 const live = new Map();     // terminal tag -> { owner, projectPath, busy, skip, observer, applying, sessionId, own, copying, copied, named, busyAt, filing, filed, held, stopping }
 
 /**
@@ -34,6 +35,7 @@ function init(context) {
   ctx = context;
   prepared.clear();
   noting.clear();
+  acting.clear();
   live.clear();
 }
 
@@ -108,7 +110,11 @@ function lastRun(owner) {
   if (!run) return null;
   const up = ctx.isRunning(run.sessionId);
   const rec = recOf(run);
-  return { ...run, up, filing: !!(up && rec && rec.filing), state: !up && UNDER_WAY.includes(run.state) ? 'stopped' : run.state };
+  const state = !up && UNDER_WAY.includes(run.state) ? 'stopped' : run.state;
+  // Applying ended without the session's word: nobody knows which of the accepted ones are done.
+  const open = state === 'stopped' && run.accepted ? run.accepted : [];
+  const findings = run.findings.map((f) => (open.includes(f.id) ? { ...f, tried: { how: 'unsure' } } : f));
+  return { ...run, findings, up, filing: !!(up && rec && rec.filing), state };
 }
 
 /** What the user chose last, also when that run was discarded; null before the first one. */
@@ -175,6 +181,7 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
   };
   rec.own = own;
   const gone = { ok: false, text: 'This check was discarded, or a newer check of this project has replaced it. Stop here.' };
+  const closedRound = { ok: false, text: 'The user has closed this round and decides what comes next. Stop here and end your turn with one sentence.' };
   const numbered = (list, from, prefix) => list.map((x, i) => ({ ...x, id: `${prefix}${from + i + 1}` }));
   // One the session names again is the same defect, not a second one.
   const defects = (run, list) => {
@@ -200,6 +207,7 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
       }
       const run = own();
       if (!run) return gone;
+      if (run.closed && !run.accepted) return closedRound;
       if (run.accepted) return { ok: false, text: 'The findings were handed over already. Use reportResult for what became of them.' };
       // A second list would replace the one the user is picking from, and forget which defects were recorded.
       // An empty one takes nothing away: the user sees "nothing to do" until the real list comes.
@@ -217,6 +225,7 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
       for (const name of files) if (!await isOutside(projectPath, name)) inside.push(name);
       const run = own();
       if (!run) return gone;
+      if (run.closed && !run.accepted) return closedRound;
       if (!run.accepted || run.state === 'done') return { ok: false, text: 'Nothing is being applied. Hand findings over with reportFindings.' };
       const known = new Set(run.accepted);
       const rows = results.filter((r) => known.has(r.id));
@@ -377,9 +386,9 @@ async function apply(projectPath, choice) {
   if (mode === 'clarify-first' && accepted.some((f) => f.question && !f.answer)) return { ok: false, reason: 'A selected finding still has an open question.' };
   const rec = recOf(run);
   if (!rec) return { ok: false, reason: 'The session of this check is not running. Open it first.' };
-  if (rec.copying) return { ok: false, reason: 'The findings are being applied already.' };
+  if (rec.copying || acting.has(owner)) return { ok: false, reason: 'The findings are being applied already.' };
   // Without the copies nothing could be taken back, so nothing is applied either.
-  const copies = { owner, at: run.at };
+  const copies = copiesOf(owner, run);
   rec.copying = true;
   try {
     await noting.get(owner);
@@ -392,10 +401,11 @@ async function apply(projectPath, choice) {
   const before = stored(owner);
   if (!before || before.at !== run.at || lastRun(owner).state !== run.state) return { ok: false, reason: 'There are no findings to apply.' };
   rec.copied = copies;
+  rec.before = before;
   rec.named = [];
   rec.skip = rec.busy;
   save(owner, {
-    ...before, state: 'applying', mode, accepted: accepted.map((f) => f.id), results: [],
+    ...before, findings: run.findings, round: (before.round || 0) + 1, state: 'applying', mode, accepted: accepted.map((f) => f.id), results: [],
     other: before.other.map((o) => ({ ...o, left: Array.isArray(left) && left.includes(o.id) })), // unticked, so not to be filed by itself
   });
   const may = mode === 'ask-each' ? [] : accepted;
@@ -440,27 +450,45 @@ async function record(projectPath, ids) {
   return res;
 }
 
+// The copies of this round. Each keeping begins a new one, so that what was kept can never be taken back by a later one.
+const copiesOf = (owner, run) => ({ owner, at: run.at + (run.kept || 0) });
+
+/** One click at a time on the files and the result of a check, whichever window it comes from. */
+const alone = (work) => async (projectPath, choice) => {
+  const owner = ownerOf(projectPath);
+  if (acting.has(owner)) return { ok: false, reason: 'Another click is still being carried out. Try again in a moment.' };
+  acting.add(owner);
+  try { return await work(projectPath, choice); } finally { acting.delete(owner); }
+};
+
 /** The run whose changes may be looked at and taken back, or why not. */
 function settled(projectPath) {
   const owner = ownerOf(projectPath);
   const run = lastRun(owner);
   if (!run) return { reason: 'There is no result any more.' };
-  const busy = UNDER_WAY.includes(run.state) || noting.has(owner) || [...live.values()].some((rec) => rec.owner === owner && (rec.copying || (rec.copied && rec.copied.at === run.at)));
-  return busy ? { reason: 'Wait until the session has finished, or end it.' } : { run, of: { owner, at: run.at } };
+  const busy = UNDER_WAY.includes(run.state) || noting.has(owner) || [...live.values()].some((rec) => rec.owner === owner && (rec.copying || (rec.copied && rec.copied.at === copiesOf(owner, run).at)));
+  return busy ? { reason: 'Wait until the session has finished, or end it.' } : { run, of: copiesOf(owner, run) };
 }
 
-/** What applying changed: `{ ok, changes }`, null while it is not known or when nothing changed. */
+/** Which of the changed files belong to this finding, by its `file` and its `files`: changed, put back since, or changed without a copy. */
+function touchedBy(f, { files, lost }, projectPath) {
+  const own = [f.file, ...(f.files || [])].map((name) => path.resolve(projectPath, name));
+  const among = (names) => names.filter((name) => own.some((file) => sameSpelling(file, path.resolve(projectPath, name))));
+  return { id: f.id, changed: among(files.filter((c) => c.state !== 'back').map((c) => c.name)), back: among(files.filter((c) => c.state === 'back').map((c) => c.name)), lost: among(lost) };
+}
+
+/** What applying changed: `{ ok, changes }`, null when nothing did, and with `pending` while that is not known yet. */
 async function changesOf(projectPath) {
-  const { of } = settled(projectPath);
-  if (!of) return { ok: true, changes: null };
+  const { run, of } = settled(projectPath);
+  if (!of) return { ok: true, changes: null, pending: true };
   let found = await changes.list(of);
   if (found && !found.finished) {
     // The app was closed while the findings were being applied. Asked again: an applying may have begun meanwhile.
-    if (!settled(projectPath).of) return { ok: true, changes: null };
+    if (!settled(projectPath).of) return { ok: true, changes: null, pending: true };
     await changes.finish(of, { late: found.mark });
     found = await changes.list(of);
   }
-  return { ok: true, changes: found };
+  return { ok: true, changes: found && { ...found, touched: run.findings.map((f) => touchedBy(f, found, projectPath)) } };
 }
 
 const changeDiff = async (projectPath, id) => {
@@ -469,7 +497,7 @@ const changeDiff = async (projectPath, id) => {
 };
 
 /** Put files back to before the check, or forward again (`check-changes.js` `take`), and measure what every session loads now. */
-async function takeBack(projectPath, choice) {
+const takeBack = alone(async (projectPath, choice) => {
   const { run, of, reason } = settled(projectPath);
   if (!of) return { ok: false, reason };
   const { ids, back, token } = choice && typeof choice === 'object' ? choice : {};
@@ -481,7 +509,7 @@ async function takeBack(projectPath, choice) {
   const now = stored(of.owner);
   if (after && now && now.at === run.at) save(of.owner, { ...now, after });
   return res;
-}
+});
 
 /** The run the session works on right now and what the runtime says about it, or null. */
 function atWork(projectPath) {
@@ -566,7 +594,7 @@ async function stop(projectPath) {
     if (run.state === 'applying') {
       wrapUp(rec, { unsent: true });
       leave(rec);
-      save(owner, { ...stored(owner), state: 'stopped' });
+      save(owner, rec.before); // the session never got them, so nothing is in doubt
     }
   } else {
     rec.stopping = true; // the end of this turn is the end, not a pause between two points
@@ -581,14 +609,48 @@ async function stop(projectPath) {
 }
 
 /** Forget the last run: its findings, its defects and the way to take its changes back. The files stay as they are, and so does the choice. */
-async function discard(projectPath) {
+const discard = alone(async (projectPath) => {
   const { run, of, reason } = settled(projectPath);
   if (!of) return { ok: false, reason };
   if (run.filing) return { ok: false, reason: 'Wait until the session has filed the defects, or stop it.' };
   save(of.owner, { choice: run.choice });
   await changes.drop(of);
   return { ok: true };
-}
+});
+
+/**
+ * The user keeps what applying changed. What was done is closed, the copies go, and everything else can be picked again: what was skipped,
+ * what was never accepted, and what was done to a file the user took back. `done` are the ids the user says are done among those the
+ * session left without a word (`tried.how` is `unsure`); any other one of these stays open and marked.
+ */
+const keep = alone(async (projectPath, choice) => {
+  const { run, of, reason } = settled(projectPath);
+  if (!of) return { ok: false, reason };
+  if (run.filing) return { ok: false, reason: 'Wait until the session has filed the defects, or stop it.' };
+  if (!run.accepted) return { ok: false, reason: 'Nothing was applied yet.' };
+  const said = choice && typeof choice === 'object' && Array.isArray(choice.done) ? choice.done : [];
+  const found = (await changesOf(projectPath)).changes || { files: [], lost: [] };
+  const moved = (f) => { const t = touchedBy(f, found, projectPath); return t.changed.length + t.back.length + t.lost.length > 0; };
+  const closed = [...(run.closed || [])];
+  const findings = [];
+  for (const { tried, ...f } of run.findings) {
+    const result = run.results.find((r) => r.id === f.id);
+    const done = result ? result.done : !!tried && tried.how === 'unsure' && said.includes(f.id);
+    if (done && !touchedBy(f, found, projectPath).back.length) { closed.push({ id: f.id, title: f.title || f.problem }); continue; }
+    const now = done ? { how: 'back' } : result ? { how: 'skipped', note: result.note } : tried;
+    // Its line was counted before the file changed.
+    findings.push({ ...f, ...(now ? { tried: now } : {}), line: moved({ file: f.file }) ? null : f.line });
+  }
+  let before = run.after.length ? run.after : run.before;
+  try { before = totalsOf(await ctx.measure(projectPath)); } catch (err) { ctx.log.warn(`[check-run] not measured again: ${err && err.name}`); }
+  // Measuring took a moment: a click elsewhere may have begun something, or discarded the run.
+  const now = settled(projectPath);
+  if (!now.of || now.run.at !== run.at || now.run.state !== run.state || now.run.filing) return { ok: false, reason: 'The result has changed meanwhile. Look at it again.' };
+  const { accepted, mode, ...rest } = stored(of.owner);
+  save(of.owner, { ...rest, state: 'reported', kept: (rest.kept || 0) + 1, findings, closed, results: [], before, after: [] });
+  await changes.drop(of);
+  return { ok: true };
+});
 
 function registerIpc(ipcMain) {
   const on = (channel, fn, failure) => ipcMain.handle(channel, async (_e, projectPath, arg) => {
@@ -603,8 +665,9 @@ function registerIpc(ipcMain) {
   on('project-check-activity', activity, 'What the session does could not be read.');
   on('project-check-answer', answer, 'The answer did not reach the session.');
   on('project-check-stop', stop, 'The session could not be stopped.');
+  on('project-check-keep', keep, 'The changes could not be kept.');
   on('project-check-discard', discard, 'The result could not be discarded.');
   on('project-check-record', record, 'The defects could not be recorded.');
 }
 
-module.exports = { init, registerIpc, stateOf, prepare, isCheck, forSession, track, apply, record, changesOf, changeDiff, takeBack, discard, activity, answer, stop, ASK_FIELDS };
+module.exports = { init, registerIpc, stateOf, prepare, isCheck, forSession, track, apply, record, changesOf, changeDiff, takeBack, keep, discard, activity, answer, stop, ASK_FIELDS };
