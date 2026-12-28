@@ -402,3 +402,156 @@ test('deleting a STORED template still reaches the store', async () => {
   await window.backendsPanel.commitTemplates();
   assert.deepEqual(calls.deleted, ['ds'], 'the cancel-out must not swallow a real delete');
 });
+
+// --- the app's tool groups (#970) ----------------------------------------------------------------
+//
+// Under a tool toggle lies Switchboard's global switch, not the descriptor's `false`. A page shows what applies
+// and stores nothing until somebody takes the option over.
+
+const TOOLED = {
+  id: 'tooled', label: 'Tooled', status: 'ready', isProfile: false, enabled: true, colour: 'codex', monogram: 'T',
+  configFields: [
+    { id: 'sshTools', label: 'SSH tools', type: 'toggle', default: false },
+    { id: 'verbose', label: 'Verbose', type: 'toggle', default: true },
+  ],
+};
+
+async function mountTooled({ app = {}, stored = {}, own = null, profiles = [], list = [TOOLED] } = {}) {
+  const dom = new JSDOM('<!DOCTYPE html><body><div id="root"></div></body>', { url: 'http://localhost/', runScripts: 'outside-only' });
+  const { window } = dom;
+  window.api = {
+    backends: { list: async () => ({ backends: list, defaultLaunchTarget: 'tooled' }) },
+    profiles: { list: async () => ({ profiles }), validate: async (p) => ({ ok: true, profile: p }) },
+    checkEnvRefs: async () => ({}),
+  };
+  window.renderBackendIcon = () => window.document.createElement('span');
+  window.CSS = { escape: (s) => String(s).replace(/([^\w-])/g, '\\$1') };
+  for (const f of ['shared/backend-modes.js', 'renderer/lib/model-choices.js', 'renderer/panels/backends-panel.js']) {
+    vm.runInContext(fs.readFileSync(path.join(SRC_DIR, f), 'utf8'), dom.getInternalVMContext(), { filename: f });
+  }
+  const root = window.document.getElementById('root');
+  const isProject = own !== null;
+  const settings = { backendDefaults: isProject ? own : stored };
+  const switches = { ...app };
+  await window.backendsPanel.mount(root, {
+    isProject, settings, globalDefaults: stored, appToolDefaults: () => switches,
+    fieldValue: (key, fallback) => (settings[key] !== undefined ? settings[key] : fallback),
+  });
+  return { window, root, switches };
+}
+
+function toggleInherit(page, opt, ticked) {
+  const cb = cbFor(page, opt);
+  cb.checked = ticked;
+  fire(cb, 'change');
+}
+const labelOf = (cb) => cb.closest('label').textContent.trim();
+
+test('#970: an unset tool toggle reads "Use the global setting" and shows the switch; other fields are as before', async () => {
+  for (const on of [true, false]) {
+    const { window, root } = await mountTooled({ app: on ? { sshTools: true, verbose: false } : {} });
+    const page = openPage(window, root, 'tooled');
+    assert.equal(labelOf(cbFor(page, 'sshTools')), 'Use the global setting');
+    assert.equal(cbFor(page, 'sshTools').checked, true);
+    assert.equal(inputFor(page, 'sshTools').disabled, true);
+    assert.equal(inputFor(page, 'sshTools').checked, on);
+    assert.equal(labelOf(cbFor(page, 'verbose')), "Use the backend's default");
+    assert.equal(inputFor(page, 'verbose').checked, true, 'not a tool group: its own default, whatever the blob says');
+    assert.deepEqual(savedDefaults(window, root), {}, 'saving without touching stores nothing');
+  }
+});
+
+test('#970: taking a tool toggle over starts at the shown value and stores it, in both directions', async () => {
+  for (const on of [true, false]) {
+    const { window, root } = await mountTooled({ app: { sshTools: on } });
+    const page = openPage(window, root, 'tooled');
+    toggleInherit(page, 'sshTools', false);
+    assert.deepEqual(savedDefaults(window, root), { tooled: { sshTools: on } });
+    const input = inputFor(page, 'sshTools');
+    input.checked = !on;
+    fire(input, 'change');
+    assert.deepEqual(savedDefaults(window, root), { tooled: { sshTools: !on } });
+    toggleInherit(page, 'sshTools', true);
+    assert.equal(input.checked, on, 'handed back, the control shows what applies again');
+    assert.deepEqual(savedDefaults(window, root), {});
+  }
+});
+
+test('#970: a changed switch reaches a drawn page; a stored value keeps its own', async () => {
+  const { window, root, switches } = await mountTooled({ stored: {} });
+  const page = openPage(window, root, 'tooled');
+  switches.sshTools = true;
+  window.backendsPanel.refreshAppTools();
+  assert.equal(inputFor(page, 'sshTools').checked, true);
+  assert.deepEqual(savedDefaults(window, root), {});
+
+  const kept = await mountTooled({ stored: { tooled: { sshTools: false } } });
+  const keptPage = openPage(kept.window, kept.root, 'tooled');
+  kept.switches.sshTools = true;
+  kept.window.backendsPanel.refreshAppTools();
+  assert.equal(inputFor(keptPage, 'sshTools').checked, false);
+  toggleInherit(keptPage, 'sshTools', true);
+  assert.equal(inputFor(keptPage, 'sshTools').checked, true, 'and takes the new switch once handed back');
+});
+
+test('#970: a project page shows the switch under the global backend value, and stores nothing untouched', async () => {
+  for (const [app, stored, shown] of [
+    [true, {}, true], [false, {}, false],
+    [true, { tooled: { sshTools: false } }, false], [false, { tooled: { sshTools: true } }, true],
+  ]) {
+    const { window, root } = await mountTooled({ app: { sshTools: app }, stored, own: {} });
+    assert.equal(inputFor(root, 'sshTools').checked, shown, `app=${app} stored=${JSON.stringify(stored)}`);
+    assert.deepEqual(plain(window.backendsPanel.readProjectDefaults(root)), {});
+    toggleInherit(root, 'sshTools', false);
+    assert.deepEqual(plain(window.backendsPanel.readProjectDefaults(root)), { tooled: { sshTools: shown } });
+    inputFor(root, 'sshTools').checked = !shown;
+    fire(inputFor(root, 'sshTools'), 'change');
+    toggleInherit(root, 'sshTools', true);
+    assert.equal(inputFor(root, 'sshTools').checked, shown);
+  }
+});
+
+test('#970: a project page of a template shows the base\'s cascade, and what the template sets itself on top', async () => {
+  for (const [app, stored, own, options, shown] of [
+    [true, {}, {}, {}, true],
+    [true, { tooled: { sshTools: false } }, {}, {}, false],
+    [false, { tooled: { sshTools: false } }, { tooled: { sshTools: true } }, {}, true],
+    [false, {}, {}, { sshTools: true }, true],
+    [true, { tooled: { sshTools: true } }, {}, { sshTools: false }, false],
+  ]) {
+    const tpl = { ...TOOLED, id: 'tpl', label: 'Tpl', isProfile: true, baseId: 'tooled', templateOptions: options };
+    const { window, root } = await mountTooled({ app: { sshTools: app }, stored, own, list: [TOOLED, tpl], profiles: [{ id: 'tpl', name: 'Tpl', backendId: 'tooled', options }] });
+    const input = root.querySelector('.backend-default-input[data-backend="tpl"][data-opt="sshTools"]');
+    assert.ok(input, 'the template has a pane');
+    assert.equal(input.checked, shown, JSON.stringify({ app, stored, own, options }));
+    assert.deepEqual(plain(window.backendsPanel.readProjectDefaults(root)), own, 'untouched stores nothing new');
+  }
+});
+
+test('#970: the template editor shows the base\'s cascade for an unset tool toggle and stores only what is taken over', async () => {
+  for (const [app, stored, shown] of [
+    [true, {}, true], [false, {}, false],
+    [true, { tooled: { sshTools: false } }, false], [false, { tooled: { sshTools: true } }, true],
+  ]) {
+    const seed = { id: 'tpl', name: 'Tpl', icon: 'codex', env: {}, backendId: 'tooled', options: {} };
+    const { window, root } = await mountTooled({ app: { sshTools: app }, stored, profiles: [seed] });
+    const open = () => {
+      root.querySelector('.backend-row [data-act="edit"][data-id="tpl"]').click();
+      return window.document.querySelector('.backend-editor');
+    };
+    const dialog = open();
+    const cb = dialog.querySelector('.be-opt-inherit[data-opt="sshTools"]');
+    const input = inputFor(dialog, 'sshTools');
+    assert.equal(cb.checked, true);
+    assert.equal(labelOf(cb), "Use the backend's default");
+    assert.equal(input.checked, shown, `app=${app} stored=${JSON.stringify(stored)}`);
+    cb.checked = false;
+    fire(cb, 'change');
+    input.checked = !shown;
+    fire(input, 'change');
+    cb.checked = true;
+    fire(cb, 'change');
+    assert.equal(input.checked, shown, 'handed back');
+    dialog.querySelector('#be-cancel').click();
+  }
+});

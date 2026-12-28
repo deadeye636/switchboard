@@ -60,6 +60,7 @@
       projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, conversationFileInsertValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarTaskRowsValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
       runningInboxMinutesValue, runningInboxModeValue, scIsMac, scShortcuts, secretRefCleanupValue,
       secretRefSweepValue, shellProfileValue, shellProfiles,
+      appToolRowsHtml,
       awaySummaryValue,
       awayIdleMinutesValue,
       stickyAttentionInboxValue, subagentLiveStatusValue, showSubagentsValue, subagentLayoutValue, hasSubagentsValue,
@@ -92,6 +93,7 @@
           <div class="settings-nav-sep"></div>
           <div class="settings-nav-head">Extensions</div>
           <button class="settings-nav-item" data-cat="backends">Backends</button>
+          <button class="settings-nav-item" data-cat="app-tools">Switchboard tools <span class="settings-nav-count"></span></button>
           <button class="settings-nav-item" data-cat="launchers">Custom launchers</button>
           <button class="settings-nav-item" data-cat="tags">Tags</button>
           ${window.settingsInstructions.navHtml()}
@@ -388,6 +390,13 @@
                     </select>
                   </div>
                 </div>
+              </div>
+            </section>
+
+            <!-- ===== Switchboard's own tool groups (#970) ===== -->
+            <section class="settings-cat" data-cat="app-tools">
+              <div class="settings-cat-head"><h2>Switchboard tools</h2><p>Each switch applies to every backend that offers the group. A backend or a project can differ; a change takes effect at the next session start.</p></div>
+              <div class="settings-section">${appToolRowsHtml}
               </div>
             </section>
 

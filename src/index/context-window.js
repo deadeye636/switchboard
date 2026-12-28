@@ -14,7 +14,7 @@
 
 const { resolveEnv } = require('../backends/env-refs');
 const { settingsOwnerPath } = require('../shared/worktree-path');
-const { launchLayer } = require('../shared/backend-modes');
+const { launchLayer, appToolLayer } = require('../shared/backend-modes');
 
 // A row with no explicit backendId predates the multi-LLM era and is Claude by definition.
 const LEGACY_SESSION_BACKEND = 'claude';
@@ -39,10 +39,11 @@ function createContextWindowResolver(getSetting, { liveWindowOf, reportedWindowO
     return resolvedEnvs.get(key);
   };
   // The launch options a session of this backend in this project starts with, as stored (#620, O5) - the cascade
-  // the launch dialog resolves (`storedDefaultsFor` in the renderer): the base backend's global default, the
+  // the launch dialog resolves (`storedDefaultsFor` in the renderer): the app's tool switches, the base backend's global default, the
   // project's own override, the legacy template entry, then the template record itself. Only what is stored: a
   // one-off Configure override is not kept anywhere, and that limit is decided (O2).
   const globalDefaults = (globalSettings && typeof globalSettings === 'object' && globalSettings.backendDefaults) || {};
+  const appToolDefaults = globalSettings && typeof globalSettings === 'object' ? globalSettings.appToolDefaults : null;
   const projectDefaultsByOwner = new Map();
   const launchOptionsMemo = new Map();
   // Every descriptor by id, FULL list: `launchLayer` builds the CLI group from it, and a driver loses the values
@@ -76,6 +77,7 @@ function createContextWindowResolver(getSetting, { liveWindowOf, reportedWindowO
     const map = byId(backend);
     const layerOf = backend.isProfile ? (map.get(baseKey) || { id: baseKey }) : backend;
     const options = {
+      ...appToolLayer(appToolDefaults, layerOf, map),
       ...launchLayer(globalDefaults, layerOf, map),
       ...launchLayer(projectDefaults, layerOf, map),
       ...(backend.isProfile ? { ...layer(globalDefaults, backend.id), ...layer(projectDefaults, backend.id) } : {}),

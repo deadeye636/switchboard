@@ -194,7 +194,8 @@ chart rather than a row of zeroes.
   search the other sessions of its project, read the last turns of one or the turns around a search hit, and list and read
   the project's handoffs. Read-only and capped. The search covers what the user and the agent wrote, not the agent's commands or tool output. Text from another session, possibly another vendor's, reaches the calling model, so it is off by
   default. Claude and Pi take them in the terminal and in the conversation view (Pi through its own MCP client, 1.1 or
-  newer); Hermes cannot call them yet.
+  newer); Hermes cannot call them yet. Like every tool group of Switchboard's own, it can be switched on for all backends at once
+  in Settings → Switchboard tools, and a backend or a project can differ.
   → [`docs/specs/35-session-discovery-tools.md`](docs/specs/35-session-discovery-tools.md),
   [`docs/specs/37-claude-on-the-seam.md`](docs/specs/37-claude-on-the-seam.md)
 - **A second opinion from another backend** — an opt-in launch option for Claude, Claude (GUI), Codex, agy, Pi and

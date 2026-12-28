@@ -67,7 +67,7 @@ function schemaBackendOf(backend) {
 
 // The stored defaults that apply to this backend — the cascade, resolved per option:
 //
-//     backend default (configFields)  →  global  →  project  →  template
+//     backend default (configFields)  →  app tool switch (#970)  →  global  →  project  →  template
 //
 // A template INHERITS its base backend's defaults and overrides only the options it explicitly set.
 // Without the inheritance a Codex template would launch without the sandbox the user chose for Codex;
@@ -88,7 +88,8 @@ function storedDefaultsFor(effective, backend) {
   // even when that owner is switched off. The launching descriptor is added when the cache lacks it.
   const byId = { ...(window._backendsById || {}) };
   if (!byId[backend.id]) byId[backend.id] = backend;
-  const layered = (b) => (launch && launch[b.id]) || backendModes.launchLayer(all, b, byId);
+  const layered = (b) => (launch && launch[b.id])
+    || { ...backendModes.appToolLayer(effective && effective.appToolDefaults, b, byId), ...backendModes.launchLayer(all, b, byId) };
   if (backend.isProfile) {
     const base = byId[baseIdOf(backend)] || { id: baseIdOf(backend) };
     return {

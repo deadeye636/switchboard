@@ -14,7 +14,7 @@ A Claude session (terminal, or the piped `claude-native`) can be offered the rea
 (`listSessions`, `readSession`, `listHandoffs`, `readHandoff`; `listProjects` since #918 and `searchSessions` since #923) that
 agy and Codex sessions can already be offered.
 The offer is a new launch toggle, `discoveryTools`, **off by default**, on the Configure dialog and the backend
-defaults of both Claude backends. With it on, Claude sees the tools as `mcp__switchboard__*`.
+defaults of both Claude backends (since #970 also as a global switch under them). With it on, Claude sees the tools as `mcp__switchboard__*`.
 
 It stays an **offer, as in specs 34 and 35**: the model has to choose the tool, Claude's own permission rules for an
 MCP tool still apply, and nothing is written or spawned. Measured: a card on `claude-native`; in a terminal in the

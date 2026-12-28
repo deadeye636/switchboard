@@ -166,11 +166,13 @@
 
   // `askAs` is the backend main is asked about for model discovery and value notes; the template editor names its
   // controls under 'be' and asks as the template's base (#925).
-  function configFieldControl(backendId, field, value, disabled, askAs = backendId) {
+  // `inherited` (a tool group's toggle only) is what applies while the row is not set, kept on the control so that
+  // handing the option back shows it again.
+  function configFieldControl(backendId, field, value, disabled, askAs = backendId, inherited = undefined) {
     const name = `bd-${backendId}-${field.id}`;
     const dis = disabled ? 'disabled' : '';
     if (field.type === 'toggle') {
-      return `<label class="settings-toggle"><input type="checkbox" class="backend-default-input" data-backend="${esc(backendId)}" data-opt="${esc(field.id)}" data-type="toggle" id="${esc(name)}" ${value ? 'checked' : ''} ${dis}><span class="settings-toggle-slider"></span></label>`;
+      return `<label class="settings-toggle"><input type="checkbox" class="backend-default-input" data-backend="${esc(backendId)}" data-opt="${esc(field.id)}" data-type="toggle" id="${esc(name)}" ${inherited === undefined ? '' : `data-inherited="${inherited ? '1' : ''}"`} ${value ? 'checked' : ''} ${dis}><span class="settings-toggle-slider"></span></label>`;
     }
     if (field.type === 'select') {
       const choices = Array.isArray(field.choices) ? field.choices : [];
@@ -568,6 +570,32 @@
     });
   }
 
+  // --- the app's tool groups (#970) ---------------------------------------------------------------------
+  // Their toggles are Switchboard's, not a CLI's: under every backend value lies the global switch, which
+  // `appToolSource` answers as it stands on screen. `mountedBackends` is the registry of the last mount.
+  let appToolSource = () => ({});
+  let mountedBackends = new Map();
+  let mountedRoot = null;
+  const isAppTool = (id) => backendModes.APP_TOOL_GROUPS.some(g => g.id === id);
+  const appToolLayerOf = (backend) => backendModes.appToolLayer(appToolSource(), backend, mountedBackends);
+  const toolValuesOf = (layer) => Object.fromEntries(Object.entries(layer).filter(([id]) => isAppTool(id)));
+
+  /** Handing a tool toggle back shows the value that applies again. */
+  function showInherited(input) {
+    if (input && input.dataset.inherited !== undefined) input.checked = input.dataset.inherited === '1';
+  }
+
+  /** A global switch changed: the drawn pages of the global scope follow. A row somebody set keeps its value. */
+  function refreshAppTools() {
+    if (!mountedRoot) return;
+    const app = appToolSource() || {};
+    mountedRoot.querySelectorAll('.backend-default-input[data-inherited]').forEach(input => {
+      input.dataset.inherited = app[input.dataset.opt] === true ? '1' : '';
+      const cb = mountedRoot.querySelector(`.backend-inherit-cb[data-backend="${CSS.escape(input.dataset.backend)}"][data-opt="${CSS.escape(input.dataset.opt)}"]`);
+      if (cb && cb.checked) showInherited(input);
+    });
+  }
+
   // A backend's launch options live on its OWN page, reached by the gear on its row (`launchDefaultsPage`
   // below). EVERY backend has one, Claude included (`backendDefaults.<id>.<opt>`, 00 §4a).
   //
@@ -609,8 +637,8 @@
   function inlineFieldRow(backend, f, own, inherited, notes, moreModes) {
     f = withModeMore(f, moreModes);
     const overridden = own[f.id] !== undefined && own[f.id] !== null;
-    const value = overridden ? own[f.id]
-      : (inherited[f.id] !== undefined ? inherited[f.id] : f.default);
+    const applies = inherited[f.id] !== undefined ? inherited[f.id] : f.default;
+    const value = overridden ? own[f.id] : applies;
     return `
         <div class="settings-field"${requiresAttrs(backend, f)}>
           <div class="settings-field-info">
@@ -626,7 +654,7 @@
             ${window.modelChoices.moreHtml(f)}
             ${requiresNote(backend, f)}
           </div>
-          <div class="settings-field-control">${configFieldControl(backend.id, f, value, !overridden)}</div>
+          <div class="settings-field-control">${configFieldControl(backend.id, f, value, !overridden, backend.id, isAppTool(f.id) ? applies === true : undefined)}</div>
         </div>${withheldShell(backend, f)}${sourcePreviewShell(backend, f)}`;
   }
 
@@ -637,7 +665,7 @@
       const members = [group.owner, ...group.drivers];
       const byId = new Map((modes.all || members).map(b => [b.id, b]));
       const own = (id) => (ownDefaults && ownDefaults[id]) || {};
-      const inheritedOf = (b) => backendModes.launchLayer(globalDefaults || {}, b, byId);
+      const inheritedOf = (b) => ({ ...appToolLayerOf(b), ...backendModes.launchLayer(globalDefaults || {}, b, byId) });
       const sharedRows = split.shared
         .map(({ field, notes, moreModes }) => inlineFieldRow(group.owner, field, own(group.owner.id), inheritedOf(group.owner), notes, moreModes)).join('');
       const sections = group.modes.filter(m => modes.shown.has(m.id)).map(m => {
@@ -658,7 +686,16 @@
     const fields = Array.isArray(backend.configFields) ? backend.configFields : [];
     if (!fields.length) return '';
     const own = (ownDefaults && ownDefaults[backend.id]) || {};
-    const inherited = (globalDefaults && globalDefaults[backend.id]) || {};
+    const stored = Object.fromEntries(Object.entries((globalDefaults && globalDefaults[backend.id]) || {})
+      .filter(([, v]) => v !== undefined && v !== null));
+    // A template also reads the tool toggles its base stores, globally and for this project, and its own record
+    // lies on top of all of them (the order `storedDefaultsFor` in dialogs.js launches with).
+    const base = backend.isProfile ? mountedBackends.get(backend.baseId) : null;
+    const baseTools = base ? {
+      ...toolValuesOf(backendModes.launchLayer(globalDefaults || {}, base, mountedBackends)),
+      ...toolValuesOf(backendModes.launchLayer(ownDefaults || {}, base, mountedBackends)),
+    } : {};
+    const inherited = { ...appToolLayerOf(backend), ...baseTools, ...stored, ...(base ? toolValuesOf(backend.templateOptions || {}) : {}) };
 
     const rows = fields.map(f => inlineFieldRow(backend, f, own, inherited, [])).join('');
 
@@ -725,7 +762,9 @@
   function launchFieldRow(backend, f, stored, disabled, notes, moreModes) {
     f = withModeMore(f, moreModes);
     const set = stored[f.id] !== undefined;              // undefined = not set; '' / false ARE set
-    const value = set ? stored[f.id] : f.default;
+    const tool = isAppTool(f.id);
+    const applies = tool ? appToolSource()[f.id] === true : f.default;
+    const value = set ? stored[f.id] : applies;
     return `
         <div class="settings-field"${disabled ? '' : requiresAttrs(backend, f)}>
           <div class="settings-field-info">
@@ -734,7 +773,7 @@
               ${disabled ? '' : `
                 <label class="settings-use-global">
                   <input type="checkbox" class="backend-inherit-cb" data-backend="${esc(backend.id)}" data-opt="${esc(f.id)}" ${set ? '' : 'checked'}>
-                  Use the backend's default
+                  ${tool ? 'Use the global setting' : 'Use the backend\'s default'}
                 </label>`}
             </div>
             <div class="settings-description">${esc(f.description || `Used when you start a ${backend.label} session without opening its configure dialog.`)}</div>
@@ -742,7 +781,7 @@
             ${window.modelChoices.moreHtml(f)}
             ${disabled ? '' : requiresNote(backend, f)}
           </div>
-          <div class="settings-field-control">${configFieldControl(backend.id, f, value, disabled || !set)}</div>
+          <div class="settings-field-control">${configFieldControl(backend.id, f, value, disabled || !set, backend.id, tool ? applies : undefined)}</div>
         </div>${disabled ? '' : withheldShell(backend, f) + sourcePreviewShell(backend, f)}`;
   }
 
@@ -997,9 +1036,19 @@
       const optionsHtml = () => {
         const fields = fieldsOf(baseId);
         if (!fields.length) return '<div class="settings-description">This backend has no launch options.</div>';
+        // What an unset tool toggle gives: the global switch, then the base's own value, then a legacy entry
+        // stored under the template's id (the order `storedDefaultsFor` reads).
+        const base = baseOf(baseId);
+        const defaults = mergedDefaults();
+        const toolApplies = {
+          ...appToolLayerOf(base),
+          ...toolValuesOf(backendModes.launchLayer(defaults, base, mountedBackends)),
+          ...toolValuesOf((seed.id && defaults[seed.id]) || {}),
+        };
         return fields.map(f => {
           const set = options[f.id] !== undefined;
-          const value = set ? options[f.id] : f.default;
+          const applies = isAppTool(f.id) ? toolApplies[f.id] === true : f.default;
+          const value = set ? options[f.id] : applies;
           return `
             <div class="settings-field">
               <div class="settings-field-info">
@@ -1013,7 +1062,7 @@
                 ${f.description ? `<div class="settings-description">${esc(f.description)}</div>` : ''}
                 ${window.modelChoices.moreHtml(f)}
               </div>
-              <div class="settings-field-control">${configFieldControl('be', f, value, !set, baseId)}</div>
+              <div class="settings-field-control">${configFieldControl('be', f, value, !set, baseId, isAppTool(f.id) ? applies : undefined)}</div>
             </div>`;
         }).join('');
       };
@@ -1195,7 +1244,7 @@
         if (!cb) { readOptionsFromDom(); return; }
         const input = optionsBox.querySelector(`.backend-default-input[data-opt="${CSS.escape(cb.dataset.opt)}"]`);
         if (input) input.disabled = cb.checked;
-        if (cb.checked) delete options[cb.dataset.opt];
+        if (cb.checked) { delete options[cb.dataset.opt]; showInherited(input); }
         else if (input) options[cb.dataset.opt] = valueOfInput(input);
       });
       optionsBox.addEventListener('input', () => readOptionsFromDom());
@@ -1408,6 +1457,8 @@
   async function mount(root, ctx) {
     if (!root) return;
     const isProject = !!ctx.isProject;
+    appToolSource = typeof ctx.appToolDefaults === 'function' ? ctx.appToolDefaults : () => ctx.appToolDefaults || {};
+    mountedRoot = isProject ? null : root;
     // GLOBAL scope: the stored blob IS the effective one. PROJECT scope: the project stores ONLY the
     // options it overrides (#149), so the panel needs its own blob to know what is overridden, and the
     // global one to show what the rest inherits.
@@ -1532,6 +1583,7 @@
 
     // Everything the rest of this function reasons about: built-ins plus the templates AS SHOWN.
     backends = builtins.concat(profileBackends);
+    mountedBackends = new Map(backends.map(b => [b.id, b]));
     const readyBackends = backends.filter(b => b.status === 'ready');
     const templatesDirty = stagedTemplates.size > 0 || deletedTemplates.size > 0;
 
@@ -1576,7 +1628,7 @@
         if (cb) {
           const input = box.querySelector(`.backend-default-input[data-backend="${CSS.escape(cb.dataset.backend)}"][data-opt="${CSS.escape(cb.dataset.opt)}"]`);
           if (input) input.disabled = cb.checked;
-          if (cb.checked) clearOverride(cb.dataset.backend, cb.dataset.opt);
+          if (cb.checked) { clearOverride(cb.dataset.backend, cb.dataset.opt); showInherited(input); }
           else if (input) recordDefault(input);
           return;
         }
@@ -1588,7 +1640,7 @@
       const byIdAll = new Map(backends.map(b => [b.id, b]));
       bindSourcePreviews(box, ctx.projectPath || null, (bid) => {
         const b = byIdAll.get(bid) || { id: bid };
-        return { ...backendModes.launchLayer(inheritedDefaults, b, byIdAll), ...backendModes.launchLayer(mergedOwnDefaults(), b, byIdAll) };
+        return { ...appToolLayerOf(b), ...backendModes.launchLayer(inheritedDefaults, b, byIdAll), ...backendModes.launchLayer(mergedOwnDefaults(), b, byIdAll) };
       });
       root.replaceChildren(box);
       paintIcons(box);
@@ -1878,7 +1930,7 @@
         if (cb) {
           const input = page.querySelector(`.backend-default-input[data-backend="${CSS.escape(cb.dataset.backend)}"][data-opt="${CSS.escape(cb.dataset.opt)}"]`);
           if (input) input.disabled = cb.checked;
-          if (cb.checked) clearOverride(cb.dataset.backend, cb.dataset.opt);
+          if (cb.checked) { clearOverride(cb.dataset.backend, cb.dataset.opt); showInherited(input); }
           else if (input) recordDefault(input);
           return;
         }
@@ -1888,7 +1940,10 @@
       // What a launch of that id would read: the same layering function the launch readers call, over the
       // FULL descriptor list, so a driver's preview sees the values stored once under its owner (#761).
       const byId = new Map(backends.map(b => [b.id, b]));
-      bindSourcePreviews(page, null, (bid) => backendModes.launchLayer(mergedDefaults(), byId.get(bid) || { id: bid }, byId));
+      bindSourcePreviews(page, null, (bid) => {
+        const b = byId.get(bid) || { id: bid };
+        return { ...appToolLayerOf(b), ...backendModes.launchLayer(mergedDefaults(), b, byId) };
+      });
     }
 
     window.modelChoices.bind(box);
@@ -2425,5 +2480,5 @@
     return { ok: errors.length === 0, errors };
   }
 
-  window.backendsPanel = { mount, readGlobal, readProjectDefaults, openEditor, commitTemplates };
+  window.backendsPanel = { mount, readGlobal, readProjectDefaults, openEditor, commitTemplates, refreshAppTools };
 })();

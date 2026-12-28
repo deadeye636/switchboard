@@ -30,6 +30,7 @@ stub(require.resolve('node-pty'), {
 
 const spawn = require('../src/app/terminal/spawn');
 const claude = require('../src/backends/claude');
+const { APP_TOOL_GROUPS } = require('../src/shared/backend-modes');
 const claudeNative = require('../src/backends/claude-native');
 
 const bindingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-claude-discovery-'));
@@ -45,18 +46,18 @@ function narrowed(real, over = {}) {
 const SHAPES = {
   claude: () => narrowed(claude),
   // The pipe itself is a stand-in (`startAgentProcess`); `rpc: {}` keeps the protocol out of this test.
-  'claude-native': () => narrowed(claudeNative, { transport: 'stdio', rpc: {} }),
+  'claude-native': () => narrowed(claudeNative, { transport: 'stdio', rpc: {}, transcriptsOf: claudeNative.transcriptsOf }),
   // A template over Claude: its options are read under the base's id (`spawnOptionsFor`), its fields are the base's.
   'claude template': () => narrowed(claude, { id: 'tpl-claude', isProfile: true, baseId: 'claude' }),
 };
 
-function setup(backend, { project = {}, global = {} } = {}) {
+function setup(backend, { project = {}, global = {}, ctx: more = {} } = {}) {
   const ctx = {
     activeSessions: new Map(),
     getMainWindow: () => ({ isDestroyed: () => false, webContents: { send() {} } }),
     getAppQuitting: () => false,
     liveStoreRef: new Map(), liveBusy: new Map(), cleanPtyEnv: {}, projectsDir: bindingDir, bindingDir,
-    backends: { get: (id) => (id === backend.id ? backend : null), isLaunchable: () => true, backendCoreEnv: () => ({}) },
+    backends: { get: (id) => (id === backend.id ? backend : null), list: () => [backend, claude, claudeNative].filter((b, i, all) => all.findIndex((x) => x.id === b.id) === i), isLaunchable: () => true, backendCoreEnv: () => ({}) },
     sessionBackends: { get: () => null, record: () => {} },
     getSetting: (k) => (k === 'global' ? { backendEnv: {}, ...global } : project),
     effectiveSettings: () => ({ shellProfile: 'auto' }),
@@ -79,6 +80,7 @@ function setup(backend, { project = {}, global = {} } = {}) {
     agentSpawns: [],
     startAgentProcess: (o) => { ctx.agentSpawns.push(o); return makeFakePty(); },
     log: { info() {}, warn() {}, error() {}, silly() {}, debug() {} },
+    ...more,
   };
   spawn.init(ctx);
   return ctx;
@@ -90,7 +92,7 @@ let n = 0;
 async function launch(backend, sessionOptions = {}, settings) {
   const ctx = setup(backend, settings);
   const id = `cd-${++n}`;
-  const r = await spawn.openTerminal(id, CWD, true, { backendId: backend.id, ...sessionOptions });
+  const r = await spawn.openTerminal(id, CWD, !(settings && settings.isNew === false), { backendId: backend.id, ...sessionOptions });
   assert.equal(r.ok, true, r.error);
   const child = backend.transport ? ctx.agentSpawns.at(-1) : ptySpawns.at(-1);
   // A terminal spawn goes through the shell: the argv is the joined command line there.
@@ -119,6 +121,27 @@ for (const [shape, make] of Object.entries(SHAPES)) {
     const conf = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.deepEqual(Object.keys(conf.mcpServers), ['switchboard']);
     assert.ok(!argv.join(' ').includes('tok-e2e'), 'the token stays in the file');
+  });
+
+  test(`[${shape}] the global switch alone opens the group, and a stored false closes it again (#970)`, async () => {
+    const on = await launch(make(), {}, { global: { appToolDefaults: { discoveryTools: true, diffTool: true } } });
+    assert.deepEqual(on.ctx.registered.map((r) => r.groups), [['discovery']], 'and no group this backend does not offer');
+    const off = await launch(make(), {}, { global: { appToolDefaults: { discoveryTools: true }, backendDefaults: { claude: { discoveryTools: false } } } });
+    assert.equal(off.ctx.registered.length, 0);
+  });
+
+  test(`[${shape}] a project check gets its own group and no other, whatever is switched on (#970)`, async () => {
+    const all = Object.fromEntries(APP_TOOL_GROUPS.map((g) => [g.id, true]));
+    const { ctx } = await launch(make(), { projectCheck: true, sshTools: true }, {
+      global: { appToolDefaults: all, backendDefaults: { claude: all } },
+      ctx: { isCheckSession: ({ isNew, options }) => isNew && options.projectCheck === true, createCheck: () => ({}) },
+    });
+    assert.deepEqual(ctx.registered.map((r) => r.groups), [['check']]);
+    const resumed = await launch(make(), {}, {
+      isNew: false, global: { appToolDefaults: all },
+      ctx: { isCheckSession: ({ isNew }) => !isNew, createCheck: () => ({}) },
+    });
+    assert.deepEqual(resumed.ctx.registered.map((r) => r.groups), [['check']], 'resumed');
   });
 
   test(`[${shape}] toggle off or absent: argv and env byte-identical to a launch with no injection at all`, async () => {

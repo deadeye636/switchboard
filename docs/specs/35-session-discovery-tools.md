@@ -23,7 +23,7 @@ It is an **offer, as in spec 34**. The agent has to choose the tool; the CLI's o
 still runs; Switchboard changes nothing, spawns nothing and writes nothing.
 
 It is also a **data flow the user opts into**: a transcript of one session, possibly from a different CLI and a
-different vendor, becomes input to another model. The toggle is per backend and off by default, and the product
+different vendor, becomes input to another model. The toggle is off by default, per backend and since #970 also global, and the product
 text says so (see "Known limits").
 
 ## Scope
@@ -50,6 +50,8 @@ phases" below without a design.
 | D11 | A handoff or a session is named by an **id**, never by a path the model composes. The handoff id is the packet's path relative to the project root; the server re-derives the listing on every call and answers only what is in it. A session id must belong to the caller's project. A session of another project and a session that does not exist answer the same sentence. | The id is the model's input, the same reason spec 34 makes `openDiff` stricter than Claude's dialect. No existence oracle across projects. |
 | D12 | A result is one `text` content item holding one compact JSON object. A problem with the caller's arguments or a lookup that finds nothing is a result with `isError: true` and a plain sentence; an unknown tool name or a malformed request stays a JSON-RPC error. | All three dialects measured so far read text results. `isError` is the tool-level error MCP defines, and the model sees the sentence. |
 | D13 | The starting caps are in "Bounds". They are design values the plan checks against a real session before they are called settled. | Honest: no measurement behind the exact numbers yet. |
+
+Since #970 (2026-12-28) a global switch per tool group (Settings → Switchboard tools, off by default) lies under the backend's own value; `discoveryTools` (D6, and D3's default off) follows that order.
 
 ## Who can call it (the reach of Phase 1)
 

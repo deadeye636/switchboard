@@ -119,6 +119,18 @@ file. Cancel, Save, Apply, Hide Project, Remove Project, the search and the hand
 `leave()` first. A refusing page stops the action and the screen switches to it. The search also sends each view back
 to its list and clears the view's own filter, so every row is searched.
 
+## Switchboard tools: one switch above the backends (#970, 2026-12-28)
+
+The tool groups of the app's own MCP server are the app's, not a CLI's, so they have a category of their own
+(`data-cat="app-tools"`) with one row per entry of `APP_TOOL_GROUPS` (`src/shared/backend-modes.js`). It is the lowest
+stored layer: a backend, a project, a template or the Configure dialog can each differ, a stored `false` included.
+
+A backend's page therefore shows these fields with **Use the global setting** and the value that applies, read from
+the switches of the same window, saved or not; a page already drawn follows a switch. The project page and the
+template editor show the value of their own cascade under their usual labels. A page saved without touching such a
+field stores nothing for it. The consent sentences behind the "?" are written once (`APP_TOOL_CONSENT`) and used by the
+backends' own texts too.
+
 ## One short line per field, the reasons behind a "?" (#919)
 
 A field or note shows one short sentence under its label, at most 20 words. The reasons, edge cases and consent
@@ -127,7 +139,7 @@ wording behind it go in a second text that a "?" toggle opens. The markup is `.s
 settings window and the dialogs. A backend descriptor's `configFields` entry carries both: `description` is the line,
 `more` is the rest (plain text). Where a field has per-mode wording, `fieldSplit` in `src/shared/backend-modes.js`
 yields `moreModes` and each mode's `more` is shown under that mode's label. The app tool toggle texts are written once,
-in `src/backends/app-tool-texts.js`.
+in `src/backends/app-tool-texts.js`, which takes the sentences the global page shares from `src/shared/backend-modes.js`.
 
 `test/settings-short-text.test.js` holds the rule. Its allow-list is a ratchet: an entry is a permanent, reasoned
 exception, and an entry that no longer needs to be there fails the test, so the list can only shrink.

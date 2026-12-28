@@ -25,6 +25,36 @@
   // Joins the ids of one choice into its value. Opaque to callers: they hand it back, never take it apart.
   const TOKEN_SEP = '|';
 
+  // What leaves the machine, and what is not a barrier. Read by the global page below and by every backend's own text
+  // (`src/backends/app-tool-texts.js`), so a warning is worded once.
+  const APP_TOOL_CONSENT = Object.freeze({
+    discoveryWhat: 'The tools list this project\'s sessions, search them by text, read the last turns of one or the turns around a hit, and list and read its handoff packets.',
+    discoveryReach: 'What an agent reads there may come from sessions of ANY backend in the same project, so ',
+    otherVendor: 'The prompt and any file of this project that the other agent reads go to that backend\'s vendor, and the run uses that backend\'s account and quota.',
+    taskNotSandbox: 'The worktree and the questions are what Switchboard asks of that CLI, not a sandbox: its own allow rules can let an edit or a command through without a question, and a path outside the worktree is not blocked.',
+  });
+
+  // The launch toggles that offer a tool group of the app's OWN MCP server (#970), by field id. They are the app's,
+  // not a CLI's, so they have one global switch each below every backend's own setting. The words fit every backend:
+  // `description` is the line, `more` what the "?" opens.
+  // `test/app-tool-groups.test.js` compares this list with what a launch gates on and what the descriptors declare.
+  const APP_TOOL_GROUPS = Object.freeze([
+    { id: 'diffTool', label: 'Diff tool', description: 'Lets the agent show you a proposed change to accept or reject.',
+      more: 'Switchboard never edits your files: an accepted change is applied by the agent\'s own tool. When you take longer than about 45 seconds the agent goes on without your decision and asks for it later. Where Switchboard can reach the running session, it then sends the agent a short message, which starts a turn and costs tokens. A diff left open for 10 minutes counts as not decided.' },
+    { id: 'discoveryTools', label: 'Session discovery tools', description: 'Read-only tools to list, search and read a project\'s sessions and handoff packets, from any backend.',
+      more: `${APP_TOOL_CONSENT.discoveryWhat} ${APP_TOOL_CONSENT.discoveryReach}a conversation of one vendor can reach another vendor's model.` },
+    { id: 'reviewTools', label: 'Review tools', description: 'Lets the agent ask another backend\'s agent for a read-only review, on that backend\'s account.',
+      more: `The tools are startReview, reviewResult and cancelReview. ${APP_TOOL_CONSENT.otherVendor} The other agent runs read-only, one review at a time, for at most 10 minutes. Read-only is that CLI's own mode, not always a sandbox. Where it is a sandbox, a command your own rules in that CLI always allow, and a tool of an MCP server that says it only reads, still run outside it and can change files. On Windows such a sandbox has to be set up, or the reviewer can hardly read anything.` },
+    { id: 'taskTools', label: 'Task tools', description: 'Lets the agent hand a file-changing task to another backend\'s agent, on that backend\'s account.',
+      more: `The tools are startTask, taskResult and cancelTask. The other agent works in a git worktree on a branch of its own, and each question it asks waits for you. ${APP_TOOL_CONSENT.otherVendor} Nothing is merged into the project. ${APP_TOOL_CONSENT.taskNotSandbox} It starts only in a project the target backend already trusts. One task at a time, for at most 30 minutes.` },
+    { id: 'browserTools', label: 'Browser tools', description: 'Gives the agent a browser inside Switchboard that you can watch.',
+      more: 'The agent can open web pages, read them, click, type, take pictures, read the console and the network list, and run JavaScript in the page. A globe button in the session\'s toolbar shows that a browser is open and shows the page. Local addresses open at once. For any other address Switchboard asks you first: once, always or not at all. What a page says goes to the agent and with it to the agent\'s vendor, and a page can contain text that tries to steer the agent. A page you allowed can contact other addresses itself. Sign-ins are kept for this project, apart from your own browser. This is not a barrier for an agent that has a shell: it can reach the network without this browser.' },
+    { id: 'sshTools', label: 'SSH tools', description: 'Lets the agent use the SSH hosts you set up for the project.',
+      more: 'The agent sees the hosts by name, runs commands there and copies files. It never sees an address, a user name or a key. You set the hosts up under SSH hosts in the settings. The first use of a host in a project asks you: once, always or not at all; a host marked as production asks before every command and every copy. What a host answers goes to the agent and with it to the agent\'s vendor. Your keys stay in your password manager or in their files. This does not stop an agent that has a shell from calling ssh itself, and an unlocked password manager answers it.' },
+    { id: 'contextTools', label: 'Context tools', description: 'Lets the agent see how full its context is and ask for a compaction.',
+      more: 'The tools are contextStatus and requestCompaction. The first answers the figures the session sidebar shows: used tokens, window, percent, where the CLI compacts by itself, and how old the figures are. The second asks Switchboard to compact this session after the running turn, and the agent can leave itself a prompt that is sent afterwards. It works only in a session driven over a pipe (GUI), and only when "Compaction requested by the agent" in the settings, under Session idle maintenance, is not off. The tools reach only the session that calls them.' },
+  ].map(Object.freeze));
+
   function byIdOf(backendsById) {
     if (backendsById && typeof backendsById.get === 'function') return id => backendsById.get(id) || null;
     return id => (backendsById && Object.prototype.hasOwnProperty.call(backendsById, id) ? backendsById[id] : null);
@@ -196,6 +226,29 @@
   }
 
   /**
+   * The layer under every stored scope (#970): the global switches of the app's own tool groups, as far as `backend`
+   * declares them. Every reader of launch options puts this below the global `launchLayer`. Only a real boolean of a
+   * listed group counts, and only for a field the backend (a template: its base) declares, so a group on globally
+   * never reaches a backend that does not offer it.
+   *
+   * @param {Object<string, boolean>} appToolDefaults `appToolDefaults` of the GLOBAL settings blob
+   * @param {object} backend the descriptor launching
+   * @param {Object<string, object>|Map<string, object>} backendsById registry by id, to resolve a template's base
+   * @returns {Object<string, boolean>}
+   */
+  function appToolLayer(appToolDefaults, backend, backendsById) {
+    let eff = backend || null;
+    if (eff && eff.baseId) eff = byIdOf(backendsById)(eff.baseId) || eff;
+    const out = {};
+    if (!appToolDefaults || typeof appToolDefaults !== 'object') return out;
+    const declared = new Set(fieldsOf(eff).map(f => f.id));
+    for (const { id } of APP_TOOL_GROUPS) {
+      if (declared.has(id) && typeof appToolDefaults[id] === 'boolean') out[id] = appToolDefaults[id];
+    }
+    return out;
+  }
+
+  /**
    * The options one scope contributes to a launch of `backend` (D17): its own entry, with the owner's value
    * laid over it for every field the whole group shares (`sharedIdsOfGroup`). A template resolves through its `baseId`. `undefined` and
    * `null` mean "not set" (an owner without a value lets the driver's own stand); `''` and `false` are values.
@@ -268,6 +321,6 @@
 
   return {
     cliGroups, modeChoices, choiceFor, enabledForChoice, sharedFieldIds, sharedIdsOfGroup, fieldSplit, launchLayer, targetAfterModeChange,
-    pickerModeOf,
+    pickerModeOf, APP_TOOL_GROUPS, APP_TOOL_CONSENT, appToolLayer,
   };
 });

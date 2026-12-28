@@ -508,6 +508,9 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   after 45 seconds the agent gets a "pending" answer and goes on, and once you have decided, Switchboard sends the Codex
   session a short message, so the agent fetches your decision. Spec:
   [`specs/34-switchboard-mcp-server.md`](specs/34-switchboard-mcp-server.md).
+- **One switch per Switchboard tool group, above the backends (#970)** — Settings → Switchboard tools offers a group (diff,
+  session discovery, review, task, browser, SSH, context) to every backend that has it, all off at first; a backend, a
+  project, a template or the Configure dialog can each differ. Spec: [`specs/26-settings-screen.md`](specs/26-settings-screen.md).
 - **Session discovery tools for agy, Codex, Claude and Pi (#507, Phase 1 and slice 2a; Pi in #808)** — an opt-in `discoveryTools` launch option
   adds a second read-only tool group to the per-session MCP endpoint of the diff tool. The agent is offered
   tools to list the other sessions of its project (by backend, time and title), find one by its text (#923; since #951 the search

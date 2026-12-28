@@ -11,7 +11,11 @@
 // The consent sentences (what leaves the machine, which vendor sees it, what is not a sandbox) are kept
 // whole in `more` on purpose: shortening them is how a warning gets lost.
 
+const { APP_TOOL_GROUPS, APP_TOOL_CONSENT } = require('../shared/backend-modes');
+
 const OFFER = 'It is an offer: the agent has to choose the tool';
+// The body of a group whose text is the same on every backend: the global page's own.
+const bodyOf = (id) => APP_TOOL_GROUPS.find(g => g.id === id).more;
 
 /**
  * diffTool. `via`: how the tools reach the CLI. `approval`: the CLI's own approval step, as a clause. `announced`: whether the
@@ -28,7 +32,7 @@ function diffTool({ via, approval, announced = false }) {
 function discoveryTools({ via, approval, vendorNote = 'a conversation of one vendor can reach another vendor\'s model' }) {
   return {
     description: 'Offers read-only tools to list, search and read this project\'s sessions and handoff packets.',
-    more: `The tools list this project's sessions, search them by text, read the last turns of one or the turns around a hit, and list and read its handoff packets. They reach the agent through ${via}. What an agent reads there may come from sessions of ANY backend in the same project, so ${vendorNote}. ${OFFER}, ${approval}, and nothing is written.`,
+    more: `${APP_TOOL_CONSENT.discoveryWhat} They reach the agent through ${via}. ${APP_TOOL_CONSENT.discoveryReach}${vendorNote}. ${OFFER}, ${approval}, and nothing is written.`,
   };
 }
 
@@ -36,7 +40,7 @@ function discoveryTools({ via, approval, vendorNote = 'a conversation of one ven
 function reviewTools({ approval, requires = '' }) {
   return {
     description: 'Lets the agent ask another backend\'s agent for a read-only review.',
-    more: `The tools are startReview, reviewResult and cancelReview. When the agent uses them, Switchboard starts a session of that backend in this folder, as a row in the sidebar under this one, sends it the agent's prompt, and gives the answer back. The prompt and any file of this project that the other agent reads go to that backend's vendor, and the run uses that backend's account and quota. The other agent runs read-only (Claude's plan mode, Pi's approval gate, Codex' read-only sandbox; Switchboard refuses every action it asks about), one review at a time, for at most 10 minutes. Claude and Pi enforce read-only by those modes, not by a sandbox. Codex uses its sandbox, but a command your own Codex rules always allow, and a tool of an MCP server that says it only reads, still run outside it and can change files. On Windows, Codex needs its sandbox set up, or the reviewer can hardly read anything. ${requires ? requires + ' ' : ''}${OFFER}, and ${approval}.`,
+    more: `The tools are startReview, reviewResult and cancelReview. When the agent uses them, Switchboard starts a session of that backend in this folder, as a row in the sidebar under this one, sends it the agent's prompt, and gives the answer back. ${APP_TOOL_CONSENT.otherVendor} The other agent runs read-only (Claude's plan mode, Pi's approval gate, Codex' read-only sandbox; Switchboard refuses every action it asks about), one review at a time, for at most 10 minutes. Claude and Pi enforce read-only by those modes, not by a sandbox. Codex uses its sandbox, but a command your own Codex rules always allow, and a tool of an MCP server that says it only reads, still run outside it and can change files. On Windows, Codex needs its sandbox set up, or the reviewer can hardly read anything. ${requires ? requires + ' ' : ''}${OFFER}, and ${approval}.`,
   };
 }
 
@@ -44,7 +48,7 @@ function reviewTools({ approval, requires = '' }) {
 function taskTools({ approval }) {
   return {
     description: 'Lets the agent hand a file-changing task to another backend\'s agent in its own worktree.',
-    more: `The tools are startTask, taskResult and cancelTask. When the agent uses them, Switchboard makes a git worktree of this project on a branch of its own (in Switchboard's data folder, outside the project), starts a session of that backend there, as a row in the sidebar under this one, sends it the agent's prompt, and gives its summary and the branch back. The prompt and any file of this project that the other agent reads go to that backend's vendor, and the run uses that backend's account and quota. Nothing is merged into the project. The other agent starts in a mode that asks before edits and commands (Claude's default mode, Pi's approval gate, Codex' strictest approval policy), and each question waits for you on its row: unanswered after 10 minutes, it is refused and the task ends. The worktree and the questions are what Switchboard asks of that CLI, not a sandbox: its own allow rules can let an edit or a command through without a question, and a path outside the worktree is not blocked. It starts only in a project the target backend already trusts. One task at a time, for at most 30 minutes. ${OFFER}, and ${approval}.`,
+    more: `The tools are startTask, taskResult and cancelTask. When the agent uses them, Switchboard makes a git worktree of this project on a branch of its own (in Switchboard's data folder, outside the project), starts a session of that backend there, as a row in the sidebar under this one, sends it the agent's prompt, and gives its summary and the branch back. ${APP_TOOL_CONSENT.otherVendor} Nothing is merged into the project. The other agent starts in a mode that asks before edits and commands (Claude's default mode, Pi's approval gate, Codex' strictest approval policy), and each question waits for you on its row: unanswered after 10 minutes, it is refused and the task ends. ${APP_TOOL_CONSENT.taskNotSandbox} It starts only in a project the target backend already trusts. One task at a time, for at most 30 minutes. ${OFFER}, and ${approval}.`,
   };
 }
 
@@ -52,7 +56,7 @@ function taskTools({ approval }) {
 function browserTools({ approval }) {
   return {
     description: 'Gives the agent a browser inside Switchboard that you can watch.',
-    more: `The agent can open web pages, read them, click, type, take pictures, read the console and the network list, and run JavaScript in the page. A globe button in the session's toolbar shows that a browser is open and shows the page. Local addresses open at once. For any other address Switchboard asks you first: once, always or not at all. What a page says goes to the agent and with it to the agent's vendor, and a page can contain text that tries to steer the agent. A page you allowed can contact other addresses itself. Sign-ins are kept for this project, apart from your own browser. This is not a barrier for an agent that has a shell: it can reach the network without this browser. ${OFFER}, and ${approval}.`,
+    more: `${bodyOf('browserTools')} ${OFFER}, and ${approval}.`,
   };
 }
 
@@ -60,7 +64,7 @@ function browserTools({ approval }) {
 function sshTools({ approval }) {
   return {
     description: 'Lets the agent use the SSH hosts you set up for the project.',
-    more: `The agent sees the hosts by name, runs commands there and copies files. It never sees an address, a user name or a key. You set the hosts up under SSH hosts in the settings. The first use of a host in a project asks you: once, always or not at all; a host marked as production asks before every command and every copy. What a host answers goes to the agent and with it to the agent's vendor. Your keys stay in your password manager or in their files. This does not stop an agent that has a shell from calling ssh itself, and an unlocked password manager answers it. ${OFFER}, and ${approval}.`,
+    more: `${bodyOf('sshTools')} ${OFFER}, and ${approval}.`,
   };
 }
 
@@ -68,7 +72,7 @@ function sshTools({ approval }) {
 function contextTools({ approval }) {
   return {
     description: 'Lets the agent see how full its own context is and ask for a compaction.',
-    more: `The tools are contextStatus and requestCompaction. The first answers the figures the session sidebar shows: used tokens, window, percent, where the CLI compacts by itself, and how old the figures are. The second asks Switchboard to compact this session after the running turn, and the agent can leave itself a prompt that is sent afterwards. It works only in a session driven over a pipe (GUI), and only when "Compaction requested by the agent" in the settings, under Session idle maintenance, is not off. The tools reach only the session that calls them. ${OFFER}, and ${approval}.`,
+    more: `${bodyOf('contextTools')} ${OFFER}, and ${approval}.`,
   };
 }
 

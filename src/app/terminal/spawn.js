@@ -272,7 +272,7 @@ function pathShellOf(session) {
 /**
  * What a spawn-applied option resolves to for THIS backend, in THIS project (#569).
  *
- * `global → project → session`, read for whichever backend is being spawned. **The id is not a backend
+ * `app tool switches (#970) → global → project → session`, read for whichever backend is being spawned. **The id is not a backend
  * id in the core** — it comes off the descriptor the core was handed, so this file still knows none by
  * name. The hand-spelled `backendDefaults.claude` further down is the older shape and is deliberately
  * NOT migrated here: that would change live Claude launch behaviour inside a change about Pi.
@@ -303,11 +303,13 @@ function spawnOptionsFor(backend, projectPath, sessionOptions) {
   const byId = new Map();
   try { for (const b of (ctx.backends.list() || [])) if (b && b.id) byId.set(b.id, b); } catch { /* the launching descriptor alone */ }
   if (!byId.has(backend.id)) byId.set(backend.id, backend);
-  const g = backendModes.launchLayer((ctx.getSetting('global') || {}).backendDefaults, backend, byId);
+  const globalBlob = ctx.getSetting('global') || {};
+  const app = backendModes.appToolLayer(globalBlob.appToolDefaults, backend, byId);
+  const g = backendModes.launchLayer(globalBlob.backendDefaults, backend, byId);
   const p = projectPath
     ? backendModes.launchLayer((ctx.getSetting('project:' + settingsOwnerPath(projectPath)) || {}).backendDefaults, backend, byId)
     : {};
-  return { ...g, ...p, ...(sessionOptions || {}) };
+  return { ...app, ...g, ...p, ...(sessionOptions || {}) };
 }
 
 /**
@@ -1256,7 +1258,12 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // gets no group of the app's own server at all: depth 1, so a task cannot start a task,
         // and a reviewer has no use for the diff or discovery tools either (A4/O12). Its project's external servers
         // below are not the app's and stay.
-        if (!spawnParent) {
+        // The session a project check runs in (#964, spec 57), new from its page or resumed, gets the check tools and no
+        // other group, whatever the toggles say (#970): a check only reads until the user applies a finding.
+        const isCheckSession = !spawnParent && typeof ctx.isCheckSession === 'function'
+          && ctx.isCheckSession({ projectPath, sessionId, isNew, options: launchOptions });
+        if (isCheckSession) mcpGroups.push('check');
+        else if (!spawnParent) {
           if (mcpOptions.diffTool === true && declares('diffTool')) mcpGroups.push('diff');
           if (mcpOptions.discoveryTools === true && declares('discoveryTools')) mcpGroups.push('discovery');
           if (mcpOptions.reviewTools === true && declares('reviewTools')) mcpGroups.push('review');
@@ -1264,8 +1271,6 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           if (mcpOptions.browserTools === true && declares('browserTools')) mcpGroups.push('browser');
           if (mcpOptions.sshTools === true && declares('sshTools')) mcpGroups.push('ssh');
           if (mcpOptions.contextTools === true && declares('contextTools')) mcpGroups.push('context');
-          // Not a user's option: the session a project check runs in (#964, spec 57), new from its page or resumed.
-          if (typeof ctx.isCheckSession === 'function' && ctx.isCheckSession({ projectPath, sessionId, isNew, options: launchOptions })) mcpGroups.push('check');
         }
         // Cross-project access (#918, spec 51): one check per registration that has a group which uses it, none for a
         // session a review or task started (it has no groups at all), released with the registration. A throw or a
