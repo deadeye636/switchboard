@@ -18,7 +18,7 @@ Rules for project metadata management and MCP server integrations (#211, #241, #
 
 ## Servers & MCP Bridge (`src/servers/**`)
 
-- Houses `src/servers/mcp-bridge.js` (the MCP IDE bridge and the shared registry), `mcp-http.js` (the HTTP listener), and the tool groups `discovery-tools.js` (spec 35), `review-tools.js` (spec 39), `task-tools.js` (spec 41), `browser-tools.js` (spec 52), `ssh-tools.js` (spec 53), `context-tools.js` (spec 56) and `check-tools.js` (spec 57).
+- Houses `src/servers/mcp-bridge.js` (the MCP IDE bridge and the shared registry), `mcp-http.js` (the HTTP listener), and the tool groups `discovery-tools.js` (spec 35), `review-tools.js` (spec 39), `task-tools.js` (spec 41), `browser-tools.js` (spec 52), `ssh-tools.js` (spec 53), `context-tools.js` (spec 56), `check-tools.js` (spec 57) and `docs-tools.js` (spec 59; the `docs` group asks `entry.docs`, the reader `src/app/docs-reader.js`).
 - **Store Isolation:** Resolves lock file destinations from `SWITCHBOARD_STORE_CLAUDE`, never `os.homedir()`.
 - **Window Lifetime (`startMcpServer`):** Takes a GETTER (`() => BrowserWindow`), never a static window object (#392). The bridge outlives window teardowns and re-openings.
 - **Pending Diffs & Windows:** A pending diff records `pending.win` (the window it was sent to, not necessarily the session host). Cleaning up a window must call `rejectPendingDiffsForWindow` and inspect `hasPendingDiffsForWindow` (#393).

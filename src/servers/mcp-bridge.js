@@ -20,6 +20,7 @@ const { BROWSER_TOOLS, BROWSER_TOOL_NAMES, run: runBrowserTool } = require('./br
 const { SSH_TOOLS, SSH_TOOL_NAMES, run: runSshTool } = require('./ssh-tools');
 const { CONTEXT_TOOLS, CONTEXT_TOOL_NAMES, run: runContextTool } = require('./context-tools');
 const { CHECK_TOOLS, CHECK_TOOL_NAMES, run: runCheckTool } = require('./check-tools');
+const { DOCS_TOOLS, DOCS_TOOL_NAMES, run: runDocsTool } = require('./docs-tools');
 
 // Where Claude looks for IDE lock files. Follows the isolated home (#241): SWITCHBOARD_STORE_CLAUDE
 // names the projects dir, the home is its parent. Resolved per call — the bridge is required at load,
@@ -138,6 +139,7 @@ const TOOL_GROUPS = {
   ssh: SSH_TOOLS,
   context: CONTEXT_TOOLS,
   check: CHECK_TOOLS,
+  docs: DOCS_TOOLS,
   // Built per registration: `startReview`'s `backend` enum is the runner's targets when the list is asked (spec 39).
   review: (entry) => {
     let targets = [];
@@ -157,7 +159,7 @@ function groupOff(entry, group) {
   return (group === 'discovery' && !entry.discovery) || (group === 'review' && !entry.review)
     || (group === 'tasks' && !entry.tasks) || (group === 'browser' && !entry.browser)
     || (group === 'ssh' && !entry.ssh) || (group === 'context' && !entry.context)
-    || (group === 'check' && !entry.check);
+    || (group === 'check' && !entry.check) || (group === 'docs' && !entry.docs);
 }
 
 // The tools an entry exposes, assembled from the groups its transport was opened with. A `ws` entry
@@ -514,6 +516,13 @@ function checkHandler(toolName) {
   };
 }
 
+// And the documentation handlers (#973): the pure `run` (docs-tools.js) asks the registration's own reader.
+function docsHandler(toolName) {
+  return async (entry, rpcId, args, log) => {
+    sendResult(entry, rpcId, await runDocsTool(toolName, args, { docs: entry.docs, log }));
+  };
+}
+
 const TOOL_HANDLERS = {
   diff: { openDiff: handleAgentOpenDiff, diffResult: handleDiffResult },
   discovery: Object.fromEntries(DISCOVERY_TOOLS.map((t) => [t.name, discoveryHandler(t.name)])),
@@ -523,6 +532,7 @@ const TOOL_HANDLERS = {
   ssh: Object.fromEntries(SSH_TOOL_NAMES.map((name) => [name, sshHandler(name)])),
   context: Object.fromEntries(CONTEXT_TOOL_NAMES.map((name) => [name, contextHandler(name)])),
   check: Object.fromEntries(CHECK_TOOL_NAMES.map((name) => [name, checkHandler(name)])),
+  docs: Object.fromEntries(DOCS_TOOL_NAMES.map((name) => [name, docsHandler(name)])),
 };
 
 async function handleOpenFile(entry, rpcId, args, log) {
@@ -741,7 +751,7 @@ async function startMcpServer(sessionId, workspaceFolders, getWindow, log) {
  * to the response that carried its request id. `getWindow` and `groups` work exactly as for a `ws` entry,
  * so `targetWindow`, the pending-diff lifecycle and `toolsFor` need no transport-specific branch.
  */
-function createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeoutMs, diffWaitMs, diffNoticeGraceMs, notifySession, discovery, review, tasks, browser, ssh, context, check }) {
+function createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeoutMs, diffWaitMs, diffNoticeGraceMs, notifySession, discovery, review, tasks, browser, ssh, context, check, docs }) {
   const entry = {
     sessionId,
     kind: 'http',
@@ -752,6 +762,7 @@ function createHttpEntry({ sessionId, getWindow, groups, projectPath, diffTimeou
     ssh: ssh || null,
     context: context || null,
     check: check || null,
+    docs: docs || null,
     projectPath: projectPath || null,
     diffTimeoutMs: diffTimeoutMs > 0 ? diffTimeoutMs : 0,
     diffWaitMs: diffWaitMs > 0 ? diffWaitMs : 0,

@@ -381,6 +381,8 @@ function registerQuitHandlers(ctx) {
     try { ctx.terminateIndexWorker(); } catch {}
     // The Flow tab's reader workers (#826): terminated here so no reply is delivered after closeDb().
     try { ctx.terminateSessionFlow?.(); } catch {}
+    // The documentation tools' index workers (#973).
+    try { ctx.stopDocsReader?.(); } catch {}
     // A hidden PDF print window still alive at quit (#826): destroyed here, or it holds the app open.
     try { ctx.destroyFlowPdf?.(); } catch {}
     // Terminate the search worker gracefully before closing the DB, so the

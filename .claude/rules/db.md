@@ -56,6 +56,9 @@ in batches (below). **List the directory
 rather than trusting this paragraph** — the same reason `.claude/rules/main-process.md` gives for `src/app/`. The workers
 themselves are `src/workers/`.
 
+**`src/workers/docs-worker.js` is not one either** (#973, spec 59): the documentation tools' FTS5 index in a database in memory, one worker per
+project root, started, shared and ended by `src/app/docs-reader.js`. It never opens the app database.
+
 **`src/workers/flow-worker.js` is not an index worker** (#826, spec 46). It is one short-lived worker per Flow request,
 started and terminated by `src/app/session-flow.js` (terminating it IS the cancel), and it loads the backend registry and
 nothing else: no database, no Electron, no log. Its rules are `.claude/rules/backends.md` ("The session flow is a hook

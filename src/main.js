@@ -345,6 +345,9 @@ function isForeignNetworkFile(filePath, resolved = path.resolve(String(filePath 
   return isForeignNetworkPath(filePath, projects) || isForeignNetworkPath(resolved, projects);
 }
 setMcpPathGuard((p) => isForeignNetworkFile(p));
+// The reader behind the documentation tools (#973, spec 59); it asks the same network question.
+const docsReader = require('./app/docs-reader');
+docsReader.init({ isForeignNetworkPath: (p) => isForeignNetworkFile(p), log });
 
 // (getIndexedProjectRoots + isAllowedMemoryPath moved to src/app/plans-memory.js with the memory
 // handlers — #227. The allowlist is now sourced from the register + each backend's declared home dirs.)
@@ -2918,6 +2921,7 @@ const lifecycleCtx = {
   terminateScanWorker: () => sessionCache.terminateScanWorker(),
   terminateIndexWorker: () => indexWorker.terminate(),
   terminateSessionFlow: () => flowRead.terminateAll(),
+  stopDocsReader: () => docsReader.stop(),
   destroyFlowPdf: () => require('./app/flow-pdf').destroyPending(),
   shutdownSearchClient: () => searchClient.shutdown(),
   // Both viewer-side watches (#452): the per-file ones the panels hold and the plans-directory one

@@ -134,6 +134,12 @@ function parse(raw, opts) {
   return parseGitStatus(raw, opts);
 }
 
+// Argv for the files with one of these extensions that git knows or would add, below `cwd`, NUL separated (#973).
+function listFilesArgs({ extensions = [] } = {}) {
+  return ['--no-optional-locks', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
+    ...extensions.map((e) => `:(icase)*${e}`)];
+}
+
 // Argv for a single file's diff (#285). Run with `cwd` = the repo. `staged` picks the index-vs-HEAD
 // diff (a staged change), else the working-tree-vs-index diff. Untracked files have no tracked side
 // and are handled by the caller (read the file), not here.
@@ -409,6 +415,7 @@ module.exports = {
   detectState,
   statusArgs,
   worktreeStatusArgs,
+  listFilesArgs,
   diffArgs,
   showArgs,
   // Session changes (#870). A provider without them answers null for each.

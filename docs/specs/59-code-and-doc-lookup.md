@@ -1,6 +1,6 @@
 # 59 — Code and documentation lookup for agents
 
-Issue #971. Status: **measured and decided** (O3); nothing is built. Read first: spec 34 (the app's MCP server and its tool groups), spec 38
+Issue #971. Status: **measured and decided** (O3); the core of the documentation tools is built, its launch switch is not (#973). Read first: spec 34 (the app's MCP server and its tool groups), spec 38
 (the catalog of external servers).
 
 An agent that can ask for a symbol, its callers or one section of a document does not have to read whole files. This spec holds what kinds of
@@ -108,6 +108,17 @@ Seen on A, the strongest of the three, and worth checking on any other:
 What the tool group would contain: group `docs`, off by default, one more switch in "Switchboard tools" (#970). `searchDocs` (query, at most five
 sections with file, line and excerpt), `readDocSection` (one section) and `docOutline` (the headings of a file). Read-only, Markdown files of the
 session's own project, containment through `src/app/path-containment.js`, network paths refused as in `src/app/network-path.js`.
+
+## As built (#973)
+
+`src/servers/docs-tools.js` (the three tools), `src/app/docs-reader.js` (one per registration; refusals, sharing, teardown) and
+`src/workers/docs-worker.js` (list, parse, search; one per project root, index in memory). The bounds are named constants at the top of the
+worker.
+
+- Every call lists the files anew and compares size and times, so there is no watcher and nothing on disk.
+- A file reached through any link below the project root is not read, also when the link stays inside the project.
+- Only `#` headings start a section; an underlined heading does not.
+- With git but no usable list (git missing or failing) the tools answer with an error instead of walking the folder.
 
 ## Open
 

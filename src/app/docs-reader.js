@@ -1,0 +1,195 @@
+'use strict';
+// docs-reader.js — the reader behind the `docs` MCP tools (#973, spec 59): one per registration, project-scoped, read-only.
+// Free of Electron and of the app database; no IPC. The tools (`src/servers/docs-tools.js`) get `search`, `section`,
+// `outline` and `release`.
+//
+// The work happens in `src/workers/docs-worker.js`, one worker per project root, shared by every reader of that root. It
+// starts with the first call, ends when idle for IDLE_MS or when its last reader is released, and `stop()` ends all of them
+// in the teardown before the database closes. A worker that crashes or does not answer in time is dropped: that call gets a
+// plain sentence, the next one a new worker.
+//
+// REFUSALS are decided here, lexically, before anything touches the disk: a project on a network share nobody added, and a
+// file name that is absolute, leaves the project or is not Markdown. Which files exist, the links and the real-path
+// containment are the worker's (its header has the rule). No answer holds an absolute path or an error message.
+
+const path = require('path');
+const { Worker } = require('worker_threads');
+const { pathKey } = require('./path-containment');
+const { isForeignNetworkPath, networkShareOf } = require('./network-path');
+
+const WORKER_FILE = path.join(__dirname, '..', 'workers', 'docs-worker.js');
+const RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 });
+const TIMEOUT_MS = 15000;
+const IDLE_MS = 5 * 60 * 1000;
+const MAX_FILE_NAME_CHARS = 1024;
+
+const MSG = Object.freeze({
+  noProject: 'This session has no project, so there is no documentation to read.',
+  network: 'The documentation of a project on this network share is not read.',
+  badFile: 'Name a Markdown file of this project by its relative path, as searchDocs gives it.',
+  'not-found': 'No such documentation file in this project.',
+  'left-out': 'This file is left out: it is over the size limit of the documentation tools. Read it as a file.',
+  'no-section': 'No section at this line.',
+  failed: 'The documentation could not be read. Try again.',
+  timeout: 'Reading the documentation took too long and was stopped. Try again.',
+  closed: 'The documentation tools are closed.',
+});
+
+let ctx = {};
+let stopped = false;
+let nextId = 1;
+const pool = new Map();   // root key -> { root, users: Set, worker, pending: Map<id, finish>, idle }
+
+function init(context) {
+  stop();
+  ctx = context || {};
+  stopped = false;
+}
+
+function debug(msg) { if (ctx.log && typeof ctx.log.debug === 'function') ctx.log.debug(`[docs-reader] ${msg}`); }
+
+const refused = (code) => ({ ok: false, text: MSG[code] || MSG.failed });
+
+function foreign(p) {
+  return typeof ctx.isForeignNetworkPath === 'function' ? ctx.isForeignNetworkPath(p) : isForeignNetworkPath(p, []);
+}
+
+/** The project-relative '/' path a caller named, or null when it is not one. Lexical only. */
+function relativeMarkdown(file) {
+  if (typeof file !== 'string' || !file || file.length > MAX_FILE_NAME_CHARS || file.includes('\0')) return null;
+  if (networkShareOf(file)) return null;
+  const rel = file.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+  if (rel.startsWith('/') || /^[A-Za-z]:/.test(rel)) return null;
+  if (rel.split('/').some((p) => !p || p === '.' || p === '..')) return null;
+  return /\.(md|markdown)$/i.test(rel) ? rel : null;
+}
+
+// --- the workers --------------------------------------------------------------------------------------
+
+function defaultCreateWorker(workerData, resourceLimits) {
+  return new Worker(WORKER_FILE, { workerData, resourceLimits });
+}
+
+/** Ends an entry's worker and answers every open call with `code`. The entry stays: the next call starts a new worker. */
+function endWorker(entry, code) {
+  clearTimeout(entry.idle);
+  const worker = entry.worker;
+  entry.worker = null;
+  const open = [...entry.pending.values()];
+  entry.pending.clear();
+  for (const finish of open) finish({ code });
+  if (!worker) return Promise.resolve();
+  try { return Promise.resolve(worker.terminate()).catch(() => {}); } catch { return Promise.resolve(); }
+}
+
+function workerOf(entry) {
+  if (entry.worker) return entry.worker;
+  const create = ctx.createWorker || defaultCreateWorker;
+  const worker = create({ docsRoot: entry.root }, RESOURCE_LIMITS);
+  entry.worker = worker;
+  // Late events of a worker already dropped belong to nobody.
+  const gone = () => { if (entry.worker === worker) { debug('the worker ended on its own'); endWorker(entry, 'failed'); } };
+  worker.on('message', (m) => {
+    const finish = m && entry.worker === worker && entry.pending.get(m.id);
+    if (!finish) return;
+    entry.pending.delete(m.id);
+    finish(m.failed || !m.result ? { code: 'failed' } : { result: m.result });
+  });
+  worker.on('error', gone);
+  worker.on('exit', gone);
+  return worker;
+}
+
+/** One request to the entry's worker: `{ result }` or `{ code }`. Never rejects. */
+function ask(entry, op, args) {
+  return new Promise((resolve) => {
+    clearTimeout(entry.idle);
+    const id = nextId++;
+    let timer = null;
+    const finish = (outcome) => {
+      clearTimeout(timer);
+      resolve(outcome);
+      if (!entry.pending.size && entry.worker) {
+        clearTimeout(entry.idle);
+        entry.idle = setTimeout(() => endWorker(entry, 'failed'), ctx.idleMs || IDLE_MS);
+        if (entry.idle.unref) entry.idle.unref();
+      }
+    };
+    try {
+      const worker = workerOf(entry);
+      entry.pending.set(id, finish);
+      timer = setTimeout(() => {
+        entry.pending.delete(id);
+        debug('a request timed out');
+        endWorker(entry, 'failed');
+        finish({ code: 'timeout' });
+      }, ctx.timeoutMs || TIMEOUT_MS);
+      if (timer.unref) timer.unref();
+      worker.postMessage({ id, op, args });
+    } catch {
+      entry.pending.delete(id);
+      endWorker(entry, 'failed');
+      finish({ code: 'failed' });
+    }
+  });
+}
+
+// --- the readers --------------------------------------------------------------------------------------
+
+/** One registration's reader: `search`, `section`, `outline`, each `{ ok, … }` or `{ ok: false, text }`, and `release`. */
+function createDocsReader({ projectPath } = {}) {
+  const user = {};
+  let entry = null;
+  let released = false;
+
+  async function call(op, args) {
+    if (released || stopped) return refused('closed');
+    if (typeof projectPath !== 'string' || !projectPath || !path.isAbsolute(projectPath)) return refused('noProject');
+    if (foreign(projectPath)) return refused('network');
+    if (!entry) {
+      const key = pathKey(projectPath);
+      entry = pool.get(key);
+      if (!entry) {
+        entry = { key, root: projectPath, users: new Set(), worker: null, pending: new Map(), idle: null };
+        pool.set(key, entry);
+      }
+      entry.users.add(user);
+    }
+    const { result, code } = await ask(entry, op, args);
+    if (released || stopped) return refused('closed');
+    if (!result) return refused(code);
+    return result.ok ? result : refused(result.code);
+  }
+
+  const onFile = (op, file, more) => {
+    const rel = relativeMarkdown(file);
+    return rel ? call(op, { file: rel, ...more }) : Promise.resolve(refused('badFile'));
+  };
+
+  return {
+    search: ({ query } = {}) => call('search', { query: String(query || '') }),
+    section: ({ file, line } = {}) => onFile('section', file, { line: Number(line) }),
+    outline: ({ file } = {}) => onFile('outline', file),
+    release() {
+      if (released) return;
+      released = true;
+      const mine = entry;
+      entry = null;
+      if (!mine) return;
+      mine.users.delete(user);
+      if (mine.users.size) return;
+      if (pool.get(mine.key) === mine) pool.delete(mine.key);
+      endWorker(mine, 'closed');
+    },
+  };
+}
+
+/** Ends every worker. Called in the teardown, before the database closes; answers once they are gone. */
+function stop() {
+  stopped = true;
+  const ending = [...pool.values()].map((entry) => endWorker(entry, 'closed'));
+  pool.clear();
+  return Promise.all(ending);
+}
+
+module.exports = { init, createDocsReader, stop, relativeMarkdown, MSG, RESOURCE_LIMITS, TIMEOUT_MS, IDLE_MS };

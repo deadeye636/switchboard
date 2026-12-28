@@ -288,3 +288,11 @@ test('git: detectState reads in-progress markers from .git', () => {
     fs.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+for (const p of providers) {
+  // The documentation tools' file list (#973): a provider without it answers null and the folder is walked.
+  test(`${p.id}: listFilesArgs is a hook or null`, () => {
+    assert.ok(p.listFilesArgs === null || typeof p.listFilesArgs === 'function');
+    if (p.listFilesArgs) assert.deepEqual(p.listFilesArgs({ extensions: ['.md'] }).slice(-2), ['--', ':(icase)*.md']);
+  });
+}
