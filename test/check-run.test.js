@@ -39,7 +39,7 @@ function setup({ target = { id: 'x', label: 'X', options: { gate: 'read' }, appl
   h.run = () => checkRun.stateOf(PROJECT).run;
   return h;
 }
-const finding = (extra) => ({ check: 'process', file: 'CLAUDE.md', line: 4, problem: 'A plan for every typo.', proposal: 'Only above 50 lines.', ...extra });
+const finding = (extra) => ({ check: 'process', file: 'CLAUDE.md', line: 4, problem: 'A plan for every typo.', proposal: 'Only above 50 lines.', effort: 'small', ...extra });
 
 test('a finding without what it needs is refused in a sentence, and nothing is stored', async () => {
   const h = setup();
@@ -48,6 +48,7 @@ test('a finding without what it needs is refused in a sentence, and nothing is s
   await refused({}, /findings must be a list/);
   await refused({ findings: [finding({ proposal: ' ' })] }, /Finding 1 needs a proposal/);
   await refused({ findings: [finding(), finding({ check: 'x' })] }, /Finding 2: check must be one of/);
+  await refused({ findings: [finding({ effort: undefined })] }, /effort must be small or large/);
   await refused({ findings: [finding({ question: 'Which?' })] }, /needs a recommendation/);
   await refused({ findings: Array(11).fill(finding()) }, /at most 10/);
   await refused({ findings: [], other: [{}] }, /other 1 needs a problem/);
@@ -63,7 +64,7 @@ test('from the start to the result: read-only options, the pick, one prompt in t
   h.edge('idle');
   assert.equal(h.run().state, 'running', 'idle before the first turn is no end');
   h.edge('busy');
-  assert.equal((await h.call('reportFindings', { findings: [finding(), finding({ question: 'Keep it for releases?', recommendation: 'Yes.' }), finding({ file: OUTSIDE })], other: [{ problem: 'Sum is wrong', severe: true }] })).error, false);
+  assert.equal((await h.call('reportFindings', { findings: [finding({ byHand: 'The memory file.' }), finding({ question: 'Keep it for releases?', recommendation: 'Yes.' }), finding({ file: OUTSIDE })], other: [{ problem: 'Sum is wrong', severe: true }] })).error, false);
   h.edge('idle');
   assert.equal(h.run().state, 'reported');
   assert.deepEqual(h.run().findings.map((f) => [f.id, f.outside]), [['F1', false], ['F2', false], ['F3', true]]);
@@ -78,6 +79,7 @@ test('from the start to the result: read-only options, the pick, one prompt in t
   assert.deepEqual(await checkRun.apply(PROJECT, { ids: ['F1', 'F2', 'F3'], answers: { F2: 'No, drop it.' }, mode: 'clarify-first' }), { ok: true });
   assert.deepEqual(h.modes, ['edits']);
   assert.match(h.sent[0], /F1\. CLAUDE\.md:4[\s\S]*Answer: No, drop it\./);
+  assert.match(h.sent[0], /Not yours, the user does it by hand: The memory file\./);
   assert.ok(!h.sent[0].includes(OUTSIDE));
   h.edge('busy');
   assert.match((await h.call('reportResult', { results: [{ id: 'F1', done: true }] })).text, /Missing: F2/);

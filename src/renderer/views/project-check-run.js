@@ -83,7 +83,7 @@
     const of = `${project.path}|${run.at}|${run.findings.length}`;
     if (!draft || draft.of !== of) {
       draft = { of, way: WAYS[0][0], answers: {},
-        picked: new Set(run.findings.filter((f) => !f.outside).map((f) => f.id)), other: null };
+        picked: new Set(run.findings.filter((f) => !f.outside && f.effort !== 'large').map((f) => f.id)), other: null };
     }
     // A defect that came with the result is offered like the first ones: the severe ones are ticked.
     draft.other = draft.other || new Map();
@@ -201,8 +201,10 @@
       head.appendChild(box);
     }
     head.append(make('span', 'pc-tag', CHECKS[f.check] || f.check), place(f));
+    if (f.effort === 'large') head.appendChild(make('span', 'pc-level pc-level-depends', 'Larger rework'));
     if (f.tokens) head.appendChild(make('span', 'pc-cost', `≈ ${f.tokens.toLocaleString('en-US')} tokens less per session`));
     card.append(head, make('p', 'pc-finding-problem', f.problem), make('p', 'pc-text', f.proposal));
+    if (f.byHand) card.appendChild(make('p', 'pc-hint', `By hand, outside the project: ${f.byHand}`));
     if (f.outside) card.appendChild(make('p', 'pc-hint', 'This file lies outside the project and affects others too. It is only shown here.'));
     if (f.question) {
       card.appendChild(make('p', 'pc-question', f.question));

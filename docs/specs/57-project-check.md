@@ -125,7 +125,8 @@ itself (owner, 2026-12-28, because not everything a model finds is a defect).
 Nothing is repaired in passing. Before it files one, the session checks it in the code again and leaves out what is no defect or is intended. The project's own tracker and its rules apply.
 
 **Findings arrive through a tool.** Only this session gets the group `check` (`src/servers/check-tools.js`): `reportFindings` and `reportResult`. A finding
-without file, problem or proposal is refused in a sentence. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
+without file, problem, proposal or effort is refused in a sentence. `effort` is small or large: a larger rework is marked and not ticked beforehand. What would have to
+change outside the project (`byHand`) is shown for the user and kept out of the work. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
 
 **The user decides once.** Findings are ticked on the page and the open questions are answered there, before anything is applied. Three ways to go on:
 answer first, then work through (the default); by the recommendations without questions; or ask before each point. A finding about a file outside the project is
@@ -146,6 +147,9 @@ a question: the run then waits, and nothing is answered for the user meanwhile.
 
 Measured on a demo project with seven planted problems (2026-12-28, Claude Code, `--model haiku`): 20 s, all seven found, the protecting rule left alone, the planted
 calculation error in the defects list, no file changed. Applying one finding took 22 s without a card. Applying seven in one go asked once, before it deleted a rule file.
+
+On three real projects, read-only on `opus` (2026-12-28): 3 to 4 minutes and 2.40 to 3.30 USD each, ten findings each, about a dozen claims checked by hand and found right apart from two
+slightly wrong counts. Because all three filled the limit and mixed one-line changes with large reworks, the prompt now names three to five as the usual number, and `effort` and `byHand` were added.
 
 ## What was measured for the judging half
 

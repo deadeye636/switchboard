@@ -15,6 +15,8 @@ const MAX_TEXT = 2000;
 
 const { AREAS: CHECKS } = require('../app/check-prompts');
 
+const EFFORTS = ['small', 'large'];
+
 const OTHER_SCHEMA = {
   type: 'array',
   description: 'Likely defects of the project itself that you came across (a wrong result, lost or leaked data, a security hole, a broken script). '
@@ -48,11 +50,13 @@ const CHECK_TOOLS = [
               line: { type: 'integer' },
               problem: { type: 'string', description: 'What goes wrong in this project because of it. One or two sentences.' },
               proposal: { type: 'string', description: 'The change, exact enough to be made without asking again.' },
+              effort: { type: 'string', enum: EFFORTS, description: 'small: a few lines, done in minutes. large: text is moved between files, a file is split or rewritten, or many places change.' },
+              byHand: { type: 'string', description: 'Optional. What the user has to change outside the project for this (global files, memory, settings of an account). Never put it into the proposal.' },
               tokens: { type: 'integer', description: 'Optional. About how many tokens every session saves.' },
               question: { type: 'string', description: 'Optional. Only when the change depends on something the user alone can decide.' },
               recommendation: { type: 'string', description: 'Your answer to the question. Required with a question.' },
             },
-            required: ['check', 'file', 'problem', 'proposal'],
+            required: ['check', 'file', 'problem', 'proposal', 'effort'],
           },
         },
         other: OTHER_SCHEMA,
@@ -106,10 +110,11 @@ const RUN = {
     const findings = listOf(args.findings, 'findings', MAX_FINDINGS).map((f, i) => {
       for (const key of ['file', 'problem', 'proposal']) if (!textOf(f[key])) throw new Refusal(`Finding ${i + 1} needs a ${key}.`);
       if (!CHECKS.includes(f.check)) throw new Refusal(`Finding ${i + 1}: check must be one of ${CHECKS.join(', ')}.`);
+      if (!EFFORTS.includes(f.effort)) throw new Refusal(`Finding ${i + 1}: effort must be small or large.`);
       const question = textOf(f.question);
       if (question && !textOf(f.recommendation)) throw new Refusal(`Finding ${i + 1} asks a question and needs a recommendation.`);
       return {
-        check: f.check, file: textOf(f.file), line: lineOf(f.line), problem: textOf(f.problem), proposal: textOf(f.proposal),
+        check: f.check, file: textOf(f.file), line: lineOf(f.line), problem: textOf(f.problem), proposal: textOf(f.proposal), effort: f.effort, byHand: textOf(f.byHand),
         tokens: Number.isInteger(f.tokens) && f.tokens > 0 ? f.tokens : null, question, recommendation: question ? textOf(f.recommendation) : '',
       };
     });

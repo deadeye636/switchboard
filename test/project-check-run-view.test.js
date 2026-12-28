@@ -85,6 +85,13 @@ test('findings are picked, questions answered first, and nothing outside the pro
   assert.deepEqual(h.calls, [['apply', '/p', { ids: ['F2'], answers: { F2: 'No' }, mode: 'clarify-first' }]]);
 });
 
+test('a larger rework is marked and not ticked, and what is to do by hand is said', async () => {
+  const h = await setup({ ...RUN, findings: [{ ...RUN.findings[0], effort: 'small', byHand: 'The memory file.' }, { ...RUN.findings[1], effort: 'large' }] });
+  assert.deepEqual([...h.host.querySelectorAll('.pc-finding input[type=checkbox]')].map((c) => c.checked), [true, false]);
+  assert.match(h.host.textContent, /By hand, outside the project: The memory file\./);
+  assert.equal([...h.host.querySelectorAll('.pc-level')].filter((e) => e.textContent === 'Larger rework').length, 1);
+});
+
 test('findings that arrive on the open page are ticked; by the recommendations no answer is asked for', async () => {
   const h = await setup({ ...RUN, state: 'running', findings: [], other: [] });
   assert.match(h.host.textContent, /is reading the project/);
