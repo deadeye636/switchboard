@@ -13,21 +13,25 @@ const path = require('path');
 const { isAtOrInside } = require('./path-containment');
 const { settingsOwnerPath } = require('../shared/worktree-path');
 const { readableError } = require('./readable-error');
-const { CHECK_TOOL_NAMES } = require('../servers/check-tools');
+const { CHECK_TOOL_NAMES, GAINS, HELPS } = require('../servers/check-tools');
+const changes = require('./check-changes');
+const { throughLink } = changes;
 const { createReader } = require('../backends/context-files');
-const { checkPrompt, applyPrompt, recordPrompt, MODES, AREAS, DEFECTS } = require('./check-prompts');
+const { checkPrompt, applyPrompt, recordPrompt, MODES, AREAS, ISSUES, LEVELS, FORMS } = require('./check-prompts');
 
 let ctx = null;
 const prepared = new Map(); // owner -> { before, choice, loaders } of the run that is about to start
-const live = new Map();     // terminal tag -> { owner, projectPath, busy, skip, observer, applying, sessionId, own }
+const noting = new Map();   // owner -> the work of noting what applying changed
+const live = new Map();     // terminal tag -> { owner, projectPath, busy, skip, observer, applying, sessionId, own, copying, copied, named }
 
 /**
- * @param {object} context `{ measure(projectPath), targets(), getSetting, setSetting, agentRpc: { setMode, sendTurn }, isRunning(sessionId),
+ * @param {object} context `{ measure(projectPath), targets(), targetsOff(), getSetting, setSetting, agentRpc: { setMode, sendTurn }, isRunning(sessionId),
  *   notifyChanged(owner), log }`; `agentRpc` also carries `observe(sessionId, observer)`
  */
 function init(context) {
   ctx = context;
   prepared.clear();
+  noting.clear();
   live.clear();
 }
 
@@ -35,7 +39,9 @@ const keyOf = (owner) => `projectCheck:${owner}`;
 const ownerOf = (projectPath) => settingsOwnerPath(projectPath);
 const stored = (owner) => {
   const run = ctx.getSetting(keyOf(owner));
-  return run && typeof run === 'object' && typeof run.sessionId === 'string' ? { ...run, choice: choiceOf(run.choice) } : null;
+  if (!run || typeof run !== 'object' || typeof run.sessionId !== 'string') return null;
+  const choice = choiceOf(run.choice);
+  return { ...run, choice, other: (run.other || []).map((o) => defectOf(o, choice)) };
 };
 function save(owner, run) {
   ctx.setSetting(keyOf(owner), run);
@@ -47,11 +53,38 @@ const totalsOf = (measured) => (measured && measured.ok ? measured.clis.map((c) 
 const UNDER_WAY = ['running', 'applying', 'waiting'];
 const MAX_JUDGED_BYTES = 1024 * 1024; // a larger file is put to the user
 
-/** What the user chose before the start: the areas to look at, and what becomes of defects. Anything unknown falls back to all and `ask`. */
+// A run from before there were levels and forms has one word for it.
+const OLD_DEFECTS = { off: { issues: 'off' }, ask: { issues: 'ask' }, each: { issues: 'on', from: 'all', form: 'each' }, collect: { issues: 'on', from: 'all', form: 'collect' } };
+
+/**
+ * What the user chose before the start: the areas to look at, and what becomes of defects (check-prompts.js). Anything unknown falls back
+ * to all areas and to issues from medium on. Level and form belong to filing; without it the picked ones go the usual way.
+ */
 function choiceOf(given) {
-  const { areas, defects } = given && typeof given === 'object' ? given : {};
-  const some = Array.isArray(areas) ? AREAS.filter((id) => areas.includes(id)) : [];
-  return { areas: some.length ? some : [...AREAS], defects: DEFECTS.includes(defects) ? defects : 'ask' };
+  const chosen = given && typeof given === 'object' ? given : {};
+  const some = Array.isArray(chosen.areas) ? AREAS.filter((id) => chosen.areas.includes(id)) : [];
+  const { issues, from, form } = chosen.issues === undefined && OLD_DEFECTS[chosen.defects] ? OLD_DEFECTS[chosen.defects] : chosen;
+  const files = !ISSUES.includes(issues) || issues === 'on';
+  return {
+    areas: some.length ? some : [...AREAS], issues: files ? 'on' : issues,
+    from: files && LEVELS.includes(from) ? from : 'medium', form: files && FORMS.includes(form) ? form : 'split',
+  };
+}
+
+/** A defect as the page and the recording read it: its level, and whether the user's choice has it filed without a question (`due`). */
+function defectOf({ severe, ...o }, { issues, from }) {
+  const severity = o.severity || (severe ? 'severe' : 'medium');
+  return { ...o, severity, due: issues === 'on' && !o.left && (from === 'all' || severity === 'severe' || (from === 'medium' && severity === 'medium')) };
+}
+
+// Where a finding stands on the page: quick and worth it, worth it but larger, or something that can wait.
+const GROUPS = ['now', 'larger', 'later'];
+const groupOf = (f) => (f.gain === 'low' ? 'later' : f.effort === 'large' ? 'larger' : 'now');
+
+/** The findings by what they bring: the group, then the gain, then by what. Equal ones stay in the session's order. */
+function sorted(findings) {
+  const rank = (f) => GROUPS.indexOf(f.group) * 100 + GAINS.indexOf(f.gain) * 10 + HELPS.indexOf(f.helps);
+  return findings.map((f) => ({ ...f, group: groupOf(f) })).sort((a, b) => rank(a) - rank(b));
 }
 
 /**
@@ -79,7 +112,16 @@ function lastRun(owner) {
 function stateOf(projectPath) {
   const [target] = ctx.targets();
   const { plainEdit, ...shown } = target || {}; // a function does not cross to the page
-  return { ok: true, target: target ? shown : null, run: lastRun(ownerOf(projectPath)) };
+  return { ok: true, target: target ? shown : null, off: target ? [] : ctx.targetsOff(), run: lastRun(ownerOf(projectPath)) };
+}
+
+const projectFilesOf = (clis) => clis.flatMap((c) => c.files.filter((f) => f.scope === 'project').map((f) => f.path));
+/** The project's files its agents load now, for the copies; none when that cannot be told. */
+async function loadedFiles(projectPath) {
+  try {
+    const measured = await ctx.measure(projectPath);
+    return measured.ok ? projectFilesOf(measured.clis) : [];
+  } catch (err) { ctx.log.warn(`[check-run] not measured for the copies: ${err && err.name}`); return []; }
 }
 
 /** Measure, and answer what the renderer launches. The run itself begins when its session does (`forSession`). */
@@ -90,7 +132,7 @@ async function prepare(projectPath, given) {
   if (!measured.ok) return measured;
   const choice = choiceOf(given);
   // Which CLI loads which of the project's files, for `loadedBy` of a finding; dropped from the row once the findings are there.
-  const loaders = measured.clis.map((c) => ({ key: c.cli.key, files: c.files.filter((f) => f.scope === 'project').map((f) => f.path) }));
+  const loaders = measured.clis.map((c) => ({ key: c.cli.key, files: projectFilesOf([c]) }));
   prepared.set(ownerOf(projectPath), { before: totalsOf(measured), choice, loaders });
   return { ok: true, backendId: target.id, options: { ...target.options, projectCheck: true }, prompt: checkPrompt(measured, choice) };
 }
@@ -105,7 +147,7 @@ function isCheck({ projectPath, sessionId, isNew, options }) {
 /** The object behind the check tools of one registration. `sessionId` is a getter, because a session can change its id. */
 function forSession({ tag, projectPath, sessionId, isNew }) {
   const owner = ownerOf(projectPath);
-  const rec = { owner, projectPath, busy: false, skip: false, observer: null, applying: false, sessionId, was: sessionId() };
+  const rec = { owner, projectPath, busy: false, skip: false, observer: null, applying: false, sessionId, was: sessionId(), copied: null, named: [] };
   if (isNew) {
     // The older check loses its row below, and with it everything that would end its applying.
     for (const old of live.values()) if (old.owner === owner) leave(old);
@@ -127,7 +169,7 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
   const numbered = (list, from, prefix) => list.map((x, i) => ({ ...x, id: `${prefix}${from + i + 1}` }));
   // One the session names again is the same defect, not a second one.
   const defects = (run, list) => {
-    if (run.choice.defects === 'off') return [];
+    if (run.choice.issues === 'off') return [];
     const known = new Set(run.other.map(sameDefect));
     return numbered(list.filter((o) => !known.has(sameDefect(o)) && known.add(sameDefect(o))), run.other.length, 'D');
   };
@@ -135,9 +177,9 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
   return {
     async report({ findings, other }) {
       const placed = [];
-      for (const f of numbered(findings, 0, 'F')) {
+      for (const f of numbered(sorted(findings), 0, 'F')) {
         placed.push({ ...f, outside: await isOutside(projectPath, f.file) });
-        for (const name of f.files) if (await isOutside(projectPath, name)) return { ok: false, text: `${f.id}: ${name} lies outside the project. Take it out of files and say in byHand what has to change there.` };
+        for (const name of f.files) if (await isOutside(projectPath, name)) return { ok: false, text: `"${f.title}": ${name} lies outside the project. Take it out of files and say in byHand what has to change there.` };
       }
       const run = own();
       if (!run) return gone;
@@ -151,7 +193,9 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
       });
       return { ok: true, text: `Taken: ${findings.length} finding(s). The user decides now. End your turn with one sentence.` };
     },
-    async result({ results, other }) {
+    async result({ results, files, other }) {
+      const inside = [];
+      for (const name of files) if (!await isOutside(projectPath, name)) inside.push(name);
       const run = own();
       if (!run) return gone;
       if (!run.accepted || run.state === 'done') return { ok: false, text: 'Nothing is being applied. Hand findings over with reportFindings.' };
@@ -159,6 +203,7 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
       const rows = results.filter((r) => known.has(r.id));
       const missing = run.accepted.filter((id) => !rows.some((r) => r.id === id));
       if (missing.length) return { ok: false, text: `Say for every accepted finding what became of it. Missing: ${missing.join(', ')}.` };
+      rec.named = inside;
       const done = { ...run, state: 'done', results: rows, other: [...run.other, ...defects(run, other)] };
       save(owner, done);
       follow(rec, null); // the mode goes back when the turn ends (`track`)
@@ -189,11 +234,13 @@ function track({ edge, handle }) {
   }
   if (edge !== 'exit' && !(edge === 'idle' && rec.busy)) return;
   rec.busy = false;
+  if (edge === 'exit') wrapUp(rec);
   // The end of the turn that was still going on when the accepted findings were sent; theirs comes next.
   if (edge === 'idle' && rec.skip) { rec.skip = false; return; }
+  const waits = !!run && edge === 'idle' && run.state === 'applying' && run.mode === 'ask-each';
+  if (!waits) wrapUp(rec);
   if (!run) { leave(rec, edge === 'exit'); return; }
   if (UNDER_WAY.includes(run.state)) {
-    const waits = edge === 'idle' && run.state === 'applying' && run.mode === 'ask-each';
     if (waits) ctx.agentRpc.observe(run.sessionId, null);
     else leave(rec, edge === 'exit');
     save(rec.owner, { ...run, state: waits ? 'waiting' : 'stopped' });
@@ -202,12 +249,23 @@ function track({ edge, handle }) {
   leave(rec, edge === 'exit');
   if (edge === 'exit') {
     ctx.notifyChanged(rec.owner);
-  } else if (['each', 'collect'].includes(run.choice.defects) && isOver(run) && run.other.some((o) => !o.recorded)) {
+  } else if (isOver(run) && run.other.some((o) => o.due && !o.recorded)) {
     // Chosen before the start: recorded without a question. Not from inside the edge (agent-rpc's `observe`).
-    setImmediate(() => record(rec.projectPath, run.other.map((o) => o.id))
+    setImmediate(() => record(rec.projectPath, run.other.filter((o) => o.due).map((o) => o.id))
       .then((res) => { if (!res.ok) ctx.log.warn(`[check-run] defects not recorded: ${res.reason}`); })
       .catch((err) => ctx.log.warn(`[check-run] defects not recorded: ${err && err.name}`)));
   }
+}
+
+/** The session's turn is over: note what it changed. Once per applying, and the page hears of it. */
+function wrapUp(rec, how) {
+  const run = rec.copied;
+  if (!run) return;
+  rec.copied = null;
+  const work = loadedFiles(rec.projectPath).then((loaded) => changes.finish(run, { loaded, named: rec.named, ...how }))
+    .catch((err) => ctx.log.warn(`[check-run] the changes were not noted: ${err && (err.code || err.name)}`))
+    .then(() => { noting.delete(run.owner); ctx.notifyChanged(run.owner); });
+  noting.set(run.owner, work);
 }
 
 /** Nothing of this run is left to apply. */
@@ -259,16 +317,6 @@ function answered(request, accepted, projectPath) {
   return text != null && target && target.plainEdit && target.plainEdit(request.input, text) ? { value: request.answers.once } : null;
 }
 
-/** Does a link stand between the project and the file, or in its place? Each one is looked at, not followed: it may lead to a file that is not there. */
-function throughLink(file, projectPath) {
-  let at = projectPath;
-  for (const part of path.relative(projectPath, file).split(path.sep)) {
-    at = path.join(at, part);
-    try { if (fs.lstatSync(at).isSymbolicLink()) return true; } catch (err) { return !err || err.code !== 'ENOENT'; }
-  }
-  return false;
-}
-
 /** The file's text, '' when it is still to be written, null when it cannot be judged. */
 function textOf(file) {
   try {
@@ -294,31 +342,49 @@ async function apply(projectPath, choice) {
   const owner = ownerOf(projectPath);
   const run = lastRun(owner);
   if (!run || !(run.state === 'reported' || (run.state === 'stopped' && run.findings.length))) return { ok: false, reason: 'There are no findings to apply.' };
-  const { ids, answers, mode } = choice && typeof choice === 'object' ? choice : {};
+  const { ids, answers, mode, leave: left } = choice && typeof choice === 'object' ? choice : {};
   if (!MODES.includes(mode)) return { ok: false, reason: 'Choose how to work through the findings.' };
   // A file outside the project belongs to every project of the user: shown, never handed over.
   const accepted = run.findings.filter((f) => Array.isArray(ids) && ids.includes(f.id) && !f.outside)
     .map((f) => ({ ...f, answer: mode === 'clarify-first' && answers && typeof answers[f.id] === 'string' ? answers[f.id].trim().slice(0, 2000) : '' }));
   if (!accepted.length) return { ok: false, reason: 'No finding is selected.' };
   if (mode === 'clarify-first' && accepted.some((f) => f.question && !f.answer)) return { ok: false, reason: 'A selected finding still has an open question.' };
-  // Written first: the session may report before the send has answered.
-  const before = stored(owner);
   const rec = recOf(run);
   if (!rec) return { ok: false, reason: 'The session of this check is not running. Open it first.' };
+  if (rec.copying) return { ok: false, reason: 'The findings are being applied already.' };
+  // Without the copies nothing could be taken back, so nothing is applied either.
+  const copies = { owner, at: run.at };
+  rec.copying = true;
+  try {
+    await noting.get(owner);
+    await changes.begin(copies, projectPath, { named: accepted.flatMap((f) => [f.file, ...(f.files || [])]), loaded: await loadedFiles(projectPath) });
+  } catch (err) {
+    ctx.log.warn(`[check-run] no copies: ${err && (err.code || err.name)}`);
+    return { ok: false, reason: 'The files could not be copied, so they could not be put back later. Nothing was applied.' };
+  } finally { rec.copying = false; }
+  // Copying took a moment. Written first: the session may report before the send has answered.
+  const before = stored(owner);
+  if (!before || before.at !== run.at || lastRun(owner).state !== run.state) return { ok: false, reason: 'There are no findings to apply.' };
+  rec.copied = copies;
+  rec.named = [];
   rec.skip = rec.busy;
-  save(owner, { ...before, state: 'applying', mode, accepted: accepted.map((f) => f.id), results: [] });
+  save(owner, {
+    ...before, state: 'applying', mode, accepted: accepted.map((f) => f.id), results: [],
+    other: before.other.map((o) => ({ ...o, left: Array.isArray(left) && left.includes(o.id) })), // unticked, so not to be filed by itself
+  });
   const may = mode === 'ask-each' ? [] : accepted;
   // The row is asked each time, so a run that is over or replaced answers nothing, whoever forgot to take the observer away.
   follow(rec, { onAsk: (request) => { const now = rec.own(); return now && now.state === 'applying' ? answered(request, may, projectPath) : null; } });
   let res = null;
   try {
     // Asked before each point, it stays in the mode that asks: the one that takes edits would change ordinary files before any answer.
-    res = await (mode === 'ask-each' ? hand(run, 'recordMode', applyPrompt(accepted, mode, run.choice.defects))
-      : hand(run, 'applyMode', applyPrompt(accepted, mode, run.choice.defects), rec));
+    res = await (mode === 'ask-each' ? hand(run, 'recordMode', applyPrompt(accepted, mode, run.choice))
+      : hand(run, 'applyMode', applyPrompt(accepted, mode, run.choice), rec));
   } finally {
     if (!res || !res.ok) {
       rec.skip = false;
       leave(rec);
+      wrapUp(rec, { unsent: true }); // nothing changed, so the copies go again
       const now = stored(owner);
       if (now && now.at === run.at) save(owner, before); // a newer check may have taken the row meanwhile
     }
@@ -326,7 +392,7 @@ async function apply(projectPath, choice) {
   return res;
 }
 
-/** Have the session record defects: the ones the user picked, or all of them where that was chosen before the start. */
+/** Have the session record defects: the ones the user picked, or the due ones where filing was chosen before the start. */
 async function record(projectPath, ids) {
   const owner = ownerOf(projectPath);
   const run = lastRun(owner);
@@ -340,7 +406,50 @@ async function record(projectPath, ids) {
   // Marked first: a second click, or the recording chosen before the start, must not send them again meanwhile.
   mark(true);
   let res = null;
-  try { res = await hand(run, 'recordMode', recordPrompt(picked, run.choice.defects)); } finally { if (!res || !res.ok) mark(false); }
+  try { res = await hand(run, 'recordMode', recordPrompt(picked, run.choice.form)); } finally { if (!res || !res.ok) mark(false); }
+  return res;
+}
+
+/** The run whose changes may be looked at and taken back, or why not. */
+function settled(projectPath) {
+  const owner = ownerOf(projectPath);
+  const run = lastRun(owner);
+  if (!run) return { reason: 'There is no check to take back.' };
+  const busy = UNDER_WAY.includes(run.state) || noting.has(owner) || [...live.values()].some((rec) => rec.owner === owner && (rec.copying || (rec.copied && rec.copied.at === run.at)));
+  return busy ? { reason: 'Wait until the session has finished, or end it.' } : { run, of: { owner, at: run.at } };
+}
+
+/** What applying changed: `{ ok, changes }`, null while it is not known or when nothing changed. */
+async function changesOf(projectPath) {
+  const { of } = settled(projectPath);
+  if (!of) return { ok: true, changes: null };
+  let found = await changes.list(of);
+  if (found && !found.finished) {
+    // The app was closed while the findings were being applied. Asked again: an applying may have begun meanwhile.
+    if (!settled(projectPath).of) return { ok: true, changes: null };
+    await changes.finish(of, { late: found.mark });
+    found = await changes.list(of);
+  }
+  return { ok: true, changes: found };
+}
+
+const changeDiff = async (projectPath, id) => {
+  const { of, reason } = settled(projectPath);
+  return of ? changes.diff(of, id) : { ok: false, reason };
+};
+
+/** Put files back to before the check, or forward again (`check-changes.js` `take`), and measure what every session loads now. */
+async function takeBack(projectPath, choice) {
+  const { run, of, reason } = settled(projectPath);
+  if (!of) return { ok: false, reason };
+  const { ids, back, token } = choice && typeof choice === 'object' ? choice : {};
+  const res = await changes.take(of, { ids: Array.isArray(ids) ? ids : null, back: back !== false, token: typeof token === 'string' ? token : null });
+  if (res.conflicts) return res;
+  // Also after a failure: some of the files may be back.
+  let after = null;
+  try { after = totalsOf(await ctx.measure(projectPath)); } catch (err) { ctx.log.warn(`[check-run] not measured again: ${err && err.name}`); }
+  const now = stored(of.owner);
+  if (after && now && now.at === run.at) save(of.owner, { ...now, after });
   return res;
 }
 
@@ -351,7 +460,10 @@ function registerIpc(ipcMain) {
   on('project-check-state', stateOf, 'The last check could not be read.');
   on('project-check-prepare', prepare, 'The check could not be prepared.');
   on('project-check-apply', apply, 'The findings could not be applied.');
+  on('project-check-changes', changesOf, 'The changes could not be read.');
+  on('project-check-diff', changeDiff, 'The change could not be shown.');
+  on('project-check-take', takeBack, 'The files could not be put back.');
   on('project-check-record', record, 'The defects could not be recorded.');
 }
 
-module.exports = { init, registerIpc, stateOf, prepare, isCheck, forSession, track, apply, record };
+module.exports = { init, registerIpc, stateOf, prepare, isCheck, forSession, track, apply, record, changesOf, changeDiff, takeBack };

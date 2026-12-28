@@ -6,18 +6,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
+const { renderDiff } = require('../src/renderer/diff-render');
 
 const FILE = path.join(__dirname, '..', 'src', 'renderer', 'views', 'project-check-run.js');
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
 const TARGET = { id: 'x', label: 'X', options: { gate: 'read' }, fields: ['level'] };
 const RUN = {
-  at: 1, sessionId: 's1', state: 'reported', up: true, before: [], after: [], results: [], choice: { areas: ['size', 'process'], defects: 'ask' },
+  at: 1, sessionId: 's1', state: 'reported', up: true, before: [], after: [], results: [], choice: { areas: ['size', 'process'], issues: 'ask', from: 'medium', form: 'split' },
   findings: [
     { id: 'F1', check: 'process', title: '<img src=y> Plans', effort: 'small', file: 'A.md', line: 4, problem: '<img src=x>', proposal: 'Shorter.', tokens: 1200, question: '', recommendation: '', outside: false },
     { id: 'F2', check: 'size', file: 'B.md', line: null, problem: 'p', proposal: 'q', tokens: null, question: 'Keep?', recommendation: 'Yes.', outside: false },
     { id: 'F3', check: 'size', file: '/home/A.md', line: 1, problem: 'p', proposal: 'q', tokens: null, question: '', recommendation: '', outside: true },
   ],
-  other: [{ id: 'D1', file: 'x.js', line: 2, problem: 'wrong sum', severe: true }, { id: 'D2', file: '', line: null, problem: 'typo', severe: false }],
+  other: [{ id: 'D1', file: 'x.js', line: 2, problem: 'wrong sum', severity: 'severe', due: false }, { id: 'D2', file: '', line: null, problem: 'typo', severity: 'minor', due: false }],
 };
 
 async function setup(run) {
@@ -30,13 +31,13 @@ async function setup(run) {
       getEffectiveSettings: async () => ({}),
       projectCheck: {
         state: async () => ({ ok: true, target: TARGET, run: h.run }), prepare: log('prepare', { ok: true, prompt: 'P', options: { gate: 'read', projectCheck: true } }),
-        apply: log('apply', { ok: true }), record: log('record', { ok: true }), onChanged: (cb) => { h.changed = cb; },
+        apply: log('apply', { ok: true }), record: log('record', { ok: true }), changes: async () => ({ ok: true, changes: h.changes || null }), diff: async (p, id) => ({ ok: true, text: `@@ ${id} @@` }), take: log('take', { ok: true }), onChanged: (cb) => { h.changed = cb; },
       },
     },
     getBackend: () => ({ id: 'x', configFields: [{ id: 'level', label: 'Level', type: 'select', choices: ['', 'low'], default: '' }] }),
     storedDefaultsFor: () => ({ level: 'low' }), modelChoices: { selectAttrs: () => '', bind() {} }, sessionMap: new window.Map([['s1', { sessionId: 's1' }]]),
     openSession: log('open'), launchNewSession: log('launch', undefined), openProjectCheck: log('page'), showControlToast: (t) => h.calls.push(['toast', t.message]),
-    sidebarShortName: (p) => p, findProjectGroup: () => null,
+    renderDiff, sidebarShortName: (p) => p, findProjectGroup: () => null,
   });
   vm.runInContext(fs.readFileSync(FILE, 'utf8'), dom.getInternalVMContext(), { filename: FILE });
   h.host = window.document.body.appendChild(window.openCheckRun({ path: '/p', label: 'P' }));
@@ -55,10 +56,16 @@ test('starting measures, launches the read-only session with the chosen fields a
   await settle();
   assert.deepEqual([h.calls, h.host.querySelector('[role="alert"]').textContent], [[], 'Tick at least one thing to look at.']);
   for (const a of areas) a.checked = ['size', 'process'].includes(a.dataset.area);
-  h.host.querySelector('[data-action="defects"]').value = 'collect';
+  const field = (name) => h.host.querySelector(`[data-action="${name}"]`);
+  const seen = () => ['from', 'form', 'unfiled'].filter((name) => !field(name).hidden);
+  assert.deepEqual([field('issues').checked, field('from').value, field('form').value, seen()], [true, 'medium', 'split', ['from', 'form']], 'issues are filed unless the user says otherwise');
+  field('issues').click();
+  assert.deepEqual([seen(), field('unfiled').value], [['unfiled'], 'ask']);
+  field('issues').click();
+  field('form').value = 'collect';
   h.button('Start check').click();
   await settle();
-  assert.deepEqual(h.calls, [['prepare', '/p', { areas: ['size', 'process'], defects: 'collect' }], ['launch', { projectPath: '/p' }, { level: 'low', gate: 'read', projectCheck: true, backendId: 'x' }, 'P'], ['page', '/p', 'P']]);
+  assert.deepEqual(h.calls, [['prepare', '/p', { areas: ['size', 'process'], issues: 'on', from: 'medium', form: 'collect' }], ['launch', { projectPath: '/p' }, { level: 'low', gate: 'read', projectCheck: true, backendId: 'x' }, 'P'], ['page', '/p', 'P']]);
 });
 
 test('findings are picked, questions answered first, and nothing outside the project can be ticked', async () => {
@@ -85,13 +92,13 @@ test('findings are picked, questions answered first, and nothing outside the pro
   assert.equal(apply().textContent, 'Apply 1 finding');
   apply().click();
   await settle();
-  assert.deepEqual(h.calls, [['apply', '/p', { ids: ['F2'], answers: { F2: 'No' }, mode: 'clarify-first' }]]);
+  assert.deepEqual(h.calls, [['apply', '/p', { ids: ['F2'], answers: { F2: 'No' }, mode: 'clarify-first', leave: [] }]]);
 });
 
 test('a larger rework is marked and not ticked, and what is to do by hand is said', async () => {
   const h = await setup({ ...RUN, findings: [{ ...RUN.findings[0], effort: 'small', files: ['docs/b.md', 'c.md'], byHand: 'The memory file.' }, { ...RUN.findings[1], effort: 'large' }] });
   assert.deepEqual([...h.host.querySelectorAll('.pc-finding input[type=checkbox]')].map((c) => c.checked), [true, false]);
-  assert.deepEqual(titles(h), ['Small changes', 'Larger rework']);
+  assert.deepEqual(titles(h), ['Quick and worth it', 'Worth it, but larger']);
   assert.doesNotMatch(h.host.textContent, /The memory file/, 'one line until it is opened');
   const title = () => h.host.querySelector('[data-open="F1"]');
   title().focus();
@@ -101,6 +108,21 @@ test('a larger rework is marked and not ticked, and what is to do by hand is sai
   assert.match(h.host.textContent, /By hand, outside the projectThe memory file\./);
   title().click();
   assert.doesNotMatch(h.host.textContent, /The memory file/);
+});
+
+test('what brings little waits in a fold that stays as the user left it', async () => {
+  const [one, two] = RUN.findings;
+  const h = await setup({ ...RUN, findings: [{ ...one, group: 'now', gain: 'high', helps: 'mistakes' }, { ...two, group: 'later', gain: 'low', helps: 'text' }] });
+  assert.match(h.host.textContent, /High gain · prevents mistakes/);
+  const fold = () => h.host.querySelector('details.pc-card:not(.pc-start)');
+  assert.match(fold().querySelector('summary').textContent, /Can wait.*0 of 1 ticked/);
+  assert.deepEqual([...h.host.querySelectorAll('.pc-finding input[type=checkbox]')].map((c) => c.checked), [true, false]);
+  assert.equal(fold().open, false);
+  fold().open = true;
+  await settle();
+  fold().querySelector('[data-id="F2"]').click();
+  assert.equal(fold().open, true);
+  assert.match(fold().querySelector('summary').textContent, /1 of 1 ticked/);
 });
 
 const titles = (h) => [...h.host.querySelectorAll('.pc-card-title')].filter((t) => t.tagName === 'H2').map((t) => t.textContent);
@@ -131,6 +153,8 @@ test('the saving counts for the CLI that loads the files, and is left out where 
   const h = await setup({ ...RUN, before, findings: [{ ...one, loadedBy: ['a'] }, { ...two, tokens: 500, loadedBy: [] }, three] });
   assert.match(h.host.textContent, /≈ 3,000 tokens in every session of A.*stays ≈ 1,800goes with the ticked findings ≈ 1,200/);
   assert.match(h.host.textContent, /≈ 1,200 tokens less/);
+  const none = await setup({ ...RUN, before, findings: [{ ...one, tokens: null, loadedBy: ['a'] }] });
+  assert.doesNotMatch(none.host.textContent, /stays/, 'nor where no finding says how much it saves');
   const old = await setup({ ...RUN, before });
   assert.doesNotMatch(old.host.textContent, /stays/);
 });
@@ -208,15 +232,100 @@ test('findings that arrive on the open page are ticked; by the recommendations n
   assert.equal(h.host.querySelector('[data-action="apply"]').disabled, false);
 });
 
+test('what changed is listed with its change and the way back; a file changed since is asked about', async () => {
+  const done = { ...RUN, other: [], state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: '' }] };
+  const h = await setup({ ...done, state: 'applying' });
+  const row = (id, name, kind, state) => ({ id, name, kind, state });
+  h.changes = { finished: true, files: [row('1', 'A".md', 'changed', 'applied'), row('2', 'gone.md', 'deleted', 'back'), row('3', 'new.md', 'new', 'edited')], lost: ['x.json'] };
+  await h.changed('/p');
+  assert.equal(h.host.querySelector('.pc-changes'), null, 'not while it is applied');
+  h.run = done;
+  await h.changed('/p');
+  assert.deepEqual(titles(h), ['What was done', 'What changed', 'Not accepted', 'Outside the project']);
+  assert.deepEqual([...h.host.querySelectorAll('.pc-change-line')].map((l) => l.textContent), ['ChangedA".mdTake back', 'Deletedgone.mdTaken backPut the change back', 'Newnew.mdChanged again sinceTake back']);
+  assert.match(h.host.querySelector('.pc-lost').textContent, /no copy from before.*x\.json/);
+
+  const name = () => h.host.querySelector('.pc-change-name');
+  name().focus();
+  name().click();
+  await settle();
+  assert.deepEqual([h.host.querySelector('.pc-diff .d-hunk').textContent, name().getAttribute('aria-expanded'), h.document.activeElement], ['@@ 1 @@', 'true', name()]);
+  name().click();
+  assert.equal(h.host.querySelector('.pc-diff'), null);
+
+  h.calls.length = 0;
+  h.button('Put the change back').focus();
+  h.button('Put the change back').click();
+  await settle();
+  assert.equal(h.document.activeElement.dataset.take, 'gone.md', 'the keyboard stays, although the button was off meanwhile');
+  assert.deepEqual(h.calls, [['take', '/p', { ids: ['2'], back: false }]]);
+  h.calls.length = 0;
+  let answer = { ok: false, conflicts: ['new.md'], token: 'T' };
+  h.window.api.projectCheck.take = async (p, choice) => { h.calls.push(JSON.parse(JSON.stringify(choice))); return answer; };
+  h.button('Take back all').click();
+  await settle();
+  assert.match(h.host.querySelector('.pc-ask').textContent, /new\.md may hold changes made after the check/);
+  assert.equal(h.host.querySelector('.pc-error'), null);
+  h.button('Leave everything as it is').focus();
+  h.button('Leave everything as it is').click();
+  assert.equal(h.document.activeElement.dataset.take, 'all');
+  assert.equal(h.host.querySelector('.pc-ask'), null);
+  h.button('Take back all').click();
+  await settle();
+  answer = { ok: true };
+  h.button('Go on and overwrite').click();
+  await settle();
+  assert.deepEqual(h.calls, [{ ids: null, back: true }, { ids: null, back: true }, { ids: null, back: true, token: 'T' }]);
+  assert.equal(h.host.querySelector('.pc-ask'), null);
+});
+
 test('defects are offered once at the end, the severe ones ticked', async () => {
   const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: 'cut' }], before: [{ key: 'a', label: 'A', always: 1000 }], after: [{ key: 'a', label: 'A', always: 900 }] });
   assert.match(h.host.textContent, /1 finding applied, 0 skipped\. Nothing was committed\..*10 % less text in every session of A.*Before≈ 1,000After≈ 900/);
   assert.deepEqual(titles(h), ['What was done', 'Not accepted', 'Outside the project', 'Possible defects found on the way']);
   assert.equal(h.host.querySelector('[data-action="apply"]'), null);
   assert.deepEqual([...h.host.querySelectorAll('.pc-other input')].map((c) => c.checked), [true, false]);
-  h.button('Record 1 defect').click();
+  h.button('File 1 defect').click();
   await settle();
   assert.deepEqual(h.calls, [['record', '/p', ['D1']]]);
+
+  const on = await setup({ ...h.run, choice: { ...RUN.choice, issues: 'on' }, other: [{ ...RUN.other[0], due: true }, { ...RUN.other[1], severity: 'medium', due: true }, { ...RUN.other[1], id: 'D3', due: false }] });
+  assert.deepEqual([...on.host.querySelectorAll('.pc-other input')].map((c) => c.checked), [true, true, false]);
+  assert.match(on.host.querySelector('.pc-other').textContent, /filed as you chose.*Below the level you chose they are only listed/);
+});
+
+test('without a backend the page says what to switch on, and follows when it is', async () => {
+  const h = await setup(null);
+  const X = { label: 'X (GUI)', owner: 'X', ownerOff: false, mode: 'GUI', missing: false, reason: '' };
+  let off = [X];
+  let target = null;
+  h.window.api.projectCheck.state = async () => ({ ok: true, target, off, run: null });
+  const calls = [];
+  h.window.api.openSettingsWindow = (...args) => calls.push(args);
+  h.window.refreshCheckRun();
+  await settle();
+  assert.match(h.host.textContent, /The check runs on X \(GUI\), and that is switched off\. Set the mode of X so that it includes GUI, then save\./);
+  h.button('Open the backend settings').click();
+  assert.equal(JSON.stringify(calls), '[["global",null,{"cat":"backends"}]]');
+  for (const [now, words] of [
+    [{ ...X, ownerOff: true }, /Switch on X and set its mode so that it includes GUI, then save\./],
+    [{ ...X, owner: '', mode: '' }, /that is switched off\. Switch it on, then save\./],
+    [{ ...X, missing: true }, /cannot be started here\. Its command line tool was not found/],
+    [{ ...X, missing: true, reason: 'Only a shim.' }, /cannot be started here\. Only a shim\./],
+  ]) {
+    off = [now];
+    h.window.refreshCheckRun();
+    await settle();
+    assert.match(h.host.textContent, words);
+  }
+  target = TARGET;
+  h.window.refreshCheckRun();
+  await settle();
+  assert.ok(h.button('Start check'), 'without opening the page again');
+  h.host.querySelector('[data-field="level"]').value = '';
+  h.window.refreshCheckRun();
+  await settle();
+  assert.equal(h.host.querySelector('[data-field="level"]').value, '', 'another setting leaves the form alone');
 });
 
 test('switching to another project during a start leaves its page usable and is not undone', async () => {

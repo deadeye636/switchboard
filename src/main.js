@@ -749,9 +749,11 @@ projectCheck.registerIpc(ipcMain);
 
 // And the session that judges it: its findings, and applying the ones the user accepts (#964).
 const checkRun = require('./app/check-run');
+require('./app/check-changes').init({ dataDir: require('./db/connection').DATA_DIR, log });
 checkRun.init({
   measure: (projectPath) => projectCheck.measureProject({ projectPath }),
   targets: () => require('./backends/review-targets').checkTargets(backends.list(), backends.launchableIds()),
+  targetsOff: () => require('./backends/review-targets').checkTargetsOff(backends.list(), backends.launchableIds()),
   getSetting, setSetting, log,
   agentRpc: { setMode: (...args) => agentRpc.setMode(...args), sendTurn: (...args) => agentRpc.sendTurn(...args), observe: (...args) => agentRpc.observe(...args) },
   isRunning: (sessionId) => { const s = activeSessions.get(sessionId); return !!s && !s.exited; },

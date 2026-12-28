@@ -3,9 +3,11 @@
 
 // Do documentation tools save an agent anything over a whole run (#971, the gate in spec 59)? The same questions go to the
 // smallest Claude model twice: with Read, Grep and Glob, and with those plus a prototype of the tools. Nothing in the prompt
-// mentions them, the model decides, as it would in a session.
+// mentions them, the model decides, as it would in a session. `--set=code` asks about the source code instead and compares with
+// an external server, attached through the adapter of `measure-code-lookup.js` (index the clone with that script first).
 //
-//   node scripts/measure-doc-tools.js run --repo=<dir> [--runs=2] [--model=haiku] [--only=<n>]
+//   node scripts/measure-doc-tools.js run --repo=<dir> [--runs=2] [--model=haiku] [--only=<n>] [--hint]
+//   node scripts/measure-doc-tools.js run --repo=<dir> --set=code --server=<adapter.js> --work=<dir> [...]
 //   node scripts/measure-doc-tools.js serve --repo=<dir>          (the prototype server, started by `run`)
 //
 // REAL TURNS on the user's own login: questions x 2 x runs short ones. <dir> is a clone of this repository, never this checkout
@@ -27,13 +29,26 @@ const QUESTIONS = [
   ['With which character may a token of a command in the MCP addon catalog not start?', /@|\bat[- ]sign/i],
   ['How often is an open issues list read again while its sidebar is focused?', /\b(5|five)[ -]?min/i],
 ];
-const PROMPT = (q) => `${q}\n\nThe answer is in the documentation of this repository. Look it up and answer in one sentence.`;
+const names = (...files) => ({ test: (text) => files.every((f) => text.includes(f)) });
+const CODE_QUESTIONS = [
+  ['Which files under src/ call the function findProjectGroup? List every file, without the one that defines it.', names('project-check-run.js', 'panes-view.js', 'app.js', 'sidebar-sort.js', 'sidebar-events.js', 'project-menu.js')],
+  ['Which files under src/ call the function raisesAttention? List every file.', names('statusbar-usage.js', 'away-overview-view.js', 'attention-engine.js', 'native-notifications.js')],
+  ['Which files under src/ call the function launchLayer? List every file, without the one that defines it.', names('context-window.js', 'spawn.js', 'dialogs.js', 'skills.js', 'settings.js', 'backends-panel.js')],
+  ['How many milliseconds does the app wait by default, when it quits, for the CLI processes it stopped before it ends their process trees?', /3[ ,.]?000/],
+  ['After how many milliseconds without a further change does the watcher of the other backends\' stores flush?', /\b600\b/],
+  ['Which function finds a switch to or from the alternate screen in the output of a terminal, also when the sequence is cut in two?', /scanAltScreen/],
+  ['Which function turns a thrown filesystem error into a sentence for the user, and in which file is it?', /readable-error\.js/],
+  ['How many characters may the path of a worktree for a writing task have at most?', /\b200\b/],
+];
+const CODE = process.argv.includes('--set=code');
+const PROMPT = (q) => (CODE ? `${q}\n\nThe answer is in the source code of this repository, under src/. Look it up and answer briefly.`
+  : `${q}\n\nThe answer is in the documentation of this repository. Look it up and answer in one sentence.`);
 
 const args = process.argv.slice(2);
 const flag = (name, fallback) => (args.find((a) => a.startsWith(`--${name}=`)) || `--${name}=${fallback || ''}`).slice(name.length + 3);
 const step = args.find((a) => !a.startsWith('--'));
 if (!step || !flag('repo')) {
-  console.log('usage: node scripts/measure-doc-tools.js run|serve --repo=<clone> [--runs=2] [--model=haiku] [--only=<n>]');
+  console.log('usage: node scripts/measure-doc-tools.js run|serve --repo=<clone> [--runs=2] [--model=haiku] [--only=<n>] [--set=code --server=<adapter.js> --work=<dir> [--arm=tools]] [--hint]');
   process.exit(step ? 1 : 0);
 }
 const repo = path.resolve(flag('repo'));
@@ -114,10 +129,17 @@ function claudePath() {
 }
 
 function ask(program, question, withTools) {
-  const servers = withTools ? { docs: { command: process.execPath, args: ['--no-warnings', __filename, 'serve', `--repo=${repo}`] } } : {};
+  const servers = !withTools ? {} : { lookup: { command: process.execPath, args: ['--no-warnings', __filename, 'serve', `--repo=${repo}`] } };
+  if (withTools && CODE) {
+    const work = path.resolve(flag('work'));
+    const s = require(path.resolve(flag('server')))({ work, code: path.join(work, 'code'), docs: path.join(work, 'docs') });
+    servers.lookup = { command: s.cmd, args: s.args || [], env: s.env || {} };
+  }
   const argv = ['-p', PROMPT(question), '--model', flag('model', 'haiku'), '--output-format', 'stream-json', '--verbose', '--no-session-persistence',
     '--setting-sources', '', '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: servers }), '--tools', 'Read,Grep,Glob',
-    '--allowedTools', ['Read', 'Grep', 'Glob', ...(withTools ? ['mcp__docs'] : [])].join(',')];
+    '--allowedTools', ['Read', 'Grep', 'Glob', ...(withTools ? ['mcp__lookup'] : [])].join(',')];
+  // What a project's instruction file would say. Without it a model may never touch the tools.
+  if (withTools && args.includes('--hint')) argv.push('--append-system-prompt', 'To find something in this project, use the tools of the MCP server `lookup` first. Use Grep and Read only when they do not answer.');
   return new Promise((resolve) => {
     const child = spawn(program, argv, { cwd: repo, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     const used = {};
@@ -126,7 +148,7 @@ function ask(program, question, withTools) {
     readline.createInterface({ input: child.stdout }).on('line', (l) => {
       let m;
       try { m = JSON.parse(l); } catch { return; }
-      if (m.type === 'assistant') for (const c of (m.message && m.message.content) || []) if (c.type === 'tool_use') used[c.name.replace('mcp__docs__', '')] = (used[c.name.replace('mcp__docs__', '')] || 0) + 1;
+      if (m.type === 'assistant') for (const c of (m.message && m.message.content) || []) if (c.type === 'tool_use') used[c.name.replace('mcp__lookup__', '')] = (used[c.name.replace('mcp__lookup__', '')] || 0) + 1;
       if (m.type === 'result') end = m;
     });
     child.on('error', () => { clearTimeout(limit); resolve(null); });
@@ -144,14 +166,16 @@ function ask(program, question, withTools) {
 
 async function run() {
   if (fs.realpathSync(repo) === fs.realpathSync(path.resolve(__dirname, '..'))) throw new Error('name a clone, not this checkout');
+  if (CODE && (!flag('server') || !flag('work'))) throw new Error('--set=code needs --server and --work');
   const program = claudePath();
   const jobs = [];
-  QUESTIONS.forEach(([q, right], i) => { if (!flag('only') || Number(flag('only')) === i + 1) for (let n = 0; n < Number(flag('runs', '2')); n++) for (const tools of [false, true]) jobs.push({ i, q, right, tools }); });
+  (CODE ? CODE_QUESTIONS : QUESTIONS).forEach(([q, right], i) => { if (!flag('only') || Number(flag('only')) === i + 1) for (let n = 0; n < Number(flag('runs', '2')); n++) for (const tools of flag('arm') === 'tools' ? [true] : [false, true]) jobs.push({ i, q, right, tools }); });
   const queue = jobs.slice();
   await Promise.all(Array.from({ length: 4 }, async () => { for (let j = queue.shift(); j; j = queue.shift()) j.r = await ask(program, j.q, j.tools); }));
   for (const j of jobs) console.log(`${String(j.i + 1).padStart(2)} ${j.tools ? 'tools' : 'plain'}  ${j.r ? `${j.right.test(j.r.answer) ? 'right' : 'WRONG'} ${String(j.r.read).padStart(7)} read ${String(j.r.out).padStart(5)} out ${String(j.r.turns).padStart(3)} turns ${(j.r.ms / 1000).toFixed(0).padStart(3)} s  ${JSON.stringify(j.r.used)}${j.right.test(j.r.answer) ? '' : `  ${j.r.answer.slice(0, 160).replace(/\s+/g, ' ')}`}` : 'no result'}`);
   for (const tools of [false, true]) {
     const all = jobs.filter((j) => j.tools === tools);
+    if (!all.length) continue;
     const done = all.filter((j) => j.r);
     const mean = (f) => done.reduce((n, j) => n + f(j.r), 0) / (done.length || 1);
     const mid = (f) => { const v = done.map((j) => f(j.r)).sort((a, b) => a - b); return v.length ? v[Math.floor(v.length / 2)] : 0; };

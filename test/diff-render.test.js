@@ -56,6 +56,11 @@ test('a line that is markup is escaped, in every colour class', () => {
   assert.match(html, /context &amp; more/);
 });
 
+test('inside a hunk a removed or added line of dashes or pluses is a line, not a file header', () => {
+  const html = renderDiff('--- a/x\n+++ b/x\n@@ -1,2 +1,1 @@\n----\n+++x\ndiff --git a/y b/y\n--- a/y');
+  assert.deepEqual(html.match(/d-(meta|add|del|hunk)/g), ['d-meta', 'd-meta', 'd-hunk', 'd-del', 'd-add', 'd-meta', 'd-meta']);
+});
+
 test('a diff is cut at 4000 lines, as before', () => {
   const text = Array.from({ length: 5000 }, (_, i) => '+l' + i).join('\n');
   assert.equal(renderDiff(text), referenceRenderDiff(text));

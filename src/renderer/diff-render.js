@@ -1,7 +1,7 @@
-// The unified-diff drawing both diff surfaces share: the changes window (#277, `changed-files.js`) and the session
-// Details window (#870, `session-changes.js`). Electron-free (UMD), no IPC. Every diff line is escaped, because a diff
+// The unified-diff drawing the diff surfaces share: the changes window (#277, `changed-files.js`), the session
+// Details window (#870, `session-changes.js`) and the project check's list of changes (#964, `views/project-check-run.js`). Electron-free (UMD), no IPC. Every diff line is escaped, because a diff
 // carries somebody else's text. The markup uses the classes `.diff-pre`, `.d-add`, `.d-del`, `.d-hunk`, `.d-meta`,
-// `.diff-bar`, `.diff-bar-info`, `.diff-expand` and `.diff-empty`, which each page styles in its own `<style>` block.
+// `.diff-bar`, `.diff-bar-info`, `.diff-expand` and `.diff-empty`, which the two windows style in their own `<style>` block and index.html in `style.css`.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -19,9 +19,12 @@
   function renderDiff(text) {
     if (!text || !text.trim()) return '<div class="diff-empty">No textual changes.</div>';
     const lines = text.split('\n').slice(0, DIFF_INLINE_LINES);
+    let inHunk = false; // there, `---` is a removed line that says `--`, as in a file's front matter
     const html = lines.map((l) => {
       const e = diffEsc(l);
-      if (l.startsWith('+++') || l.startsWith('---')) return '<span class="d-meta">' + e + '</span>';
+      if (l.startsWith('@@')) inHunk = true;
+      else if (l.startsWith('diff ')) inHunk = false;
+      if (!inHunk && (l.startsWith('+++') || l.startsWith('---'))) return '<span class="d-meta">' + e + '</span>';
       if (l[0] === '+') return '<span class="d-add">' + e + '</span>';
       if (l[0] === '-') return '<span class="d-del">' + e + '</span>';
       if (l.startsWith('@@')) return '<span class="d-hunk">' + e + '</span>';
