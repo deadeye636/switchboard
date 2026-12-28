@@ -1,0 +1,119 @@
+# 59 — Code and documentation lookup for agents
+
+Issue #971. Status: **measured and decided** (O3); nothing is built. Read first: spec 34 (the app's MCP server and its tool groups), spec 38
+(the catalog of external servers).
+
+An agent that can ask for a symbol, its callers or one section of a document does not have to read whole files. This spec holds what kinds of
+servers can do that, what they cost, and what Switchboard does about it.
+
+**Everything built from this spec is written for this repository.** The measurement compares behaviour from outside: questions in, answers out. No
+third-party code, tool description or schema is taken over.
+
+## Measured (2026-12-28, one Windows 11 machine, this repository at 2427ede0)
+
+Repeat it with `scripts/measure-code-lookup.js`; the questions and the expected answers are in the script. An external server is attached through
+an adapter that stays outside the repository. "Characters" is the size of one answer, that is what the agent has to read.
+
+- **A**: a compiled program under a permissive licence; a graph of code and documents.
+- **B**: a code index, free for non-commercial use only.
+- **C**: a documentation index, same terms as B.
+
+### Code
+
+| | A | B | ripgrep |
+|---|---|---|---|
+| Files that call a symbol (8 symbols, 53 files) | 50, none wrong | 48, 6 wrong | 53, 1 wrong |
+| Characters per caller question | 628 | 4562 | 1307 |
+| Where a symbol is defined, in the first five | 6 of 8 | 8 of 8 | 8 of 8 |
+| Question in plain words, right file in the first five | 4 of 8 | 4 of 8 | 1 of 8 |
+| Characters per plain-words question | 703 | 1344 | 31 841 |
+| Tool definitions, characters | 21 890 (17 tools) | 4637 (6 tools) | none |
+| First index | 12 s | 23 s | none |
+| An edit is visible after | 24 s | 30 s | at once |
+
+- A names the calling function, also across the renderer's classic scripts. It misses calls through a namespace object
+  (`backendModes.launchLayer(...)` in two renderer files).
+- In the "defined" row A lost two symbols because the files that import them came first in its answer. The definition itself was in the first line
+  when the name was looked up by hand.
+- ripgrep cannot lose in the caller row: the expected answers come from a text match over the code lines, so the row shows what an index misses
+  against that and says nothing about ripgrep.
+
+### Documentation (109 Markdown files, 20 questions)
+
+| | A | C | own prototype | ripgrep |
+|---|---|---|---|---|
+| Right file first | 12 | 11 | 12 | 0 |
+| Right file in the first five | 17 | 19 | 18 | 6 |
+| Characters per answer | 794 | 4731 | 1072 | 39 509 |
+| Tool definitions, characters | see above | 65 292 (64 tools) | not built | none |
+| First index | 3 s | 4 s | 0.2 s, in memory | none |
+
+The prototype is about 40 lines: SQLite full text (FTS5) over sections, a section being a heading and the text up to the next one. It was not
+tuned on the questions.
+
+All four got a copy in which `.claude/` is spelled `dot-claude/`. In the real checkout A and C skip `.claude/`, and this repository keeps its rule
+files there. A first run without that copy found the right file for 7 of 10 questions with A and 4 of 10 with C.
+
+### What this does not show
+
+- The questions were written by the person who ran the measurement, for one JavaScript repository. A difference of one or two hits means nothing.
+- The ripgrep numbers for plain-words questions are a first try with every longer word. An agent narrows its search down and needs several turns
+  for it.
+
+### Whole agent runs (the gate, 2026-12-28)
+
+Eight questions with one checkable answer each, three runs, Claude Code 2.1.358 with Haiku, in a clone of this repository.
+`scripts/measure-doc-tools.js` repeats it. The prompt does not mention the tools.
+
+| Mean per run | Read, Grep, Glob | the same plus the three tools |
+|---|---|---|
+| Right answers | 24 of 24 | 24 of 24 |
+| Tokens read | 32 480 (median 26 388) | 24 683 (median 21 054) |
+| Tokens written | 712 | 409 |
+| Turns | 4.0 | 3.6 |
+| Time | 5.2 s | 3.2 s |
+
+The model used the search in every run that had it. It gains on questions where plain search needs several turns (the last three: about 50 000
+tokens against 34 000) and nothing where the first search hits; the first question even cost more. **Limits:** 24 runs a side, one model, one
+repository, short questions with an exact term in them. A bigger model may search better by itself.
+
+## What an external server brings along
+
+Seen on A, the strongest of the three, and worth checking on any other:
+
+- **Size.** Program 352 MB; about 97 MB of index for this repository, and as much again for every worktree (12 s each).
+- **Files outside the project.** Index, settings and logs in a cache folder in the home directory.
+- **Network.** It listens on a local port for its own web page, on by default. No telemetry according to its documentation.
+- **Its own installer** writes MCP entries, skills and hooks into the settings of every CLI it finds. A catalog entry must not lead there.
+- **Windows.** It runs with its default folders and refuses to start when its cache folder lies where other accounts can write.
+- **Licence.** Permissive terms still ask for the notice when code or the program is passed on. Switchboard passes nothing on (spec 38, D7). B and C
+  may not be used in a company without a paid licence.
+
+## Options
+
+| | What it is | For | Against |
+|---|---|---|---|
+| O1 | an external server in the catalog, for code and documentation | good caller answers; nothing to build but one entry | about 22 000 characters of definitions per session; an index per worktree; does not see `.claude/` |
+| O2 | an own tool group for code and documentation | no install; a session gets it through the global switch of #970 | code needs parsers per language and call resolution, and the measured servers still miss calls |
+| **O3** | **own tool group for documentation, an external server for code** | the documentation half is small, always current and reaches every backend that takes the app's MCP server | two things to explain; the code half remains an install |
+| O4 | leave it | no work | agents keep reading whole files |
+
+## Decided (owner, 2026-12-28)
+
+- **D1** O3. The documentation half is built here, from scratch.
+- **D2** First the gate: the same few tasks run by the smallest model of one backend, with and without the documentation tools; tokens, turns and
+  correct answers compared. If that shows no gain, the group is not built. **Result: a quarter fewer tokens read, same answers. Passed.**
+- **D3** Issue, plan and spec describe kinds of servers and name no product.
+
+What the tool group would contain: group `docs`, off by default, one more switch in "Switchboard tools" (#970). `searchDocs` (query, at most five
+sections with file, line and excerpt), `readDocSection` (one section) and `docOutline` (the headings of a file). Read-only, Markdown files of the
+session's own project, containment through `src/app/path-containment.js`, network paths refused as in `src/app/network-path.js`.
+
+## Open
+
+- [x] **O-1** Which option. O3, D1.
+- [ ] **O-2** Before a server for code goes into the catalog: one real install on Windows through `uv` or `pipx`. Does it leave the CLIs' settings
+  alone?
+- [ ] **O-3** Whether such an entry should switch the server's own web page off.
+- [ ] **O-4** A catalog entry has to say what is installed, from where and under which licence (spec 38, D2), so it cannot be neutral like D3. Is
+  one wanted at all?

@@ -814,7 +814,7 @@ the check is drawn as plain text. Loosening the check means an agent's text can 
 ## `src/shared/`
 
 The modules **both processes load** — `attention-source`, `custom-launchers`, `variable-insert`,
-`preview-kind`, `worktree-path` (#582), `convention-dir-name` (#630), `partial-args` (#664), `backend-modes` (#761: the CLI grouping, mode choices, shared launch fields and the picker default), the Flow trio
+`preview-kind`, `worktree-path` (#582), `convention-dir-name` (#630), `partial-args` (#664), `backend-modes` (#761: the CLI grouping, mode choices, shared launch fields, the picker default and, since #970, the app's tool groups, their consent sentences and their global layer), the Flow trio
 `flow-snapshot` / `flow-layout` / `flow-text` (#826: the neutral shape, the pure layout the Flow tab in `session/flow-view.js` draws, and the words the tab and every export in main (SVG, PDF pages, Mermaid) draw with; each adds one
 global and no helper name), `terminal-queries` (#887: the terminal queries taken out of output written into xterm a second
 time, by the main reattach replay and the renderer's hidden-tab drain), and two that only `settings.html` loads on the renderer side: `external-mcp-validate` (main's

@@ -22,7 +22,7 @@ With this feature an agent can also:
 Nothing of that works unless the **target** project holds a grant for the **calling** project. The user manages grants on
 the target project's settings page. A call that has no grant may instead ask the user once; the answer "Allow always"
 writes the grant, and later calls pass without a question. Every toggle that gates a group today (`discoveryTools`,
-`reviewTools`, `taskTools`, per backend, off by default) still gates it; a grant adds a project to the reach of a group the
+`reviewTools`, `taskTools`, per backend, off by default; since #970 a global switch per tool group lies under the backend's value) still gates it; a grant adds a project to the reach of a group the
 caller already has, it never offers a group.
 
 An omitted `project` is today's behaviour, byte for byte. Nothing changes for a caller that never names one.
@@ -65,7 +65,7 @@ Out, with a reason:
 - **Writing into another project's files directly.** Not offered. A task writes in its own worktree of the target (spec 41
   E5/E6) and nothing is merged.
 - **A global grant, a wildcard source, a deny list.** Not asked for. A refusal is the default.
-- **A grant for a backend or a tool group.** The per-backend toggles already do that on the caller's side.
+- **A grant for a backend or a tool group.** The tool-group toggles (global since #970, per backend, per project) already do that on the caller's side.
 - **Resume, cascade shutdown, Open as tab, notifications of a child in another project** are #806 and #807.
 - **A pill on the caller for a cross-project review.** Not built, and nothing in this spec adds it: a review row nests under
   its caller only when both are in one sidebar list (O9), so the caller shows no pill for a review it started in another

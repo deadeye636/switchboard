@@ -297,6 +297,20 @@
         .filter(b => b.usage && b.usage.read === true)
         .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id)));
     } catch { /* no list, no rows — the thresholds below still render */ }
+    // One row per tool group of the app's own MCP server (#970), from the list every launch reader uses.
+    const appToolValues = isProject ? {} : (fieldValue('appToolDefaults', {}) || {});
+    const appToolRowsHtml = window.backendModes.APP_TOOL_GROUPS.map(g => `
+                <div class="settings-field">
+                  <div class="settings-field-info">
+                    <div class="settings-field-header"><span class="settings-label">${escapeHtml(g.label)}</span>${help}</div>
+                    <div class="settings-description">${escapeHtml(g.description)}</div>
+                    <div class="settings-more">${escapeHtml(g.more)}</div>
+                  </div>
+                  <div class="settings-field-control">
+                    <label class="settings-toggle"><input type="checkbox" class="sv-app-tool" data-tool="${g.id}" id="sv-app-tool-${g.id}" ${appToolValues[g.id] === true ? 'checked' : ''}><span class="settings-toggle-slider"></span></label>
+                  </div>
+                </div>`).join('');
+
     const usageBackendRowsHtml = usageCapable.map(b => `
         <div class="settings-field">
           <div class="settings-field-info">
@@ -1112,7 +1126,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         handoffDirValue, handoffDirNamesValue, handoffInsertTemplateValue,
         submitSkillOnPickValue, fileClickTargetValue, markdownDefaultViewValue,
         editorToolbarModeValue, editorToolbarHtmlTagsValue, editorToolbarPlacementValue, editorToolbarVisibilityValue,
-        favoritesOwnListValue, gpuAccelValue, handoffPromptValue, planPromptValue, idleMaintenanceFields, agentCompactionField,
+        favoritesOwnListValue, gpuAccelValue, handoffPromptValue, planPromptValue, idleMaintenanceFields, agentCompactionField, appToolRowsHtml,
         handoffReadPromptValue, help, isMacPlatform, isWinPlatform, logLevelValue, maxAgeValue,
         mouseModeValue, nextAttentionShortcutLabel, notifyEnabledValue, notifyOnReadyValue,
         pixelSessionIconValue, sidebarProjectSecondLineValue, contextFillHandoffPercentValue, showContextFillValue, showBackgroundTasksValue,
@@ -1249,6 +1263,15 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
       takePendingGoto();
     }
 
+    // The switches of the "Switchboard tools" category (#970); only an ON group is stored, off is the absence.
+    function readAppToolSwitches() {
+      const out = {};
+      settingsViewerBody.querySelectorAll('.sv-app-tool').forEach(el => { if (el.checked) out[el.dataset.tool] = true; });
+      return out;
+    }
+    // A backend page already drawn follows a switch at once.
+    settingsViewerBody.querySelectorAll('.sv-app-tool').forEach(el => el.addEventListener('change', () => window.backendsPanel?.refreshAppTools()));
+
     // --- Backends (T-2.3/T-2.6): backends-panel.js owns the section's DOM. Global scope gets the
     // full manage UI (enable toggles, profiles, templates, default launch target + launch
     // defaults); project scope only gets the launch-defaults block, since activation and the
@@ -1265,6 +1288,9 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         globalDefaults: (globalSettings || {}).backendDefaults || {},
         fieldValue,
         useGlobalCheckbox,
+        // The global switches of the app's tool groups (#970), under every backend value. Global scope: what the
+        // switches on this screen show now, saved or not. Project scope: what is stored.
+        appToolDefaults: isProject ? () => (globalSettings || {}).appToolDefaults || {} : readAppToolSwitches,
         // The project scope draws one PANE per backend (#490). Which backends exist is known here first,
         // so the nav entries that reach those panes are built from what the panel reports rather than
         // written down in the markup, where the list would be a guess.
@@ -1783,6 +1809,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         settings.shellProfile = settingsViewerBody.querySelector('#sv-shell-profile').value || 'auto';
         settings.terminalShellProfile = settingsViewerBody.querySelector('#sv-terminal-shell-profile')?.value || 'inherit';
         settings.logLevel = settingsViewerBody.querySelector('#sv-log-level')?.value || 'info';
+        if (settingsViewerBody.querySelector('.sv-app-tool')) settings.appToolDefaults = readAppToolSwitches();
         // Backends (T-2.3/T-2.6): backendEnabled.<id> + defaultLaunchTarget (both global-only) and
         // backendDefaults.<id>.<opt>. Null when the section never mounted — then leave the stored
         // values alone rather than clobbering them with an empty object.

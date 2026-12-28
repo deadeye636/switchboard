@@ -38,6 +38,8 @@ inside the app, so no external browser or MCP server is needed. The user can loo
 The launch toggle is `browserTools`, off by default, declared by each backend that takes the app's MCP server. A session that
 a review or a task started gets no browser (spec 39, depth 1).
 
+Since #970 (2026-12-28) a global switch per tool group (Settings → Switchboard tools, off by default) lies under the backend's own value; `browserTools` follows that order.
+
 ## The tools
 
 `browserOpen`, `browserSnapshot`, `browserClick`, `browserType`, `browserPress`, `browserWait`, `browserScreenshot`,

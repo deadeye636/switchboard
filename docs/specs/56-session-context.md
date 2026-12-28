@@ -25,6 +25,8 @@ F1 to F3 are the owner's (2026-12-28), the others were made during the build.
 | B7 | `agentCompaction` is `off`, `ask` or `auto`, global and per project. The setting and the figures are read again right before the compaction. | A prompt of the user's may have run since the request, and the CLI may have compacted in it. A change to `ask` counts for a request nobody was asked about. |
 | B8 | A session that a review or a task started gets no tools of the app's server. | Depth 1, spec 39. |
 
+Since #970 (2026-12-28) a global switch per tool group (Settings → Switchboard tools, off by default) lies under the backend's own value; `contextTools` (B1) follows that order.
+
 ## The parts
 
 | Module | What it does |

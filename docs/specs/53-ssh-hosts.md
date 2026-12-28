@@ -57,6 +57,8 @@ E1 to E5 are in the issue's comment. The owner settled E6, E7, E10 and E11 on 20
 
 The launch toggle is `sshTools`, off by default. A session that a review or a task started gets no host (depth 1, spec 39).
 
+Since #970 (2026-12-28) a global switch per tool group (Settings → Switchboard tools, off by default) lies under the backend's own value; `sshTools` follows that order.
+
 ## How a call goes
 
 1. The host is looked up among those of the project. An unknown name and a host of another project give the same sentence. The agent

@@ -682,10 +682,12 @@ async function getSkillDetail({ id, projectPath = null } = {}) {
   if (!row) return { ok: false, reason: 'That skill is no longer listed.' };
   let defaults = {};
   let launchDefaults = null;
+  let appToolDefaults = null;
   try {
     const settings = ctx.effectiveSettings ? ctx.effectiveSettings(projectPath || null) : null;
     defaults = (settings && settings.backendDefaults) || {};
     launchDefaults = (settings && settings.launchDefaults) || null;   // main layered each scope (#761)
+    appToolDefaults = (settings && settings.appToolDefaults) || null;
   } catch { defaults = {}; }
   const labelOf = (backendId) => { const d = backendById(backendId); return d ? (d.label || d.id) : null; };
   // Ready AND switched on: a backend the user turned off launches nothing, so what it would make of the
@@ -703,7 +705,8 @@ async function getSkillDetail({ id, projectPath = null } = {}) {
     if (!target) continue;
     const answer = await skillDelivery.deliveryFor({
       row, target, ownerOf: cliOwnerIdOf, labelOf, projectPath,
-      options: (launchDefaults && launchDefaults[target.id]) || backendModes.launchLayer(defaults, target, byId),
+      options: (launchDefaults && launchDefaults[target.id])
+        || { ...backendModes.appToolLayer(appToolDefaults, target, byId), ...backendModes.launchLayer(defaults, target, byId) },
       resolve: resourceSources.resolve,
     });
     targets.push({ targetLabel: target.label || target.id, ...answer });

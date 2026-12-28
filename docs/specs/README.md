@@ -73,6 +73,7 @@ below). Every one of them is built unless its row says **planned** or **in progr
 | 56 | [A session's own context](56-session-context.md) — **built**; an agent reads how full its context is, with the sidebar's figures, and can have its session compacted after the turn, with a prompt it wrote for itself; the user's setting decides, off by default | #963 | No — touches the pipe core and the parsers |
 | 57 | [Project check](57-project-check.md) — **stage 1 and the small version of stage 2 built**: what a project's instruction files, rules, skills and agents cost and where they are broken, measured without a model and shown on a page of its own (#964); one session judges the rest, reports findings to pick from and applies the accepted ones | #964 | Yes |
 | 58 | [Messages between sessions](58-session-messages.md) — **planned**, nothing built (#962); who may write to whom, when a message is held for the user, and the ways into a running session per backend | #962 | No |
+| 59 | [Code and documentation lookup for agents](59-code-and-doc-lookup.md) — **measured and decided**, nothing built (#971); three external servers, plain search and a small own reader on the same questions, what each costs an agent to read, and the recommended way to offer it | #971 | No |
 
 ## Shared architecture (read once, applies to all specs)
 

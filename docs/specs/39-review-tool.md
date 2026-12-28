@@ -29,6 +29,8 @@ The user sees:
 - **No prompts.** The review session is read-only and every approval it asks is refused by the app (see "Read-only"),
   so nothing waits for the user and nothing is added to the attention inbox.
 
+Since #970 (2026-12-28) a global switch per tool group (Settings → Switchboard tools, off by default) lies under the backend's own value; `reviewTools` follows that order. A review session still gets no group.
+
 It is an **offer, as in specs 34, 35 and 37**: the caller's model has to choose the tool, and the caller's own permission
 rules for an MCP tool still apply. Unlike the discovery tools it **spends tokens on a second vendor's account and runs a
 second agent against the user's files**, which is why it has its own toggle and not a ride on `discoveryTools` (spec 35,

@@ -43,7 +43,7 @@ const { readableError } = require('./readable-error');
 const { settingsOwnerPath } = require('../shared/worktree-path');
 const { validateExternalMcpServers } = require('../shared/external-mcp-validate');
 const { SETTING_KEY: EXTERNAL_MCP_KEY, PRUNE_KEY: EXTERNAL_MCP_PRUNE_KEY } = require('./external-mcp');
-const { launchLayer, cliGroups, sharedIdsOfGroup } = require('../shared/backend-modes');
+const { launchLayer, appToolLayer, cliGroups, sharedIdsOfGroup } = require('../shared/backend-modes');
 
 let ctx = null;
 
@@ -719,6 +719,9 @@ function effectiveSettings(projectPath) {
   //
   // A project therefore stores only the options it actually overrides.
   effective.backendDefaults = mergeBackendDefaults(global.backendDefaults, project.backendDefaults);
+  // The global switches of the app's own tool groups (#970): global blob only, never a project key. A launch layers
+  // them under everything else (`appToolLayer`).
+  effective.appToolDefaults = global.appToolDefaults && typeof global.appToolDefaults === 'object' ? global.appToolDefaults : {};
   // What a LAUNCH of each backend reads (#761): every scope layered on its own through `launchLayer` (a driver takes
   // the fields its CLI group shares from the owner's entry), then merged per option. It cannot be derived from the
   // merged `backendDefaults` above: a project value under the driver would lose to a global value under the owner.
@@ -729,22 +732,22 @@ function effectiveSettings(projectPath) {
   Object.defineProperty(effective, 'launchDefaults', {
     enumerable: true, configurable: true,
     get() {
-      if (launchMemo === undefined) launchMemo = launchDefaultsOf(global.backendDefaults, project.backendDefaults);
+      if (launchMemo === undefined) launchMemo = launchDefaultsOf(effective.appToolDefaults, global.backendDefaults, project.backendDefaults);
       return launchMemo;
     },
   });
   return effective;
 }
 
-/** Per backend id of the FULL registry (templates included), what a launch reads from the two scopes. */
-function launchDefaultsOf(globalDefaults, projectDefaults) {
+/** Per backend id of the FULL registry (templates included), what a launch reads from the app's tool switches and the two scopes. */
+function launchDefaultsOf(appToolDefaults, globalDefaults, projectDefaults) {
   let list;
   try { list = backends.list() || []; } catch { return undefined; }
   const byId = new Map();
   for (const b of list) if (b && b.id) byId.set(b.id, b);
   const out = {};
   for (const b of byId.values()) {
-    out[b.id] = { ...launchLayer(globalDefaults, b, byId), ...launchLayer(projectDefaults, b, byId) };
+    out[b.id] = { ...appToolLayer(appToolDefaults, b, byId), ...launchLayer(globalDefaults, b, byId), ...launchLayer(projectDefaults, b, byId) };
   }
   return out;
 }

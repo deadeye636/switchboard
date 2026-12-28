@@ -341,6 +341,8 @@ only `openDiff`. Same bridge, same HTTP listener, same file-panel review, same a
 The limits under "Known limits" apply to Codex unchanged: an offer, not a redirect, and Codex's own approval
 prompt keeps running in its terminal.
 
+Since #970 (2026-12-28) a global switch per tool group (Settings → Switchboard tools, off by default) lies under the backend's own value; this applies to `diffTool` on every backend that declares it.
+
 **The channel: `-c` overrides, no file.** Measured against codex-cli 0.162.1 (backend-format-expert run): Codex
 resolves a streamable-HTTP MCP server purely from launch `-c key=value` overrides, so nothing is written to disk
 — not to `$CODEX_HOME/config.toml`, not to a project `.codex/config.toml`, not to an ephemeral file. The keys,
@@ -422,7 +424,7 @@ answers within 45 s, so it no longer matters. O1 and O3 are settled above.
   and Switchboard cannot remove it without writing to the user's shared config (#791, resolved as an accepted
   limit — see below).
 - Offering a tool costs the model context on every turn, so the option is a per-backend toggle in the launch
-  options, applied at spawn, defaulting **off** (D9).
+  options, applied at spawn, defaulting **off** (D9). Since #970 a global switch lies under it, off as well.
 - A diff proposed for a file the agent then edits differently is not detected. The VCS seam shows what actually
   landed.
 

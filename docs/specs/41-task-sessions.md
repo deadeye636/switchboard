@@ -294,6 +294,8 @@ so a task cannot start a task (E11). `ownServerSource` (`src/app/mcp-inject.js`)
 releases it once with the launch, which stops a running task (E8: its row and its worktree stay). The bridge
 (`src/servers/mcp-bridge.js`) lists the group only for a registration that carries `entry.tasks`.
 
+Since #970 (2026-12-28) a global switch per tool group (Settings → Switchboard tools, off by default) lies under the backend's own value; `taskTools` follows that order. A started child still gets no group.
+
 Since #940 `startTask` takes an optional `model` and `effort`, released per target in its settings (spec 39, "Caller's
 model and effort"), and since #947 one that names no effort runs at the one stored for the target; the task's permission mode and approval gate stay its profile's.
 

@@ -134,7 +134,7 @@ on this repository duly proposed to abolish such a rule. The prompt now names th
 
 Nothing is repaired in passing. Before it files one, the session checks it in the code again and leaves out what is no defect or is intended. The project's own tracker and its rules apply.
 
-**Findings arrive through a tool.** Only this session gets the group `check` (`src/servers/check-tools.js`): `reportFindings` and `reportResult`. A finding
+**Findings arrive through a tool.** Only this session gets the group `check` (`src/servers/check-tools.js`): `reportFindings` and `reportResult`. It gets no other tool group of the app, whatever the switches say (#970): with browser, SSH or task tools on for every backend, a check would no longer only read. An older check that a newer one replaced is an ordinary session again when it is resumed. A finding
 without title, file, problem, proposal, `effort`, `gain` or `helps` is refused in a sentence. What would have to
 change outside the project (`byHand`) is shown for the user and kept out of the work. `files` names every other file the change edits; the page shows them, and one outside the project is refused.
 The list is taken once: a second one would replace what the user is picking from. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
