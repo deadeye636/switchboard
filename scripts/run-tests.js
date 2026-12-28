@@ -9,6 +9,11 @@
 // when the run ends, and so is `switchboard-tests` when no other run is using it. A run folder holds an `owner.pid`: a later run
 // removes the folder of a run whose process is gone (a killed run), and leaves one whose process still runs (a parallel run).
 //
+// `<tmp>` is `os.tmpdir()`, or the folder `SWITCHBOARD_TEST_TMP` names (#967), for example on a drive the virus scanner leaves alone.
+// It is created when it is missing, and it stays: only `switchboard-tests` in it is removed. An empty value counts as not set. A
+// relative one is refused: it would mostly end up inside this checkout, and some tests need a folder that is in no repository.
+// Killed runs are looked for in the current place only, so after a change of the variable old ones stay in the previous one.
+//
 // Arguments pass through. A file or glob argument replaces the default glob, so a targeted run is
 // `npm test -- test/a.test.js test/b.test.js`; a flag (`--test-name-pattern=x` or `--test-name-pattern x`) is added to the
 // default run. A signal this process gets (SIGINT, SIGTERM) is passed to the runner, and the folder is removed once it ends.
@@ -32,7 +37,14 @@ const VALUE_FLAGS = new Set([
 const OWNER_FILE = 'owner.pid';
 const SIGNAL_CODES = { SIGINT: 2, SIGTERM: 15 };
 
-const root = path.join(os.tmpdir(), 'switchboard-tests');
+/** Where the run folders go, or null for a value that is not an absolute path. Trimmed: `set X=<dir> && npm test` in cmd keeps the space. */
+function tempRoot(value = '') {
+  const given = value.trim();
+  if (!given) return path.join(os.tmpdir(), 'switchboard-tests');
+  // Resolved: on Windows `\tmp` is absolute and still means another folder on another drive.
+  return path.isAbsolute(given) ? path.resolve(given, 'switchboard-tests') : null;
+}
+const root = tempRoot(process.env.SWITCHBOARD_TEST_TMP);
 
 function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
@@ -73,9 +85,19 @@ function cleanUp(runDir) {
 }
 
 function main() {
+  if (!root) {
+    process.stderr.write('[run-tests] SWITCHBOARD_TEST_TMP must be an absolute path; nothing was run\n');
+    process.exit(1);
+  }
   removeAbandoned();
-  fs.mkdirSync(root, { recursive: true });
-  const runDir = fs.mkdtempSync(path.join(root, 'run-'));
+  let runDir;
+  try {
+    fs.mkdirSync(root, { recursive: true });
+    runDir = fs.mkdtempSync(path.join(root, 'run-'));
+  } catch (err) {
+    process.stderr.write(`[run-tests] no folder for the run's temporary files (SWITCHBOARD_TEST_TMP, or the system temp directory): ${err.message}\n`);
+    process.exit(1);
+  }
   fs.writeFileSync(path.join(runDir, OWNER_FILE), String(process.pid));
   const env = { ...process.env, TEMP: runDir, TMP: runDir, TMPDIR: runDir };
   const child = spawn(process.execPath, argsFor(process.argv.slice(2)), { stdio: 'inherit', env, cwd: path.join(__dirname, '..') });
@@ -100,4 +122,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { argsFor, DEFAULT_GLOB, TEST_TIMEOUT };
+module.exports = { argsFor, tempRoot, DEFAULT_GLOB, TEST_TIMEOUT };
