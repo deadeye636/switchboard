@@ -46,3 +46,10 @@ test('unknown levels and missing state are ignored', () => {
   assert.strictEqual(decideOsc94(undefined, {}), 'ignore');
   assert.strictEqual(decideOsc94('1'), 'set');
 });
+
+test('the bare word of the progress sequence is kept, whatever the hooks setting says (#975)', () => {
+  const { progressRuns } = require('../src/app/terminal/osc-busy');
+  assert.deepEqual(['1', '2', '3', '0'].map((level) => progressRuns(level, false)), [true, true, true, false]);
+  assert.equal(progressRuns('0', true), false);
+  assert.equal(progressRuns('9', true), true, 'an unknown level says nothing');
+});

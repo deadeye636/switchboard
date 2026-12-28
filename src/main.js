@@ -118,7 +118,7 @@ if (!app.isPackaged && !process.env.SWITCHBOARD_USER_DATA) {
 // `electron-reloader` any more (an `app.exit` that skipped the teardown and hung with a terminal open, and
 // a main-process set frozen at this line) is in the module's header.
 try {
-  require('./app/dev-reload').start({ app, BrowserWindow, srcDir: __dirname, log });
+  require('./app/dev-reload').start({ app, BrowserWindow, ipcMain, srcDir: __dirname, log, working: () => sessionsAtWork() });
 } catch { /* a dev convenience never holds up the boot */ }
 
 // Clean env for child processes — strip Electron internals that cause nested
@@ -757,6 +757,16 @@ checkRun.init({
   notifyChanged: (projectPath) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('project-check-changed', projectPath); },
 });
 checkRun.registerIpc(ipcMain);
+
+/** Is a session of this app at work: a turn or an agent beside it, an open question, or a project check that is not through (#975)? */
+function sessionsAtWork() {
+  if (checkRun.isUnderWay()) return true;
+  for (const [id, session] of activeSessions) {
+    if (session.exited) continue;
+    if (session._cliBusy || session._progressRuns || liveBusy.get(id) === true || agentRpc.atWork(id)) return true;
+  }
+  return false;
+}
 
 // --- IPC: delete-worktree ---
 // The layout the path has to match is `shared/worktree-path.js` (#582) — the same one the sidebar nests

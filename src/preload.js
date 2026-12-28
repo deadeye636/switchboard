@@ -665,6 +665,9 @@ contextBridge.exposeInMainWorld('api', {
   onProjectsChanged: (callback) => {
     ipcRenderer.on('projects-changed', () => callback());
   },
+  // A dev run whose code changed on disk waits for its working sessions before it restarts (#975).
+  onDevRestartHeld: (callback) => ipcRenderer.on('dev-restart-held', () => callback()),
+  devRestartNow: () => ipcRenderer.invoke('dev-restart-now'),
   onStatusUpdate: (callback) => {
     ipcRenderer.on('status-update', (_event, text, type) => callback(text, type));
   },

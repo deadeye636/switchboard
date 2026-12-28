@@ -7,6 +7,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
+const { stripComments } = require('./helpers/strip-comments');
 
 const devReload = require('../src/app/dev-reload');
 const { classifyChange } = devReload;
@@ -104,4 +107,100 @@ test('a watch that cannot start is reported, not thrown', () => {
   });
   assert.equal(out, null);
   assert.equal(warned.length, 1);
+});
+
+// #975: a session that ran in the dev run and edited src/ ended itself in the middle of its turn.
+function holding(e, extra = {}) {
+  const sent = [];
+  const handlers = {};
+  const log = [];
+  const state = { working: true };
+  const win = { isDestroyed: () => false, webContents: { send: (channel) => sent.push(channel), reloadIgnoringCache: () => e.reloaded.push('win') } };
+  const handle = devReload.start({
+    ...e, BrowserWindow: { getAllWindows: () => [win] }, srcDir: '.', settleMs: 5, pollMs: 10, working: () => state.working,
+    ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } }, log: { info: (line) => log.push(line) }, ...extra,
+  });
+  return { sent, handlers, log, state, handle };
+}
+
+test('a restart waits while a session works, says so once, and comes when the work is over', async () => {
+  const e = fakeElectron();
+  const h = holding(e);
+  e.emit('app/build-dirs.js');
+  await settle();
+  e.emit('app/windows.js');
+  e.emit('renderer/app.js');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual([e.calls, e.reloaded, h.sent], [[], [], ['dev-restart-held']], 'a new page would talk to an old main process');
+  assert.match(h.log.join(), /app\/build-dirs\.js changed — the restart waits/);
+  h.state.working = false;
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(e.calls, ['relaunch', 'quit'], 'once');
+  h.handle.close();
+});
+
+test('a gap between two turns is not the end of the work', async () => {
+  const e = fakeElectron();
+  let asked = 0;
+  const h = holding(e, { working: () => ++asked % devReload.QUIET_POLLS === 1 }); // never quiet long enough
+  e.emit('main.js');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(asked > devReload.QUIET_POLLS * 2);
+  assert.deepEqual(e.calls, []);
+  h.handle.close();
+});
+
+test('the user can restart at once, and only a held restart', async () => {
+  const e = fakeElectron();
+  const h = holding(e);
+  h.handlers['dev-restart-now']();
+  assert.deepEqual(e.calls, []);
+  e.emit('main.js');
+  await settle();
+  h.handlers['dev-restart-now']();
+  h.handlers['dev-restart-now']();
+  assert.deepEqual(e.calls, ['relaunch', 'quit']);
+  h.handle.close();
+});
+
+test('a main process that did not finish loading is restarted by the save that fixes it', async () => {
+  const e = fakeElectron();
+  const h = holding(e, { working: () => { throw new ReferenceError('activeSessions before initialization'); } });
+  e.emit('main.js');
+  await settle();
+  assert.deepEqual(e.calls, ['relaunch', 'quit']);
+  h.handle.close();
+});
+
+test('closing gives a held restart up', async () => {
+  const e = fakeElectron();
+  const h = holding(e);
+  e.emit('main.js');
+  await settle();
+  e.app.emit('will-quit');
+  h.state.working = false;
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(e.calls, []);
+});
+
+test('a watch that fails while a restart waits does not take the restart with it', async () => {
+  const e = fakeElectron();
+  const watcher = new EventEmitter();
+  watcher.close = () => {};
+  let listener = null;
+  const h = holding(e, { watch: (_dir, _options, cb) => { listener = cb; return watcher; }, log: { info() {}, warn() {} } });
+  listener('change', 'main.js');
+  await settle();
+  watcher.emit('error', new Error('gone'));
+  h.state.working = false;
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(e.calls, ['relaunch', 'quit']);
+  h.handle.close();
+});
+
+// main.js has no seam to call this through; what is pinned is that none of the sources drops out.
+test('main asks every source that knows a session at work', () => {
+  const main = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8'));
+  const body = main.slice(main.indexOf('function sessionsAtWork()'), main.indexOf('\n}', main.indexOf('function sessionsAtWork()')));
+  for (const source of ['checkRun.isUnderWay()', 'session._cliBusy', 'session._progressRuns', 'liveBusy.get(id)', 'agentRpc.atWork(id)']) assert.ok(body.includes(source), source);
 });

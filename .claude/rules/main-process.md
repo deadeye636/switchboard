@@ -39,7 +39,7 @@ moving them buys churn).
 - `convention-dirs.js` — **the** answer to where a project keeps its handoffs and plans (CLAUDE.md reflex 12); specs 20, 25
 - `db-upkeep.js` — when the database is compacted, and how much of it (#430)
 - `detach.js` — detached session windows, and which window renders which session; spec 17
-- `dev-reload.js` — a dev run follows an edit under `src/` (#665)
+- `dev-reload.js` — a dev run follows an edit under `src/`, after its sessions at work (#665, #975)
 - `dialog-dirs.js` — where a native file dialog opens (#843)
 - `discovery-reader.js` — the project-scoped reader behind the session-discovery tools; specs 35, 51
 - `documents.js` — opening a document an agent read, only a path its backend reported; spec 33

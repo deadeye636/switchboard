@@ -3037,6 +3037,12 @@ module.exports = {
   },
   // What `app/file-restore.js` asks (#924). A session that is not running holds nothing up.
   restoreFiles, restoreContext, holdForRestore,
+  // Would ending this session now cut something off (#975)? A turn, one about to begin, files being put back, an open question, an agent beside it. A
+  // background shell is not counted: a dev server would answer yes for days.
+  atWork: (sessionId) => {
+    const state = stateFor(sessionId);
+    return !!state && !state.exited && !!(state.busy || state.turnInFlight || state.heldInFlight || state.restoring || state.asks.size || state.liveSubagents.size || (state.held.length && !state.heldPaused));
+  },
   backgroundTasks: (sessionId) => { const state = stateFor(sessionId); return state && Array.isArray(state.tasks) ? state.tasks.length : 0; },
   filesAtRest: (sessionId) => { const state = stateFor(sessionId); return !state || filesAtRest(state); },
   cwdOf: (sessionId) => { const state = stateFor(sessionId); return state ? state.cwd : ''; },

@@ -461,6 +461,12 @@ const alone = (work) => async (projectPath, choice) => {
   try { return await work(projectPath, choice); } finally { acting.delete(owner); }
 };
 
+/** Is any check of this app not through yet: judging, applying, waiting between two points, filing, or noting what changed? */
+const isUnderWay = () => noting.size > 0 || acting.size > 0 || [...live.values()].some((rec) => {
+  const run = rec.own();
+  return !!run && (UNDER_WAY.includes(run.state) || rec.filing > 0 || rec.copying || !!rec.copied);
+});
+
 /** The run whose changes may be looked at and taken back, or why not. */
 function settled(projectPath) {
   const owner = ownerOf(projectPath);
@@ -670,4 +676,4 @@ function registerIpc(ipcMain) {
   on('project-check-record', record, 'The defects could not be recorded.');
 }
 
-module.exports = { init, registerIpc, stateOf, prepare, isCheck, forSession, track, apply, record, changesOf, changeDiff, takeBack, keep, discard, activity, answer, stop, ASK_FIELDS };
+module.exports = { init, registerIpc, stateOf, prepare, isCheck, forSession, track, apply, record, changesOf, changeDiff, takeBack, keep, discard, activity, answer, stop, isUnderWay, ASK_FIELDS };

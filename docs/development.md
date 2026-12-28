@@ -66,7 +66,9 @@ is the guard working, not a bug.
 A dev or demo run follows your edits (#665): saving a file under `src/renderer/` reloads the windows, and
 saving anything else under `src/` restarts the app through a normal quit, so its sessions are stopped and
 its shutdown runs. `src/app/dev-reload.js` does it; the log says `[dev-reload] <file> changed — restarting
-the app` when it does.
+the app` when it does. While a session of this app is working (a turn, an agent beside it, an open question, or
+a project check that is not through), the restart waits until it is done (#975): the
+window says so and offers *Restart now*, and until then the running code is not the code on disk.
 
 ### Which database
 

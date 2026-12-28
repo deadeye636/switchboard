@@ -231,6 +231,9 @@ main process running — a likely part of what #2 ran into. What to expect after
 - The window closes and a new one opens a few seconds later. The quit waits for running PTYs first
   (`session-shutdown.js`), so a run with terminals open takes longer. The log shows
   `[dev-reload] <file> changed — restarting the app`, the `[shutdown]` steps, then a fresh boot.
+- **While a session of the run is working, the restart waits** (#975), and a renderer edit reloads nothing
+  either. The window says so with *Restart now*, the log with `the restart waits`. Look for that line before
+  you trust a click test made after an edit.
 - **The launcher does not follow the restart.** Electron's relauncher starts the new process on its
   own, so `npm start` / `demo:start` exits (code 0) when the old process does, and a background task
   running it reports "completed" while the app is running. The new process keeps the debug port and

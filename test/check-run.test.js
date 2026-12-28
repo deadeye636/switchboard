@@ -683,6 +683,33 @@ test('a prompt that waits behind another turn is taken back by a stop', async ()
   assert.deepEqual([(await checkRun.stop(PROJECT)).ok, h.dropped, h.run().filing, h.run().other[0].recorded], [true, 'p2', false, false]);
 });
 
+test('a check is under way from its start until what it changed is noted, not while the user decides', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-way-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(project, 'CLAUDE.md'), 'long');
+  const h = setup({ project });
+  assert.equal(checkRun.isUnderWay(), false);
+  await h.start({ issues: 'off' });
+  assert.equal(checkRun.isUnderWay(), true, 'judging');
+  h.edge('busy');
+  await h.call('reportFindings', { findings: [finding()] });
+  h.edge('idle');
+  assert.equal(checkRun.isUnderWay(), false, 'the user decides');
+  await checkRun.apply(project, { ids: ['F1'], mode: 'ask-each' });
+  h.edge('busy');
+  h.edge('idle');
+  assert.deepEqual([h.run().state, checkRun.isUnderWay()], ['waiting', true], 'between two points');
+  h.edge('busy');
+  fs.writeFileSync(path.join(project, 'CLAUDE.md'), 'short');
+  await h.call('reportResult', { results: [{ id: 'F1', done: true }], files: ['CLAUDE.md'] });
+  assert.deepEqual([h.run().state, checkRun.isUnderWay()], ['done', true], 'its turn still goes on');
+  h.edge('idle');
+  assert.equal(checkRun.isUnderWay(), true, 'its changes are being noted');
+  for (let i = 0; i < 200 && checkRun.isUnderWay(); i++) await new Promise((r) => setTimeout(r, 5));
+  assert.equal(checkRun.isUnderWay(), false);
+  assert.equal((await checkRun.changesOf(project)).changes.files.length, 1);
+});
+
 test('two reports at once are taken in their order, and an empty one gives way to a full one', async () => {
   const h = setup();
   await h.start();

@@ -64,6 +64,7 @@ const WHERE_IT_GOES = `
 A NEW IPC handler does not go in src/main.js. Pick the module that owns the area:
 
   src/app/windows.js             windows, the settings window, zoom, the close guard
+  src/app/dev-reload.js          a dev run following an edit under src/
   src/app/settings.js            the settings blob, the cascade, export/import
   src/app/notifications.js       notifications, the badge, the tray
   src/app/variables.js           saved variables and secret materialization

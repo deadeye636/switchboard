@@ -33,4 +33,11 @@ function decideOsc94(level, state = {}) {
   return 'ignore';
 }
 
-module.exports = { decideOsc94 };
+// Does the program say it is at work? The bare word of the sequence, kept beside the flag above, which leaves the word to the
+// hooks where they are on. For a caller that must not end a session at work (#975); nothing is drawn from it.
+function progressRuns(level, was = false) {
+  if (level === '0') return false;
+  return level === '1' || level === '2' || level === '3' ? true : was;
+}
+
+module.exports = { decideOsc94, progressRuns };

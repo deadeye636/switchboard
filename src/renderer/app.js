@@ -2995,6 +2995,12 @@ function renderDefaultStatus() {
 // mount — is shell/session-restore.js (#218). It reads the state declared here and writes none of it,
 // so it moved unchanged; its pure half was already in shell/update-restart.js.
 
+// A dev run only (#975): the code on disk is newer than the code that runs, until the sessions at work are done.
+window.api.onDevRestartHeld?.(() => showControlToast({
+  message: 'The code of this app changed. It restarts once no session is working.', timeoutMs: 0,
+  actions: [{ label: 'Restart now', onAction: () => window.api.devRestartNow() }, { label: 'Hide', onAction: () => {} }],
+}));
+
 window.api.onStatusUpdate((text, type) => {
   if (activityTimer) clearTimeout(activityTimer);
   statusBarActivity.textContent = text;

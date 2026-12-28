@@ -40,7 +40,7 @@ const INITIAL_PROMPT_MAX_CHARS = 16000;
 const COMMAND_LINE_MAX_CHARS = 30000;
 const { classifyAttentionSignal } = require('../../shared/attention-source');
 const { appendToOutputBuffer, MAX_BUFFER_SIZE } = require('./output-buffer');
-const { decideOsc94 } = require('./osc-busy');
+const { decideOsc94, progressRuns } = require('./osc-busy');
 const { createProgramStatus } = require('./program-status');
 const { afkTimeoutToEnvMs, resolveAfkTimeoutSec } = require('./afk-timeout');
 const { encodeProjectPath } = require('../../session/encode-project-path');
@@ -2041,6 +2041,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
         // OSC 9;4 progress: 4;0; = clear/done, 4;1;N = running at N%, 4;2;N = error, 4;3; = indeterminate
         if (payload.startsWith('4;')) {
           const level = payload.split(';')[1];
+          session._progressRuns = progressRuns(level, session._progressRuns);
           const decision = decideOsc94(level, {
             cliBusy: !!session._cliBusy,
             busySource: session._busySource || null,

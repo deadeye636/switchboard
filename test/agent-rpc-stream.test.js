@@ -371,3 +371,27 @@ test('a backend that names no response spelling is refused at start', () => {
   assert.throws(() => agentRpc.start({ tag: 't', rpc: noResponse, command: process.execPath, args: [FIXTURE], cwd: __dirname }), /declares no protocol/);
 });
 
+test('a session is at work while something would be cut off, and a background shell is not (#975)', async (t) => {
+  const h = streamHarness(t);
+  t.after(() => stopped(h));
+  const state = h.proc._agent;
+  const at = () => agentRpc.atWork('launch-id');
+  assert.deepEqual([at(), agentRpc.atWork('nobody')], [false, false]);
+  await agentRpc.sendTurn('launch-id', { text: 'ask me', mode: 'prompt' });
+  assert.equal(at(), true, 'its turn runs');
+  await until(() => state.asks.size > 0);
+  state.busy = false;
+  assert.equal(at(), true, 'a question is open');
+  state.asks.clear();
+  assert.equal(at(), false);
+  state.liveSubagents.set('agent-1', 'launch-id');
+  assert.equal(at(), true, 'an agent works beside it');
+  state.liveSubagents.clear();
+  state.tasks = [{ id: 't1', kind: 'shell' }];
+  assert.equal(at(), false);
+  state.held.push({ id: 'h1', text: 'next' });
+  assert.equal(at(), true, 'the next prompt goes out by itself');
+  state.heldPaused = true;
+  assert.equal(at(), false, 'paused, it waits for the user');
+  state.held.length = 0;
+});
