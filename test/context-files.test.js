@@ -267,16 +267,19 @@ async function touched(fn) {
   try { return { answer: await fn(), paths }; } finally { Object.assign(real, kept); }
 }
 
-test('a network path a project\'s text names is never touched, and it is not reported as missing', async () => {
+// Only Windows opens a share for `//host/…`; elsewhere it is an ordinary local path, and touching it reaches no host.
+const WINDOWS_ONLY = { skip: process.platform !== 'win32' && 'only Windows reads //host as a network share' };
+
+test('a network path a project\'s text names is never touched, and it is not reported as missing', WINDOWS_ONLY, async () => {
   const f = fixture({ 'project/CLAUDE.md': '@//srv.invalid/share/x.md\n@\\\\srv.invalid\\s\\y.md\n@docs/here.md', 'project/docs/here.md': 'x' });
   const { answer, paths } = await touched(() => claudeHook(f)({ projectPath: f.project }));
   assert.deepEqual(paths.filter((p) => p.includes('srv')), []);
   assert.deepEqual(answer.broken, []);
   assert.ok(byName(answer, 'docs/here.md'), 'the recording did not switch the reader off');
-  if (process.platform === 'win32') assert.ok(answer.notes.some((n) => /network share/.test(n)));
+  assert.ok(answer.notes.some((n) => /network share/.test(n)));
 });
 
-test('a link that leads to a network path is read, not followed', async () => {
+test('a link that leads to a network path is read, not followed', WINDOWS_ONLY, async () => {
   const { createReader } = require('../src/backends/context-files');
   const f = fixture({ 'project/x': '' });
   const link = path.join(f.project, 'rules');
@@ -287,7 +290,7 @@ test('a link that leads to a network path is read, not followed', async () => {
   try {
     const reader = createReader([f.project]);
     const { answer, paths } = await touched(() => Promise.all([reader.read(path.join(link, 'a.md')), reader.walk(link, () => true)]));
-    if (process.platform === 'win32') assert.equal(answer[0].skipped, 'network');
+    assert.equal(answer[0].skipped, 'network');
     assert.deepEqual(answer[1].files, []);
     assert.deepEqual(paths.filter((p) => p.startsWith(link + path.sep) || p.includes('srv')), []);
   } finally { fs.promises.lstat = lstat; fs.promises.readlink = readlink; }
