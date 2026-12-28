@@ -77,6 +77,25 @@ The model used the search in every run that had it. It gains on questions where 
 tokens against 34 000) and nothing where the first search hits; the first question even cost more. **Limits:** 24 runs a side, one model, one
 repository, short questions with an exact term in them. A bigger model may search better by itself.
 
+### Whole agent runs on code (2026-12-28)
+
+The same setup with eight questions about the source: three ask for every caller of a function, five for a constant or a function described in
+words. Each server ran twice: once unmentioned, once with one sentence in the system prompt that says to use its tools first, as an instruction
+file would.
+
+| Mean per run | Right | Tokens read (median) | Turns | Time | Cost |
+|---|---|---|---|---|---|
+| Read, Grep, Glob | 24 of 24 | 37 242 (31 612) | 4.0 | 6.2 s | $0.0020 |
+| with A | 24 of 24 | 63 164 (55 180) | 3.5 | 5.4 s | $0.0024 |
+| with A, told to use it | 24 of 24 | 75 218 (66 696) | 4.9 | 6.7 s | $0.0031 |
+| with B | 23 of 24 | 43 617 (35 383) | 3.7 | 5.7 s | $0.0021 |
+| with B, told to use it | 24 of 24 | 46 862 (40 303) | 4.4 | 6.0 s | $0.0024 |
+
+Unmentioned, the model did not call either server once and still paid for the definitions. Told to, it called them in nearly every run and
+almost always checked with Grep afterwards, so the calls came on top. Neither server saved anything here. **Limits:** one model, one repository
+with consistent and searchable names, short questions. Call chains over several levels, renames, and languages where a name says little were
+not measured; that is where a call graph should help most.
+
 ## What an external server brings along
 
 Seen on A, the strongest of the three, and worth checking on any other:
