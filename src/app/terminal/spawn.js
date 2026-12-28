@@ -272,7 +272,7 @@ function pathShellOf(session) {
 /**
  * What a spawn-applied option resolves to for THIS backend, in THIS project (#569).
  *
- * `app tool switches (#970) → global → project → session`, read for whichever backend is being spawned. **The id is not a backend
+ * `app tool switches (#970) → global → project → template (#972) → session`, read for whichever backend is being spawned. **The id is not a backend
  * id in the core** — it comes off the descriptor the core was handed, so this file still knows none by
  * name. The hand-spelled `backendDefaults.claude` further down is the older shape and is deliberately
  * NOT migrated here: that would change live Claude launch behaviour inside a change about Pi.
@@ -309,7 +309,11 @@ function spawnOptionsFor(backend, projectPath, sessionOptions) {
   const p = projectPath
     ? backendModes.launchLayer((ctx.getSetting('project:' + settingsOwnerPath(projectPath)) || {}).backendDefaults, backend, byId)
     : {};
-  return { ...app, ...g, ...p, ...(sessionOptions || {}) };
+  // A template's own record on top of both scopes (#972), as the launch dialog layers it. The dialog leaves an empty value
+  // out of what it sends, so a template that empties an option would otherwise get its base's stored value back here.
+  const own = {};
+  for (const [k, v] of Object.entries((backend.isProfile && backend.templateOptions) || {})) if (v !== undefined && v !== null) own[k] = v;
+  return { ...app, ...g, ...p, ...own, ...(sessionOptions || {}) };
 }
 
 /**

@@ -166,3 +166,17 @@ test('spawnOptionsFor: a template whose base is a driver reads the driver\'s lay
   assert.equal(o.model, 'g');
   assert.equal(o.approvalGate, true);
 });
+
+test('#972 spawnOptionsFor: a template\'s own record beats both scopes, an emptied option included; the session beats it', () => {
+  const tpl = { id: 'tpl', label: 'T', isProfile: true, baseId: 'ow', configFields: [], templateOptions: { model: '', approvalGate: false, unset: null } };
+  spawn.init({
+    getSetting: globalAndProject({ ow: { model: 'g', approvalGate: true, unset: 'g' } }, { ow: { model: 'p' } }),
+    backends: { list: () => [OWNER, DRIVER, tpl] },
+  });
+  const o = spawn.spawnOptionsFor(tpl, '/proj', {});
+  assert.equal(o.model, '', 'emptied by the template: the stored value does not come back');
+  assert.equal(o.approvalGate, false);
+  assert.equal(o.unset, 'g', 'null says nothing');
+  assert.equal(spawn.spawnOptionsFor(tpl, '/proj', { model: 's' }).model, 's');
+  assert.equal(spawn.spawnOptionsFor(OWNER, '/proj', {}).model, 'p', 'the base itself is untouched');
+});

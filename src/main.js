@@ -1913,6 +1913,11 @@ ipcMain.handle('backends-list', () => {
     backends: backends.list().map(b => ({
       id: b.id, label: b.label, description: b.description || null, tier: b.tier, axis: b.axis, status: b.status,
       enabled: !!b.enabled, isProfile: !!b.isProfile, icon: b.icon || null,
+      // What a template runs on, its name, and the options its record sets (#972). The launch dialogs layer both over the base's
+      // stored options; without them every template read as one on Claude and its own options reached no launch. Its
+      // env stays here.
+      baseId: b.isProfile ? b.baseId : null, baseLabel: b.isProfile ? b.baseLabel : null,
+      templateOptions: b.isProfile ? (b.templateOptions || {}) : null,
       monogram: b.monogram || null, colour: b.colour || null,
       // A field may say where its choices come from instead of listing them (#632: "Resources from" lists
       // other backends, which its own folder cannot name). Filled here, once, so every form that reads the

@@ -753,3 +753,12 @@ test('#761 a template on a driver base keeps the shared layer, then its own on t
   assert.equal(o.model, 'm1');
   assert.equal(o.approvalGate, true, 'the template record is the top layer');
 });
+
+test('#972 the configure dialog draws a template from its own base; a record without one is Claude\'s', () => {
+  const claude = { id: 'claude', label: 'C', configFields: [MODEL] };
+  const tpl = { id: 'tpl', label: 'T', isProfile: true, baseId: 'codex', configFields: [], templateOptions: {} };
+  const old = { id: 'old', label: 'O', isProfile: true, configFields: [], templateOptions: {} };
+  const window = loadDialogs({ backendDefaults: {} }, { claude, codex: CODEX2, tpl, old });
+  assert.equal(window.schemaBackendOf(tpl).id, 'codex');
+  assert.equal(window.schemaBackendOf(old).id, 'claude');
+});

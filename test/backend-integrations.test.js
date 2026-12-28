@@ -81,6 +81,29 @@ test('backends-list carries the integrations declaration over IPC', () => {
     'main.js `backends-list` must pass `description` through, or the Backends list renders blank lines');
 });
 
+// #972: what only a template's descriptor carries has to reach the window too. Its base and its own options were not in the
+// projection, so every template read as one on Claude and what its record set reached no launch, with the tests of both
+// halves green. The fields are derived: what a real template descriptor has and its base has not.
+test('backends-list passes every template-only field the renderer reads, and never the env', () => {
+  const backends = require('../src/backends');
+  const profiles = require('../src/backends/profiles');
+  const record = { id: 'tpl', name: 'T', backendId: 'codex', options: { model: 'm' }, env: { KEY: 'v' } };
+  backends.init({ getGlobalSettings: () => ({}), profiles: { list: () => [record], get: () => record } });
+  let only;
+  try {
+    const base = backends.get('codex');
+    only = Object.keys(backends.get('tpl')).filter((k) => !(k in base));
+  } finally { backends.init({ getGlobalSettings: () => ({}), profiles }); }
+  const src = stripComments(read('src/main.js'));
+  const at = src.indexOf("ipcMain.handle('backends-list'");
+  const projection = src.slice(at, src.indexOf('ipcMain.handle(', at + 1));
+  const readers = ['src/renderer/dialogs/dialogs.js', 'src/renderer/panels/backends-panel.js', 'src/shared/backend-modes.js'].map((f) => stripComments(read(f))).join('\n');
+  const wanted = only.filter((k) => k !== 'isProfile' && new RegExp(`\\.${k}\\b`).test(readers));
+  for (const known of ['baseId', 'baseLabel', 'templateOptions']) assert.ok(wanted.includes(known), `${known} is found; if not, this test is about nothing`);
+  for (const field of wanted) assert.match(projection, new RegExp(`\\b${field}:[^\\n]*\\bb\\.${field}\\b`), `backends-list must pass \`${field}\` through`);
+  assert.doesNotMatch(projection, /templateEnv/, 'the env of a template can hold a key and stays in main');
+});
+
 // Every declared domId must be one settings-panel.js actually reads back. This is the hop with no
 // import graph behind it.
 test('every declared integration domId is read by the save path', () => {
