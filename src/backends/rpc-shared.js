@@ -58,8 +58,8 @@ const IMAGE_INPUT = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
 });
 
-// The fields an `ask` of kind `approval` carries, whichever runtime asked: what the conversation view's
-// approval card (`renderApproval`) reads, plus the `kind` that routes it there. A translator that leaves one
+// The fields an `ask` of kind `approval` carries, whichever runtime asked: what the approval
+// card (`src/renderer/session/approval-card.js`, put up by `renderApproval` and by a project check's page) reads, plus the `kind` that routes it there. A translator that leaves one
 // out draws a card with a hole in it. The test derives the card's reads and compares them with this list.
 const APPROVAL_ASK_KEYS = Object.freeze(['id', 'kind', 'tool', 'toolCallId', 'message', 'requestedBy', 'answers', 'note']);
 

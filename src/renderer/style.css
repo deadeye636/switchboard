@@ -11949,15 +11949,14 @@ body.pane-sashing .terminal-container { pointer-events: none; }
 .pc-part-project { background: #8088ff; }
 .pc-part-saved { background: #4fd46b; }
 .pc-part-more { background: #e5c07b; }
-.pc-part-was { background: rgba(255, 255, 255, 0.28); }
 .pc-keys { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 12px; color: #a8a8bc; }
-.pc-key strong, .pc-compare strong { font-weight: 600; color: #e6e6f0; font-variant-numeric: tabular-nums; }
+.pc-key strong { font-weight: 600; color: #e6e6f0; font-variant-numeric: tabular-nums; }
+.pc-cli-change { font-size: 12px; font-weight: 600; color: #4fd46b; }
+.pc-cli-more { color: #e5c07b; }
+.pc-clis-compact .pc-cli { gap: 3px; padding: 12px 18px; }
+.pc-clis-compact .pc-cli-total { font-size: 18px; }
+.pc-clis-compact .pc-cli-sub { display: none; }
 .pc-dot { display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 2px; }
-.pc-total { font-size: 13px; color: #a8a8bc; }
-.pc-total-figure { margin-right: 4px; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; color: #e6e6f0; }
-.pc-total-less { color: #4fd46b; }
-.pc-total-more { color: #e5c07b; }
-.pc-compare { display: grid; grid-template-columns: 48px 1fr auto; align-items: center; gap: 12px; font-size: 12px; }
 
 /* What was measured: one tile each, which takes the whole width once it is open. */
 .pc-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; flex-shrink: 0; }
@@ -11987,6 +11986,21 @@ body.pane-sashing .terminal-container { pointer-events: none; }
 /* The judging half (views/project-check-run.js). */
 .pc-run { display: flex; flex-direction: column; gap: 14px; flex-shrink: 0; }
 .pc-run-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.pc-run-says { flex: 1 1 260px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pc-run-says .pc-run-state { flex: none; }
+.pc-work { min-height: 18px; font-size: 12px; line-height: 18px; color: #9494aa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc-spin, .pc-works .pc-step[aria-current] .pc-step-mark { box-sizing: border-box; border: 2px solid rgba(128, 136, 255, 0.25); border-top-color: #8088ff; border-radius: 50%; animation: pc-turn 0.9s linear infinite; }
+.pc-spin { flex-shrink: 0; width: 20px; height: 20px; }
+.pc-works .pc-step[aria-current] .pc-step-mark { color: transparent; background: none; }
+.pc-spin-waits { border-color: #e5c07b; animation: none; }
+@keyframes pc-turn { to { transform: rotate(360deg); } }
+body.window-hidden .pc-spin, body.window-hidden .pc-step-mark { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .pc-spin, .pc-works .pc-step[aria-current] .pc-step-mark { animation: none; } }
+.pc-run-head.pc-ask .pc-run-state { font-weight: 600; color: #e5c07b; }
+.pc-run-head.pc-ask .pc-work { color: #c0c0d2; white-space: normal; }
+.pc-run > .conversation-ask { margin: 0; font-size: 13px; }
+.pc-said { max-height: 320px; margin: 0; overflow: auto; white-space: pre-wrap; }
+.pc-again:empty { display: none; }
 .pc-run-state { flex: 1 1 260px; font-size: 13px; line-height: 1.5; color: #d0d0e0; }
 .pc-start-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-top: 12px; font-size: 12px; }
 .pc-start-row .settings-input { flex: 1 1 220px; min-width: 0; }

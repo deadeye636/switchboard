@@ -488,7 +488,7 @@ context window, and what is broken in those files: a rule that is cut, a path or
 twice. A click opens the file. No model is asked and nothing is changed.
 
 If you want it judged as well, one Claude (GUI) session reads the setup and lists what to improve, one line per finding, sorted by what
-it brings. You tick, it applies, and the page shows how much text every session carries before and after. What it changed
+it brings. You tick, it applies, and the page shows what the session is doing, lets you answer what it asks, and says how much text every session carries before and after. What it changed
 is listed file by file, with the change and a button that takes it back.
 
 ## Settings

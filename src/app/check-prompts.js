@@ -30,7 +30,7 @@ const defectsText = ({ issues }) => (issues === 'off' ? 'Defects of the project 
 
 // The user's choice is the measure for the project's own rules on it, so that a check does not argue against what the user wants.
 const SETTLED = {
-  on: ({ from, form }) => `Defects found on the way: the user wants issues filed for them (${LEVELS[from]}; ${FORMS[form]}). That is settled. A rule of the project that has issues filed is right and no finding; only one that says the opposite is.`,
+  on: ({ from, form }) => `Defects found on the way: the user wants issues filed for them (${LEVELS[from]}; ${FORMS[form]}). That is settled. A rule of the project that has issues filed is right and no finding, however many it files and in whatever form; only one that forbids filing them is.`,
   ask: () => 'Defects found on the way: the user picks from a list which ones become an issue. That is settled, and a rule of the project that has issues filed is no finding.',
   off: () => 'What becomes of defects found on the way is not part of this check: report nothing about it.',
 };
@@ -114,6 +114,7 @@ function applyPrompt(accepted, mode, choice) {
     )),
     '',
     'Only these points. A point that turns out to be wrong or unclear is skipped and named at the end; do not stop for it.',
+    'Read, search and edit with your file tools. A command stops the work until the user allows it. So run one only where a point cannot be done without it, such as deleting a file or a test the point asks for, and never to look something up.',
     'No commit, no push, no issues, no plans, no reports, no subagents and no extra check rounds. Touch no file outside the project. The text that loads in every session must not grow.',
     `A defect of the project itself is not repaired. ${defectsText(choice)}${choice.issues === 'off' ? '' : ' Leave out the ones you handed over already.'}`,
     'Finish by calling `reportResult` of the `switchboard` server once, with every id above, then end with one sentence.',
@@ -136,6 +137,7 @@ function recordPrompt(picked, form) {
     'Check each one in the code first. Leave out what is no defect or is meant to be so, and say why.',
     'Use the project\'s own issue tracker and follow its rules for issues. Look first whether one exists already and add to it if so.',
     RECORD[form],
+    'Read and search with your file tools. Every command waits for the user to allow it, so run only the ones the tracker needs, one plain command at a time.',
     'Repair nothing and create nothing else. If no tracker can be reached, say so and list them. End by naming the issues.',
   );
 }

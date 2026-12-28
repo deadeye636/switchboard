@@ -145,7 +145,12 @@ const RUN = {
     return check.report({ findings, other: otherOf(args.other) });
   },
   reportResult(check, args) {
-    const results = listOf(args.results, 'results', MAX_FINDINGS).map((r) => ({ id: textOf(r.id), done: r.done === true, note: textOf(r.note) }));
+    const results = listOf(args.results, 'results', MAX_FINDINGS).map((r, i) => {
+      // Never guessed: a result without it would read as skipped although the file was changed.
+      if (typeof r.done !== 'boolean') throw new Refusal(`Result ${i + 1} needs done: true or false.`);
+      return { id: textOf(r.id), done: r.done, note: textOf(r.note) };
+    });
+    if (!Array.isArray(args.files)) throw new Refusal('files must be a list: every file you changed, or an empty list.');
     return check.result({ results, files: filesOf(args.files, 'files', MAX_CHANGED), other: otherOf(args.other) });
   },
 };
