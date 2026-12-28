@@ -53,12 +53,7 @@ function isIgnored(projectPath, dir) {
     const file = path.join(projectPath, '.gitignore');
     if (!fs.existsSync(file)) return false;
     const needle = normalizeIgnoreEntry(dir);
-    if (!needle) return false;
-    return fs.readFileSync(file, 'utf8').split(/\r?\n/).some(raw => {
-      const line = raw.trim();
-      if (!line || line.startsWith('#')) return false;
-      return normalizeIgnoreEntry(line) === needle;
-    });
+    return !!needle && ignoredNames(fs.readFileSync(file, 'utf8')).has(needle);
   } catch { return false; }
 }
 
@@ -74,4 +69,15 @@ function ignoreWarning(projectPath, dir, what) {
   return `"${dir}" is not ignored by version control. ${what}`;
 }
 
-module.exports = { isVersioned, isIgnored, ignoreWarning, _normalizeIgnoreEntry: normalizeIgnoreEntry };
+/** The names an ignore file's text holds, in the one spelling both sides of a compare use. */
+function ignoredNames(text) {
+  const out = new Set();
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line && !line.startsWith('#')) out.add(normalizeIgnoreEntry(line));
+  }
+  out.delete('');
+  return out;
+}
+
+module.exports = { isVersioned, isIgnored, ignoredNames, ignoreWarning, _normalizeIgnoreEntry: normalizeIgnoreEntry };

@@ -419,6 +419,7 @@ module.exports = {
   projectTrust: claude.projectTrust,
   skillInvocation: claude.skillInvocation,
   listResources: claude.listResources,
+  contextFiles: claude.contextFiles,
   // #803: the same CLI's plugins, as terminal Claude reads them.
   listPlugins: claude.listPlugins,
   listApps: claude.listApps,

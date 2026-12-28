@@ -119,6 +119,8 @@
       toEl.classList.toggle('expanded', has('expanded'));
       toEl.setAttribute('aria-expanded', has('expanded') ? 'true' : 'false');
     }
+    // The project row's menu is open (#964): it hangs on <body>, so only the button says so here.
+    if (has('project-more-btn')) toEl.setAttribute('aria-expanded', fromEl.getAttribute('aria-expanded') || 'false');
     // Where the row sits in the scroller is not the builder's business either (#519). The observer
     // re-delivers after every render, but a frame or two later — long enough for a paused animation to
     // start up again on a row nobody can see, twice per render, on every busy row in the sidebar.

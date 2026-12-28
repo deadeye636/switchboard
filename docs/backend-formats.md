@@ -1926,6 +1926,46 @@ something that RUNS is a different feature with a different conversation.
 A settings file is editable (that is what the TOML and YAML validation is for) and never deletable: it
 is a file the CLI owns, and this app edits it rather than deciding whether it should exist.
 
+## What each CLI loads from files (#964, spec 57)
+
+From the CLIs' own documentation, read on 2026-12-28 with Claude Code 2.1.357 and Codex 0.179.0 installed. Read, not measured, unless
+it says "measured". The code is `src/backends/claude/context-files.js` and `src/backends/codex/context-files.js`.
+
+**Claude** ([memory](https://code.claude.com/docs/en/memory), [skills](https://code.claude.com/docs/en/skills)).
+- At the start: the user's own `CLAUDE.md`; in the project and in every folder above it except the filesystem root, `CLAUDE.md`, the one in
+  `.claude/` and `CLAUDE.local.md`, all three (measured on 2.1.357); every rule under `rules/` without `paths` in its frontmatter; the first 200 lines
+  or 25 KB of the memory index, one folder per repository that its worktrees and subfolders share.
+- `AGENTS.md` and the one in `.claude/`, in the same folders, only when none of those three exists in any of them (measured: beside a `CLAUDE.md` it is
+  not read; an empty `CLAUDE.md` does not count, measured on 2.1.296). `instructionFiles` in the user's settings changes that choice.
+- On demand: a rule with `paths`, and a subfolder's own instruction files, rules and skills. Above a size only the start loads, with a note to read the rest: 40,000
+  characters with a 200K window, 150,000 with 1M, 200,000 with 1M on Opus 4.6 and Sonnet 4.6. Since 2.1.309.
+- `@path` outside code imports a file with the one that names it, relative to that file, at most four hops deep. Block-level HTML comments are
+  taken out, text behind one on its line stays (measured); a rule's frontmatter is taken out too.
+- A skill or command is listed with its name and its `description` plus `when_to_use`, cut at 1,536 characters, unless it sets
+  `disable-model-invocation`; without a description the first line stands in. Skills, agents and commands also come from the folders above, up to the
+  repository root, agents from subfolders of `agents/` too. `skillOverrides` hides or shortens a skill. The guide advises under 200 lines for an instruction file and under 500 for a `SKILL.md`.
+
+**Codex** ([AGENTS.md](https://developers.openai.com/codex/guides/agents-md), [skills](https://developers.openai.com/codex/skills)).
+- At the start: the first non-empty of `AGENTS.override.md` and `AGENTS.md` in its home, then one file per folder from the repository root down to the
+  working folder, with `project_doc_fallback_filenames` after those two. It stops at `project_doc_max_bytes`, 32 KiB by default. The guide does not say
+  whether the file in the home counts toward that; the code counts the project's chain only.
+- Skills come from its home and from `.agents/skills` in the user's folder and in every folder of that chain. Since 0.176.0 the list holds name and
+  location; descriptions only with `omit_skill_descriptions = false` under `[features]`. `[[skills.config]]` switches one off by path or name.
+
+### Which records say that a skill or an agent was used
+
+Measured on 2026-12-28 over one user's stores with `scripts/measure-usage-records.js` (counts only).
+
+| Backend | A skill | An agent |
+|---|---|---|
+| Claude | exact: a `Skill` tool call with `input.skill` (566 of 566 in 2,482 files). One the user types has no tool call, only a `<command-name>` record and the injected text | exact: `subagent_type` on 2,220 of 2,223 calls; the index keeps it as `subagentType` |
+| Codex | inferred: `SKILL.md` named in a tool call (67 in 82 rollouts); there is no record of its own | `agent_type` on 15 of 17 `spawn_agent` calls, `agent_role` in 7 of 8 child headers; the index drops those rollouts |
+| Pi | inferred: `SKILL.md` in a `read` or `bash` call (7 in 18 sessions) | unknown: no `subagent` call in the sample |
+| agy | inferred: `SKILL.md` and `view_file` in steps of type 132 and 15 | `agent_name` in `conversation_summaries.db` for 11 of 11 child conversations; the app does not read that store |
+| Hermes | not measured, not installed here; its source has a `skill_view` tool | not measured |
+
+A `SKILL.md` that was opened is not proof that the skill was followed, and one that was only mentioned can match too. Say "inferred".
+
 ## File edits, commits and pushes (#870, spec 47)
 
 What each backend's transcript or store holds about a file the session changed, a shell command it ran, and the

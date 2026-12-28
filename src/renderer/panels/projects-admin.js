@@ -866,7 +866,7 @@
       } else if (action === 'favorite') {
         await window.api.toggleProjectFavorite(path);
       } else if (action === 'settings') {
-        // The same panel the sidebar's project-settings button opens (#203) — one path for both. It is
+        // The same panel the sidebar's Project settings menu row opens (#203) — one path for both. It is
         // a window of its own since #365; this renderer no longer carries the panel at all.
         window.api.openSettingsWindow('project', path);
         return; // opening a panel changes no row — skip the table reload below

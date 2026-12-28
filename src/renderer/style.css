@@ -1425,13 +1425,13 @@ body.pixel-session-icon .sidebar-tab.pi-phase-work .pi-work .pi-frame-b { animat
   white-space: nowrap;
 }
 
-.project-archive-btn,
 .project-new-btn {
   background: transparent;
   color: #808098;
   font-size: 16px;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
+  border: 1px solid #555570;
   border-radius: 5px;
   cursor: pointer;
   display: flex;
@@ -1443,25 +1443,12 @@ body.pixel-session-icon .sidebar-tab.pi-phase-work .pi-work .pi-frame-b { animat
   opacity: 0.7;
 }
 
-.project-archive-btn {
-  border: none;
-  margin-left: -2px;
-}
-
-.project-new-btn {
-  border: 1px solid #555570;
-  width: 18px;
-  height: 18px;
-}
-
-.project-archive-btn svg,
 .project-new-btn svg {
   display: block;
 }
 
-.project-header:hover .project-archive-btn,
 .project-header:hover .project-new-btn,
-.project-header:hover .project-settings-btn {
+.project-header:hover .project-more-btn {
   opacity: 1;
 }
 
@@ -1470,12 +1457,7 @@ body.pixel-session-icon .sidebar-tab.pi-phase-work .pi-work .pi-frame-b { animat
   color: #5ec46a;
 }
 
-.project-archive-btn:hover {
-  background: rgba(120,130,255,0.1);
-  color: #8088ff;
-}
-
-/* Hide-project (eye-off) button — same base style as the archive button. */
+/* Hide-project (eye-off) button — same base style as the more button. */
 .project-hide-btn {
   background: transparent;
   border: none;
@@ -1619,22 +1601,6 @@ body.pixel-session-icon .sidebar-tab.pi-phase-work .pi-work .pi-frame-b { animat
   border-radius: 4px;
 }
 .project-missing-icon:hover {
-  background: rgba(232, 168, 56, 0.15);
-}
-.project-remap-btn {
-  background: none;
-  border: none;
-  color: #e8a838;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: 4px;
-  display: none;
-  align-items: center;
-}
-.project-group.missing .project-remap-btn {
-  display: inline-flex;
-}
-.project-remap-btn:hover {
   background: rgba(232, 168, 56, 0.15);
 }
 /* Under a missing folder: nothing starts, but a click reads the transcript (#902). */
@@ -6846,8 +6812,8 @@ mark.jsonl-search-hit-active {
 .vcs-card-chip.vcs-glyph-only.has-changes { color: #d19a66; border-color: #4a4436; }
 .vcs-card-chip.vcs-glyph-only:hover { color: #61afef; border-color: #61afef; }
 
-/* Project header gear button */
-.project-settings-btn {
+/* The project row's "more" button (#964) and the menu it opens (.terminal-context-menu's surface) */
+.project-more-btn {
   background: transparent;
   border: none;
   color: #7a7a90;
@@ -6865,18 +6831,22 @@ mark.jsonl-search-hit-active {
   opacity: 0.7;
 }
 
-.project-settings-btn svg {
+.project-more-btn svg {
   display: block;
 }
 
-/* Hover reveal lives in the grouped archive/new/settings rule near the
-   project-header styles. */
-.project-settings-btn:hover {
+/* Hover reveal lives in the grouped new/more rule near the project-header styles. */
+.project-more-btn:hover,
+.project-more-btn[aria-expanded="true"] {
   background: rgba(255,255,255,0.08);
   color: #c0c0d0;
 }
 
-/* Project favorite (star) button — mirrors the settings button base style. */
+.project-menu { min-width: 190px; }
+.project-menu-icon { display: inline-flex; width: 14px; flex-shrink: 0; }
+.project-menu .popover-option:focus-visible { outline: none; background: rgba(255,255,255,0.06); color: #d0d0e8; }
+
+/* Project favorite (star) button — mirrors the more button base style. */
 .project-favorite-btn {
   background: transparent;
   border: none;
@@ -11749,7 +11719,8 @@ body.pane-sashing .terminal-container { pointer-events: none; }
 
 /* ========== TASKS VIEWER (task/note system) ========== */
 #tasks-viewer,
-#bookmarks-viewer {
+#bookmarks-viewer,
+#project-check-viewer {
   position: absolute;
   inset: 0;
   display: flex;
@@ -11940,6 +11911,58 @@ body.pane-sashing .terminal-container { pointer-events: none; }
 }
 .tv-actions button:hover { background: rgba(255, 255, 255, 0.08); color: #d0d0e0; }
 .tv-actions .tv-danger:hover { color: #e06c75; }
+
+.pc-spacer { flex: 1; }
+.tv-header .tv-refresh:disabled { opacity: 0.4; cursor: default; }
+.pc-body { gap: 12px; }
+.pc-clis { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; flex-shrink: 0; }
+.pc-cli {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  background: #17171f;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 6px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pc-cli:hover { border-color: rgba(255, 255, 255, 0.2); }
+.pc-cli[aria-pressed="true"] { border-color: rgba(97, 175, 239, 0.55); background: rgba(97, 175, 239, 0.07); }
+.pc-cli-name { font-size: 12px; font-weight: 600; color: #b0b0c4; }
+.pc-cli-total { font-size: 20px; font-weight: 600; color: #e0e0ec; }
+.pc-cli-sub { font-size: 11px; color: #8a8a9e; }
+.pc-section { flex-shrink: 0; background: #17171f; border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 6px; padding: 0 12px; }
+.pc-section[open] { padding-bottom: 10px; }
+.pc-section-head { padding: 9px 0; cursor: pointer; font-size: 13px; color: #d0d0e0; }
+.pc-section-title { font-weight: 600; }
+.pc-count { margin-left: 8px; font-size: 11px; color: #8a8a9e; }
+.pc-hint { margin: 0 0 6px; font-size: 12px; color: #8a8a9e; }
+.pc-load { margin: 10px 0 2px; font-size: 11px; font-weight: 600; color: #8a8a9e; }
+.pc-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 4px 0; font-size: 12px; border-top: 1px solid rgba(255, 255, 255, 0.04); }
+.pc-file {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: 12px;
+  color: #61afef;
+  text-align: left;
+  word-break: break-all;
+  cursor: pointer;
+}
+.pc-file:hover { text-decoration: underline; }
+.pc-file .pc-tag { display: inline-block; margin-left: 5px; }
+.pc-text { color: #a0a0b4; }
+.pc-target { color: #e5c07b; word-break: break-all; }
+.pc-cost { margin-left: auto; color: #b0b0c4; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pc-tag, .pc-level { font-size: 10px; color: #a0a0b8; background: rgba(255, 255, 255, 0.06); border-radius: 3px; padding: 1px 5px; white-space: nowrap; }
+.pc-level-limit { color: #e06c75; background: rgba(224, 108, 117, 0.14); }
+.pc-level-depends { color: #e5c07b; background: rgba(229, 192, 123, 0.14); }
+.pc-passage { padding: 6px 0 8px; border-top: 1px solid rgba(255, 255, 255, 0.04); }
+.pc-places { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 5px; font-size: 12px; }
+.pc-notes { flex-shrink: 0; margin: 0; padding: 0 0 8px 18px; font-size: 11px; line-height: 1.6; color: #8a8a9e; }
 
 .tv-dialog {
   min-width: 480px;

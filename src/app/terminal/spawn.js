@@ -433,7 +433,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
 
   // Spawn new PTY
   if (!fs.existsSync(projectPath)) {
-    return { ok: false, error: `project directory no longer exists: ${projectPath}. Use "Change path" on the project in the sidebar (Remap in the Projects manager) to point it at the new folder.` };
+    return { ok: false, error: `project directory no longer exists: ${projectPath}. Use "Change project path" in the "…" menu of the project in the sidebar (Remap in the Projects manager) to point it at the new folder.` };
   }
 
   const isPlainTerminal = sessionOptions?.type === 'terminal';

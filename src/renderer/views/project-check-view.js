@@ -1,0 +1,240 @@
+// --- Project check: what a project's agent setup costs and where it is broken (#964, spec 57, stage 1) ---
+//
+// A main-area view like Bookmarks and Tasks, opened from the project row's menu (shell/project-menu.js) and hosted as a pane
+// tab in panes mode (VIEW_KINDS in views/panes-view.js). It shows one answer of `window.api.measureProject` and measures again
+// on request; it starts no session and changes no file.
+//
+// The answer is main's (`src/app/project-check.js`): which files a CLI loads, the limits and the sentences about them come from
+// the backends. Nothing here names a CLI, a file or a number of theirs. Every text goes in with textContent, because names and
+// passages come from the project's files.
+//
+// Reaches at call time: hideAllViewers (views/plans-memory-view.js), returnToTerminal, placeholder, terminalArea (app.js),
+// showControlToast (dialogs/control-dialogs.js), window.api.
+
+(function () {
+  'use strict';
+
+  const viewer = document.getElementById('project-check-viewer');
+  if (!viewer) return;
+
+  const LOADS = [
+    ['always', 'At every start'],
+    ['listing', 'Name and description at every start, the rest when used'],
+    ['on-demand', 'When a matching file or folder is touched'],
+  ];
+  const LEVELS = { limit: 'Over the limit', depends: 'Depends on the model', advice: 'Advice' };
+  const REF_KINDS = { path: 'path', link: 'link', script: 'npm script', import: 'import' };
+
+  let project = null;        // { path, label }
+  let answer = null;         // the last measurement of `project`
+  let shownCli = null;       // the key of the CLI whose files are shown
+  let asked = 0;             // a late answer of an earlier request is dropped
+  const folded = new Map();  // section id -> open, as the user left it
+
+  function make(tag, cls, text) {
+    const el = document.createElement(tag);
+    if (cls) el.className = cls;
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  const num = (n) => Number(n || 0).toLocaleString('en-US');
+  const about = (n) => `≈ ${num(n)}`;
+  const count = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+
+  function fileButton(file, line) {
+    const btn = make('button', 'pc-file', line ? `${file.name}:${line}` : file.name);
+    btn.type = 'button';
+    btn.title = `${file.path}\nOpen in your editor`;
+    btn.addEventListener('click', async () => {
+      let res = null;
+      try { res = await window.api.openInEditor(file.path); } catch { /* said below */ }
+      if (!res || !res.ok) showControlToast({ message: (res && res.error) || 'The file could not be opened.', timeoutMs: 3000 });
+    });
+    return btn;
+  }
+
+  /** A foldable part of the page. `rows` are elements; with none, `empty` is said instead. */
+  function section(id, title, n, rows, { empty = '', open = true, hint = '' } = {}) {
+    const box = make('details', 'pc-section');
+    box.open = folded.has(id) ? folded.get(id) : open;
+    box.addEventListener('toggle', () => { folded.set(id, box.open); });
+    const head = make('summary', 'pc-section-head');
+    head.append(make('span', 'pc-section-title', title), make('span', 'pc-count', n));
+    box.appendChild(head);
+    if (hint && rows.length) box.appendChild(make('p', 'pc-hint', hint));
+    if (rows.length) box.append(...rows); else box.appendChild(make('p', 'pc-hint', empty));
+    return box;
+  }
+
+  function cliCard(entry) {
+    const on = entry.cli.key === shownCli;
+    const card = make('button', 'pc-cli');
+    card.type = 'button';
+    card.dataset.cli = entry.cli.key;
+    card.setAttribute('aria-pressed', String(on));
+    card.append(
+      make('span', 'pc-cli-name', entry.cli.label),
+      make('span', 'pc-cli-total', `${about(entry.totals.always)} tokens`),
+      make('span', 'pc-cli-sub', 'in every session, before the first prompt'),
+      make('span', 'pc-cli-sub', `Global ${num(entry.totals.global)} · Project ${num(entry.totals.project)} · On demand up to ${num(entry.totals.onDemand)}`),
+    );
+    card.addEventListener('click', () => {
+      if (shownCli === entry.cli.key) return;
+      shownCli = entry.cli.key;
+      renderBody();
+      viewer.querySelector('.pc-cli[aria-pressed="true"]')?.focus();
+    });
+    return card;
+  }
+
+  function sizeRows(files) {
+    const order = Object.keys(LEVELS);
+    return files.flatMap((f) => (f.flags || []).map((flag) => ({ f, flag })))
+      .sort((a, b) => order.indexOf(a.flag.level) - order.indexOf(b.flag.level))
+      .map(({ f, flag }) => {
+        const row = make('div', 'pc-row');
+        row.append(make('span', `pc-level pc-level-${flag.level}`, LEVELS[flag.level] || flag.level), fileButton(f), make('span', 'pc-text', flag.text));
+        return row;
+      });
+  }
+
+  function referenceRows(rows) {
+    return rows.map((r) => {
+      const row = make('div', 'pc-row');
+      row.append(make('span', 'pc-tag', REF_KINDS[r.kind] || r.kind), make('code', 'pc-target', r.target), make('span', 'pc-text', 'in'), fileButton(r, r.line));
+      return row;
+    });
+  }
+
+  function duplicateRows(rows) {
+    return rows.map((d) => {
+      const box = make('div', 'pc-passage');
+      const places = make('div', 'pc-places');
+      places.append(make('span', 'pc-tag', d.exact ? 'same text' : 'nearly the same'), make('span', 'pc-text', `${about(d.tokens)} tokens each`));
+      for (const p of d.places) {
+        const place = fileButton(p, p.line);
+        if (p.always) place.appendChild(make('span', 'pc-tag', 'every start'));
+        places.appendChild(place);
+      }
+      box.append(make('blockquote', 'tv-quote', d.text), places);
+      return box;
+    });
+  }
+
+  function fileRows(files) {
+    const out = [];
+    for (const [load, title] of LOADS) {
+      const rows = files.filter((f) => f.load === load);
+      if (!rows.length) continue;
+      out.push(make('h3', 'pc-load', title));
+      for (const f of rows) {
+        const row = make('div', 'pc-row');
+        const cost = load === 'on-demand' ? about(f.demandTokens)
+          : (load === 'listing' ? `${about(f.tokens)} + ${num(f.demandTokens)} when used` : about(f.tokens));
+        row.append(fileButton(f), make('span', 'pc-tag', f.kind), make('span', 'pc-cost', cost));
+        out.push(row);
+      }
+    }
+    return out;
+  }
+
+  function renderBody() {
+    const body = viewer.querySelector('.tv-body');
+    body.replaceChildren();
+    if (!answer.ok) { body.appendChild(make('div', 'tv-empty', answer.reason || 'The project could not be measured.')); return; }
+    const entry = answer.clis.find((c) => c.cli.key === shownCli) || answer.clis[0];
+    if (entry) {
+      shownCli = entry.cli.key;
+      const cards = make('div', 'pc-clis');
+      cards.setAttribute('role', 'group');
+      cards.setAttribute('aria-label', 'Show the files of');
+      cards.append(...answer.clis.map(cliCard));
+      body.appendChild(cards);
+
+      const sizes = sizeRows(entry.files);
+      const refs = answer.references.filter((r) => r.clis.includes(shownCli));
+      const twice = answer.duplicates.filter((d) => d.cli.key === shownCli);
+      body.append(
+        section('size', 'Size', num(sizes.length), sizes, { empty: `No file is over a limit of ${entry.cli.label}.` }),
+        section('references', 'References that lead nowhere', num(refs.length + entry.more.references), referenceRows(refs), { empty: 'Every path, link and script that was looked for is there.' }),
+        section('duplicates', 'Passages that stand more than once', num(twice.length + entry.more.duplicates), duplicateRows(twice), {
+          empty: 'No passage is repeated.', hint: 'Whether a repetition is intended is yours to judge.',
+        }),
+      );
+      for (const [scope, title] of [['project', 'Files of the project'], ['global', 'Global files']]) {
+        const files = entry.files.filter((f) => f.scope === scope);
+        body.appendChild(section(`files-${scope}`, title, count(files.length, 'file', 'files'), fileRows(files), {
+          empty: 'None.', open: scope === 'project', hint: scope === 'global' ? 'These load in every project. A change here affects all of them.' : '',
+        }));
+      }
+    }
+    const said = [
+      'Token figures are estimates: characters divided by four. Nothing was sent to a model.',
+      ...(entry ? entry.notes : []), ...answer.notes,
+      ...(entry && entry.more.references ? [`${count(entry.more.references, 'more reference is', 'more references are')} not listed.`] : []),
+      ...(entry && entry.more.duplicates ? [`${count(entry.more.duplicates, 'more passage is', 'more passages are')} not listed.`] : []),
+      ...answer.declines.map((d) => d.sentence),
+    ];
+    const notes = make('ul', 'pc-notes');
+    notes.append(...said.map((s) => make('li', null, s)));
+    body.appendChild(notes);
+  }
+
+  function renderFrame() {
+    const head = make('div', 'tv-header');
+    const heading = make('span', 'tv-heading', `Project check · ${project.label}`);
+    heading.title = project.path;
+    const again = make('button', 'tv-refresh', '⟳');
+    again.type = 'button';
+    again.title = 'Measure again';
+    again.setAttribute('aria-label', 'Measure again');
+    again.addEventListener('click', measure);
+    const close = make('button', 'viewer-header-close', '×');
+    close.type = 'button';
+    close.title = 'Close (Esc)';
+    close.setAttribute('aria-label', 'Close');
+    close.addEventListener('click', () => returnToTerminal());
+    head.append(heading, make('span', 'pc-spacer'), again, close);
+    viewer.replaceChildren(head, make('div', 'tv-body pc-body'));
+  }
+
+  async function measure() {
+    const ticket = ++asked;
+    const body = viewer.querySelector('.tv-body');
+    const again = viewer.querySelector('.tv-refresh');
+    const scrolled = answer ? body.scrollTop : 0;
+    const focused = document.activeElement === again; // a disabled button loses it
+    again.disabled = true;
+    if (!answer) {
+      const wait = make('div', 'tv-loading', 'Measuring…');
+      wait.setAttribute('role', 'status');
+      body.replaceChildren(wait);
+    }
+    let res = null;
+    try { res = await window.api.measureProject(project.path); } catch { /* said below */ }
+    if (ticket !== asked) return;
+    answer = res || { ok: false, reason: 'The project could not be measured.' };
+    again.disabled = false;
+    if (focused && document.activeElement === document.body) again.focus();
+    renderBody();
+    body.scrollTop = scrolled;
+  }
+
+  function openProjectCheck(projectPath, label) {
+    // A fresh page, not a step back: closing it goes to the terminal, as after `openSession` (app.js).
+    window.__tasksReturnTarget = null;
+    window.__bookmarksReturnTarget = null;
+    project = { path: projectPath, label };
+    answer = null;
+    folded.clear();
+    hideAllViewers();
+    // hideAllViewers puts the terminal area back, and that lies over this view (views/tasks-view.js does the same).
+    placeholder.style.display = 'none';
+    terminalArea.style.display = 'none';
+    renderFrame();
+    viewer.style.display = 'flex';
+    return measure();
+  }
+
+  window.openProjectCheck = openProjectCheck;
+})();

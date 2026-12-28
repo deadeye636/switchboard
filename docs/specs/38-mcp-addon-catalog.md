@@ -94,7 +94,7 @@ set as text in the renderer. The registry is the official MCP Registry (O1); wha
 
 The **Add to project** control is a project picker plus a button. It opens the project's settings
 (`window.api.openSettingsWindow('project', path, { addon: id })`) with a seed naming the catalog id. The settings window is one
-window: the call navigates it from the global scope to the project scope, as the project gear does today. The seed has
+window: the call navigates it from the global scope to the project scope, as Project settings in the project row's menu does today. The seed has
 to survive that reload, and `settingsQuery` (`src/app/windows.js`) compares queries by their JSON, so it travels as a
 query key (O2). The project window selects the *MCP servers* category and opens the Add form seeded from the catalog
 entry. Save is the project window's own and persists the list as usual; Cancel stores nothing.

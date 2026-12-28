@@ -319,6 +319,15 @@ module.exports = {
   // Codex's per-project instruction file is AGENTS.md (#227). It used to be read under Claude's branch in
   // the core, so a Codex project's own file was attributed to Claude; now Codex declares it.
   listResources: resources.createListResources({ codexHome }),
+  // #964: what of all that reaches a session's context, when, and up to which size. See `./context-files.js`.
+  contextFiles: require('./context-files').createContextFiles({
+    codexHome,
+    // The folder whose `.agents/skills` every project shares. In an isolated run it is the folder above the isolated home, so
+    // the user's real one is not read (#241).
+    userHome: () => (process.env.SWITCHBOARD_STORE_CODEX ? path.dirname(codexHome()) : os.homedir()),
+    listResources: resources.createListResources({ codexHome }),
+    expandResource: resources.expandResource,
+  }),
   // #803: every plugin `config.toml` names, switched on or not, with its state (`./plugins.js`).
   listPlugins: () => ({ ok: true, plugins: plugins.listInstalledPlugins(codexHome()) }),
   // #803: no app source of Codex's has been measured; declining is the honest answer.
@@ -427,6 +436,7 @@ description:
     restoreFiles: { state: 'no', note: 'Codex can cut the conversation back, but does not put files back' },
     sessionChanges: { state: 'limited', note: 'edits only from apply-patch text (shell writes are not attributed); a script that catches a failed patch itself still reports success; commits and pushes only from a script or call holding exactly one command, and only the first when that command runs in a loop' },
     resourceDiscovery: 'yes',
+    contextFiles: { state: 'limited', note: 'what it tells the model about its custom agents is not documented, so they count nothing' },
     resourceDepth: 'yes',
     resourceWrite: 'yes',
     skillInvoke: { state: 'no', note: 'it lists skills but its command palette does not offer them' },

@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld('api', {
   locateInstruction: (filePath, projectPath) => ipcRenderer.invoke('locate-instruction', filePath, projectPath ?? null),
   getSessionInstructions: (projectPath, backendId) => ipcRenderer.invoke('get-session-instructions', projectPath ?? null, backendId ?? ''),
   matchInstructionContent: (scope, query) => ipcRenderer.invoke('match-instruction-content', scope, query),
+  // #964: what the project's agent setup costs and where it is broken (no model). A registered project's path.
+  measureProject: (projectPath) => ipcRenderer.invoke('measure-project', projectPath),
   // #823 T10: a project's `.work-files/` on the Instructions page, by id (read-only; Delete is the only write).
   getInstructionWorkFiles: (scope) => ipcRenderer.invoke('get-instruction-work-files', scope),
   readInstructionWorkFile: (id, scope) => ipcRenderer.invoke('read-instruction-work-file', id, scope),

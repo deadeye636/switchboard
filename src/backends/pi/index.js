@@ -686,6 +686,7 @@ module.exports = {
     restoreFiles: { state: 'no', note: 'Pi keeps no copies of the files it edits' },
     sessionChanges: { state: 'limited', note: 'edits, commits and pushes from its own transcript (every branch); a delegated agent (the subagent tool) runs without a session file, so what it changes is not seen' },
     resourceDiscovery: 'yes',
+    contextFiles: { state: 'no', note: 'which files it loads, and when, is not worked out yet' },
     resourceDepth: 'yes',
     resourceWrite: { state: 'limited', note: 'its skills and instructions, but not its TypeScript extensions' },
     skillInvoke: 'yes',
@@ -712,6 +713,7 @@ module.exports = {
    */
   skillInvocation: ({ name }) => (name ? '/skill:' + name : null),
   listResources: resources.listResources,
+  contextFiles: null, // #964: declines until its load rules are worked out
   // #803: Pi's packages and extensions are listing rows already and carry no on/off; the core shows
   // them from `listResources`.
   listPlugins: null,

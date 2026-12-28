@@ -197,6 +197,7 @@ module.exports = {
   deleteSessions: codex.deleteSessions,
   projectTrust: codex.projectTrust,
   listResources: codex.listResources,
+  contextFiles: codex.contextFiles,
   skillInvocation: ({ name }) => (name ? `$${name}` : null),
   listPlugins: codex.listPlugins,
   listApps: codex.listApps,

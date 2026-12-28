@@ -267,6 +267,7 @@ function hideAllViewers() {
   if (typeof projectsViewer !== 'undefined' && projectsViewer) projectsViewer.style.display = 'none';
   if (typeof tasksViewer !== 'undefined' && tasksViewer) tasksViewer.style.display = 'none';
   if (typeof bookmarksViewer !== 'undefined' && bookmarksViewer) bookmarksViewer.style.display = 'none';
+  if (typeof projectCheckViewer !== 'undefined' && projectCheckViewer) projectCheckViewer.style.display = 'none';
   jsonlViewer.style.display = 'none';
   timelineViewer.style.display = 'none';
   // The recap overview (#402) is a main-area surface like the rest — left visible it paints over

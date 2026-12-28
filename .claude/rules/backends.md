@@ -71,7 +71,8 @@ not listing rows but config entries, so a source that offers them implements `li
 own folder and answers neutral rows, #633; an agent's TOOLS
 meet in the neutral words of `src/backends/tool-vocabulary.js`, the source mapping its names onto them and
 the target declaring its own, so neither folder spells the other's tools; `src/app/resource-sources.js` is the one resolver, asked by the spawn and by the settings preview,
-spec 31), and its CLI home variable (`cliHomeEnv`, #241).
+spec 31), what of its files reaches a session's context, when and up to which size (`contextFiles`, async or null, #964, spec 57 — the load
+rules and every limit stay in the backend's folder, the core only adds up), and its CLI home variable (`cliHomeEnv`, #241).
 
 ## Hermes reads a store that soft-deletes (#864)
 

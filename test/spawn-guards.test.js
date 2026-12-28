@@ -681,7 +681,7 @@ test('a backend that declares the gate but has no trust answer to ask is refused
   test('#862: a vanished project folder points to the remap', async () => {
     setup();
     const r = await spawn.openTerminal('s', require('path').join(require('os').tmpdir(), 'sb-no-such-project-dir'), false, {});
-    assert.match(r.error, /Change path/);
+    assert.match(r.error, /Change project path/);
   });
 }
 

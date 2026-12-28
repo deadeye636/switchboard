@@ -315,3 +315,19 @@ test('#742: second line on, badge off — the button stays and no pill is drawn'
     assert.deepEqual(decorate(h, { mainProject: true }), { button: true, pillRow: false, secondLinePill: false });
   } finally { h.destroy(); }
 });
+
+test('#964: the changes button sits left of the "more" button, or of New where a row has no menu', () => {
+  const h = setup({ showBadge: false });
+  try {
+    const doc = h.window.document;
+    h.window.vcsView._cache.set('/repo/a', DIRTY);
+    const order = (names) => {
+      const header = doc.createElement('div');
+      for (const n of names) header.appendChild(doc.createElement('button')).className = n;
+      h.window.vcsView.decorateHeader(header, null, null, '/repo/a', { mainProject: names.length > 1 });
+      return [...header.children].map((c) => c.classList[0]);
+    };
+    assert.deepEqual(order(['project-more-btn', 'project-new-btn']), ['project-vcs-btn', 'project-more-btn', 'project-new-btn']);
+    assert.deepEqual(order(['project-new-btn']), ['project-vcs-btn', 'project-new-btn']);
+  } finally { h.destroy(); }
+});

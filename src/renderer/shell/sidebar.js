@@ -715,12 +715,6 @@ function appendProjectGroups(container, projects, resort, newSortedOrder, { sort
     }
     header.appendChild(bookmarksBtn);
 
-    const settingsBtn = document.createElement('button');
-    settingsBtn.className = 'project-settings-btn';
-    settingsBtn.title = 'Project settings';
-    settingsBtn.innerHTML = ICONS.gear(16);
-    header.appendChild(settingsBtn);
-
     const favoriteBtn = document.createElement('button');
     favoriteBtn.className = 'project-favorite-btn' + (project.favorited ? ' favorited' : '');
     favoriteBtn.title = project.favorited ? 'Remove project from favorites' : 'Mark project as favorite';
@@ -731,19 +725,15 @@ function appendProjectGroups(container, projects, resort, newSortedOrder, { sort
     // on the right, which is where every other project control lives.
     header.insertBefore(favoriteBtn, header.querySelector('.project-name'));
 
-    const archiveGroupBtn = document.createElement('button');
-    archiveGroupBtn.className = 'project-archive-btn';
-    archiveGroupBtn.title = 'Archive all sessions';
-    archiveGroupBtn.innerHTML = ICONS.archive(18);
-    header.appendChild(archiveGroupBtn);
-
-    if (project.missing) {
-      const remapBtn = document.createElement('button');
-      remapBtn.className = 'project-remap-btn';
-      remapBtn.title = 'Change project path';
-      remapBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>';
-      header.appendChild(remapBtn);
-    }
+    // Project check, settings, the path of a missing project and archive all (shell/project-menu.js, #964).
+    const moreBtn = document.createElement('button');
+    moreBtn.className = 'project-more-btn';
+    moreBtn.id = 'pm-' + fId; // keyed, so a changes button that comes or goes beside it never takes its node
+    moreBtn.title = 'More';
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.setAttribute('aria-expanded', 'false');
+    setIcon(moreBtn, ICONS.more(16));
+    header.appendChild(moreBtn);
 
     const newBtn = document.createElement('button');
     newBtn.className = 'project-new-btn';
@@ -948,7 +938,8 @@ function finalizeSidebar(newSidebar, projects, newSortedOrder) {
   // Don't steal focus from a control the user tabbed to inside the sidebar
   // (buttons, headers via makeButtonLike) — re-focusing the terminal on every
   // status-tick re-render breaks keyboard navigation / a11y (issue #78).
-  const sidebarFocused = ae && ae.closest && ae.closest('#sidebar');
+  // Nor from an open menu (#964): it hangs on <body>, and its keys would go to the CLI, an Escape to a running turn.
+  const sidebarFocused = ae && ae.closest && ae.closest('#sidebar, [role="menu"]');
   if (activeSessionId && openSessions.has(activeSessionId) && !isUserTyping && !sidebarFocused) {
     const focusEntry = openSessions.get(activeSessionId);
     if (focusEntry.terminal) focusEntry.terminal.focus();

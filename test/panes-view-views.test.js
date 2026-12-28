@@ -34,6 +34,7 @@ const MAIN_AREA_SURFACES = [
   // its own, and this page carries neither the element nor the scripts that filled it.
   ['tasks', 'tasks-viewer', 'Tasks', 'viewer'],
   ['bookmarks', 'bookmarks-viewer', 'Bookmarks', 'viewer'],
+  ['projectCheck', 'project-check-viewer', 'Project check', 'viewer'],
   ['timeline', 'timeline-viewer', 'Timeline', 'viewer'],
   ['jsonl', 'jsonl-viewer', 'Messages', 'viewer'],
   ['plan', 'plan-viewer', 'Plan', 'viewer'],

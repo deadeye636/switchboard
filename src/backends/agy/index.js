@@ -285,6 +285,7 @@ module.exports = {
   // agy keeps sessions in per-conversation SQLite DBs — row.filePath if the row has one, else null (#211).
   transcriptPathFor: (row) => (row && row.filePath) || null,
   listResources: resources.createListResources({ conversationsRoot }),
+  contextFiles: null, // #964: declines until its load rules are worked out
   // #803: agy's `config/config.json` keeps a plugins map that is deliberately not read (`./resources.js`),
   // so it states no plugin's on/off. The core lists its plugin directory from `listResources` instead.
   listPlugins: null,
@@ -384,6 +385,7 @@ module.exports = {
     sessionChanges: 'no',
     usageWindows: { state: 'no', note: 'reports no window length; its cadence would be guessed from a label' },
     resourceDiscovery: 'yes',
+    contextFiles: { state: 'no', note: 'which files it loads, and when, is not worked out yet' },
     resourceDepth: 'yes',
     resourceWrite: 'yes',
     skillInvoke: { state: 'no', note: 'it names no way to run a skill from its prompt, so a picked skill is inserted as a reference' },

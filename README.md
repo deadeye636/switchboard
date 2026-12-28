@@ -167,6 +167,10 @@ chart rather than a row of zeroes.
   The New Session list and the welcome tour group them the same way. With both modes on, the row starts the mode you
   pick on the row's "Picker" badge (Terminal unless you change it) and a button beside it starts the other one.
   → [`docs/specs/26-settings-screen.md`](docs/specs/26-settings-screen.md)
+- **Project check** — what every session of a project pays for before the first prompt: the instruction files, rules, skills and
+  agents Claude and Codex load, with estimated tokens, the ones over a limit, paths and scripts they name that are not there, and
+  passages that stand twice. Measured without a model, from the "…" menu of a project's row.
+  → [`docs/specs/57-project-check.md`](docs/specs/57-project-check.md)
 - **Subagents for Pi** — an opt-in `subagent` tool that hands one task to an agent from a markdown
   definition, run as a separate Pi process with a fresh context; the result says what it cost.
   → [`docs/settings-reference.md`](docs/settings-reference.md)

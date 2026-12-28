@@ -1037,6 +1037,14 @@ module.exports = {
     return plugin ? `/${plugin}:${name}` : '/' + name;
   },
   listResources: resources.createListResources({ claudeHome }),
+  // #964: what of all that reaches a session's context, when, and up to which size. See `./context-files.js`.
+  contextFiles: require('./context-files').createContextFiles({
+    claudeHome,
+    storeDirOf: (projectPath) => path.join(_roots[0], encodeProjectPath(projectPath)),
+    modelSpecs: (model, configured) => collectSpecs({ launchOptions: { model } }, configured),
+    settingsFiles,
+    listPlugins: ({ projectPath }) => ({ plugins: plugins.listInstalledPlugins(claudeHome(), projectPath || null) }),
+  }),
   // #803: every installed plugin that applies here, switched on or not, with the settings' state — the
   // Plugins manager's row. The install record and the scope rule are `./plugins.js`'s, read from the
   // isolated home like every other reader here.
@@ -1281,6 +1289,7 @@ description:
     queuedTurn: 'yes',
     quota: 'yes',
     resourceDiscovery: 'yes',
+    contextFiles: { state: 'limited', note: 'files that claudeMdExcludes switches off are counted as if they loaded' },
     resourceDepth: 'yes',
     resourceWrite: 'yes',
     skillInvoke: 'yes',

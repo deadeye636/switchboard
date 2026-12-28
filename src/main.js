@@ -729,6 +729,17 @@ const instructionFiles = require('./app/instruction-files');
 instructionFiles.init({ backends, log, db: { getProjectStates, getAllFolderMeta } });
 instructionFiles.registerIpc(ipcMain);
 
+// What a project's agent setup costs and where it is broken, measured without a model (#964, spec 57).
+const projectCheck = require('./app/project-check');
+projectCheck.init({
+  backends, log,
+  configuredModel: (descriptor, projectPath) => {
+    const options = (require('./app/settings').effectiveSettings(projectPath).launchDefaults || {})[descriptor.id];
+    return (options && options.model) || null;
+  },
+});
+projectCheck.registerIpc(ipcMain);
+
 // --- IPC: delete-worktree ---
 // The layout the path has to match is `shared/worktree-path.js` (#582) — the same one the sidebar nests
 // by, so a worktree can no longer be deletable as one without being displayed as one.

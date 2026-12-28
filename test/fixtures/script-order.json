@@ -145,6 +145,8 @@
     "project-tags-filter.js",
     "bookmarks-logic.js",
     "bookmarks-view.js",
+    "project-check-view.js",
+    "project-menu.js",
     "jsonl-search-logic.js",
     "jsonl-search.js",
     "statusbar-zoom.js",

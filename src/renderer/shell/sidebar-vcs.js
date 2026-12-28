@@ -266,9 +266,9 @@
       btn.dataset.vcsCwd = cwd;
       btn.dataset.vcsLabel = shortLabelOf(cwd);
       if (isDirty(s)) btn.classList.add('has-changes');
-      // Sit just left of the New (+) button to match the mockup; else append.
-      const newBtn = header.querySelector('.project-new-btn');
-      if (newBtn) header.insertBefore(btn, newBtn); else header.appendChild(btn);
+      // Just left of the project's "more" button (#964), of the New (+) button where there is none (a worktree); else append.
+      const next = header.querySelector('.project-more-btn') || header.querySelector('.project-new-btn');
+      if (next) header.insertBefore(btn, next); else header.appendChild(btn);
     }
 
     // A badge outside the second line (a worktree, or a main project with the line off) keeps its own

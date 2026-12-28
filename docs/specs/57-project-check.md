@@ -1,0 +1,107 @@
+# 57 — Project check
+
+Issue #964. Status: **stage 1 built**: the measuring half (`src/backends/context-files.js`, the `contextFiles` hook of Claude
+and Codex, `src/app/project-check.js`) and its page (`src/renderer/views/project-check-view.js`). The judging half is not. The formats and numbers below are in
+`docs/backend-formats.md`, "What each CLI loads from files".
+
+## What it is for
+
+A project's instruction files, rules, skills and agents grow, go stale and cost context in every session. Until now the way to look
+at that was a long hand-written prompt whose answer cannot be compared with the last one. The project check does it in two halves:
+the app measures what needs no model, and one session judges the rest and reports findings the user can pick from.
+
+| ID | Check | Done by | State |
+|---|---|---|---|
+| C1 | Size: what loads at the start and what on demand, and the limits of each CLI | app | built |
+| C2 | Paths, links, npm scripts and imports that lead nowhere | app | built |
+| C3 | Passages that stand more than once | app finds, session judges | finding is built |
+| C4 | Skills and agents: not seen in use, overlapping, unclear description | app and session | planned |
+| C5 | Contradicting or outdated instructions | session | planned |
+| C6 | Agents and skills fit the stack and the work | session | planned |
+| C7 | Docs, plans and issues: two sources of truth, stale state | session | planned |
+| C8 | Compared with the current state of the art, with source and date | session with web search | planned, off by default |
+| C9 | An external project, given by URL | session, on its own | planned |
+
+## Decided by the owner
+
+- **D1** Global and project files are both checked. A change to a global file is confirmed on its own.
+- **D2** Neutral from the start, Claude and Codex first.
+- **D3** Three stages: measuring, judging, then C8 and C9. Each can ship alone.
+- **D4** One session per run, which also applies what the user accepted. The next run starts a new session.
+- **D5** A CLI's own audit is used where there is one (Claude's `/doctor prompt-audit`), not rebuilt.
+- **D6** A missing agent, skill or folder is no finding; a finding names the problem it causes in this project. "Nothing to do" is a
+  result. Nothing is applied automatically.
+- **O3** The check belongs to the project: opened from the project's row in the sidebar, shown as a view in the main window.
+- **O4** Runs on the GUI backends of Claude and Codex first.
+- **O5** The backend's read-only mode while judging, lifted when the user applies, plus a comparison of file hashes.
+- **O6** Backend, model and effort are chosen before the start, prefilled from the project's settings, then from the last choice.
+
+## Measuring, as built
+
+**Who knows what.** Which files load, when and up to which size is a CLI's grammar, so it is the backend's answer: `contextFiles({
+projectPath, model })` on the descriptor, async, or `null` to decline. The answer's shape is in the header of
+`src/backends/context-files.js`. The core adds up and looks inside the text. It holds no file name, no limit and no backend id; a limit
+reaches the page as a flag with a finished sentence. Pi, Hermes and agy decline for now, and the answer says so by name.
+
+**A flag has one of three levels.** `limit`: over a size at which the CLI cuts or skips. `depends`: over it only with some models, because
+no setting names the model. `advice`: over a recommendation in the CLI's guide.
+
+**Three ways to load.** `always` is in the context from the first request. `on-demand` comes in when a matching file is touched. For `listing`
+(a skill, a command, an agent) only the name and the description are there from the start; both figures are kept.
+
+**Tokens are characters divided by four**, the rule the session flow uses, and always called an estimate. German text and code run higher.
+
+**C2 prefers silence to a false alarm.** A list with wrong hits is ignored after the second one. So a path counts as a claim only with a folder, an
+extension and plain characters; globs, placeholders, host names and naming patterns are not claims, nor is a path inside a code block. A path is
+there when it exists beside the file, from the project root, or as the end of any file's path in the project ("`shell/x.js`" for a file further
+down), and when the ignore file names it, because a generated file may be absent today. A package's file (`lodash/fp.js`), a scoped name and a
+two-part name ending in `.js` whose folder does not exist (`vercel/next.js`, a repository) are no claims either; the price is that a missing
+`lib/x.js` goes unreported when `lib` is gone too. An npm script counts as there when any package in the project defines it, and in a sentence
+only what is clearly a name is taken for one. An import inside an HTML comment is passed over; what Claude does there is not documented. A global file speaks about every project, so only its links and its paths under the
+home folder are checked, and those only in files that load by themselves: a skill may name a file its own run creates.
+
+**C3 compares runs of three words.** Two passages of at least twelve words are the same when 60 % of the shorter one's runs stand in the other.
+At least one copy has to load at every start. It is asked per CLI, because two CLIs never load each other's files, and not for the text of skills,
+agents and commands. A match shows the first 240 characters of the passage. An exact repeat is found in any number of files, a near one only while its wording stands in at most 40 passages. It finds repeated text,
+not a repeated meaning: the same rule in other words, or in two languages, is left to C5.
+
+**A project's text does not lead the app anywhere.** Paths come from files the user may not have written. Before the check touches anything,
+it follows the path link by link; one that ends on a network share that is not the project's own is left alone, because touching it can hand the user's
+login to that host (`src/app/network-path.js`). Such a file, one over 4 MB and one that is not text are left out, and the notes say how many. An import
+outside the project is read, as Claude does. The older listings behind the Settings pages do not have this check; the project check does not use them for
+the project's own files.
+
+**Bounds.** It runs in the main process and is capped by named constants. The file reads are asynchronous; the plugin list and the listing of skills
+in the user's own folder is not, for Codex. C2 looks for at most 3,000 different references. In a project of more than 8,000 folders or 60,000 files nothing is reported as missing, and the answer says so.
+Measured on three real projects with about 100 files for Claude: 0.5 to 0.7 s with the three run at once, the longest block of the event loop 11 to 15 ms once loaded.
+
+## The page and the menu, as built
+
+**The way in** is the "…" button of a project's row (`src/renderer/shell/project-menu.js`). Its menu also took over Project settings, Archive all
+sessions and, for a missing folder, Change project path, which were buttons in the row. The price is one more click for those three. A row that
+cannot be used is shown switched off with the reason. A worktree's row has no menu: its instructions and settings are the project's.
+
+**The page** is a main-area view like Tasks and Bookmarks, and a pane tab in panes mode. It names no loader, so its tab stays in its window. It shows one CLI
+at a time, picked on the card with its total; sizes, references, repeats and files below belong to that CLI. A reference therefore carries the
+keys of the CLIs that load its file. The project's files are open and the global ones folded. Every measurement is fresh: nothing is stored, and
+the button in the header measures again without losing the place.
+
+**A click on a file** opens it in the editor from the settings, or in the system's default app. The app's own file panel belongs to a session, and there is
+none here. The line is shown but not passed on, because the editor command takes only a file.
+
+## What was measured for the judging half
+
+With Claude Code 2.1.357 on `claude-haiku-5-5`, on a demo project of seven files with planted errors (2026-12-28):
+
+- `/doctor prompt-audit .` answers prose. Through an MCP tool the same session reported it as findings with file and line, asked in a second turn or
+  up front; every planted error was among them. No project file changed. 56 to 72 s and 0.13 to 0.18 USD. A real project is not measured.
+- Two runs file and word the same problem differently. Runs are therefore compared by the id of an earlier finding the session names, never by text.
+- An instruction that asks for thinking inside tags ended a run with an API error. A refused run is a failed run, not one without findings.
+- When the slash command is not expanded, the model makes up an audit that looks right. Whether the CLI's own one ran has to be checked.
+
+## Known gaps
+
+- Claude's `claudeMdExcludes`, the managed policy file and `--add-dir` are not read. The first is named in the answer's notes.
+- The budgets for the whole skill listing (Claude 1 %, Codex 2 % of the window) are not judged; the listing's size is counted.
+- What Codex tells the model about its custom agents at the start is not documented, so they count nothing there.
+- MCP tools and the CLI's own system prompt are not files and not part of this. The session sidebar's context group (spec 43) shows them for a live session.

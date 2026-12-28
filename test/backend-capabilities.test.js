@@ -35,7 +35,7 @@ const PINNED = {
     resumeModel: 'yes', modelList: 'yes', endpoint: 'yes', projectTrust: 'yes',
     subagentSessions: 'yes', liveOwners: 'yes', stopLiveOwner: 'yes', liveRebinding: 'yes',
     queuedTurn: 'yes', quota: 'yes',
-    resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'yes', planDirSetting: 'yes', projectConfig: 'yes',
+    resourceDiscovery: 'yes', contextFiles: 'limited', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'yes', planDirSetting: 'yes', projectConfig: 'yes',
     viewportPaging: 'limited',
   },
   codex: {
@@ -55,7 +55,7 @@ const PINNED = {
     resumeModel: 'yes', modelList: 'yes', endpoint: 'no', projectTrust: 'yes',
     subagentSessions: 'no', liveOwners: 'no', stopLiveOwner: 'no', liveRebinding: 'no',
     queuedTurn: 'no', quota: 'limited',
-    resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'no', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
+    resourceDiscovery: 'yes', contextFiles: 'limited', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'no', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
     viewportPaging: 'yes',
   },
   hermes: {
@@ -83,7 +83,7 @@ const PINNED = {
     // listing alone is the cheap half, and it is declared `limited` with a note, never a bare `yes`.
     subagentSessions: 'no', liveOwners: 'no', stopLiveOwner: 'no', liveRebinding: 'no',
     queuedTurn: 'no', quota: 'no',
-    resourceDiscovery: 'limited', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
+    resourceDiscovery: 'limited', contextFiles: 'no', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
     viewportPaging: 'yes',
   },
   pi: {
@@ -105,7 +105,7 @@ const PINNED = {
     // limited, not yes (#530): its extension reports THAT a prompt waits, never how many, and a session
     // whose extension never reported has no answer at all rather than an empty one.
     queuedTurn: 'limited', quota: 'no',
-    resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'limited', skillInvoke: 'yes', resourcesFrom: 'yes', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
+    resourceDiscovery: 'yes', contextFiles: 'no', resourceDepth: 'yes', resourceWrite: 'limited', skillInvoke: 'yes', resourcesFrom: 'yes', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
     viewportPaging: 'yes',
   },
   // Pi driven over its RPC mode (#568). Every answer that is about the BINARY or its store is Pi's; the three
@@ -128,7 +128,7 @@ const PINNED = {
     resumeModel: 'yes', modelList: 'yes', endpoint: 'no', projectTrust: 'yes',
     subagentSessions: 'no', liveOwners: 'no', stopLiveOwner: 'no', liveRebinding: 'no',
     queuedTurn: 'limited', quota: 'no',
-    resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'limited', skillInvoke: 'yes', resourcesFrom: 'yes', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
+    resourceDiscovery: 'yes', contextFiles: 'no', resourceDepth: 'yes', resourceWrite: 'limited', skillInvoke: 'yes', resourcesFrom: 'yes', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
     viewportPaging: 'no',
   },
   // Claude driven over its stream-json pipe (#660). The binary's and the store's answers are Claude's; the
@@ -152,7 +152,7 @@ const PINNED = {
     resumeModel: 'yes', modelList: 'yes', endpoint: 'no', projectTrust: 'yes',
     subagentSessions: 'no', liveOwners: 'no', stopLiveOwner: 'no', liveRebinding: 'no',
     queuedTurn: 'no', quota: 'no',
-    resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'yes', planDirSetting: 'no', projectConfig: 'no',
+    resourceDiscovery: 'yes', contextFiles: 'limited', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'yes', planDirSetting: 'no', projectConfig: 'no',
     viewportPaging: 'no',
   },
   // Codex driven over app-server (#734). The binary's and the store's answers are Codex'; what differs is the terminal, what
@@ -174,7 +174,7 @@ const PINNED = {
     resumeModel: 'yes', modelList: 'yes', endpoint: 'no', projectTrust: 'yes',
     subagentSessions: 'no', liveOwners: 'no', stopLiveOwner: 'no', liveRebinding: 'no',
     queuedTurn: 'no', quota: 'no',
-    resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
+    resourceDiscovery: 'yes', contextFiles: 'limited', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'yes', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
     viewportPaging: 'no',
   },
   agy: {
@@ -196,7 +196,7 @@ const PINNED = {
     // watcher drives agy's store, so there is no live spawn/finish status for them.
     subagentSessions: 'limited', liveOwners: 'no', stopLiveOwner: 'no', liveRebinding: 'no',
     queuedTurn: 'no', quota: 'yes',
-    resourceDiscovery: 'yes', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'no', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
+    resourceDiscovery: 'yes', contextFiles: 'no', resourceDepth: 'yes', resourceWrite: 'yes', skillInvoke: 'no', resourcesFrom: 'no', plans: 'no', planDirSetting: 'no', projectConfig: 'no',
     viewportPaging: 'yes',
   },
 };

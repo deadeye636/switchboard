@@ -111,6 +111,7 @@
     </div>
     <div id="tasks-viewer" style="display:none;"></div>
     <div id="bookmarks-viewer" style="display:none;"></div>
+    <div id="project-check-viewer" style="display:none;"></div>
     <div id="timeline-viewer" style="display:none;">
       <div id="timeline-viewer-header">
         <span id="timeline-viewer-title">Agent Timeline</span>
@@ -415,6 +416,9 @@
        window.bookmarksTags for jumps (bookmarks-tags.js loads earlier). -->
   <script src="bookmarks/bookmarks-logic.js"></script>
   <script src="bookmarks/bookmarks-view.js"></script>
+  <!-- The project row's "more" menu and the view it opens (#964). -->
+  <script src="views/project-check-view.js"></script>
+  <script src="shell/project-menu.js"></script>
   <!-- jsonl-search-logic.js (pure match helpers) before jsonl-search.js;
        the search wires the #jsonl-search bar and uses window.bookmarksTags. -->
   <script src="jsonl/jsonl-search-logic.js"></script>

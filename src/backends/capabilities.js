@@ -216,6 +216,14 @@ const CATALOG = [
     declaredBy: 'listResources',
   },
   {
+    // Spec 57 (#964): the measuring half of the project check.
+    id: 'contextFiles',
+    group: 'resources',
+    label: 'Measure what loads into the context',
+    description: 'Say which instruction files, rules, skills and agents reach a session, when, and which are over a size limit.',
+    declaredBy: 'contextFiles',
+  },
+  {
     id: 'resourceDepth',
     group: 'resources',
     label: 'List what is inside those directories',

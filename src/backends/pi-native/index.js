@@ -322,6 +322,7 @@ module.exports = {
   listModels: pi.listModels,
   skillInvocation: pi.skillInvocation,
   listResources: pi.listResources,
+  contextFiles: pi.contextFiles,
   // #803: the same CLI's packages, as Pi lists them.
   listPlugins: pi.listPlugins,
   listApps: pi.listApps,

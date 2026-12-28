@@ -53,7 +53,7 @@ function rebindSidebarEvents(projects) {
     item.classList.add('disabled');
     item.title = item.closest('.worktree-group.missing')
       ? 'The worktree checkout no longer exists — click to read the transcript; its Delete button cleans it up'
-      : 'Project path no longer exists — click to read the transcript; use "Change path" to fix';
+      : 'Project path no longer exists — click to read the transcript; use "Change project path" in the project\'s menu to fix';
     // What the row does now, for a screen reader: the builder's "Open …" would promise a resume.
     const name = item.querySelector(':scope > .session-row .session-summary');
     item.setAttribute('aria-label', `Read the transcript of ${(name && name.textContent.trim()) || 'this session'}`);
@@ -451,13 +451,9 @@ function dispatchSidebarActivation(e) {
       }
       return;
     }
-    // A window of its own since #365 — the overlay this used to open is gone, and this window no
-    // longer carries the panel at all.
-    if (t.closest('.project-settings-btn')) { e.stopPropagation(); window.api.openSettingsWindow('project', project.projectPath); return; }
+    if (t.closest('.project-more-btn')) { e.stopPropagation(); toggleProjectMenu(project, t.closest('.project-more-btn')); return; }
     if (t.closest('.project-favorite-btn')) { e.stopPropagation(); toggleProjectFavorite(project); return; }
     if (t.closest('.project-missing-icon')) { e.stopPropagation(); loadProjects(); return; }
-    if (t.closest('.project-remap-btn')) { e.stopPropagation(); remapProject(project); return; }
-    if (t.closest('.project-archive-btn')) { e.stopPropagation(); archiveProjectGroup(project); return; }
     // Header toggle (collapse/expand), persisted.
     projectHeader.classList.toggle('collapsed');
     setProjectCollapsed(project.projectPath, projectHeader.classList.contains('collapsed'));

@@ -42,6 +42,7 @@ const statsViewerBody = document.getElementById('stats-viewer-body');
 const projectsViewer = document.getElementById('projects-viewer');
 const tasksViewer = document.getElementById('tasks-viewer');
 const bookmarksViewer = document.getElementById('bookmarks-viewer');
+const projectCheckViewer = document.getElementById('project-check-viewer');
 const variablesAdminContent = document.getElementById('variables-admin-content');
 const terminalArea = document.getElementById('terminal-area');
 // `settingsViewer` was here. The overlay is gone (#365) — this page has no `#settings-viewer`, so the
@@ -2682,7 +2683,8 @@ async function reapplyGlobalSettings() {
     // Esc closes an open Message History / Timeline viewer → back to terminal.
     if (e.key === 'Escape' && (jsonlViewer.style.display !== 'none' || timelineViewer.style.display !== 'none'
         || (tasksViewer && tasksViewer.style.display !== 'none')
-        || (bookmarksViewer && bookmarksViewer.style.display !== 'none'))) {
+        || (bookmarksViewer && bookmarksViewer.style.display !== 'none')
+        || (projectCheckViewer && projectCheckViewer.style.display !== 'none'))) {
       e.preventDefault();
       returnToTerminal();
       return;

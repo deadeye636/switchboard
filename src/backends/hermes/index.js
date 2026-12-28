@@ -432,6 +432,7 @@ module.exports = {
     sessionChanges: 'no',
     usageWindows: { state: 'no', note: 'reports no usage reading' },
     resourceDiscovery: { state: 'limited', note: 'global only — it keeps no per-project configuration' },
+    contextFiles: { state: 'no', note: 'which files it loads, and when, is not worked out yet' },
     resourceDepth: 'yes',
     resourceWrite: 'yes',
     skillInvoke: 'yes',
@@ -457,6 +458,7 @@ module.exports = {
    */
   skillInvocation: ({ name }) => (name ? '/' + name : null),
   listResources: resources.listResources,
+  contextFiles: null, // #964: declines until its load rules are worked out
   // #803: Hermes declares no plugin state; the core lists its plugin directory from `listResources`.
   listPlugins: null,
   listApps: null,

@@ -404,3 +404,33 @@ test('#516: a fold the user opened is built again on the next render', () => {
     assert.equal(older.dataset.deferred, undefined);
   } finally { h.destroy(); }
 });
+
+// #964: the project row's menu hangs on <body>, so a re-render while it is open must leave the focus and its button alone.
+test('a re-render leaves an open menu the focus and its button its state; without a menu the terminal gets the focus', () => {
+  let focused = 0;
+  const { window, call, destroy } = setup({
+    activeSessionId: 's', openSessions: new Map([['s', { terminal: { focus: () => { focused += 1; } } }]]),
+    sessionRowEls: () => [], rebindSidebarEvents: () => {},
+    preserveSidebarState: require('../src/renderer/shell/sidebar-state').preserveSidebarState,
+  });
+  try {
+    window.eval(fs.readFileSync(require.resolve('morphdom/dist/morphdom-umd.js'), 'utf8')); // the page's own copy
+    const { document } = window;
+    const row = (before) => `<div class="project-header" id="ph-1">${before}<button class="project-more-btn" id="pm-1" aria-expanded="false"></button></div>`;
+    document.body.innerHTML = `<div id="sidebar"><div id="list">${row('')}</div></div><div role="menu"><button id="item"></button></div>`;
+    window.sidebarContent = document.getElementById('list');
+    const button = document.getElementById('pm-1');
+    button.setAttribute('aria-expanded', 'true');
+    document.getElementById('item').focus();
+    const next = document.createElement('div');
+    next.innerHTML = row('<button class="project-vcs-btn"></button>');
+    call('finalizeSidebar', next, [], []);
+    assert.equal(focused, 0);
+    assert.equal(document.activeElement.id, 'item');
+    assert.equal(document.querySelector('.project-more-btn'), button, 'the changes button did not take its node');
+    assert.equal(button.getAttribute('aria-expanded'), 'true');
+    document.activeElement.blur();
+    call('finalizeSidebar', next.cloneNode(true), [], []);
+    assert.equal(focused, 1);
+  } finally { destroy(); }
+});

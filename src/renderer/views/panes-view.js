@@ -124,6 +124,7 @@ window.__sessionDragId = null;
     // open in a window of their own, which is not a surface a pane can adopt.
     tasks: { hostId: 'tasks-viewer', title: 'Tasks', watched: true },
     bookmarks: { hostId: 'bookmarks-viewer', title: 'Bookmarks', watched: true },
+    projectCheck: { hostId: 'project-check-viewer', title: 'Project check', watched: true },
     timeline: { hostId: 'timeline-viewer', title: 'Timeline', watched: true },
     // The recap of an absence (#402). Names NO loader on purpose, which is what stops `canLeaveWindow`
     // from handing it to another window: there must be exactly one of these across ALL windows, and a

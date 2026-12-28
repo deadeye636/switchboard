@@ -347,6 +347,7 @@ function profileToDescriptor(p) {
     // name — the `projectMeta` argument from #211, one hook along. The declaration lives here so the
     // session-scoped consumer works; the duplicate is refused at the surface that would show it.
     ...(base && typeof base.listResources === 'function' ? { listResources: base.listResources } : {}),
+    contextFiles: base ? base.contextFiles || null : null, // #964: the base's binary reads the base's files
     ...(base && typeof base.expandResource === 'function' ? { expandResource: base.expandResource } : {}),
     ...(base && base.resourceEditing ? { resourceEditing: base.resourceEditing } : {}),
     ...(base && base.resourceScaffolds ? { resourceScaffolds: base.resourceScaffolds } : {}),
@@ -851,6 +852,7 @@ function plannedDummy({ id, label, monogram, colour }) {
     transcriptPathFor: (row) => (row && row.filePath) || null, // #211: uniform hook, even for a stub
     plansDir: () => null,        // #227
     memorySources: () => [],     // #227
+    contextFiles: null,          // #964
     supportsSubagents: false,    // #230
   };
 }
