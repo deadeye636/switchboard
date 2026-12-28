@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const claude = require('../claude');
 const appToolTexts = require('../app-tool-texts');
+const { plainEdit } = require('./plain-edit');
 // #940: what a calling session may pick for a review or task on this backend, released in its settings.
 const CALLER_CHOICES = appToolTexts.callerChoiceFields({ effortOption: 'effort', effortWord: 'Effort' });
 const { findOnPath } = require('../file-store');
@@ -385,7 +386,7 @@ module.exports = {
   reviewProfile: () => ({ options: { permissionMode: 'plan', promptSuggestionsOff: true } }),
   // The project check (#964, spec 57): plan mode while it judges. Applying runs in the mode that takes edits inside the project without
   // a question each; a command and a file outside it are still asked about. Recording a defect edits nothing, so it runs in the mode that asks.
-  checkProfile: () => ({ options: { permissionMode: 'plan', promptSuggestionsOff: true }, applyMode: 'acceptEdits', recordMode: 'default', fields: ['model', 'effort'] }),
+  checkProfile: () => ({ options: { permissionMode: 'plan', promptSuggestionsOff: true }, applyMode: 'acceptEdits', recordMode: 'default', fields: ['model', 'effort'], plainEdit }),
   // #940: the model and the effort a caller may pick, by option, each released through a field above.
   childChoices: CALLER_CHOICES.childChoices,
   // The profile a writing task starts with (spec 41 E3, E4): `default`, the mode in which Claude asks before an edit

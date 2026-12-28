@@ -58,6 +58,7 @@ function checkPrompt(measured, { areas, defects }) {
     'Rules for the findings:',
     '- Only what the user would notice: work that gets faster, mistakes that stop, clearly less text in every session. Three to five are the usual number, ten is the limit and no target. Leave out what merely could be nicer. Nothing to do is a good result.',
     '- The largest effect first. Say for each whether it is small or large, and prefer the small change that brings most of the effect over a rework.',
+    '- `files` lists every other file the change edits. The user sees that list and accepts it with the finding.',
     '- The proposal names files of the project only. What has to change outside of it goes into `byHand`.',
     '- Each one names the harm it does in this project and a change to an existing file. Read the file before you report it; a guess is no finding.',
     '- A missing agent, skill, folder or document is no finding.',
@@ -91,6 +92,7 @@ function applyPrompt(accepted, mode, defects) {
     '',
     accepted.map((f) => lines(
       `${f.id}. ${f.file}${f.line ? `:${f.line}` : ''}`,
+      f.files && f.files.length ? `   Also changes: ${f.files.join(', ')}` : null,
       `   Problem: ${f.problem}`,
       `   Change: ${f.proposal}`,
       f.byHand ? `   Not yours, the user does it by hand: ${f.byHand}` : null,

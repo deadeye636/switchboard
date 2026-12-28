@@ -7,17 +7,19 @@
 // This module names no backend: which one can run a check, in which modes, is its `checkProfile` (src/backends/review-targets.js).
 'use strict';
 
+const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { isAtOrInside } = require('./path-containment');
 const { settingsOwnerPath } = require('../shared/worktree-path');
 const { readableError } = require('./readable-error');
 const { CHECK_TOOL_NAMES } = require('../servers/check-tools');
+const { createReader } = require('../backends/context-files');
 const { checkPrompt, applyPrompt, recordPrompt, MODES, AREAS, DEFECTS } = require('./check-prompts');
 
 let ctx = null;
 const prepared = new Map(); // owner -> { before, choice } of the run that is about to start
-const live = new Map();     // terminal tag -> { owner, projectPath, busy, skip, observer, own }
+const live = new Map();     // terminal tag -> { owner, projectPath, busy, skip, observer, applying, sessionId, own }
 
 /**
  * @param {object} context `{ measure(projectPath), targets(), getSetting, setSetting, agentRpc: { setMode, sendTurn }, isRunning(sessionId),
@@ -43,6 +45,7 @@ const totalsOf = (measured) => (measured && measured.ok ? measured.clis.map((c) 
 
 // A turn is going on, or the session waits for an answer it asked for (`waiting`: asked before each point, its turn ends with a question).
 const UNDER_WAY = ['running', 'applying', 'waiting'];
+const MAX_JUDGED_BYTES = 1024 * 1024; // a larger file is put to the user
 
 /** What the user chose before the start: the areas to look at, and what becomes of defects. Anything unknown falls back to all and `ask`. */
 function choiceOf(given) {
@@ -51,11 +54,17 @@ function choiceOf(given) {
   return { areas: some.length ? some : [...AREAS], defects: DEFECTS.includes(defects) ? defects : 'ask' };
 }
 
-/** Is this file outside the project? `~` is the home folder; what only a shell could resolve is not taken for the project's. */
-function isOutside(projectPath, file) {
+/**
+ * Is this file outside the project? `~` is the home folder; what only a shell could resolve is not taken for the project's. The path is
+ * the model's, led by text the user may not have written, so one that ends on a foreign network share, itself or through a link, is
+ * outside without being touched (network-path.js).
+ */
+async function isOutside(projectPath, file) {
   if (/^[$%]/.test(file)) return true;
   const full = /^~(?=[\\/]|$)/.test(file) ? path.join(os.homedir(), file.slice(1)) : path.resolve(projectPath, file);
-  return !isAtOrInside(full, projectPath);
+  // Where it leads, also when nothing is there yet: a link to a missing file would otherwise pass for a file of the project.
+  const at = await createReader([projectPath, os.homedir()]).settle(full);
+  return at == null || !isAtOrInside(at, projectPath);
 }
 
 /** The last run as it stands: one whose session went away in the middle (the app was closed) is not going on. */
@@ -69,7 +78,8 @@ function lastRun(owner) {
 /** What the page shows: the last run, and what a new one would run on. */
 function stateOf(projectPath) {
   const [target] = ctx.targets();
-  return { ok: true, target: target || null, run: lastRun(ownerOf(projectPath)) };
+  const { plainEdit, ...shown } = target || {}; // a function does not cross to the page
+  return { ok: true, target: target ? shown : null, run: lastRun(ownerOf(projectPath)) };
 }
 
 /** Measure, and answer what the renderer launches. The run itself begins when its session does (`forSession`). */
@@ -93,9 +103,10 @@ function isCheck({ projectPath, sessionId, isNew, options }) {
 /** The object behind the check tools of one registration. `sessionId` is a getter, because a session can change its id. */
 function forSession({ tag, projectPath, sessionId, isNew }) {
   const owner = ownerOf(projectPath);
-  const rec = { owner, projectPath, busy: false, skip: false, observer: null, was: sessionId() };
-  live.set(tag, rec);
+  const rec = { owner, projectPath, busy: false, skip: false, observer: null, applying: false, sessionId, was: sessionId() };
   if (isNew) {
+    // The older check loses its row below, and with it everything that would end its applying.
+    for (const old of live.values()) if (old.owner === owner) leave(old);
     save(owner, { at: Date.now(), sessionId: sessionId(), state: 'running', before: [], choice: choiceOf(null), ...prepared.get(owner), after: [], findings: [], other: [], results: [] });
     prepared.delete(owner);
   } else {
@@ -103,6 +114,7 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
     const run = stored(owner);
     if (run && UNDER_WAY.includes(run.state)) save(owner, { ...run, state: 'stopped' });
   }
+  live.set(tag, rec);
   // A newer check of the project took the row: this session's report has no place any more.
   const own = () => {
     const run = stored(owner);
@@ -111,16 +123,27 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
   rec.own = own;
   const gone = { ok: false, text: 'A newer check of this project has replaced this one. Stop here.' };
   const numbered = (list, from, prefix) => list.map((x, i) => ({ ...x, id: `${prefix}${from + i + 1}` }));
-  const defects = (run, list) => (run.choice.defects === 'off' ? [] : numbered(list, run.other.length, 'D'));
+  // One the session names again is the same defect, not a second one.
+  const defects = (run, list) => {
+    if (run.choice.defects === 'off') return [];
+    const known = new Set(run.other.map(sameDefect));
+    return numbered(list.filter((o) => !known.has(sameDefect(o)) && known.add(sameDefect(o))), run.other.length, 'D');
+  };
 
   return {
-    report({ findings, other }) {
+    async report({ findings, other }) {
+      const placed = [];
+      for (const f of numbered(findings, 0, 'F')) {
+        placed.push({ ...f, outside: await isOutside(projectPath, f.file) });
+        for (const name of f.files) if (await isOutside(projectPath, name)) return { ok: false, text: `${f.id}: ${name} lies outside the project. Take it out of files and say in byHand what has to change there.` };
+      }
       const run = own();
       if (!run) return gone;
       if (run.accepted) return { ok: false, text: 'The findings were handed over already. Use reportResult for what became of them.' };
+      // A second list would replace the one the user is picking from, and forget which defects were recorded.
+      if (!['running', 'stopped'].includes(run.state)) return { ok: false, text: 'The findings were handed over already. The user decides now.' };
       save(owner, {
-        ...run, state: 'reported',
-        findings: numbered(findings, 0, 'F').map((f) => ({ ...f, outside: isOutside(projectPath, f.file) })),
+        ...run, state: 'reported', findings: placed,
         other: defects({ ...run, other: [] }, other),
       });
       return { ok: true, text: `Taken: ${findings.length} finding(s). The user decides now. End your turn with one sentence.` };
@@ -135,7 +158,7 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
       if (missing.length) return { ok: false, text: `Say for every accepted finding what became of it. Missing: ${missing.join(', ')}.` };
       const done = { ...run, state: 'done', results: rows, other: [...run.other, ...defects(run, other)] };
       save(owner, done);
-      follow(rec, run, null);
+      follow(rec, null); // the mode goes back when the turn ends (`track`)
       let after = [];
       try { after = totalsOf(await ctx.measure(projectPath)); } catch (err) { ctx.log.warn(`[check-run] not measured again: ${err && err.name}`); }
       // Read again: the user may have acted on the list while this measured.
@@ -153,22 +176,28 @@ function track({ edge, handle }) {
   const rec = live.get(handle.tag);
   if (!rec) return;
   const run = rec.own();
+  // A session opened again: the page may offer Apply now. Later, when it counts as running.
+  if (edge === 'start') { if (run) setImmediate(() => ctx.notifyChanged(rec.owner)); return; }
   if (edge === 'busy') {
     rec.busy = true;
     // The user answered, and the session goes on with the accepted points.
-    if (run && run.state === 'waiting') { follow(rec, run, rec.observer); save(rec.owner, { ...run, state: 'applying' }); }
+    if (run && run.state === 'waiting') { ctx.agentRpc.observe(run.sessionId, rec.observer); save(rec.owner, { ...run, state: 'applying' }); }
     return;
   }
   if (edge !== 'exit' && !(edge === 'idle' && rec.busy)) return;
   rec.busy = false;
   // The end of the turn that was still going on when the accepted findings were sent; theirs comes next.
   if (edge === 'idle' && rec.skip) { rec.skip = false; return; }
-  if (!run) return;
+  if (!run) { leave(rec, edge === 'exit'); return; }
   if (UNDER_WAY.includes(run.state)) {
     const waits = edge === 'idle' && run.state === 'applying' && run.mode === 'ask-each';
-    if (run.state === 'applying') follow(rec, run, null, waits);
+    if (waits) ctx.agentRpc.observe(run.sessionId, null);
+    else leave(rec, edge === 'exit');
     save(rec.owner, { ...run, state: waits ? 'waiting' : 'stopped' });
-  } else if (edge === 'exit') {
+    return;
+  }
+  leave(rec, edge === 'exit');
+  if (edge === 'exit') {
     ctx.notifyChanged(rec.owner);
   } else if (['each', 'collect'].includes(run.choice.defects) && isOver(run) && run.other.some((o) => !o.recorded)) {
     // Chosen before the start: recorded without a question. Not from inside the edge (agent-rpc's `observe`).
@@ -181,38 +210,78 @@ function track({ edge, handle }) {
 /** Nothing of this run is left to apply. */
 const isOver = (run) => run.state === 'done' || (run.state === 'reported' && !run.findings.some((f) => !f.outside));
 
-/** Answer for the user while accepted findings are applied, and only then. `keep`: it goes on after the user's answer. */
-function follow(rec, run, observer, keep = false) {
-  if (rec && !keep) rec.observer = observer;
-  ctx.agentRpc.observe(run.sessionId, observer);
+const sameDefect = (o) => `${o.file}\n${o.problem}`;
+
+/** Answer for the user while accepted findings are applied, and only then. */
+function follow(rec, observer) {
+  rec.observer = observer;
+  ctx.agentRpc.observe(rec.sessionId(), observer);
+}
+
+/** Applying is over, however it ended: nothing is answered for the user, and the session asks again before it edits. Once per applying. */
+function leave(rec, gone = false) {
+  if (rec.observer) follow(rec, null);
+  if (!rec.applying) return;
+  rec.applying = false;
+  const [target] = ctx.targets();
+  if (gone || !target || !target.recordMode) return;
+  // Not from inside an edge (agent-rpc's `observe`). An applying that began meanwhile keeps its mode.
+  setImmediate(async () => {
+    if (rec.applying) return;
+    try {
+      const res = await ctx.agentRpc.setMode(rec.sessionId(), target.recordMode);
+      if (!res.ok) ctx.log.warn(`[check-run] the session stays in its applying mode: ${res.error}`);
+    } catch (err) { ctx.log.warn(`[check-run] the session stays in its applying mode: ${err && err.name}`); }
+  });
 }
 const recOf = (run) => [...live.values()].find((rec) => { const own = rec.own(); return !!own && own.sessionId === run.sessionId; }) || null;
 
 /**
  * May this question be answered for the user, because accepting the finding answered it? Only an edit of a Markdown file inside the
- * project that an accepted finding names. A CLI asks for its own instruction files even in the mode that takes edits, and one more
- * click per file is what the owner does not want (spec 57). Everything else is put to the user: a command, a settings file, a hook.
+ * project that an accepted finding changes: its `file` or one of its `files`, both shown on the page. A file the proposal only mentions
+ * is not one, and a link is not either, because what it leads to is another file. Asked before each point, no edit is answered. A CLI
+ * asks for its own instruction files even in the mode that takes edits, and one more click per file is what the owner does not want
+ * (spec 57). Everything else is put to the user: a command, a settings file, a hook, also one in the header of a skill (`plainEdit`).
  */
 function answered(request, accepted, projectPath) {
   if (!request || request.kind !== 'approval' || !request.answers || !request.answers.once) return null;
   if (CHECK_TOOL_NAMES.includes(request.appTool)) return { value: request.answers.once }; // the report itself, to the app
   if (typeof request.edits !== 'string') return null;
   const file = path.resolve(projectPath, request.edits);
-  if (!/\.md$/i.test(file) || !isAtOrInside(file, projectPath)) return null;
-  const name = path.relative(projectPath, file).split(path.sep).join('/').toLowerCase();
-  const said = (f) => [f.file, f.proposal].some((text) => pathsIn(text).includes(name));
-  return accepted.some(said) ? { value: request.answers.once } : null;
+  // By its spelling first: a path nobody accepted is not looked at on the disk.
+  const named = accepted.some((f) => [f.file, ...(f.files || [])].some((name) => sameSpelling(path.resolve(projectPath, name), file)));
+  if (!named || !/\.md$/i.test(file) || throughLink(file, projectPath) || !isAtOrInside(file, projectPath)) return null;
+  const [target] = ctx.targets();
+  const text = textOf(file);
+  return text != null && target && target.plainEdit && target.plainEdit(request.input, text) ? { value: request.answers.once } : null;
 }
 
-/** The paths a text names, as they are compared: forward slashes, no `./`, no line number. */
-const pathsIn = (text) => String(text).toLowerCase().replaceAll('\\', '/').split(/[^\p{L}\p{N}_./@+-]+/u).map((w) => w.replace(/^\.\//, '').replace(/\.+$/, ''));
+/** Does a link stand between the project and the file, or in its place? Each one is looked at, not followed: it may lead to a file that is not there. */
+function throughLink(file, projectPath) {
+  let at = projectPath;
+  for (const part of path.relative(projectPath, file).split(path.sep)) {
+    at = path.join(at, part);
+    try { if (fs.lstatSync(at).isSymbolicLink()) return true; } catch (err) { return !err || err.code !== 'ENOENT'; }
+  }
+  return false;
+}
 
-/** Send the run's own session a prompt, in the mode `kind` of the target (`applyMode`, `recordMode`). */
-async function hand(run, kind, text) {
+/** The file's text, '' when it is still to be written, null when it cannot be judged. */
+function textOf(file) {
+  try {
+    const st = fs.lstatSync(file);
+    return st.isFile() && st.nlink === 1 && st.size <= MAX_JUDGED_BYTES ? fs.readFileSync(file, 'utf8') : null;
+  } catch (err) { return err && err.code === 'ENOENT' ? '' : null; }
+}
+const sameSpelling = (a, b) => (process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b);
+
+/** Send the run's own session a prompt, in the mode `kind` of the target (`applyMode`, `recordMode`). `rec` when it is to apply. */
+async function hand(run, kind, text, rec = null) {
   if (!ctx.isRunning(run.sessionId)) return { ok: false, reason: 'The session of this check is not running. Open it first.' };
   const [target] = ctx.targets();
   const mode = target && target[kind] ? await ctx.agentRpc.setMode(run.sessionId, target[kind]) : { ok: false };
   if (!mode.ok) return { ok: false, reason: mode.error || 'The session could not be switched out of its read-only mode.' };
+  if (rec) rec.applying = true; // from here on there is a mode to go back from (`leave`)
   const sent = await ctx.agentRpc.sendTurn(run.sessionId, { text });
   return sent.ok ? { ok: true } : { ok: false, reason: sent.error || 'The session did not take the prompt.' };
 }
@@ -232,14 +301,24 @@ async function apply(projectPath, choice) {
   // Written first: the session may report before the send has answered.
   const before = stored(owner);
   const rec = recOf(run);
-  if (rec) rec.skip = rec.busy;
+  if (!rec) return { ok: false, reason: 'The session of this check is not running. Open it first.' };
+  rec.skip = rec.busy;
   save(owner, { ...before, state: 'applying', mode, accepted: accepted.map((f) => f.id), results: [] });
-  follow(rec, run, { onAsk: (request) => answered(request, accepted, projectPath) });
-  const res = await hand(run, 'applyMode', applyPrompt(accepted, mode, run.choice.defects));
-  if (!res.ok) {
-    if (rec) rec.skip = false;
-    follow(rec, run, null);
-    save(owner, before);
+  const may = mode === 'ask-each' ? [] : accepted;
+  // The row is asked each time, so a run that is over or replaced answers nothing, whoever forgot to take the observer away.
+  follow(rec, { onAsk: (request) => { const now = rec.own(); return now && now.state === 'applying' ? answered(request, may, projectPath) : null; } });
+  let res = null;
+  try {
+    // Asked before each point, it stays in the mode that asks: the one that takes edits would change ordinary files before any answer.
+    res = await (mode === 'ask-each' ? hand(run, 'recordMode', applyPrompt(accepted, mode, run.choice.defects))
+      : hand(run, 'applyMode', applyPrompt(accepted, mode, run.choice.defects), rec));
+  } finally {
+    if (!res || !res.ok) {
+      rec.skip = false;
+      leave(rec);
+      const now = stored(owner);
+      if (now && now.at === run.at) save(owner, before); // a newer check may have taken the row meanwhile
+    }
   }
   return res;
 }
@@ -251,10 +330,14 @@ async function record(projectPath, ids) {
   if (!run || UNDER_WAY.includes(run.state)) return { ok: false, reason: 'The check is not finished yet.' };
   const picked = run.other.filter((o) => Array.isArray(ids) && ids.includes(o.id) && !o.recorded);
   if (!picked.length) return { ok: false, reason: 'Nothing is selected.' };
-  const res = await hand(run, 'recordMode', recordPrompt(picked, run.choice.defects));
-  if (!res.ok) return res;
-  const now = stored(owner);
-  save(owner, { ...now, other: now.other.map((o) => (picked.some((p) => p.id === o.id) ? { ...o, recorded: true } : o)) });
+  const mark = (recorded) => {
+    const now = stored(owner);
+    if (now && now.at === run.at) save(owner, { ...now, other: now.other.map((o) => (picked.some((p) => p.id === o.id) ? { ...o, recorded } : o)) });
+  };
+  // Marked first: a second click, or the recording chosen before the start, must not send them again meanwhile.
+  mark(true);
+  let res = null;
+  try { res = await hand(run, 'recordMode', recordPrompt(picked, run.choice.defects)); } finally { if (!res || !res.ok) mark(false); }
   return res;
 }
 

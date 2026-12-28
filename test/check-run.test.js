@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const os = require('node:os');
+const fs = require('node:fs');
 
 const tools = require('../src/servers/check-tools');
 const checkRun = require('../src/app/check-run');
@@ -16,27 +17,27 @@ const measured = (always) => ({
   clis: [{ cli: { key: 'a', label: 'A' }, totals: { always, global: 1, project: 2, onDemand: 3 }, files: [{ path: 'A.md', scope: 'project', kind: 'instructions', load: 'always', tokens: 9, demandTokens: 0 }] }],
 });
 
-function setup({ target = { id: 'x', label: 'X', options: { gate: 'read' }, applyMode: 'edits', recordMode: 'asks', fields: [] } } = {}) {
+function setup({ target = { id: 'x', label: 'X', options: { gate: 'read' }, applyMode: 'edits', recordMode: 'asks', fields: [], plainEdit: (input) => !(input && input.runs) }, project = PROJECT } = {}) {
   const h = { rows: new Map(), sent: [], modes: [], told: 0, up: new Set(), always: 100, id: 's1', sendFails: false };
   checkRun.init({
     measure: async () => measured(h.always), targets: () => (target ? [target] : []),
     getSetting: (k) => (h.rows.has(k) ? JSON.parse(h.rows.get(k)) : null), setSetting: (k, v) => h.rows.set(k, JSON.stringify(v)),
     agentRpc: {
       observe: (id, observer) => { h.observer = observer; },
-      setMode: async (id, mode) => { h.modes.push(mode); return { ok: true }; },
-      sendTurn: async (id, { text }) => { if (h.sendFails) return { ok: false, error: 'busy' }; h.sent.push(text); return { ok: true }; },
+      setMode: async (id, mode) => { h.modes.push(mode); return { ok: !h.modeFails }; },
+      sendTurn: async (id, { text }) => { if (h.onSend) await h.onSend(); if (h.sendFails) return { ok: false, error: 'busy' }; h.sent.push(text); return { ok: true }; },
     },
     isRunning: (id) => h.up.has(id), notifyChanged: () => { h.told += 1; }, log: { warn() {}, info() {} },
   });
   h.start = async (choice) => {
-    const ready = await checkRun.prepare(PROJECT, choice);
+    const ready = await checkRun.prepare(project, choice);
     h.up.add(h.id);
-    h.check = checkRun.forSession({ tag: `t-${h.id}`, projectPath: PROJECT, sessionId: () => h.id, isNew: true });
+    h.check = checkRun.forSession({ tag: `t-${h.id}`, projectPath: project, sessionId: ((id) => () => id)(h.id), isNew: true });
     return ready;
   };
   h.call = async (name, args) => { const r = await tools.run(name, args, { check: h.check }); return { error: !!r.isError, text: r.content[0].text }; };
   h.edge = (edge) => checkRun.track({ edge, handle: { tag: `t-${h.id}` } });
-  h.run = () => checkRun.stateOf(PROJECT).run;
+  h.run = () => checkRun.stateOf(project).run;
   return h;
 }
 const finding = (extra) => ({ check: 'process', file: 'CLAUDE.md', line: 4, problem: 'A plan for every typo.', proposal: 'Only above 50 lines.', effort: 'small', ...extra });
@@ -49,6 +50,7 @@ test('a finding without what it needs is refused in a sentence, and nothing is s
   await refused({ findings: [finding({ proposal: ' ' })] }, /Finding 1 needs a proposal/);
   await refused({ findings: [finding(), finding({ check: 'x' })] }, /Finding 2: check must be one of/);
   await refused({ findings: [finding({ effort: undefined })] }, /effort must be small or large/);
+  await refused({ findings: [finding({ files: 'a.md' })] }, /files must be a list/);
   await refused({ findings: [finding({ question: 'Which?' })] }, /needs a recommendation/);
   await refused({ findings: Array(11).fill(finding()) }, /at most 10/);
   await refused({ findings: [], other: [{}] }, /other 1 needs a problem/);
@@ -101,18 +103,163 @@ test('from the start to the result: read-only options, the pick, one prompt in t
 test('an accepted finding answers the question about its own file, and nothing else', async () => {
   const h = setup();
   await h.start();
-  await h.call('reportFindings', { findings: [finding({ file: '.claude/rules/a.md', proposal: 'Delete line 4 of docs/b.md, too.' }), finding({ file: 'other.md' }), finding({ file: '.claude/settings.json' })] });
+  await h.call('reportFindings', { findings: [finding({ file: '.claude/rules/a.md', files: ['./docs/b.md', 'my docs/c.md'], proposal: 'Delete line 4. Leave keep.md as it is.' }), finding({ file: 'other.md' }), finding({ file: '.claude/settings.json' })] });
   await checkRun.apply(PROJECT, { ids: ['F1', 'F3'], mode: 'recommended' });
   const ask = (edits, extra) => h.observer.onAsk({ kind: 'approval', answers: { once: 'allow' }, ...(edits ? { edits: path.resolve(PROJECT, edits) } : {}), ...extra });
   assert.deepEqual(ask('.claude/rules/a.md'), { value: 'allow' });
-  assert.deepEqual(ask('docs/b.md'), { value: 'allow' });
-  for (const other of ['other.md', 'rules/a.md', 'a.md', '.claude/settings.json', '../.claude/rules/a.md', null]) assert.equal(ask(other), null, String(other));
+  assert.deepEqual([ask('docs/b.md'), ask('my docs/c.md')], [{ value: 'allow' }, { value: 'allow' }]);
+  for (const other of ['keep.md', 'docs/c.md', 'other.md', 'rules/a.md', 'a.md', '.claude/settings.json', '../.claude/rules/a.md', null]) assert.equal(ask(other), null, String(other));
   assert.equal(ask('docs/b.md', { kind: 'plan' }), null);
+  assert.equal(ask('docs/b.md', { input: { runs: true } }), null, 'more than text, as its backend says');
   assert.deepEqual(ask(null, { appTool: 'reportResult' }), { value: 'allow' });
   assert.equal(ask(null, { appTool: 'startTask' }), null);
   h.edge('busy');
   h.edge('idle');
   assert.equal(h.observer, null, 'over with the turn');
+});
+
+test('a link is not answered for: what it leads to is another file', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-link-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(project, 'real'));
+  for (const name of ['real/a.md', 'plain.md']) fs.writeFileSync(path.join(project, name), 'x');
+  fs.symlinkSync(path.join(project, 'real'), path.join(project, 'rules'), 'junction');
+  const h = setup({ project });
+  await h.start();
+  await h.call('reportFindings', { findings: [finding({ file: 'rules/a.md', files: ['plain.md'] })] });
+  await checkRun.apply(project, { ids: ['F1'], mode: 'recommended' });
+  const ask = (name) => h.observer.onAsk({ kind: 'approval', answers: { once: 'allow' }, edits: path.join(project, name) });
+  assert.deepEqual([ask('rules/a.md'), ask('plain.md')], [null, { value: 'allow' }]);
+});
+
+test('nor for a link to a file that is not there yet, and one that leads out of the project is outside', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-dangling-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  // Junctions, because a file link needs a privilege on Windows.
+  fs.symlinkSync(path.join(project, 'later'), path.join(project, 'in'), 'junction');
+  fs.symlinkSync(path.join(os.tmpdir(), 'check-run-nowhere'), path.join(project, 'out'), 'junction');
+  const h = setup({ project });
+  await h.start();
+  await h.call('reportFindings', { findings: [finding({ file: 'in/a.md', files: ['new/b.md'] }), finding({ file: 'out/a.md' })] });
+  assert.deepEqual(h.run().findings.map((f) => f.outside), [false, true]);
+  await checkRun.apply(project, { ids: ['F1'], mode: 'recommended' });
+  const ask = (name) => h.observer.onAsk({ kind: 'approval', answers: { once: 'allow' }, edits: path.join(project, name) });
+  assert.deepEqual([ask('in/a.md'), ask('new/b.md')], [null, { value: 'allow' }]);
+});
+
+test('a send that throws, or fails after a newer check began, leaves nothing behind', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()] });
+  h.onSend = () => { throw new Error('pipe'); };
+  await assert.rejects(checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' }));
+  for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual([h.run().state, h.observer, h.modes], ['reported', null, ['edits', 'asks']]);
+  h.onSend = async () => { h.id = 's2'; await h.start(); h.sendFails = true; };
+  assert.equal((await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' })).ok, false);
+  assert.deepEqual([h.run().sessionId, h.run().state], ['s2', 'running']);
+});
+
+test('the page hears that the session of a check runs again', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()] });
+  h.told = 0;
+  h.edge('start');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual([h.told, h.run().state, 'plainEdit' in checkRun.stateOf(PROJECT).target], [1, 'reported', false]);
+});
+
+test('a path on a foreign network share is outside, and nothing touches it', { skip: process.platform !== 'win32' && 'a UNC path is a plain name here' }, async (t) => {
+  const touched = [];
+  for (const [on, name] of [[fs.realpathSync, 'native'], [fs.promises, 'lstat']]) {
+    const real = on[name];
+    t.mock.method(on, name, (p, ...rest) => { touched.push(String(p)); return real.call(on, p, ...rest); });
+  }
+  const h = setup();
+  await h.start();
+  const share = '\\\\host.invalid\\share\\a.md';
+  assert.match((await h.call('reportFindings', { findings: [finding({ files: [share] })] })).text, /F1: .* outside the project/);
+  assert.equal(h.run().state, 'running', 'it may hand them over again');
+  await h.call('reportFindings', { findings: [finding({ file: share }), finding({ file: '//host.invalid/share/b.md' })] });
+  assert.ok(h.run().findings.every((f) => f.outside));
+  assert.deepEqual(touched.filter((p) => p.includes('host.invalid')), []);
+});
+
+test('applying is over: the session asks again, whether it was done, not sent or replaced', async () => {
+  const h = setup();
+  const later = async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r)); };
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()] });
+  h.modeFails = true;
+  assert.equal((await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' })).ok, false);
+  await later();
+  assert.deepEqual([h.modes, h.observer], [['edits'], null], 'it never left the read-only mode');
+  h.modeFails = false;
+  h.sendFails = true;
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
+  await later();
+  assert.deepEqual(h.modes, ['edits', 'edits', 'asks']);
+  h.sendFails = false;
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
+  h.edge('busy');
+  await h.call('reportResult', { results: [{ id: 'F1', done: true }] });
+  h.edge('idle');
+  await later();
+  h.edge('busy');
+  h.edge('idle');
+  await later();
+  assert.deepEqual(h.modes.slice(3), ['edits', 'asks'], 'once, so a mode the user picks later stays');
+
+  h.id = 's2';
+  h.modes.length = 0;
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()] });
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
+  const old = h.observer;
+  const asked = { kind: 'approval', answers: { once: 'allow' }, edits: path.join(PROJECT, 'CLAUDE.md') };
+  assert.ok(old.onAsk(asked));
+  h.id = 's3';
+  await h.start();
+  await later();
+  assert.deepEqual([h.observer, h.modes], [null, ['edits', 'asks']]);
+  assert.equal(old.onAsk(asked), null);
+});
+
+test('asked before each point, no edit is answered for the user, only the report', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()] });
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'ask-each' });
+  assert.deepEqual(h.modes, ['asks'], 'never in the mode that takes edits');
+  const ask = (extra) => h.observer.onAsk({ kind: 'approval', answers: { once: 'allow' }, ...extra });
+  assert.equal(ask({ edits: path.join(PROJECT, 'CLAUDE.md') }), null);
+  assert.deepEqual(ask({ appTool: 'reportResult' }), { value: 'allow' });
+});
+
+test('defects are sent once: not by a second report, a second click, or because they were named again', async () => {
+  const h = setup();
+  const other = [{ file: 'a.js', problem: 'Sum' }];
+  await h.start({ defects: 'each' });
+  h.edge('busy');
+  await h.call('reportFindings', { findings: [], other });
+  assert.match((await h.call('reportFindings', { findings: [finding()], other })).text, /handed over already/);
+  assert.deepEqual(h.run().findings, []);
+  h.edge('idle');
+  const click = checkRun.record(PROJECT, ['D1']);
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.deepEqual([(await click).ok, h.sent.length, h.run().other[0].recorded], [true, 1, true]);
+
+  h.id = 's2';
+  h.sent.length = 0;
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()], other });
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
+  await h.call('reportResult', { results: [{ id: 'F1', done: true }], other: [...other, { file: 'b.js', problem: 'Sum' }] });
+  assert.deepEqual(h.run().other.map((o) => [o.id, o.file]), [['D1', 'a.js'], ['D2', 'b.js']]);
+  h.sendFails = true;
+  assert.equal((await checkRun.record(PROJECT, ['D1'])).ok, false);
+  assert.ok(!h.run().other[0].recorded, 'not sent, so offered again');
 });
 
 test('a file is outside the project however it is written', async () => {

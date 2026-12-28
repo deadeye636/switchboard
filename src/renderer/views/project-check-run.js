@@ -204,6 +204,7 @@
     if (f.effort === 'large') head.appendChild(make('span', 'pc-level pc-level-depends', 'Larger rework'));
     if (f.tokens) head.appendChild(make('span', 'pc-cost', `≈ ${f.tokens.toLocaleString('en-US')} tokens less per session`));
     card.append(head, make('p', 'pc-finding-problem', f.problem), make('p', 'pc-text', f.proposal));
+    if (f.files && f.files.length) card.appendChild(make('p', 'pc-hint', `Also changes: ${f.files.join(', ')}`));
     if (f.byHand) card.appendChild(make('p', 'pc-hint', `By hand, outside the project: ${f.byHand}`));
     if (f.outside) card.appendChild(make('p', 'pc-hint', 'This file lies outside the project and affects others too. It is only shown here.'));
     if (f.question) {
@@ -374,7 +375,7 @@
     const here = project && project.path === projectPath && host && host.isConnected && host.offsetParent !== null;
     if (project && project.path === projectPath && host) await refresh();
     if (here) {
-      if (shown.run && shown.run.after.length) window.measureProjectCheck(); // the figures below are from before
+      if (shown && shown.run && shown.run.after.length) window.measureProjectCheck(); // the figures below are from before
       return;
     }
     let run = null;

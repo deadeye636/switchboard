@@ -111,7 +111,7 @@ It may not propose anything that makes the setup heavier, nor weaken a rule that
 
 **One run is one session.** The page measures, then starts a session on the first backend that answers `checkProfile()` and can be launched
 (`checkTargets`, `src/backends/review-targets.js`). The profile names the options that start it read-only, the permission modes it applies and records in, and the
-launch options the user may set. Claude (GUI) is the only one so far: plan mode, then `acceptEdits` to apply and `default` to record. In plan mode Claude answers on Sonnet at the least (spec 39).
+launch options the user may set. Claude (GUI) is the only one so far: plan mode, then `acceptEdits` to apply and `default` to record or to be asked before each point. In plan mode Claude answers on Sonnet at the least (spec 39).
 
 **The user sets how far it goes**, before the start and remembered with the run: which of the seven areas to look at, and what becomes of possible defects of the project
 itself (owner, 2026-12-28, because not everything a model finds is a defect).
@@ -126,16 +126,25 @@ Nothing is repaired in passing. Before it files one, the session checks it in th
 
 **Findings arrive through a tool.** Only this session gets the group `check` (`src/servers/check-tools.js`): `reportFindings` and `reportResult`. A finding
 without file, problem, proposal or effort is refused in a sentence. `effort` is small or large: a larger rework is marked and not ticked beforehand. What would have to
-change outside the project (`byHand`) is shown for the user and kept out of the work. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
+change outside the project (`byHand`) is shown for the user and kept out of the work. `files` names every other file the change edits; the page shows them, and one outside the project is refused.
+The list is taken once: a second one would replace what the user is picking from. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
 
 **The user decides once.** Findings are ticked on the page and the open questions are answered there, before anything is applied. Three ways to go on:
 answer first, then work through (the default); by the recommendations without questions; or ask before each point. A finding about a file outside the project is
 shown and cannot be ticked. A point that turns out wrong or unclear is skipped and named at the end.
 
 **An accepted finding answers the question about its own file.** Claude asks for every file under `.claude/`, also in `acceptEdits`, and those are the files this is about. While
-findings are applied, an edit of a Markdown file inside the project that an accepted finding names is allowed without a card, and so is the report. A deletion, a command, a settings file
-and a hook are still asked about. Only Claude's own protected-file check is answered (`decision_reason_type: safetyCheck`, measured on 2.1.358): an edit that a rule or a hook of the user's asks
+findings are applied, an edit of a Markdown file inside the project that an accepted finding changes (its `file` or one of its `files`) is allowed without a card, and so is the report. A file the proposal only mentions is not covered, nor is
+a path that leads through a link, because the edit would land in another file. A deletion, a command, a settings file and a hook are still asked about, and so is an edit after which
+a skill, command or agent holds a `!` command or another header than before, apart from its name, description and paths (`src/backends/claude-native/plain-edit.js`, which judges the file as it would be). Asked before each point, the session
+never gets the mode that takes edits, so every edit shows a card: the user wanted to see each change. Only Claude's own protected-file check is answered (`decision_reason_type: safetyCheck`, measured on 2.1.358): an edit that a rule or a hook of the user's asks
 about reaches the user, also when the check applies as well (`hook_asked`).
+
+**The permission ends with applying**, however that ends: done, stopped, not sent, or replaced by a newer check. The session then goes back to the mode that asks before an edit, once, so a mode the user picks later stays.
+
+**A path the session names is not touched before it is checked.** One that ends on a foreign network share, itself or through a link, counts as outside the project (`createReader`, `src/backends/context-files.js`).
+
+**A defect is recorded once.** It is marked before the prompt goes out and freed again when the session did not take it; one the session names a second time is not listed again.
 
 **After applying** the app measures again and shows the text of every session before and after; the session is told when it grew. Nothing is committed.
 

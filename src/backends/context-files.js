@@ -145,7 +145,7 @@ function createReader(known) {
     return [...n(skipped.network.size, 'on a network share, or behind a link that could not be followed'), ...n(skipped.size.size, 'over 4 MB'), ...n(skipped.text.size, 'not text')];
   }
 
-  return { read, exists, mayTouch, walk, repoRootOf, skippedNotes };
+  return { read, exists, settle, mayTouch, walk, repoRootOf, skippedNotes };
 }
 
 /** `{ fields, body, line }`; `line` is how many lines the block takes. Without one, or with one that does not parse, `fields` is `{}`. */

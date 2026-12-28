@@ -86,8 +86,9 @@ test('findings are picked, questions answered first, and nothing outside the pro
 });
 
 test('a larger rework is marked and not ticked, and what is to do by hand is said', async () => {
-  const h = await setup({ ...RUN, findings: [{ ...RUN.findings[0], effort: 'small', byHand: 'The memory file.' }, { ...RUN.findings[1], effort: 'large' }] });
+  const h = await setup({ ...RUN, findings: [{ ...RUN.findings[0], effort: 'small', files: ['docs/b.md', 'c.md'], byHand: 'The memory file.' }, { ...RUN.findings[1], effort: 'large' }] });
   assert.deepEqual([...h.host.querySelectorAll('.pc-finding input[type=checkbox]')].map((c) => c.checked), [true, false]);
+  assert.match(h.host.textContent, /Also changes: docs\/b\.md, c\.md/);
   assert.match(h.host.textContent, /By hand, outside the project: The memory file\./);
   assert.equal([...h.host.querySelectorAll('.pc-level')].filter((e) => e.textContent === 'Larger rework').length, 1);
 });
@@ -127,6 +128,21 @@ test('switching to another project during a start leaves its page usable and is 
   await settle();
   assert.equal(h.button('Start check').disabled, false);
   assert.ok(!h.calls.some(([name]) => name === 'page'));
+});
+
+test('two notices before the page has read its first state do no harm', async () => {
+  const h = await setup(RUN);
+  Object.defineProperty(h.window.HTMLElement.prototype, 'offsetParent', { get() { return this.parentNode; } });
+  h.host.replaceWith(h.window.openCheckRun({ path: '/p', label: 'P' }));
+  h.host = h.document.querySelector('.pc-run');
+  const answers = [];
+  h.window.api.projectCheck.state = () => new Promise((r) => { answers.push(() => r({ ok: true, target: TARGET, run: RUN })); });
+  const [first, second] = [h.changed('/p'), h.changed('/p')];
+  answers[0]();
+  await first; // overtaken by the second one, which has no answer yet
+  answers[1]();
+  await second;
+  assert.equal(h.host.querySelectorAll('.pc-finding').length, 3);
 });
 
 test('no findings is said, a refusal too, and a report elsewhere brings a notice', async () => {

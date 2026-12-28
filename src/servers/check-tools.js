@@ -11,6 +11,7 @@ const NO_CHECK = 'This session is not a project check.';
 const FAILED = 'The request could not be completed.';
 const MAX_FINDINGS = 10;
 const MAX_OTHER = 20;
+const MAX_FILES = 20;
 const MAX_TEXT = 2000;
 
 const { AREAS: CHECKS } = require('../app/check-prompts');
@@ -48,6 +49,7 @@ const CHECK_TOOLS = [
               check: { type: 'string', enum: CHECKS },
               file: { type: 'string', description: 'The file to change, relative to the project, or absolute when it lies outside.' },
               line: { type: 'integer' },
+              files: { type: 'array', items: { type: 'string' }, description: 'Every other file the change edits, one path each, relative to the project. Not the ones you only mention.' },
               problem: { type: 'string', description: 'What goes wrong in this project because of it. One or two sentences.' },
               proposal: { type: 'string', description: 'The change, exact enough to be made without asking again.' },
               effort: { type: 'string', enum: EFFORTS, description: 'small: a few lines, done in minutes. large: text is moved between files, a file is split or rewritten, or many places change.' },
@@ -105,6 +107,12 @@ const otherOf = (value) => (value === undefined || value === null ? [] : listOf(
   return { file: textOf(o.file), line: lineOf(o.line), problem: textOf(o.problem), severe: o.severe === true };
 });
 
+function filesOf(value, i) {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || value.length > MAX_FILES) throw new Refusal(`Finding ${i + 1}: files must be a list of at most ${MAX_FILES} paths.`);
+  return value.map(textOf).filter(Boolean);
+}
+
 const RUN = {
   reportFindings(check, args) {
     const findings = listOf(args.findings, 'findings', MAX_FINDINGS).map((f, i) => {
@@ -114,7 +122,7 @@ const RUN = {
       const question = textOf(f.question);
       if (question && !textOf(f.recommendation)) throw new Refusal(`Finding ${i + 1} asks a question and needs a recommendation.`);
       return {
-        check: f.check, file: textOf(f.file), line: lineOf(f.line), problem: textOf(f.problem), proposal: textOf(f.proposal), effort: f.effort, byHand: textOf(f.byHand),
+        check: f.check, file: textOf(f.file), line: lineOf(f.line), files: filesOf(f.files, i), problem: textOf(f.problem), proposal: textOf(f.proposal), effort: f.effort, byHand: textOf(f.byHand),
         tokens: Number.isInteger(f.tokens) && f.tokens > 0 ? f.tokens : null, question, recommendation: question ? textOf(f.recommendation) : '',
       };
     });
