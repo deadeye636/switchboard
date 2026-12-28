@@ -64,16 +64,25 @@
   function docsStatusText(res) {
     if (!res || !res.ok || typeof res.files !== 'number') return (res && res.text) || 'The documentation could not be read.';
     const notes = res.notes || {};
+    const named = notes.folders || {};
+    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
     const reasons = [['tooLarge', 'over the size limit'], ['overTotal', 'over the total size limit'], ['overFiles', 'over the file limit']]
       .filter(([key]) => notes[key] > 0);
     const out = reasons.reduce((n, [key]) => n + notes[key], 0);
     const also = (notes.unreadable > 0 ? ` ${notes.unreadable} could not be read.` : '')
-      + (notes.reposLeftOut > 0 ? ` ${notes.reposLeftOut} ${notes.reposLeftOut === 1 ? 'repository' : 'repositories'} inside the folder left out.` : '');
-    const cut = also + (notes.sectionsCut ? ' Not every section is searched.' : '') + (notes.listCut ? ' The folder was not walked completely.' : '');
-    // "No Markdown files" only when nothing was left unlooked at.
-    if (!res.files && !out) return notes.unreadable > 0 || notes.reposLeftOut > 0 || notes.listCut ? `No Markdown file can be searched.${cut}` : 'This project has no Markdown files.';
+      + (notes.reposLeftOut > 0 ? ` ${count(notes.reposLeftOut, 'repository', 'repositories')} inside the folder left out.` : '');
+    const folders = (named.read > 0 ? ` ${count(named.files, 'file is', 'files are')} from ${count(named.read, 'named folder', 'named folders')}.` : '')
+      + (named.missing > 0 ? ` ${count(named.missing, 'named folder is', 'named folders are')} missing.` : '')
+      + (named.refused > 0 ? ` ${count(named.refused, 'named folder is', 'named folders are')} not read: a link, or not inside the project.` : '')
+      + (named.cut > 0 ? ` ${count(named.cut, 'named folder is', 'named folders are')} cut: not everything in it is searched.` : '');
+    const cut = also + (notes.sectionsCut ? ' Not every section is searched.' : '') + (notes.listCut ? ' The folder was not walked completely.' : '') + folders;
+    // "No documentation files" only when nothing was left unlooked at.
+    if (!res.files && !out) {
+      return notes.unreadable > 0 || notes.reposLeftOut > 0 || notes.listCut || named.missing > 0 || named.refused > 0 || named.cut > 0
+        ? `No documentation file can be searched.${cut}` : `This project has no documentation files.${folders}`;
+    }
     const why = reasons.length === 1 ? reasons[0][1] : reasons.map(([key, words]) => `${notes[key]} ${words}`).join(', ');
-    return `${res.files} Markdown ${res.files === 1 ? 'file' : 'files'} can be searched${out ? `, ${out} left out (${why})` : ''}.${cut}`;
+    return `${count(res.files, 'documentation file', 'documentation files')} can be searched${out ? `, ${out} left out (${why})` : ''}.${cut}`;
   }
 
   // Writes into the line of the render that asked. A later render replaced that line, so its late answer is dropped.
@@ -871,8 +880,18 @@
           <div class="settings-field">
             <div class="settings-field-info">
               <div class="settings-field-header"><span class="settings-label">Documentation tools</span>${help}</div>
-              <div class="settings-description" id="sv-docs-status">Counting the Markdown files…</div>
-              <div class="settings-more">Documentation is every Markdown file of this project folder. Files that git ignores are left out; without git, folders with generated files are skipped. The files are read as they are at each call, so there is nothing to reindex. The tools are switched on per backend or under Switchboard tools.</div>
+              <div class="settings-description" id="sv-docs-status">Counting the documentation files…</div>
+              <div class="settings-more">Documentation is every Markdown (.md, .markdown) and reStructuredText (.rst) file of this project folder. Files that git ignores are left out, except in the folders named below; without git, folders with generated files are skipped. The files are read as they are at each call, so there is nothing to reindex. The tools are switched on per backend or under Switchboard tools.</div>
+            </div>
+          </div>
+          <div class="settings-field">
+            <div class="settings-field-info">
+              <div class="settings-field-header"><span class="settings-label">Extra documentation folders</span>${help}</div>
+              <div class="settings-description">Folders the tools read although git ignores them.</div>
+              <div class="settings-more">Names relative to the project folder, separated by commas, for example a framework manual cloned into the project. Everything in them that is documentation is read, repositories inside included; folders with generated files are skipped. A link is not followed, and the project folder itself cannot be named. A git worktree reads its own copy of these folders. A settings export does not carry them.</div>
+            </div>
+            <div class="settings-field-control">
+              <input type="text" class="settings-input" id="sv-docs-folders" placeholder="vendor-docs, manual" value="${escapeHtml((Array.isArray(current.docsFolders) ? current.docsFolders : []).join(', '))}" autocomplete="off" spellcheck="false">
             </div>
           </div>
         </div>
@@ -1563,6 +1582,17 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         }
         if (mcp.list !== undefined) settings[window.settingsExternalMcp.SETTING_KEY] = mcp.list;
         settings[window.settingsExternalMcp.PRUNE_KEY] = mcp.prune === true;
+        // The documentation folders (#974) are checked by main before anything is written, like the list above.
+        const named = (settingsViewerBody.querySelector('#sv-docs-folders')?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+        if (named.length) {
+          const checked = await window.api.checkDocsFolders(projectPath, named);
+          if (!checked || !checked.ok) {
+            settingsViewerBody.querySelector('.settings-nav-item[data-cat="project"]')?.click();
+            showControlMessage({ title: 'Documentation folders', message: (checked && checked.text) || 'The folders could not be checked.' });
+            return false;
+          }
+          settings.docsFolders = checked.folders || named;
+        }
         // Only save fields where "use global" is unchecked
         settingsViewerBody.querySelectorAll('.use-global-cb').forEach(cb => {
           if (!cb.checked) {

@@ -231,8 +231,8 @@ chart rather than a row of zeroes.
   prompt for afterwards, so a long run goes on without you. Whether it may do that is a setting: off, ask each time or automatic. It is off by default.
   → [`docs/specs/56-session-context.md`](docs/specs/56-session-context.md)
 - **Documentation by section** — another opt-in launch option on the same backends as the session discovery tools. The agent searches the
-  project's Markdown files and reads the one section that answers, instead of whole files. It only reads, leaves out what git ignores,
-  stores nothing and asks no model. It is off by default.
+  project's Markdown and reStructuredText files and reads the one section that answers, instead of whole files. It only reads, leaves out
+  what git ignores except the folders you name in the project's settings, stores nothing and asks no model. It is off by default.
   → [`docs/specs/59-code-and-doc-lookup.md`](docs/specs/59-code-and-doc-lookup.md)
 - **Reach another project from a session** — the app's own MCP tools can list projects, read the sessions and handoffs of
   another project, and start a review or a task there, but only where that project's settings grant the calling project

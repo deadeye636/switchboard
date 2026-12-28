@@ -9,7 +9,7 @@
 // plain sentence, the next one a new worker.
 //
 // REFUSALS are decided here before the worker sees anything: a project on a network share nobody added, and a file name that
-// is absolute, leaves the project or is not Markdown. The project's own links are resolved here, one `lstat`/`readlink` at a
+// is absolute, leaves the project or is not a documentation file. The project's own links are resolved here, one `lstat`/`readlink` at a
 // time and asynchronously, so a link that leads to a share is refused before anything follows it. Nothing on this thread reads
 // the disk synchronously. Which files exist, the links below the root and the real-path containment are the worker's (its
 // header has the rule). No answer holds an absolute path or an error message.
@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const { isForeignNetworkPath, networkShareOf } = require('./network-path');
+const docsFolders = require('./docs-folders');
 
 const WORKER_FILE = path.join(__dirname, '..', 'workers', 'docs-worker.js');
 const RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 });
@@ -31,11 +32,11 @@ const END_GRACE_MS = 500;   // for a worker to end by itself, and with it the pr
 const MSG = Object.freeze({
   noProject: 'This session has no project, so there is no documentation to read.',
   network: 'The documentation of a project on this network share is not read.',
-  badFile: 'Name a Markdown file of this project by its relative path, as searchDocs gives it.',
+  badFile: 'Name a documentation file of this project (.md, .markdown, .rst) by its relative path, as searchDocs gives it.',
   'not-found': 'No such documentation file in this project.',
   'left-out-tooLarge': 'This file is left out: it is over the size limit for one file. Read it as a file.',
   'left-out-overTotal': 'This file is left out: the documentation is over the total size limit. Read it as a file.',
-  'left-out-overFiles': 'This file is left out: the project has more Markdown files than the limit. Read it as a file.',
+  'left-out-overFiles': 'This file is left out: the project has more documentation files than the limit. Read it as a file.',
   'left-out-unreadable': 'This file could not be read.',
   'no-section': 'No section at this line.',
   failed: 'The documentation could not be read. Try again.',
@@ -70,7 +71,7 @@ function relativeMarkdown(file) {
   const rel = file.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
   if (rel.startsWith('/') || /^[A-Za-z]:/.test(rel)) return null;
   if (rel.split('/').some((p) => !p || p === '.' || p === '..')) return null;
-  return /\.(md|markdown)$/i.test(rel) ? rel : null;
+  return /\.(md|markdown|rst)$/i.test(rel) ? rel : null;
 }
 
 // --- the workers --------------------------------------------------------------------------------------
@@ -121,7 +122,7 @@ function workerOf(entry) {
 }
 
 /** One request to the entry's worker: `{ result }` or `{ code }`. Never rejects. */
-function ask(entry, op, args) {
+function ask(entry, op, args, folders) {
   return new Promise((resolve) => {
     clearTimeout(entry.idle);
     const id = nextId++;
@@ -159,7 +160,7 @@ function ask(entry, op, args) {
         finish({ code: 'timeout' });
       }, limit * MAX_WAIT_FACTOR);
       if (last.unref) last.unref();
-      worker.postMessage({ id, op, args });
+      worker.postMessage({ id, op, args, folders });
     } catch {
       entry.pending.delete(id);
       endWorker(entry, 'failed');
@@ -195,6 +196,59 @@ async function resolveLinks(folder) {
     }
   } catch { /* gone, or not to be looked at */ }
   return { code: 'failed' };
+}
+
+/** The folders the project names now, as stored: the worker decides what of it is a folder it reads. */
+function namedFolders(projectPath) {
+  try {
+    const list = typeof ctx.docsFolders === 'function' ? ctx.docsFolders(projectPath) : null;
+    return Array.isArray(list) ? list.slice(0, docsFolders.MAX_FOLDERS * 2) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The folders a settings page wants to save: `{ ok, folders }` normalized, or `{ ok: false, text }`. A folder that is not
+ * there yet is accepted, the status line says it is missing. One reached through a link is not.
+ */
+async function checkFolders(projectPath, list) {
+  if (typeof projectPath !== 'string' || !projectPath || !path.isAbsolute(projectPath)) return refused('unknownProject');
+  if (foreign(projectPath)) return refused('network');
+  const found = await resolveLinks(projectPath);
+  if (found.code === 'network') return refused('network');
+  let listed = false;
+  try { listed = typeof ctx.projectAllowed === 'function' && ctx.projectAllowed(path.resolve(projectPath)) === true; } catch { listed = false; }
+  if (!listed) return refused('unknownProject');
+  if (!found.path) return refused(found.code);
+  if (!Array.isArray(list)) return { ok: false, text: 'The documentation folders were not understood.' };
+  if (list.length > docsFolders.MAX_FOLDERS) return { ok: false, text: `At most ${docsFolders.MAX_FOLDERS} documentation folders.` };
+  const folders = [];
+  for (const entry of list) {
+    const { folder, problem } = docsFolders.normalizeFolder(entry);
+    const wrong = problem || await folderProblem(found.path, folder);
+    if (wrong) return { ok: false, text: wrong };
+    if (!folders.includes(folder)) folders.push(folder);
+  }
+  return { ok: true, folders };
+}
+
+/** What the disk says against a named folder, or ''. One step at a time, so no link is followed. */
+async function folderProblem(root, folder) {
+  const say = (why) => `Documentation folder "${folder}": ${why}`;
+  let at = root;
+  try {
+    for (const part of folder.split('/')) {
+      at = path.join(at, part);
+      const st = await fs.promises.lstat(at);
+      if (st.isSymbolicLink()) return say('it is reached through a link, which is not followed.');
+      if (!st.isDirectory()) return say('this is a file, not a folder.');
+    }
+    const real = await fs.promises.realpath(at);
+    return docsFolders.inGitFolder(await fs.promises.realpath(root), real) ? say('the .git folder is never read.') : '';
+  } catch (err) {
+    return err.code === 'ENOENT' ? '' : say('it could not be looked at.');
+  }
 }
 
 // --- the readers --------------------------------------------------------------------------------------
@@ -234,7 +288,7 @@ function createDocsReader({ projectPath } = {}) {
       }
       entry.users.add(user);
     }
-    const { result, code } = await ask(entry, op, args);
+    const { result, code } = await ask(entry, op, args, namedFolders(projectPath));
     if (released || stopped) return refused('closed');
     if (!result) return refused(code);
     return result.ok ? result : refused(result.code);
@@ -290,6 +344,7 @@ async function projectStatus(projectPath) {
 /** @param {Electron.IpcMain} ipc */
 function registerIpc(ipc) {
   ipc.handle('get-docs-status', (_e, projectPath) => projectStatus(projectPath));
+  ipc.handle('check-docs-folders', (_e, projectPath, list) => checkFolders(projectPath, list));
 }
 
 /** Ends every worker. Called in the teardown, before the database closes; answers once they are gone. */
@@ -300,4 +355,4 @@ function stop() {
   return Promise.all(ending);
 }
 
-module.exports = { init, registerIpc, projectStatus, createDocsReader, stop, relativeMarkdown, MSG, RESOURCE_LIMITS, TIMEOUT_MS, IDLE_MS };
+module.exports = { init, registerIpc, projectStatus, checkFolders, createDocsReader, stop, relativeMarkdown, MSG, RESOURCE_LIMITS, TIMEOUT_MS, IDLE_MS };

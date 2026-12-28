@@ -133,8 +133,12 @@ backends' own texts too.
 
 ## A line that only informs: the documentation tools (#973)
 
-The project's Project page has one row without a control, under Documentation: how many Markdown files the documentation tools can search
-(spec 59). The page is drawn first and the line filled in when main answers; an answer for a render that was replaced is dropped.
+The project's Project page has one row without a control, under Documentation: how many documentation files the documentation tools can
+search (spec 59). The page is drawn first and the line filled in when main answers; an answer for a render that was replaced is dropped.
+
+Below it, one comma-separated text field, the pattern of the plan folder names: the folders read although git ignores them (`docsFolders`,
+#974). It has no "Use global" box, the setting exists per project only. Save and Apply ask main to check the names before anything is
+written; a refused name stops the save with main's sentence. Apply draws the page again, so the line above is counted anew.
 
 ## One short line per field, the reasons behind a "?" (#919)
 

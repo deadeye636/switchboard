@@ -57,7 +57,8 @@ rather than trusting this paragraph** — the same reason `.claude/rules/main-pr
 themselves are `src/workers/`.
 
 **`src/workers/docs-worker.js` is not one either** (#973, spec 59): the documentation tools' FTS5 index in a database in memory, one worker per
-project root, started, shared and ended by `src/app/docs-reader.js`. It never opens the app database.
+project root, started, shared and ended by `src/app/docs-reader.js`. It never opens the app database; a project's `docsFolders` (#974) come
+with each request and are checked again in the worker (`src/app/docs-folders.js`), never trusted as stored.
 
 **`src/workers/flow-worker.js` is not an index worker** (#826, spec 46). It is one short-lived worker per Flow request,
 started and terminated by `src/app/session-flow.js` (terminating it IS the cancel), and it loads the backend registry and

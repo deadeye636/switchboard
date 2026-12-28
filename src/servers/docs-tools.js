@@ -2,7 +2,7 @@
  * docs-tools.js — the agent-facing `docs` tool group (#973, spec 59): schemas, argument checks and a pure `run`. No socket,
  * no Electron: the session's own reader (src/app/docs-reader.js `createDocsReader`) arrives as `entry.docs`.
  *
- * Read-only, the Markdown files of the session's own project. No tool takes a project.
+ * Read-only, the documentation files of the session's own project. No tool takes a project.
  */
 'use strict';
 
@@ -14,7 +14,7 @@ const FILE_PROP = { type: 'string', description: 'The file, as a path relative t
 const DOCS_TOOLS = [
   {
     name: 'searchDocs',
-    description: 'Search the Markdown documentation of this project by words. Answers up to five sections, best first, each with file, line, '
+    description: 'Search the documentation of this project (Markdown and reStructuredText) by words. Answers up to five sections, best first, each with file, line, '
       + `heading and an excerpt. Read one with readDocSection. ${DATA_NOTE}`,
     inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Words to look for.' } }, required: ['query'] },
     annotations: { readOnlyHint: true },
@@ -48,10 +48,14 @@ function noteLines(notes) {
   const out = [];
   if (n.tooLarge) out.push(`Note: ${n.tooLarge} file(s) over the size limit for one file are left out.`);
   if (n.overTotal) out.push(`Note: ${n.overTotal} file(s) are left out: the documentation is over the total size limit.`);
-  if (n.overFiles) out.push(`Note: ${n.overFiles} file(s) are left out: the project has more Markdown files than the limit.`);
+  if (n.overFiles) out.push(`Note: ${n.overFiles} file(s) are left out: the project has more documentation files than the limit.`);
   if (n.sectionsCut) out.push('Note: the search does not cover every section: the project has more than the limit.');
   if (n.unreadable) out.push(`Note: ${n.unreadable} file(s) or folder(s) could not be read.`);
   if (n.reposLeftOut) out.push(`Note: repositories inside the folder that are left out: ${n.reposLeftOut}.`);
+  const f = n.folders || {};
+  if (f.missing) out.push(`Note: documentation folders the project names that are not there: ${f.missing}.`);
+  if (f.refused) out.push(`Note: documentation folders the project names that are not read (a link, or not inside the project): ${f.refused}.`);
+  if (f.cut) out.push(`Note: documentation folders the project names that are not searched completely: ${f.cut}.`);
   if (n.listCut) out.push('Note: the folder is too large or too deep to be walked completely; some files may be missing.');
   return out;
 }
@@ -64,7 +68,7 @@ const RUN = {
     const res = await docs.search({ query: args.query });
     if (!res.ok) return fail(res.text);
     const cut = res.queryCut ? ['Note: only the first words of the query were searched.'] : [];
-    if (!res.files) return answer(['No Markdown file of this project could be searched.', ...cut], res.notes);
+    if (!res.files) return answer(['No documentation file of this project could be searched.', ...cut], res.notes);
     if (!res.hits.length) return answer(['No section holds these words.', ...cut], res.notes);
     return answer([...res.hits.map((h) => `${h.file}:${h.line} ${h.title}${h.excerpt ? `\n  ${h.excerpt}` : ''}`), ...cut], res.notes);
   },

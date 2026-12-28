@@ -79,7 +79,7 @@ function contextTools({ approval }) {
 /** docsTools (#973, spec 59). `approval`: the CLI's own approval step, as a clause. */
 function docsTools({ approval }) {
   return {
-    description: 'Lets the agent search and read this project\'s Markdown documentation by section.',
+    description: 'Lets the agent search and read this project\'s documentation by section.',
     more: `${bodyOf('docsTools')} ${OFFER}, and ${approval}.`,
   };
 }

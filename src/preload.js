@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld('api', {
   measureProject: (projectPath) => ipcRenderer.invoke('measure-project', projectPath),
   // #973: how many Markdown files the documentation tools can search in a listed project. Numbers only.
   getDocsStatus: (projectPath) => ipcRenderer.invoke('get-docs-status', projectPath),
+  checkDocsFolders: (projectPath, list) => ipcRenderer.invoke('check-docs-folders', projectPath, list),
   // …and the session that judges it: the last run, a new one, and what becomes of its findings.
   projectCheck: {
     state: (projectPath) => ipcRenderer.invoke('project-check-state', projectPath),

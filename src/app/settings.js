@@ -41,6 +41,7 @@ const dialogDirs = require('./dialog-dirs');
 // A thrown fs error names the file it failed on, and this one is a path the user picked (#457).
 const { readableError } = require('./readable-error');
 const { settingsOwnerPath } = require('../shared/worktree-path');
+const docsFolders = require('./docs-folders');
 const { validateExternalMcpServers } = require('../shared/external-mcp-validate');
 const { SETTING_KEY: EXTERNAL_MCP_KEY, PRUNE_KEY: EXTERNAL_MCP_PRUNE_KEY } = require('./external-mcp');
 const { launchLayer, appToolLayer, cliGroups, sharedIdsOfGroup } = require('../shared/backend-modes');
@@ -539,6 +540,9 @@ function scrubBlobForDisk(value, { moveShared = true } = {}) {
       ctx.log.warn(`[backends] rewrote launch option(s) the CLI no longer accepts: ${retired.changed.join(', ')}`);
       value = retired.value;
     }
+    // A project's documentation folders (#974): only names that can be one are stored. Every read checks them again.
+    const named = value && typeof value === 'object' ? value[docsFolders.SETTING_KEY] : undefined;
+    if (named !== undefined) value = { ...value, [docsFolders.SETTING_KEY]: docsFolders.normalizeFolders(named).folders };
     // …and the shared-launch-default move (#761, R6): an import or a form loaded before the startup move can
     // write a value back under a driver's id that its CLI group now stores once under the owner.
     const moved = moveShared ? moveSharedLaunchDefaults(value) : { value };

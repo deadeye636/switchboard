@@ -173,7 +173,18 @@ worker.
 
 - Every call lists the files anew and compares size and times, so there is no watcher and nothing on disk.
 - A file reached through any link below the project root is not read, also when the link stays inside the project.
-- Only `#` headings start a section; an underlined heading does not.
+- In Markdown only `#` headings start a section; an underlined heading does not.
+- `.rst` files (#974): a text line with an underline of one punctuation character at least as wide (wide characters count two columns),
+  optionally the same line above; a level per style in order of appearance. Indented lines, so literal blocks and directive and comment
+  bodies, quoted literal blocks, transitions, simple and grid tables make none. No check backtracks.
+- Folders a project names (#974, `docsFolders`, `src/app/docs-folders.js`) are read by the bounded walk without asking git, so what git
+  ignores there is read, repositories inside included; `.git` and the folders of `build-dirs.js` are not entered. The names are checked
+  when saved and again at every read: inside the project, no link, no network path, never the project itself. They are read after the
+  project's own files, so a bound cuts them first, and the notes count the folders missing, refused and cut. A worktree takes its
+  project's list and reads its own checkout. A change applies at the next call.
+- Measured with 1200 `.rst` files (9.6 MB, in a named folder) beside 300 Markdown files: first call 1.1 to 2.2 s, once 13.7 s on a cold
+  start of the app's runtime; later calls 0.3 to 0.5 s; the main thread waits under 20 ms. In a later call the real-path check of each file
+  takes the largest part (about 0.2 s for 1200), the git list, the walk and `lstat` together under 0.1 s.
 - With git but no usable list (git missing or failing) the tools answer with an error instead of walking the folder, and so they do when a
   `.git` is there that cannot be read.
 - Repositories inside the project (submodules, untracked inner repositories, at any depth, and those in a plain folder) are read through
@@ -193,8 +204,8 @@ worker.
   started gets none, and neither does a project check.
 - The folder is the one the session is started in, so a session in a git worktree reads that checkout. A terminal session started with the
   CLI's own worktree option moves itself after the start; until it is resumed the tools read the folder it was started in.
-- The project's settings say what the tools can search: one line on the Project page with the number of Markdown files and, per reason,
-  those left out, shown whether the switch is on or off. `get-docs-status` answers numbers only, for a listed project; the reader is
+- The project's settings say what the tools can search: one line on the Project page with the number of documentation files and, per reason,
+  those left out, and what the named folders add, shown whether the switch is on or off. `get-docs-status` answers numbers only, for a listed project; the reader is
   released at once, so the worker stays only while a session holds one. There is no reindex button: every call is current.
 
 ## Open

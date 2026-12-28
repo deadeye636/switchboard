@@ -48,8 +48,10 @@ test('status: how many files the search covers and what is left out, numbers onl
 
 test('the request of the settings page: counted, then its worker ends', async (t) => {
   const workers = setup(t);
-  let handler = null;
-  reader.registerIpc({ handle: (channel, fn) => { assert.equal(channel, 'get-docs-status'); handler = fn; } });
+  const handlers = {};
+  reader.registerIpc({ handle: (channel, fn) => { handlers[channel] = fn; } });
+  assert.deepEqual(Object.keys(handlers), ['get-docs-status', 'check-docs-folders']);
+  const handler = handlers['get-docs-status'];
   const res = await handler({}, project(t));
   assert.equal(res.ok, true);
   assert.equal(res.files, 2);
@@ -91,7 +93,7 @@ test('a project that is not on the list is refused; a network share is refused b
 });
 
 // The real settings window, as test/settings-app-tools.test.js loads it.
-async function openProject(t, getDocsStatus) {
+async function openProject(t, getDocsStatus, api = {}) {
   const dom = new JSDOM(`<!DOCTYPE html><html><body><div id="settings-viewer" style="display:none;">
     <div id="settings-viewer-header"><span id="settings-viewer-title">Settings</span></div>
     <div id="settings-viewer-body"></div></div></body></html>`, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -111,6 +113,7 @@ async function openProject(t, getDocsStatus) {
     backends: { list: async () => ({ backends: [] }) },
     profiles: { list: async () => ({ profiles: [] }) },
     getDocsStatus,
+    ...api,
   };
   window.api = new Proxy(target, { get: (x, p) => (p in x ? x[p] : (p === 'then' ? undefined : anyCall())) });
   window.bookmarksTags = { pickColor: () => '#61afef', palette: ['#e06c75'] };
@@ -130,13 +133,13 @@ const NOTES = { tooLarge: 0, overTotal: 0, overFiles: 0, sectionsCut: false, lis
 
 test('the project page: each state of the line', async (t) => {
   for (const [answer, expected] of [
-    [{ ok: true, files: 109, notes: NOTES }, '109 Markdown files can be searched.'],
-    [{ ok: true, files: 1, notes: { ...NOTES, tooLarge: 2 } }, '1 Markdown file can be searched, 2 left out (over the size limit).'],
+    [{ ok: true, files: 109, notes: NOTES }, '109 documentation files can be searched.'],
+    [{ ok: true, files: 1, notes: { ...NOTES, tooLarge: 2 } }, '1 documentation file can be searched, 2 left out (over the size limit).'],
     [{ ok: true, files: 5, notes: { ...NOTES, tooLarge: 1, overFiles: 3, sectionsCut: true, listCut: true } },
-      '5 Markdown files can be searched, 4 left out (1 over the size limit, 3 over the file limit). Not every section is searched. The folder was not walked completely.'],
-    [{ ok: true, files: 0, notes: NOTES }, 'This project has no Markdown files.'],
+      '5 documentation files can be searched, 4 left out (1 over the size limit, 3 over the file limit). Not every section is searched. The folder was not walked completely.'],
+    [{ ok: true, files: 0, notes: NOTES }, 'This project has no documentation files.'],
     [{ ok: false, text: reader.MSG.network }, reader.MSG.network],
-    [{ ok: true, files: 3, notes: { ...NOTES, unreadable: 2, reposLeftOut: 1 } }, '3 Markdown files can be searched. 2 could not be read. 1 repository inside the folder left out.'],
+    [{ ok: true, files: 3, notes: { ...NOTES, unreadable: 2, reposLeftOut: 1 } }, '3 documentation files can be searched. 2 could not be read. 1 repository inside the folder left out.'],
     [null, 'The documentation could not be read.'],
   ]) {
     const page = await openProject(t, async () => answer);
@@ -156,12 +159,41 @@ test('the line has no control and its help says there is nothing to reindex', as
 test('the page is there while counting, and an answer for another project changes nothing', async (t) => {
   const answers = [];
   const page = await openProject(t, () => new Promise((resolve) => answers.push(resolve)));
-  assert.equal(page.line(), 'Counting the Markdown files…');
+  assert.equal(page.line(), 'Counting the documentation files…');
   assert.ok(page.window.document.querySelector('#sv-display-name'));
   await page.open('/projects/example/beta');
   answers[1]({ ok: true, files: 2, notes: NOTES });
   await tick();
   answers[0]({ ok: true, files: 99, notes: NOTES });
   await tick();
-  assert.equal(page.line(), '2 Markdown files can be searched.');
+  assert.equal(page.line(), '2 documentation files can be searched.');
+});
+
+test('#974: the line counts the named folders and says when one is missing, refused or cut', async (t) => {
+  const folders = { read: 2, files: 7, missing: 1, refused: 1, cut: 1 };
+  const page = await openProject(t, async () => ({ ok: true, files: 9, notes: { ...NOTES, folders } }));
+  assert.equal(page.line(), '9 documentation files can be searched. 7 files are from 2 named folders. 1 named folder is missing. 1 named folder is not read: a link, or not inside the project. 1 named folder is cut: not everything in it is searched.');
+});
+
+test('#974: the folder field shows the stored list, checks it through main before a save, and stores the answer', async (t) => {
+  const saved = [];
+  const asked = [];
+  let answer = { ok: false, text: 'no' };
+  const page = await openProject(t, async () => ({ ok: true, files: 1, notes: NOTES }), {
+    getSetting: async (key) => (key.startsWith('project:') ? { docsFolders: ['one', 'two'] } : {}),
+    checkDocsFolders: async (p, list) => { asked.push(list); return answer; },
+    setSetting: async (key, value) => { saved.push(value); return { ok: true }; },
+  });
+  const doc = page.window.document;
+  const input = doc.querySelector('#sv-docs-folders');
+  assert.equal(input.value, 'one, two');
+  input.value = ' vendor-docs/ , manual ';
+  doc.querySelector('#sv-apply-btn').click();
+  await tick();
+  assert.deepEqual([...asked[0]], ['vendor-docs/', 'manual']);
+  assert.equal(saved.length, 0);
+  answer = { ok: true, folders: ['vendor-docs', 'manual'] };
+  doc.querySelector('#sv-apply-btn').click();
+  await tick();
+  assert.deepEqual([...saved.at(-1).docsFolders], ['vendor-docs', 'manual']);
 });

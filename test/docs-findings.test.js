@@ -238,7 +238,7 @@ test('F8: an empty file says it is empty; a left-out file says why', async (t) =
   assert.match((await run('docOutline', { file: 'n.md' }, { docs })).content[0].text, /no headings/);
   const it = index(t, dir, { maxFiles: 1 });
   assert.equal((await it.handle('outline', { file: 'n.md' })).code, 'left-out-overFiles');
-  assert.match(reader.MSG['left-out-overFiles'], /more Markdown files than the limit/);
+  assert.match(reader.MSG['left-out-overFiles'], /more documentation files than the limit/);
   assert.match(reader.MSG['left-out-overTotal'], /total size/);
   assert.match(reader.MSG['left-out-tooLarge'], /size limit for one file/);
 });
@@ -347,9 +347,9 @@ test('G1: the status line does not say "no Markdown files" when something was le
   const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'panels', 'settings-panel.js'), 'utf8');
   const fn = /function docsStatusText\(res\) \{[\s\S]*?\n  \}/.exec(src)[0];
   const text = new Function(`${fn}; return docsStatusText;`)();
-  assert.equal(text({ ok: true, files: 0, notes: {} }), 'This project has no Markdown files.');
+  assert.equal(text({ ok: true, files: 0, notes: {} }), 'This project has no documentation files.');
   for (const notes of [{ reposLeftOut: 1 }, { unreadable: 1 }, { listCut: true }]) {
-    assert.match(text({ ok: true, files: 0, notes }), /^No Markdown file can be searched\. /);
+    assert.match(text({ ok: true, files: 0, notes }), /^No documentation file can be searched\. /);
   }
 });
 
