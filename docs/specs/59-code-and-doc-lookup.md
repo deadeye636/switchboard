@@ -77,6 +77,9 @@ The model used the search in every run that had it. It gains on questions where 
 tokens against 34 000) and nothing where the first search hits; the first question even cost more. **Limits:** 24 runs a side, one model, one
 repository, short questions with an exact term in them. A bigger model may search better by itself.
 
+**Repeated with the built tools (#973):** 24 of 24 right on both sides, 30 610 tokens (median 26 931) against 27 001 (21 320), 3.9 against 3.5 turns, $0.0018 against
+$0.0015. The saving is 12 % this time and 24 % the first time, so count on ten to twenty-five.
+
 ### Whole agent runs on code (2026-12-28)
 
 The same setup with eight questions about the source: three ask for every caller of a function, five for a constant or a function described in
@@ -95,6 +98,40 @@ Unmentioned, the model did not call either server once and still paid for the de
 almost always checked with Grep afterwards, so the calls came on top. Neither server saved anything here. **Limits:** one model, one repository
 with consistent and searchable names, short questions. Call chains over several levels, renames, and languages where a name says little were
 not measured; that is where a call graph should help most.
+
+### Finding the place of a bug in a large repository (2026-12-28)
+
+The questions above are easy ones. Here Haiku got sixteen real bug reports of two large public repositories it was not told anything about, one in
+Python (about 1500 source files) and one in TypeScript (about 6000), and had to name up to five files the fix changes. The right answer is what the
+fix did change, two to six source files. Four runs per report and variant, 192 in all; the servers with the sentence that says to use them.
+`scripts/measure-bug-lookup.js` picks the reports by a fixed rule and repeats the run. The sources were pandas at 7188e5ed and
+Angular at 3afe9e6f (`--base`), with the servers' file limits raised.
+
+| Mean per run | First file right | Files found | Tokens read | Turns | Time | Cost |
+|---|---|---|---|---|---|---|
+| Read, Grep, Glob | 67 % | 69 % | 129 574 | 10.2 | 26 s | $0.0076 |
+| with A | 67 % | 63 % | 209 746 | 11.9 | 30 s | $0.0086 |
+| with B | 67 % | 67 % | 121 260 | 9.6 | 22 s | $0.0065 |
+
+Against plain search, compared per report, with a 95 % range:
+
+- **B** costs 14 % less (3 to 22 % less). Tokens read and files found do not differ measurably.
+- **A** finds 6 points fewer files (0.4 to 12) and costs 14 % more (0.4 to 29 % more).
+
+So an index can pay off on harder work, by a small amount, and it depends on the server. Neither made the answers better. B is the one a company has
+to pay for; its file limit had to be raised for the TypeScript repository (2000 files by default), and it does not index `.pyx` files. **Limits:**
+one small model, two repositories, finding only: nothing was fixed. The time also depends on what else ran on the machine.
+
+### What others measured
+
+- Claude Code with Haiku 4.5 and maps of the code ([arXiv 2611.07286](https://arxiv.org/abs/2611.07286)): 25 to 39 % fewer tokens when finding the place
+  of a fault, 17 to 26 % fewer when repairing at about the same success, more tokens when writing tests.
+- The same agent with and without a structural index, Opus 4.7 ([arXiv 2606.22417](https://arxiv.org/abs/2606.22417)): 50.4 against 41.9 % solved; against another
+  agent that uses grep well the lead is not significant. The authors measure their own product.
+- Tools that shorten output for Claude Code ([arXiv 2607.12161](https://arxiv.org/abs/2607.12161)): 38 % less tool output, 6.8 % higher cost. Tokens saved in one answer are
+  not money saved in a run.
+
+Vendors' figures above 90 % compare one lookup with reading whole files and leave the tool definitions out.
 
 ## What an external server brings along
 

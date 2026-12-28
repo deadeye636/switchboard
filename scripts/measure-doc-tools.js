@@ -2,20 +2,20 @@
 'use strict';
 
 // Do documentation tools save an agent anything over a whole run (#971, the gate in spec 59)? The same questions go to the
-// smallest Claude model twice: with Read, Grep and Glob, and with those plus a prototype of the tools. Nothing in the prompt
+// smallest Claude model twice: with Read, Grep and Glob, and with those plus the app's documentation tools. Nothing in the prompt
 // mentions them, the model decides, as it would in a session. `--set=code` asks about the source code instead and compares with
 // an external server, attached through the adapter of `measure-code-lookup.js` (index the clone with that script first).
 //
 //   node scripts/measure-doc-tools.js run --repo=<dir> [--runs=2] [--model=haiku] [--only=<n>] [--hint]
 //   node scripts/measure-doc-tools.js run --repo=<dir> --set=code --server=<adapter.js> --work=<dir> [...]
-//   node scripts/measure-doc-tools.js serve --repo=<dir>          (the prototype server, started by `run`)
+//   node scripts/measure-doc-tools.js serve --repo=<dir>          (the tools as a server, started by `run`)
 //
 // REAL TURNS on the user's own login: questions x 2 x runs short ones. <dir> is a clone of this repository, never this checkout
 // (`measure-code-lookup.js prepare` makes one). No session is stored, no user or project settings are read, and the model gets
 // no tool that writes or runs anything.
 const fs = require('fs');
 const path = require('path');
-const { spawn, execFileSync } = require('child_process');
+const { spawn } = require('child_process');
 const readline = require('readline');
 
 // A question, and what a right answer has to contain. Every answer stands in one place of the documentation.
@@ -53,67 +53,24 @@ if (!step || !flag('repo')) {
 }
 const repo = path.resolve(flag('repo'));
 
-// --- the prototype ------------------------------------------------------------------------------------
+// --- the tools as a server ----------------------------------------------------------------------------
 
-/** Every section of the Markdown files git knows: a heading and the lines up to the next one. */
-function sectionsOf(dir) {
-  const files = execFileSync('git', ['-C', dir, 'ls-files', '*.md'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).split('\n').filter(Boolean);
-  const out = [];
-  for (const file of files) {
-    let cur = { file, title: file, level: 0, line: 1, body: [] };
-    let fence = false;
-    fs.readFileSync(path.join(dir, file), 'utf8').split(/\r?\n/).forEach((l, i) => {
-      if (/^\s*(```|~~~)/.test(l)) fence = !fence;
-      const h = fence ? null : l.match(/^(#{1,6}) (.*)$/);
-      if (h) { out.push(cur); cur = { file, title: h[2], level: h[1].length, line: i + 1, body: [] }; } else cur.body.push(l);
-    });
-    out.push(cur);
-  }
-  return out.filter((s) => s.level || s.body.join('').trim());
-}
-
+/** The app's own documentation tools over stdio, without the app: the same schemas, the same reader, the same worker. */
 function serve() {
-  const { DatabaseSync } = require('node:sqlite');
-  const sections = sectionsOf(repo);
-  const db = new DatabaseSync(':memory:');
-  db.exec("create virtual table s using fts5(title, body, tokenize='porter unicode61')");
-  const insert = db.prepare('insert into s (rowid, title, body) values (?, ?, ?)');
-  db.exec('begin');
-  sections.forEach((s, i) => insert.run(i + 1, `${s.title} ${s.file}`, s.body.join('\n')));
-  db.exec('commit');
-  const find = db.prepare("select rowid as id, snippet(s, 1, '', '', ' … ', 40) as cut from s where s match ? order by bm25(s, 6, 1) limit 5");
-  const at = (file, line) => sections.find((s) => s.file === file && s.line === Number(line));
-  const tools = {
-    searchDocs: {
-      description: 'Search the Markdown documentation of this project by words. Answers up to five sections, best first, each with file, line, heading and an excerpt.',
-      properties: { query: { type: 'string', description: 'Words to look for.' } }, required: ['query'],
-      run: ({ query }) => {
-        const words = String(query || '').match(/[\p{L}\p{N}_]+/gu) || [];
-        const rows = words.length ? find.all(words.slice(0, 32).map((w) => `"${w}"`).join(' OR ')) : [];
-        return rows.map((r) => { const s = sections[r.id - 1]; return `${s.file}:${s.line} ${s.title}\n  ${r.cut.replace(/\s+/g, ' ')}`; }).join('\n') || 'No section holds these words.';
-      },
-    },
-    readDocSection: {
-      description: 'Read one section of a documentation file: the text under the heading at that line, up to the next heading.',
-      properties: { file: { type: 'string' }, line: { type: 'integer', description: 'The line of the heading, as searchDocs or docOutline gave it.' } }, required: ['file', 'line'],
-      run: ({ file, line }) => { const s = at(file, line); return s ? `${s.title}\n${s.body.join('\n').trim()}`.slice(0, 16000) : 'No section starts at this line.'; },
-    },
-    docOutline: {
-      description: 'List the headings of one documentation file with their lines.',
-      properties: { file: { type: 'string' } }, required: ['file'],
-      run: ({ file }) => sections.filter((s) => s.file === file && s.level).map((s) => `${s.line} ${'#'.repeat(s.level)} ${s.title}`).join('\n') || 'No such documentation file.',
-    },
-  };
+  const { DOCS_TOOLS, run: runTool } = require('../src/servers/docs-tools');
+  const reader = require('../src/app/docs-reader');
+  reader.init({});
+  const docs = reader.createDocsReader({ projectPath: repo });
   const answer = (id, result) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
-  readline.createInterface({ input: process.stdin }).on('line', (l) => {
+  readline.createInterface({ input: process.stdin }).on('line', async (l) => {
     let m;
     try { m = JSON.parse(l); } catch { return; }
     if (m.id === undefined) return;
     if (m.method === 'initialize') answer(m.id, { protocolVersion: m.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'docs', version: '0' } });
-    else if (m.method === 'tools/list') answer(m.id, { tools: Object.entries(tools).map(([name, t]) => ({ name, description: t.description, inputSchema: { type: 'object', properties: t.properties, required: t.required }, annotations: { readOnlyHint: true } })) });
-    else if (m.method === 'tools/call' && tools[m.params.name]) answer(m.id, { content: [{ type: 'text', text: tools[m.params.name].run(m.params.arguments || {}) }] });
+    else if (m.method === 'tools/list') answer(m.id, { tools: DOCS_TOOLS });
+    else if (m.method === 'tools/call') answer(m.id, await runTool(m.params.name, m.params.arguments, { docs }));
     else answer(m.id, {});
-  });
+  }).on('close', () => docs.release());
 }
 
 // --- the comparison -----------------------------------------------------------------------------------
