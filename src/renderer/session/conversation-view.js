@@ -2611,87 +2611,19 @@ function createConversationView(getSession, container) {
     if (request.toolCallId) view.approvals.set(request.toolCallId, { id: request.id, kind: request.kind });
   }
 
-  // The session's own extension asking before a tool that changes something runs (step C of #568). Drawn
-  // with the call it is about — the command, the diff, the content — through the viewer's own tool
-  // renderer, because "allow bash?" without the command is not a question anybody can answer.
+  // The session's own extension asking before a tool that changes something runs (step C of #568). The card is the shared one
+  // (session/approval-card.js), which a project check's page puts up as well.
   function renderApproval(request) {
-    const card = document.createElement('div');
-    card.className = 'jsonl-entry conversation-ask conversation-approval';
-    const title = document.createElement('div');
-    title.className = 'conversation-ask-title';
-    // A command the user ran asks for itself; everything else is the agent's own call.
-    title.textContent = request.requestedBy
-      ? `Your command ${request.requestedBy} wants to run a shell line`
-      : `The agent wants to run ${request.tool}`;
-    card.appendChild(title);
-    const block = findToolUse(request.toolCallId);
-    if (block && typeof renderToolUse === 'function') {
-      try {
-        const shown = renderToolUse(block, drawContext);
-        if (shown) { shown.classList.add('conversation-approval-call'); card.appendChild(shown); }
-      } catch { /* the question still stands without its picture */ }
-    }
-    // What the call allows that its input does not show, when the backend could say — plain text, drawn as
-    // the ask's own message line.
-    if (request.message) {
-      const detail = document.createElement('div');
-      detail.className = 'conversation-ask-message';
-      detail.textContent = request.message;
-      card.appendChild(detail);
-    }
-    // WHY it is asked, when the backend could say — which rule, and why nothing lasting is offered. Plain text.
-    if (request.reason) {
-      const why = document.createElement('div');
-      why.className = 'conversation-ask-message conversation-approval-note';
-      why.textContent = String(request.reason);
-      card.appendChild(why);
-    }
-    // WHO is asking, and what the question is worth, is the backend's to say: one runtime's approvals are an
-    // extension of this app's (a convenience, not a boundary), another's are the CLI's own permission rules.
-    if (request.note) {
-      const note = document.createElement('div');
-      note.className = 'conversation-ask-message conversation-approval-note';
-      note.textContent = String(request.note);
-      card.appendChild(note);
-    }
-    const actions = document.createElement('div');
-    actions.className = 'conversation-ask-actions';
-    const answers = request.answers || {};
-    const answer = (value) => {
-      for (const b of card.querySelectorAll('button')) b.disabled = true;
-      window.api.agent.answer(view.session.sessionId, request.id, { value }).then((res) => {
-        if (!res || !res.ok) {
-          for (const b of card.querySelectorAll('button')) b.disabled = false;
-          notice('error', (res && res.error) || 'The answer did not reach the session.');
-        }
-      });
-    };
-    // "For this session" says what it allows when the backend can say it (a mode switch reaches every later
-    // call, not only this one); the plain words otherwise.
-    const sessionText = typeof request.sessionLabel === 'string' && request.sessionLabel ? request.sessionLabel : 'Allow for this session';
-    // A lasting allow (#674) names what it allows, and its tooltip says where the rule lands and how it is
-    // taken back — both the backend's words, since the rule is the CLI's.
-    const projectText = typeof request.projectLabel === 'string' && request.projectLabel ? request.projectLabel : 'Always allow in this project';
-    const titles = { project: typeof request.projectNote === 'string' ? request.projectNote : '' };
-    for (const [key, label, primary] of [['once', 'Allow once', true], ['session', sessionText], ['project', projectText], ['refuse', 'Refuse']]) {
-      if (!answers[key]) continue;
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'new-session-secondary-btn' + (primary ? ' conversation-ask-primary' : '');
-      b.textContent = label;
-      if (titles[key]) b.title = titles[key];
-      b.addEventListener('click', () => answer(answers[key]));
-      actions.appendChild(b);
-    }
-    card.appendChild(actions);
+    const { card, give } = buildApprovalCard(request, {
+      block: findToolUse(request.toolCallId), drawContext,
+      send: (value) => window.api.agent.answer(view.session.sessionId, request.id, { value }),
+      failed: (text) => notice('error', text),
+    });
     view.asks.set(request.id, card);
     holdCall(request);
     placeCard(card);
     // Enter allows once; Escape refuses, as declining is what the CLI's Escape does.
-    armCard(card, {
-      primary: () => { if (answers.once) answer(answers.once); },
-      escape: () => { if (answers.refuse) answer(answers.refuse); },
-    });
+    armCard(card, { primary: () => give('once'), escape: () => give('refuse') });
     renderActivity();
   }
 

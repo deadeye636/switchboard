@@ -7,6 +7,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 const { renderDiff } = require('../src/renderer/diff-render');
+const { formatElapsedMs } = require('../src/renderer/session/shell-line-status');
+const CARD = path.join(__dirname, '..', 'src', 'renderer', 'session', 'approval-card.js');
 
 const FILE = path.join(__dirname, '..', 'src', 'renderer', 'views', 'project-check-run.js');
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
@@ -21,27 +23,37 @@ const RUN = {
   other: [{ id: 'D1', file: 'x.js', line: 2, problem: 'wrong sum', severity: 'severe', due: false }, { id: 'D2', file: '', line: null, problem: 'typo', severity: 'minor', due: false }],
 };
 
+const windows = [];
+test.after(() => { for (const w of windows) w.close(); }); // a page that follows a working session keeps a timer
+
 async function setup(run) {
   const dom = new JSDOM('<!DOCTYPE html><body></body>', { url: 'http://localhost/', runScripts: 'outside-only' });
   const { window } = dom;
+  windows.push(window);
   const h = { calls: [], run, window, document: window.document };
   const log = (name, answer) => async (...args) => { h.calls.push([name, ...JSON.parse(JSON.stringify(args))]); return answer; };
   Object.assign(window, {
     api: {
-      getEffectiveSettings: async () => ({}),
+      getEffectiveSettings: async () => { if (h.slow) await new Promise((res) => setTimeout(res, h.slow)); return {}; },
       projectCheck: {
-        state: async () => ({ ok: true, target: TARGET, run: h.run }), prepare: log('prepare', { ok: true, prompt: 'P', options: { gate: 'read', projectCheck: true } }),
-        apply: log('apply', { ok: true }), record: log('record', { ok: true }), changes: async () => ({ ok: true, changes: h.changes || null }), diff: async (p, id) => ({ ok: true, text: `@@ ${id} @@` }), take: log('take', { ok: true }), onChanged: (cb) => { h.changed = cb; },
+        state: async () => ({ ok: true, target: TARGET, run: h.run, choice: h.choice || null }), activity: async () => ({ ok: true, activity: h.activity || null }), answer: log('answer', { ok: true }), stop: log('stop', { ok: true }), discard: async (p) => { h.calls.push(['discard', p]); h.choice = h.run.choice; h.run = null; h.changed(p); await new Promise((res) => setTimeout(res, 5)); return { ok: true }; }, prepare: log('prepare', { ok: true, prompt: 'P', options: { gate: 'read', projectCheck: true } }),
+        apply: log('apply', { ok: true }), record: log('record', { ok: true }), changes: async () => ({ ok: true, changes: h.changes || null, pending: h.pending }), diff: async (p, id) => ({ ok: true, text: `@@ ${id} @@` }), take: log('take', { ok: true }), keep: log('keep', { ok: true }), onChanged: (cb) => { h.changed = cb; },
       },
     },
     getBackend: () => ({ id: 'x', configFields: [{ id: 'level', label: 'Level', type: 'select', choices: ['', 'low'], default: '' }] }),
     storedDefaultsFor: () => ({ level: 'low' }), modelChoices: { selectAttrs: () => '', bind() {} }, sessionMap: new window.Map([['s1', { sessionId: 's1' }]]),
-    openSession: log('open'), launchNewSession: log('launch', undefined), openProjectCheck: log('page'), showControlToast: (t) => h.calls.push(['toast', t.message]),
-    renderDiff, sidebarShortName: (p) => p, findProjectGroup: () => null,
+    openSession: log('open'), launchNewSession: log('launch', undefined), openProjectCheck: log('page'), measureProjectCheck: log('measure'), showControlToast: (t) => h.calls.push(['toast', t.message]),
+    renderDiff, formatElapsedMs, sidebarShortName: (p) => p, findProjectGroup: () => null,
   });
+  vm.runInContext(fs.readFileSync(CARD, 'utf8'), dom.getInternalVMContext(), { filename: CARD });
   vm.runInContext(fs.readFileSync(FILE, 'utf8'), dom.getInternalVMContext(), { filename: FILE });
-  h.host = window.document.body.appendChild(window.openCheckRun({ path: '/p', label: 'P' }));
-  h.button = (text) => [...h.host.querySelectorAll('button')].find((b) => b.textContent.startsWith(text));
+  h.show = (p) => {
+    window.document.body.replaceChildren();
+    h.host = window.document.body.appendChild(window.openCheckRun({ path: p, label: p.slice(1).toUpperCase() }));
+    window.document.body.appendChild(h.host.again);
+  };
+  h.show('/p');
+  h.button = (text) => [...window.document.querySelectorAll('button')].find((b) => b.textContent.startsWith(text));
   await settle();
   return h;
 }
@@ -128,40 +140,34 @@ test('what brings little waits in a fold that stays as the user left it', async 
 const titles = (h) => [...h.host.querySelectorAll('.pc-card-title')].filter((t) => t.tagName === 'H2').map((t) => t.textContent);
 const step = (h) => [...h.host.steps.children].map((s) => (s.hasAttribute('aria-current') ? 'now' : s.classList.contains('pc-step-done') ? 'done' : '-')).join(' ');
 
-test('what the ticked findings save follows the ticks', async () => {
+test('what the ticked findings save follows the ticks, for the cards above', async () => {
   const h = await setup({ ...RUN, before: [{ key: 'b', label: 'B', always: 0 }, { key: 'a', label: 'A', always: 1500 }] });
-  const saved = () => /stays ≈ ([\d,]+)goes with the ticked findings ≈ ([\d,]+)/.exec(h.host.textContent).slice(1);
-  assert.match(h.host.textContent, /≈ 1,500 tokens in every session of A/);
+  const figures = () => JSON.parse(JSON.stringify(h.host.figures));
+  let told = 0;
+  h.document.addEventListener('check-run-figures', () => { told += 1; });
   const open = () => [...h.host.querySelectorAll('[aria-expanded="true"]')].map((b) => b.dataset.open);
   assert.deepEqual(open(), ['F2'], 'the one with a question');
   const marked = () => [...h.host.querySelectorAll('.pc-level')].filter((e) => e.textContent === 'Question').length;
   assert.equal(marked(), 0);
   h.host.querySelector('[data-open="F2"]').click();
   assert.equal(marked(), 1, 'folded, it says that it waits for an answer');
-  assert.deepEqual(saved(), ['300', '1,200']);
+  assert.deepEqual([figures(), told], [{ compact: true, of: { a: { saved: 1200 } } }, 0]);
   h.host.querySelector('[data-id="F1"]').click();
-  assert.deepEqual(saved(), ['1,500', '0']);
-  h.run = { ...h.run, state: 'done', accepted: ['F2'], results: [{ id: 'F2', done: true, note: 'Moved.' }] };
+  assert.deepEqual([figures().of, told], [{}, 1]);
+  h.run = { ...h.run, state: 'done', accepted: ['F2'], results: [{ id: 'F2', done: true, note: 'Moved.' }], after: [{ key: 'b', label: 'B', always: 300 }, { key: 'a', label: 'A', always: 1400 }] };
   await h.changed('/p');
+  assert.deepEqual(figures().of, { b: { was: 0, is: 300 }, a: { was: 1500, is: 1400 } });
   assert.deepEqual(open(), [], 'the results in one line each');
   assert.match(h.host.textContent, /DoneSizeB\.mdMoved\./);
 });
 
 test('the saving counts for the CLI that loads the files, and is left out where that is not known', async () => {
-  const before = [{ key: 'a', label: 'A', always: 3000 }, { key: 'b', label: 'B', always: 8000 }];
+  const before = [{ key: 'a', label: 'A', always: 1000 }, { key: 'b', label: 'B', always: 8000 }];
   const [one, two, three] = RUN.findings;
-  const h = await setup({ ...RUN, before, findings: [{ ...one, loadedBy: ['a'] }, { ...two, tokens: 500, loadedBy: [] }, three] });
-  assert.match(h.host.textContent, /≈ 3,000 tokens in every session of A.*stays ≈ 1,800goes with the ticked findings ≈ 1,200/);
-  assert.match(h.host.textContent, /≈ 1,200 tokens less/);
-  const none = await setup({ ...RUN, before, findings: [{ ...one, tokens: null, loadedBy: ['a'] }] });
-  assert.doesNotMatch(none.host.textContent, /stays/, 'nor where no finding says how much it saves');
-  const old = await setup({ ...RUN, before });
-  assert.doesNotMatch(old.host.textContent, /stays/);
-});
-
-test('text that is new to a CLI is shown without a share', async () => {
-  const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], before: [{ key: 'a', label: 'A', always: 0 }], after: [{ key: 'a', label: 'A', always: 300 }] });
-  assert.match(h.host.textContent, /≈ 300 tokens more text in every session of A.*Before≈ 0After≈ 300/);
+  const of = async (run) => JSON.parse(JSON.stringify((await setup({ ...RUN, before, ...run })).host.figures.of));
+  assert.deepEqual(await of({ findings: [{ ...one, loadedBy: ['a'] }, { ...two, tokens: 500, loadedBy: ['b'] }, three] }), { a: { saved: 1000 }, b: { saved: 500 } }, 'never more than there is');
+  assert.deepEqual(await of({ findings: [{ ...one, tokens: null, loadedBy: ['a'] }] }), {});
+  assert.deepEqual(await of({}), {}, 'a run from before, with two CLIs');
 });
 
 test('a refused Apply is said in the bar with the button', async () => {
@@ -186,7 +192,7 @@ test('neither a notice nor a redraw takes the keyboard from where it is', async 
   h.button('Use the recommendation').focus();
   h.button('Use the recommendation').click();
   assert.equal(at().dataset.use, 'F2');
-  h.host.querySelector('[data-field="level"]').focus();
+  h.document.querySelector('[data-field="level"]').focus();
   await h.changed('/p');
   assert.equal(at().dataset.field, 'level', 'in the start form too');
   h.host.querySelector('[data-open="F1"]').focus();
@@ -201,22 +207,155 @@ test('what was ticked in one project is still there after a look at another', as
   const h = await setup(RUN);
   h.host.querySelector('[data-id="F1"]').click();
   for (const p of ['/q', '/p']) {
-    h.host.replaceWith(h.window.openCheckRun({ path: p, label: p }));
-    h.host = h.document.querySelector('.pc-run');
+    h.show(p);
     await settle();
     assert.equal(h.host.querySelector('[data-id="F1"]').checked, p === '/q', p);
   }
 });
 
-test('the steps say where the check stands, and the part leads only when there is something to read', async () => {
+test('the steps say where the check stands', async () => {
   const h = await setup(null);
-  const at = async (run) => { h.run = run && { ...RUN, ...run }; await h.changed('/p'); return `${step(h)} ${h.host.dataset.leads}`; };
-  assert.equal(`${step(h)} ${h.host.dataset.leads}`, 'done now - - false');
-  assert.equal(await at({ state: 'running', findings: [], other: [] }), 'done now - - true');
-  assert.equal(await at({}), 'done done now - true');
-  assert.equal(await at({ state: 'waiting', accepted: ['F1'] }), 'done done done now true');
-  assert.equal(await at({ state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: '' }] }), 'done done done done true');
-  assert.equal(await at({ findings: [], other: [] }), 'done done - - false');
+  const at = async (run) => { h.run = run && { ...RUN, ...run }; await h.changed('/p'); return step(h); };
+  assert.equal(step(h), 'done now - -');
+  assert.equal(await at({ state: 'running', findings: [], other: [] }), 'done now - -');
+  assert.equal(await at({}), 'done done now -');
+  assert.equal(await at({ state: 'waiting', accepted: ['F1'] }), 'done done done now');
+  assert.equal(await at({ state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: '' }] }), 'done done done done');
+  assert.equal(await at({ findings: [], other: [] }), 'done done - -');
+  assert.equal(await at({ findings: [RUN.findings[2]] }), 'done done - -', 'nothing here can be picked');
+  assert.match(h.host.querySelector('.pc-run-state').textContent, /^1 finding, all outside the project, so they are only shown here\.$/);
+});
+
+test('the form for the next run stands apart, and one that was refused says so there', async () => {
+  const h = await setup(RUN);
+  const form = h.document.querySelector('.pc-start');
+  assert.deepEqual([form.parentNode === h.host.again, form.tagName], [true, 'DETAILS']);
+  h.window.api.projectCheck.prepare = async () => ({ ok: false, reason: 'No.' });
+  h.button('Check again').click();
+  await settle();
+  assert.equal(form.querySelector('[role="alert"]').textContent, 'No.');
+  assert.equal(h.host.querySelector('[role="alert"]'), null);
+});
+
+test('while the session works the page says so, how long and with what; it can be stopped', async () => {
+  const h = await setup(null);
+  Object.defineProperty(h.window.HTMLElement.prototype, 'offsetParent', { get() { return this.parentNode; } });
+  Object.defineProperty(h.document, 'hidden', { get: () => false });
+  const line = () => h.host.querySelector('.pc-work').textContent;
+  const spins = () => [h.host.steps.classList.contains('pc-works'), !!h.host.querySelector('.pc-spin:not(.pc-spin-waits)')];
+  h.activity = { waits: false, since: Date.now() - 80000, text: 'Reading <b>A.md' };
+  h.run = { ...RUN, state: 'running', findings: [], other: [] };
+  await h.changed('/p');
+  await settle();
+  assert.match(line(), /^1:2\d · Reading <b>A\.md$/);
+  assert.deepEqual(spins(), [true, true]);
+  h.activity = { ...h.activity, waits: true, question: 'It has a question for you.' };
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.match(h.host.querySelector('.pc-run-state').textContent, /waits for you\. It goes on when you have answered there/);
+  assert.deepEqual([spins(), line()], [[false, false], 'It has a question for you.']);
+  h.calls.length = 0;
+  h.button('Go to the question').click();
+  await settle();
+  assert.equal(h.calls[0][0], 'open');
+  h.calls.length = 0;
+  h.button('Stop').click();
+  await settle();
+  assert.deepEqual(h.calls, [['stop', '/p']]);
+  h.activity = null;
+  h.run = { ...RUN, state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: '' }], filing: true };
+  await h.changed('/p');
+  assert.match(h.host.querySelector('.pc-run-state').textContent, /is filing the defects/);
+  assert.deepEqual([h.button('Discard the result'), h.document.querySelector('.pc-start'), !!h.button('Stop')], [undefined, null, true]);
+  h.run = { ...h.run, filing: false };
+  await h.changed('/p');
+  assert.deepEqual([h.button('Stop'), spins(), !!h.document.querySelector('.pc-start')], [undefined, [false, false], true]);
+});
+
+test('the step the check stands at says what happens or what to do', async () => {
+  const h = await setup(null);
+  const names = async (run) => { h.run = run && { ...RUN, ...run }; await h.changed('/p'); return [...h.host.steps.children].map((s) => s.querySelector('.pc-step-name').textContent).join(' | '); };
+  assert.equal(await names(null), 'Measured | Check | Pick | Apply');
+  assert.equal(await names({ state: 'running', findings: [], other: [] }), 'Measured | Checking | Pick | Apply');
+  assert.equal(await names({}), 'Measured | Checked | Your pick | Apply');
+  assert.match(h.host.querySelector('.pc-run-state').textContent, /Tick what you want and apply it\. Until then nothing is changed\./);
+  for (const [state, name] of [['applying', 'Applying'], ['waiting', 'Your answer'], ['stopped', 'Not finished']]) assert.equal(await names({ state, accepted: ['F1'] }), `Measured | Checked | Picked | ${name}`);
+  assert.equal(await names({ state: 'done', accepted: ['F1'] }), 'Measured | Checked | Picked | Applied');
+});
+
+test('a permission and a question in words are answered on the page', async () => {
+  const h = await setup(null);
+  h.window.renderToolUse = (block) => { const el = h.document.createElement('pre'); el.textContent = block.input.command; return el; };
+  const full = { id: 'q1', kind: 'approval', tool: 'Shell', input: { command: 'rm <b>a.md' }, message: 'Delete it', answers: { once: 'A', refuse: 'R' } };
+  h.activity = { waits: true, ask: full, question: '', said: '', since: 1, text: '' };
+  h.run = { ...RUN, state: 'applying', accepted: ['F1'] };
+  await h.changed('/p');
+  const card = h.host.querySelector('.conversation-approval');
+  assert.match(card.textContent, /wants to run Shellrm <b>a\.mdDelete itAllow onceRefuse/);
+  assert.equal(h.button('Go to the question'), undefined);
+  assert.match(h.host.querySelector('.pc-run-state').textContent, /waits for your answer/);
+  h.button('Allow once').focus();
+  h.activity = { ...h.activity, ask: { id: 'q1' } };
+  await h.changed('/p');
+  assert.deepEqual([h.host.querySelector('.conversation-approval') === card, h.document.activeElement.textContent], [true, 'Allow once'], 'the same card after a redraw');
+  h.calls.length = 0;
+  h.window.api.projectCheck.answer = async () => ({ ok: false, reason: 'Gone.' });
+  h.button('Allow once').click();
+  await settle();
+  assert.deepEqual([h.host.querySelector('.pc-error').textContent, h.button('Allow once').disabled], ['Gone.', false]);
+  h.button('Allow once').focus();
+  h.activity = { ...h.activity, ask: { ...full, id: 'q2' } };
+  await h.changed('/p');
+  assert.notEqual(h.host.querySelector('.conversation-approval'), card);
+  assert.equal(h.document.activeElement.dataset.give, undefined, 'the keyboard is not put on the answer to another question');
+  h.activity = { ...h.activity, ask: { id: 'q1' } };
+  await h.changed('/p');
+  assert.equal(h.host.querySelectorAll('.conversation-approval [data-give]').length, 2, 'a late word about one that is gone changes nothing');
+
+  h.activity = { waits: false, ask: null, question: '', said: 'I shorten <b>it. All right?', turn: 7, since: 0, text: 'Reading a.md' };
+  h.run = { ...h.run, state: 'waiting' };
+  await h.changed('/p');
+  assert.equal(h.host.querySelector('.conversation-approval'), null);
+  assert.deepEqual([h.host.querySelector('.pc-said').textContent, h.host.querySelector('.pc-work').textContent], ['I shorten <b>it. All right?', '']);
+  const given = [];
+  h.window.api.projectCheck.answer = async (p, a) => { given.push(JSON.parse(JSON.stringify(a))); return { ok: true }; };
+  const field = () => h.host.querySelector('[data-answer="reply"]');
+  field().value = 'Yes';
+  field().dispatchEvent(new h.window.Event('input'));
+  field().dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Enter' }));
+  await settle();
+  assert.deepEqual([given, field().value], [[{ text: 'Yes', to: 7 }], '']);
+  field().value = 'half';
+  field().dispatchEvent(new h.window.Event('input'));
+  await h.changed('/p');
+  assert.equal(field().value, 'half');
+  h.activity = { ...h.activity, turn: 8 };
+  await h.changed('/p');
+  assert.equal(field().value, '', 'the next question starts empty');
+});
+
+test('a result is discarded after a question, and the page starts over with the same choice', async () => {
+  const h = await setup({ ...RUN, state: 'applying', accepted: ['F1'] });
+  assert.equal(h.button('Discard the result'), undefined, 'not while it is under way');
+  h.run = { ...RUN, at: 2 };
+  await h.changed('/p');
+  h.calls.length = 0;
+  const press = (text) => { h.button(text).focus(); h.button(text).click(); };
+  press('Discard the result');
+  assert.match(h.host.querySelector('.pc-ask').textContent, /Gone then: the findings, the defects that were not filed\. The project's files stay as they are now\./);
+  press('Keep it');
+  assert.deepEqual([h.host.querySelector('.pc-question').textContent, h.document.activeElement.dataset.action], ['Keep?', 'discard']);
+  press('Discard the result');
+  const go = h.host.querySelector('[data-action="discard-go"]');
+  h.slow = 10; // the notice and the answer cross
+  go.focus();
+  go.click();
+  for (let i = 0; i < 100 && h.document.activeElement.dataset.action !== 'start'; i++) await new Promise((res) => setTimeout(res, 20));
+  assert.deepEqual(h.calls, [['discard', '/p']]);
+  assert.equal(h.host.querySelector('.pc-finding'), null);
+  assert.equal(h.document.activeElement.dataset.action, 'start');
+  assert.equal(h.host.querySelector('.pc-start').tagName, 'DIV', 'unfolded, in the place of the result');
+  assert.deepEqual([...h.host.querySelectorAll('[data-area]')].filter((a) => a.checked).map((a) => a.dataset.area), ['size', 'process']);
+  assert.equal(h.host.querySelector('[data-action="issues"]').checked, false);
 });
 
 test('findings that arrive on the open page are ticked; by the recommendations no answer is asked for', async () => {
@@ -281,8 +420,8 @@ test('what changed is listed with its change and the way back; a file changed si
 
 test('defects are offered once at the end, the severe ones ticked', async () => {
   const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: 'cut' }], before: [{ key: 'a', label: 'A', always: 1000 }], after: [{ key: 'a', label: 'A', always: 900 }] });
-  assert.match(h.host.textContent, /1 finding applied, 0 skipped\. Nothing was committed\..*10 % less text in every session of A.*Before≈ 1,000After≈ 900/);
-  assert.deepEqual(titles(h), ['What was done', 'Not accepted', 'Outside the project', 'Possible defects found on the way']);
+  assert.match(h.host.textContent, /1 finding applied, 0 skipped\. Nothing was committed\./);
+  assert.deepEqual(titles(h), ['What was done', 'What changed', 'Not accepted', 'Outside the project', 'Possible defects found on the way']);
   assert.equal(h.host.querySelector('[data-action="apply"]'), null);
   assert.deepEqual([...h.host.querySelectorAll('.pc-other input')].map((c) => c.checked), [true, false]);
   h.button('File 1 defect').click();
@@ -333,8 +472,7 @@ test('switching to another project during a start leaves its page usable and is 
   let go;
   h.window.api.projectCheck.prepare = () => new Promise((r) => { go = r; });
   h.button('Start check').click();
-  h.host.replaceWith(h.window.openCheckRun({ path: '/q', label: 'Q' }));
-  h.host = h.document.querySelector('.pc-run');
+  h.show('/q');
   await settle();
   go({ ok: true, prompt: 'P', options: {} });
   await settle();
@@ -345,8 +483,7 @@ test('switching to another project during a start leaves its page usable and is 
 test('two notices before the page has read its first state do no harm', async () => {
   const h = await setup(RUN);
   Object.defineProperty(h.window.HTMLElement.prototype, 'offsetParent', { get() { return this.parentNode; } });
-  h.host.replaceWith(h.window.openCheckRun({ path: '/p', label: 'P' }));
-  h.host = h.document.querySelector('.pc-run');
+  h.show('/p');
   const answers = [];
   h.window.api.projectCheck.state = () => new Promise((r) => { answers.push(() => r({ ok: true, target: TARGET, run: RUN })); });
   const [first, second] = [h.changed('/p'), h.changed('/p')];
@@ -363,8 +500,114 @@ test('no findings is said, a refusal too, and a report elsewhere brings a notice
   h.window.api.projectCheck.prepare = async () => ({ ok: false, reason: 'No.' });
   h.button('Check again').click();
   await settle();
-  assert.equal(h.host.querySelector('[role="alert"]').textContent, 'No.');
+  assert.equal(h.document.querySelector('[role="alert"]').textContent, 'No.');
   h.run = RUN;
   await h.changed('/q');
   assert.deepEqual(h.calls.at(-1), ['toast', 'Project check · /q: 3 findings.']);
+});
+
+test('a run that did not finish says so, and nothing is taken for done', async () => {
+  const tried = (f) => (f.id === 'F3' ? f : { ...f, tried: { how: 'unsure' } });
+  const h = await setup({ ...RUN, state: 'stopped', accepted: ['F1', 'F2'], findings: RUN.findings.map(tried) });
+  const text = () => h.document.body.textContent;
+  assert.match(text(), /This run did not finish\. The session stopped before it said what became of the 2 findings you picked: some may be done/);
+  assert.ok(h.document.querySelector('.pc-run-head.pc-ask'), 'it stands out');
+  assert.match(h.host.steps.querySelector('[aria-current]').textContent, /Not finished/);
+  assert.match(text(), /Picked, but not confirmed/);
+  assert.match(text(), /The app knows of no changed file/);
+  assert.equal(h.document.querySelectorAll('.pc-finding input:checked').length, 0, 'none is ticked by itself');
+  assert.doesNotMatch(text(), /What was done/);
+
+  h.run = { ...RUN, state: 'stopped', findings: [], other: [] };
+  h.changed('/p');
+  await settle();
+  assert.match(text(), /The check did not finish\. .* no result, and nothing was changed/);
+  assert.equal(h.button('Keep the changes'), undefined);
+
+  h.run = { ...h.run, at: 9 };
+  h.show('/q');
+  await settle();
+  h.calls.length = 0;
+  h.changed('/p');
+  h.changed('/p');
+  await settle();
+  assert.deepEqual(h.calls.filter(([n]) => n === 'toast'), [['toast', 'Project check · /p: did not finish.']], 'said once');
+});
+
+test('the changes are kept after a look at what that means; what the session left open is the user\'s to say', async () => {
+  const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: 'ok' }], other: [] });
+  const of = (id, more) => ({ id, changed: [], back: [], lost: [], ...more });
+  h.changes = { files: [{ id: 'c1', name: 'A.md', kind: 'changed', state: 'applied' }], lost: ['B.md'], touched: [of('F1', { changed: ['A.md'] }), of('F2', { lost: ['B.md'] })] };
+  h.changed('/p');
+  await settle();
+  const text = () => h.document.body.textContent;
+  h.pending = true;
+  h.changed('/p');
+  await settle();
+  assert.equal(h.button('Keep the changes'), undefined, 'not while the app still notes them');
+  h.pending = false;
+  h.changed('/p');
+  await settle();
+  h.button('Keep the changes').click();
+  assert.match(text(), /1 finding is done and leaves the list, 1 stays open to be ticked again\. After this the files cannot be taken back here/);
+  assert.equal(h.calls.some(([n]) => n === 'keep'), false, 'asked first');
+  const { touched } = h.changes;
+  h.changes = { ...h.changes, touched: [of('F1', { back: ['A.md'] })] };
+  h.changed('/p');
+  await settle();
+  assert.match(text(), /0 findings are done and leave the list, 2 stay open to be ticked again\. A finding whose file you took back stays open/);
+  h.changes = { ...h.changes, touched };
+  h.changed('/p');
+  await settle();
+  h.document.querySelector('[data-action="keep-not"]').click();
+  assert.equal(h.document.querySelector('[data-action="keep-go"]'), null);
+
+  h.run = { ...RUN, state: 'stopped', accepted: ['F1', 'F2'], other: [], findings: RUN.findings.map((f) => (f.id === 'F3' ? f : { ...f, tried: { how: 'unsure' } })) };
+  h.changed('/p');
+  await settle();
+  h.button('Keep the changes').click();
+  const ticks = [...h.document.querySelectorAll('.pc-changes .pc-ask input')];
+  assert.deepEqual(ticks.map((t) => [t.dataset.id, t.checked]), [['keep-F1', false], ['keep-F2', false]], 'the app does not guess');
+  assert.deepEqual([...h.document.querySelectorAll('.pc-changes .pc-row .pc-hint')].map((e) => e.textContent), ['Changed: A.md', 'Changed, or possibly so: B.md']);
+  ticks[0].click();
+  assert.match(text(), /1 finding is done and leaves the list, 1 stays open/);
+  h.run = { ...RUN, closed: [{ id: 'F1', title: 'Plans' }], other: [], findings: [{ ...RUN.findings[1], tried: { how: 'unsure' } }, RUN.findings[2]] };
+  h.changes = null;
+  h.document.querySelector('[data-action="keep-go"]').click();
+  await settle();
+  assert.deepEqual(h.calls.filter(([n]) => n === 'keep'), [['keep', '/p', { done: ['F1'] }]]);
+  assert.match(text(), /1 done, 1 still open\. Tick what you want/);
+  assert.match(text(), /Not confirmed/);
+  assert.match(h.host.steps.querySelector('[aria-current]').textContent, /Your pick/);
+  assert.equal(h.document.querySelectorAll('.pc-finding input:checked').length, 0);
+  assert.match(h.document.querySelector('[data-action="closed"]').textContent, /1 done/);
+
+  h.run = { ...h.run, closed: [{ id: 'F1', title: 'Plans' }, { id: 'F2', title: 'p' }], findings: [] };
+  h.changed('/p');
+  await settle();
+  assert.match(text(), /2 findings are done\. Nothing is left open/);
+  assert.equal(h.host.steps.querySelectorAll('.pc-step-done').length, 4);
+});
+
+test('every round starts with nothing ticked and a closed panel; a refused one keeps the ticks', async () => {
+  const open = { ...RUN, other: [], at: 5, closed: [{ id: 'F9', title: 'x' }], round: 1, findings: RUN.findings.map((f) => (f.id === 'F1' ? { ...f, tried: { how: 'unsure' } } : f)) };
+  const h = await setup(open);
+  const show = async (run) => { h.run = run; h.changed('/p'); await settle(); };
+  const ticked = () => [...h.document.querySelectorAll('.pc-finding input:checked')].map((b) => b.dataset.id);
+  assert.deepEqual(ticked(), []);
+  h.document.querySelector('.pc-finding [data-id="F1"]').click();
+  const applying = { ...open, state: 'applying', accepted: ['F1'], round: 2 };
+  await show(applying);
+  await show(open);
+  assert.deepEqual(ticked(), ['F1'], 'the session did not take it');
+  await show(applying);
+  h.calls.length = 0;
+  await show({ ...applying, state: 'stopped' });
+  assert.deepEqual(ticked(), []);
+  h.button('Go on with the findings').click();
+  await show({ ...applying, round: 3 });
+  await show({ ...applying, state: 'stopped', round: 3 });
+  assert.equal(h.document.querySelector('[data-action="keep-go"]'), null, 'opened by the user alone');
+  await show(open);
+  assert.deepEqual(h.calls.filter(([n]) => n === 'toast').map(([, m]) => m), ['Project check · /p: did not finish.', 'Project check · /p: did not finish.'], 'once a round, and none for what the user kept');
 });

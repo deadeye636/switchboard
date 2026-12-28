@@ -1,5 +1,5 @@
 'use strict';
-// The search in the official MCP Registry behind the global settings' "MCP servers" category (#790, spec 38).
+// The search in the official MCP Registry behind the global settings' Marketplace (#790, spec 38).
 //
 // One fixed host over https, one GET, made only when the user presses Search (D4). The search term is the one
 // variable part of the request and the only thing that leaves the machine. Everything that comes back is

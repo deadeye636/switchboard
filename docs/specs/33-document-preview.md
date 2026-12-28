@@ -68,7 +68,7 @@ What the stampers decide per kind:
 - **Codex in the terminal, Hermes, agy** do not stamp. They have no transcript normaliser in the shape the viewer reads;
   their images stay inline as before. The card is emitted only where a backend stamps.
 
-The two rpc contract additions this needs are in `.claude/rules/backends.md`: the core hands the decoder its
+The two rpc contract additions this needs are in `.claude/rules/backends-native.md`: the core hands the decoder its
 session's cwd (`createDecoder({ cwd })`) and `entriesFromMessages(res, { cwd })`.
 
 ## The per-session registry and the narrow open IPC

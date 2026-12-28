@@ -48,6 +48,11 @@ contextBridge.exposeInMainWorld('api', {
     changes: (projectPath) => ipcRenderer.invoke('project-check-changes', projectPath),
     diff: (projectPath, id) => ipcRenderer.invoke('project-check-diff', projectPath, id),
     take: (projectPath, choice) => ipcRenderer.invoke('project-check-take', projectPath, choice),
+    activity: (projectPath, known) => ipcRenderer.invoke('project-check-activity', projectPath, known),
+    answer: (projectPath, answer) => ipcRenderer.invoke('project-check-answer', projectPath, answer),
+    stop: (projectPath) => ipcRenderer.invoke('project-check-stop', projectPath),
+    keep: (projectPath, choice) => ipcRenderer.invoke('project-check-keep', projectPath, choice),
+    discard: (projectPath) => ipcRenderer.invoke('project-check-discard', projectPath),
     onChanged: (callback) => { ipcRenderer.on('project-check-changed', (_event, projectPath) => callback(projectPath)); },
   },
   // #823 T10: a project's `.work-files/` on the Instructions page, by id (read-only; Delete is the only write).

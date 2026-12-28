@@ -47,7 +47,7 @@ const DOCS = [
   ['how long may a review run before it is stopped', ['docs/specs/39-review-tool.md']],
   ['why is the -shm file of a WAL database not watched', [`${RULES}main-process.md`, `${RULES}backends.md`, 'docs/specs/11-performance.md']],
   ['which SSH settings are dropped when settings are imported', ['docs/specs/53-ssh-hosts.md', 'docs/settings-reference.md']],
-  ['byte order mark in the CSV export of the stats page', ['docs/specs/48-stats-page.md', `${RULES}main-process.md`]],
+  ['byte order mark in the CSV export of the stats page', ['docs/specs/48-stats-page.md']],
   ['when does the MCP catalog show a server as installed', ['docs/specs/38-mcp-addon-catalog.md']],
   ['how does a session get access to another project', ['docs/specs/51-cross-project-mcp.md']],
   ['which renderer is used when two panes are visible', [`${RULES}renderer.md`, 'docs/specs/16-panes-mode.md']],
@@ -62,7 +62,7 @@ const DOCS = [
   ['what does the worktree of a writing task allow', ['docs/specs/41-task-sessions.md']],
   ['how to compare the fork with the upstream repository', ['docs/ai/fork-and-porting.md']],
   ['which steps does a release need', ['docs/ai/release.md', 'dot-claude/commands/release.md']],
-  ['how does the flow export split a PDF into pages', ['docs/specs/46-session-flow.md', `${RULES}main-process.md`]],
+  ['how does the flow export split a PDF into pages', ['docs/specs/46-session-flow.md']],
 ];
 
 const args = process.argv.slice(2);

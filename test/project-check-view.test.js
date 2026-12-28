@@ -132,27 +132,35 @@ test('the page shows one CLI at a time: its totals, limits first, its references
   assert.doesNotMatch(viewer.querySelector('.pc-notes').textContent, /not listed/, 'what was left out of A is not said of B');
 });
 
-test('the judging half stands below the totals, and above them once there is something to decide', async () => {
+test('the parts keep one order, and the cards say what the run says about their figures', async () => {
   const h = setup();
   const part = h.document.createElement('section');
   part.innerHTML = '<button></button>';
   part.steps = h.document.createElement('ol');
+  part.again = h.document.createElement('div');
   Object.assign(h.window, { openCheckRun: () => part });
   h.window.api.measureProject = async () => ANSWER;
   await h.window.openProjectCheck('/p/one', 'One');
-  const cards = h.document.querySelector('.pc-clis');
   assert.ok(h.document.querySelector('.tv-header').contains(part.steps));
-  assert.equal(cards.nextElementSibling, part);
+  const cards = () => h.document.querySelector('.pc-clis');
+  const order = () => [...h.document.querySelector('.pc-body').children].map((el) => (el === part ? 'run' : el === part.again ? 'again' : el.className));
+  const fixed = ['pc-clis', 'run', 'pc-checks', 'pc-section', 'pc-section', 'again', 'pc-notes'];
+  assert.deepEqual(order().map((c) => c.split(' ')[0]), fixed);
   part.firstChild.focus();
-  const tell = (leads) => { part.dataset.leads = leads; part.dispatchEvent(new h.window.CustomEvent('check-run-moves', { bubbles: true })); };
-  tell('true');
-  assert.equal(cards.previousElementSibling, part);
-  assert.equal(h.document.activeElement, part.firstChild, 'with the keyboard where it was');
+  const change = (key) => { const c = cards().querySelector(`[data-cli="${key}"] .pc-cli-change`); return c && c.textContent; };
+  const tell = (figures) => { part.figures = figures; part.dispatchEvent(new h.window.CustomEvent('check-run-figures', { bubbles: true })); };
+  tell({ compact: true, of: { a: { saved: 1200 } } });
+  assert.deepEqual([change('a'), change('b'), cards().classList.contains('pc-clis-compact')], ['≈ 1,200 less with the ticked findings', null, true]);
+  assert.equal(h.document.activeElement, part.firstChild, 'the keyboard stays');
   await h.window.measureProjectCheck();
-  assert.equal(h.document.querySelector('.pc-clis').previousElementSibling, part, 'and it stays there when it is measured again');
-  assert.equal(h.document.activeElement, part.firstChild, 'the keyboard too');
-  tell('false');
-  assert.equal(h.document.querySelector('.pc-clis').nextElementSibling, part);
+  assert.deepEqual(order().map((c) => c.split(' ')[0]), fixed, 'measured again');
+  assert.deepEqual([h.document.activeElement, change('a')], [part.firstChild, '≈ 1,200 less with the ticked findings']);
+  cards().querySelector('[data-cli="b"]').focus();
+  tell({ compact: true, of: { a: { was: 1000, is: 900 }, b: { was: 0, is: 300 } } });
+  assert.deepEqual([change('a'), change('b')], ['10 % less than before the check (≈ 1,000, then ≈ 900)', '≈ 300 more than before the check']);
+  assert.equal(h.document.activeElement.dataset.cli, 'b');
+  tell({ compact: false, of: { a: { was: 1000, is: 1001 } } });
+  assert.match(change('a'), /^Under 1 % more/);
 });
 
 test('a refusal is said, a failed call too, and a late answer of another project is dropped', async () => {

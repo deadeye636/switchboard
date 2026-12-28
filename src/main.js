@@ -755,7 +755,9 @@ checkRun.init({
   targets: () => require('./backends/review-targets').checkTargets(backends.list(), backends.launchableIds()),
   targetsOff: () => require('./backends/review-targets').checkTargetsOff(backends.list(), backends.launchableIds()),
   getSetting, setSetting, log,
-  agentRpc: { setMode: (...args) => agentRpc.setMode(...args), sendTurn: (...args) => agentRpc.sendTurn(...args), observe: (...args) => agentRpc.observe(...args) },
+  agentRpc: { setMode: (...args) => agentRpc.setMode(...args), sendTurn: (...args) => agentRpc.sendTurn(...args), observe: (...args) => agentRpc.observe(...args),
+    activityOf: (...args) => agentRpc.activityOf(...args), abortTurn: (...args) => agentRpc.abortTurn(...args),
+    answerAsk: (...args) => agentRpc.answerAsk(...args), dropHeld: (id, heldId) => agentRpc.heldAction(id, 'withdraw', heldId) },
   isRunning: (sessionId) => { const s = activeSessions.get(sessionId); return !!s && !s.exited; },
   notifyChanged: (projectPath) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('project-check-changed', projectPath); },
 });

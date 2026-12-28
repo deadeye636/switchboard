@@ -2,7 +2,7 @@
 //
 // A main-area view like Bookmarks and Tasks, opened from the project row's menu (shell/project-menu.js) and hosted as a pane
 // tab in panes mode (VIEW_KINDS in views/panes-view.js). It shows one answer of `window.api.measureProject` and measures again
-// on request; that starts no session and changes no file. Above it stands the judging half (views/project-check-run.js).
+// on request; that starts no session and changes no file. Between the totals and the details stands the judging half (views/project-check-run.js).
 //
 // The answer is main's (`src/app/project-check.js`): which files a CLI loads, the limits and the sentences about them come from
 // the backends. Nothing here names a CLI, a file or a number of theirs. Every text goes in with textContent, because names and
@@ -88,7 +88,23 @@
     return box;
   }
 
+  /** What the run says about this CLI's figure: what the ticked findings would save, or what applying them changed. */
+  function changeText(figure) {
+    if (!figure) return null;
+    if (figure.saved) return make('span', 'pc-cli-change', `${about(figure.saved)} less with the ticked findings`);
+    const less = figure.is < figure.was;
+    const share = Math.abs(((figure.is - figure.was) / figure.was) * 100);
+    const words = figure.was ? `${share < 1 ? 'Under 1' : Math.round(share)} % ${less ? 'less' : 'more'} than before the check (${about(figure.was)}, then ${about(figure.is)})`
+      : `${about(figure.is)} more than before the check`;
+    return make('span', `pc-cli-change${less ? '' : ' pc-cli-more'}`, words);
+  }
+
   function cliCard(entry) {
+    const figure = runPart && runPart.figures && runPart.figures.of[entry.cli.key];
+    const change = changeText(figure);
+    const saved = Math.min((figure && figure.saved) || 0, entry.totals.always);
+    const fromProject = Math.min(saved, entry.totals.project);
+    const fromGlobal = saved - fromProject;
     const on = entry.cli.key === shownCli;
     const card = make('button', 'pc-cli');
     card.type = 'button';
@@ -98,7 +114,8 @@
       make('span', 'pc-cli-name', entry.cli.label),
       make('span', 'pc-cli-total', `${about(entry.totals.always)} tokens`),
       make('span', 'pc-cli-sub', 'in every session, before the first prompt'),
-      window.checkBar([[entry.totals.global, 'pc-part-global'], [entry.totals.project, 'pc-part-project']]),
+      window.checkBar([[entry.totals.global - fromGlobal, 'pc-part-global'], [entry.totals.project - fromProject, 'pc-part-project'], [saved, 'pc-part-saved']]),
+      ...(change ? [change] : []),
       keys([['pc-part-global', 'Global', entry.totals.global], ['pc-part-project', 'Project', entry.totals.project], ['', 'On demand up to', entry.totals.onDemand]]),
       ...(shareOf(entry) ? [make('span', 'pc-cli-sub', shareOf(entry))] : []),
     );
@@ -162,28 +179,25 @@
     return out;
   }
 
-  /**
-   * Where the judging half stands: under the totals while there is nothing to decide, above them as soon as there is. It says so in
-   * `data-leads` and with the event `check-run-moves`. Moved only when it stands wrong, because moving takes the focus.
-   */
-  function placeRun() {
-    const body = viewer.querySelector('.tv-body');
-    const cards = body && body.querySelector('.pc-clis');
-    if (!runPart || !cards) return;
-    const leads = runPart.dataset.leads === 'true';
-    if ((leads ? runPart.nextElementSibling : runPart.previousElementSibling) === cards) return;
-    const at = document.activeElement;
-    if (leads) cards.before(runPart); else cards.after(runPart);
-    if (at && runPart.contains(at)) at.focus({ preventScroll: true });
+  /** The cards alone, when the run has something else to say about their figures. */
+  function drawCards() {
+    const cards = viewer.querySelector('.pc-clis');
+    if (!cards) return;
+    const at = cards.contains(document.activeElement) ? document.activeElement.dataset.cli : null;
+    cards.classList.toggle('pc-clis-compact', !!(runPart && runPart.figures && runPart.figures.compact));
+    cards.replaceChildren(...answer.clis.map(cliCard));
+    if (at) [...cards.children].find((c) => c.dataset.cli === at)?.focus({ preventScroll: true });
   }
-  viewer.addEventListener('check-run-moves', placeRun);
+  viewer.addEventListener('check-run-figures', drawCards);
 
   function renderBody() {
     const body = viewer.querySelector('.tv-body');
-    // The judging half stays where it is: taking it out would take the keyboard from it.
-    const kept = answer.ok ? runPart : null;
-    for (const el of [...body.children]) if (el !== kept) el.remove();
-    if (kept && kept.parentNode !== body) body.appendChild(kept);
+    // The order never changes: the totals, the run, what was measured, the form for the next run, the notes. The run and its form stay in
+    // the page while the rest is drawn around them: taking them out would take the keyboard from them.
+    const again = runPart && runPart.again;
+    const kept = answer.ok ? [runPart, again].filter(Boolean) : [];
+    for (const el of [...body.children]) if (!kept.includes(el)) el.remove();
+    for (const el of kept) if (el.parentNode !== body) body.appendChild(el);
     if (!answer.ok) { body.appendChild(make('div', 'tv-empty', answer.reason || 'The project could not be measured.')); return; }
     const entry = answer.clis.find((c) => c.cli.key === shownCli) || answer.clis[0];
     if (entry) {
@@ -191,9 +205,9 @@
       const cards = make('div', 'pc-clis');
       cards.setAttribute('role', 'group');
       cards.setAttribute('aria-label', 'Show the files of');
-      cards.append(...answer.clis.map(cliCard));
-      body.appendChild(cards);
-      placeRun();
+      if (runPart) runPart.before(cards); else body.appendChild(cards);
+      drawCards();
+      const put = (el) => { if (again) again.before(el); else body.appendChild(el); };
 
       const sizes = sizeRows(entry.files);
       const refs = answer.references.filter((r) => r.clis.includes(shownCli));
@@ -206,10 +220,10 @@
           open: false, empty: 'No passage is repeated.', hint: 'Whether a repetition is intended is yours to judge.',
         }),
       );
-      body.appendChild(checks);
+      put(checks);
       for (const [scope, title] of [['project', 'Files of the project'], ['global', 'Global files']]) {
         const files = entry.files.filter((f) => f.scope === scope);
-        body.appendChild(section(`files-${scope}`, title, count(files.length, 'file', 'files'), fileRows(files), {
+        put(section(`files-${scope}`, title, count(files.length, 'file', 'files'), fileRows(files), {
           empty: 'None.', open: false, hint: scope === 'global' ? 'These load in every project. A change here affects all of them.' : '',
         }));
       }

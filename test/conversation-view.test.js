@@ -13,6 +13,7 @@ const { JSDOM } = require('jsdom');
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'conversation-view.js'), 'utf8');
 const COMPOSER_ACTIONS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'composer-actions.js'), 'utf8');
 const SHELL_STATUS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'shell-line-status.js'), 'utf8');
+const APPROVAL_CARD_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'approval-card.js'), 'utf8');
 
 // How a file is named in the text (#699) — the completion's own helper, taken on its own so the list the
 // completion opens stays out of these tests.
@@ -90,6 +91,7 @@ function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths
   ctx.richPasteImageBytes = richPaste.richPasteImageBytes;
   ctx.MAX_RICH_IMAGES = richPaste.MAX_RICH_IMAGES;
   vm.runInContext(SHELL_STATUS_SRC, ctx);
+  vm.runInContext(APPROVAL_CARD_SRC, ctx);
   vm.runInContext(SRC, ctx);
   const entry = vm.runInContext("createConversationEntry({ sessionId: 's1', projectPath: '/p' })", ctx);
   // On screen, as `showSession` leaves the view it shows: `.visible` is what the view asks (#723). A test of a

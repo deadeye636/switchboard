@@ -93,8 +93,8 @@ StatsFilter {
 
 ## Main-process side
 
-`src/app/stats.js` owns the page's IPC (reflex 4; the table in `.claude/rules/main-process.md` and the `WHERE_IT_GOES`
-string in `test/main-no-new-ipc.test.js` carry a row for it and one for `stats-export.js`). Its handlers, bound in
+`src/app/stats.js` owns the page's IPC (reflex 4; the `WHERE_IT_GOES` string in
+`test/main-no-new-ipc.test.js` carries a row for it and one for `stats-export.js`). Its handlers, bound in
 `src/preload.js`:
 
 | Handler | Purpose |

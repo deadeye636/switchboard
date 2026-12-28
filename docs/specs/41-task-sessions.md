@@ -344,7 +344,7 @@ stand-in client and session), `test/task-tools.test.js` (schemas, pass-through, 
   shows, is the first eight characters of the task id, and its branch `switchboard/task-<those>`; when those are taken,
   the whole id.
 - **Hide (E26, decided not to build, owner 2026-11-22).** Hiding a worktree with a running task was to be refused. That
-  contradicts the rule that `hideProject` has no live-session guard (`.claude/rules/backends.md`, #578: hiding is the
+  contradicts the rule that `hideProject` has no live-session guard (`.claude/rules/projects-and-servers.md`, #578: hiding is the
   way out every refusal names), so Hide stays as it is; a task that waits for an answer still reaches the user through
   the attention inbox, which a hidden worktree does not silence.
 - **The pill.** A task row carries the plain `Task` pill beside where a review carries `Review` (the review's classes plus

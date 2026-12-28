@@ -111,6 +111,7 @@
     "composer-completion.js",
     "composer-actions.js",
     "shell-line-status.js",
+    "approval-card.js",
     "branch-tree-dialog.js",
     "file-restore.js",
     "servers-dialog.js",

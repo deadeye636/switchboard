@@ -25,6 +25,9 @@
 // maps. An installed build never loaded it (`electron-is-dev`), which is why building while the INSTALLED
 // app runs was always fine. Its replacement since #665, `dev-reload.js`, watches `src/` only.
 //
+// NOT for `src/backends/file-store.js`, on purpose: a store walk that quietly returns fewer transcripts feeds a
+// reconcile that purges history it only failed to read (#197).
+//
 // The list itself is the plain answer to a second question the same defect asked: none of these
 // directories ever holds an agent file, a plan or a work file, and walking one costs a directory that
 // can hold a hundred thousand entries. It is a list of GENERATED output and FETCHED dependencies —

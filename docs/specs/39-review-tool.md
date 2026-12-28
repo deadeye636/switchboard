@@ -171,8 +171,8 @@ the answer is at most four times the cap for exotic text and close to 32 KB for 
 
 ### The runner: how the core does it
 
-A new module under `src/app/` (the review runner), Electron-free and db-free like `src/app/discovery-reader.js`
-(`.claude/rules/main-process.md` lists the pattern): a factory over plain dependencies, one runner per registration, handed
+A new module under `src/app/` (the review runner), Electron-free and db-free like `src/app/discovery-reader.js`:
+a factory over plain dependencies, one runner per registration, handed
 to the bridge as `entry.review` exactly as `entry.discovery` is. Module-level state is only a small registry of running
 reviews for the app-wide cap (O8). It names no backend. Rows below were verified on 2026-10-27.
 
