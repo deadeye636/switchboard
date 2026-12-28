@@ -46,7 +46,7 @@ const MSG = Object.freeze({
 let ctx = {};
 let stopped = false;
 let nextId = 1;
-const pool = new Map();   // root key -> { root, users: Set, worker, pending: Map<id, finish>, idle }
+const pool = new Map();   // root key -> { root, users: Set, worker, pending: Map<id, { finish, arm }>, idle }
 
 function init(context) {
   stop();
@@ -85,7 +85,7 @@ function endWorker(entry, code) {
   entry.worker = null;
   const open = [...entry.pending.values()];
   entry.pending.clear();
-  for (const finish of open) finish({ code });
+  for (const { finish } of open) finish({ code });
   if (!worker) return Promise.resolve();
   // Asked to end first, so it kills the program it waits for; ended from here when it does not answer.
   return new Promise((resolve) => {
@@ -107,10 +107,12 @@ function workerOf(entry) {
   // Late events of a worker already dropped belong to nobody.
   const gone = () => { if (entry.worker === worker) { debug('the worker ended on its own'); endWorker(entry, 'failed'); } };
   worker.on('message', (m) => {
-    const finish = m && entry.worker === worker && entry.pending.get(m.id);
-    if (!finish) return;
+    const call = m && entry.worker === worker && entry.pending.get(m.id);
+    if (!call) return;
     entry.pending.delete(m.id);
-    finish(m.failed || !m.result ? { code: 'failed' } : { result: m.result });
+    // An answer is a sign of life: the calls still waiting get their whole time from here.
+    for (const waiting of entry.pending.values()) waiting.arm();
+    call.finish(m.failed || !m.result ? { code: 'failed' } : { result: m.result });
   });
   worker.on('error', gone);
   worker.on('exit', gone);
@@ -132,9 +134,8 @@ function ask(entry, op, args) {
         if (entry.idle.unref) entry.idle.unref();
       }
     };
-    try {
-      const worker = workerOf(entry);
-      entry.pending.set(id, finish);
+    const arm = () => {
+      clearTimeout(timer);
       timer = setTimeout(() => {
         entry.pending.delete(id);
         debug('a request timed out');
@@ -142,6 +143,11 @@ function ask(entry, op, args) {
         finish({ code: 'timeout' });
       }, ctx.timeoutMs || TIMEOUT_MS);
       if (timer.unref) timer.unref();
+    };
+    try {
+      const worker = workerOf(entry);
+      entry.pending.set(id, { finish, arm });
+      arm();
       worker.postMessage({ id, op, args });
     } catch {
       entry.pending.delete(id);
@@ -188,24 +194,34 @@ function createDocsReader({ projectPath } = {}) {
   let entry = null;
   let released = false;
 
+  /** Leaves the pool entry; its worker ends with its last reader, open calls answered with `code`. */
+  function leave(code) {
+    const mine = entry;
+    entry = null;
+    if (!mine) return;
+    mine.users.delete(user);
+    if (mine.users.size) return;
+    if (pool.get(mine.key) === mine) pool.delete(mine.key);
+    endWorker(mine, code);
+  }
+
   async function call(op, args) {
     if (released || stopped) return refused('closed');
     if (typeof projectPath !== 'string' || !projectPath || !path.isAbsolute(projectPath)) return refused('noProject');
     if (foreign(projectPath)) return refused('network');
+    // Every time: a link in the folder's path may lead somewhere else by now.
+    const found = await resolveLinks(projectPath);
+    if (released || stopped) return refused('closed');
+    if (!found.path) return refused(found.code);
+    const key = process.platform === 'win32' ? found.path.toLowerCase() : found.path;
+    if (entry && entry.key !== key) leave('failed');
     if (!entry) {
-      const found = await resolveLinks(projectPath);
-      if (released || stopped) return refused('closed');
-      if (!found.path) return refused(found.code);
-      // A call that came in meanwhile may have joined already.
+      entry = pool.get(key);
       if (!entry) {
-        const key = process.platform === 'win32' ? found.path.toLowerCase() : found.path;
-        entry = pool.get(key);
-        if (!entry) {
-          entry = { key, root: found.path, users: new Set(), worker: null, pending: new Map(), idle: null };
-          pool.set(key, entry);
-        }
-        entry.users.add(user);
+        entry = { key, root: found.path, users: new Set(), worker: null, pending: new Map(), idle: null };
+        pool.set(key, entry);
       }
+      entry.users.add(user);
     }
     const { result, code } = await ask(entry, op, args);
     if (released || stopped) return refused('closed');
@@ -226,13 +242,7 @@ function createDocsReader({ projectPath } = {}) {
     release() {
       if (released) return;
       released = true;
-      const mine = entry;
-      entry = null;
-      if (!mine) return;
-      mine.users.delete(user);
-      if (mine.users.size) return;
-      if (pool.get(mine.key) === mine) pool.delete(mine.key);
-      endWorker(mine, 'closed');
+      leave('closed');
     },
   };
 }

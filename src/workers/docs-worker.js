@@ -4,8 +4,8 @@
 // memory. Nothing is written to disk and nothing is watched: every request first brings the index up to date by stat.
 //
 // The file system is read synchronously, the thread has one caller. The one program it starts (version control's file list) is
-// started asynchronously, so a hanging one does not keep the thread from being ended; requests run one after the other. A
-// message `{ end: true }` kills what still runs and ends the thread.
+// started asynchronously, so a hanging one does not keep the thread from being ended, and several repositories are listed at
+// once. Requests that wait together share one update. A message `{ end: true }` kills what still runs and ends the thread.
 //
 // CONTAINMENT: the root arrives with its links already resolved and checked against network shares (`src/app/docs-reader.js`).
 // A file is read only when it is in the list below, no part of it below the root is a link (checked with `lstat`, so a link
@@ -30,7 +30,9 @@ const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_SECTIONS = 20000;
 const MAX_FILE_SECTIONS = 2000;
-const MAX_NESTED_REPOS = 50;         // repositories inside a folder that is none
+const MAX_NESTED_REPOS = 50;         // repositories inside the project folder, at any depth
+const NESTED_PARALLEL = 4;            // of them listed at once
+const NESTED_BUDGET_MS = 4000;        // for all their lists; with LIST_TIMEOUT_MS below the reader's time limit
 const MAX_ANSWER_CHARS = 16000;       // one section, one outline
 const MAX_HITS = 5;
 const MAX_TITLE_CHARS = 200;
@@ -41,8 +43,8 @@ const MAX_QUERY_WORDS = 32;
 const MAX_WALK_ENTRIES = 50000;
 const MAX_WALK_DEPTH = 12;
 const LIST_TIMEOUT_MS = 10000;
-const LIST_MAX_BYTES = 8 * 1024 * 1024;
-const LIMITS = Object.freeze({ maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES, maxSections: MAX_SECTIONS, maxFileSections: MAX_FILE_SECTIONS, maxNestedRepos: MAX_NESTED_REPOS, maxAnswerChars: MAX_ANSWER_CHARS, maxWalkEntries: MAX_WALK_ENTRIES });
+const LIST_MAX_BYTES = 32 * 1024 * 1024;   // every file of a repository is named, not only the Markdown ones
+const LIMITS = Object.freeze({ maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES, maxSections: MAX_SECTIONS, maxFileSections: MAX_FILE_SECTIONS, maxNestedRepos: MAX_NESTED_REPOS, nestedParallel: NESTED_PARALLEL, nestedBudgetMs: NESTED_BUDGET_MS, maxAnswerChars: MAX_ANSWER_CHARS, maxWalkEntries: MAX_WALK_ENTRIES });
 
 const STOP_WORDS = new Set(('a an and are as at be but by can do does for from has have how i if in into is it its may of on or '
   + 'should so than that the their then there these they this to was we what when where which who why will with would you your').split(' '));
@@ -129,15 +131,26 @@ function matchQuery(query) {
 
 // --- the file list ------------------------------------------------------------------------------------
 
-/** What version control lists below `cwd`, as project-relative Markdown paths. `running` holds the child while it runs. */
-function versionedFiles(provider, cwd, running) {
+/**
+ * What version control lists below `cwd`: `{ files, repos }`, both relative to it, the Markdown files and the folders that are
+ * repositories with a list of their own. `running` holds the child while it runs.
+ */
+function versionedList(provider, cwd, running, timeout = LIST_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const child = execFile(provider.bin, provider.listFilesArgs({ extensions: EXTENSIONS }),
-      { cwd, timeout: LIST_TIMEOUT_MS, maxBuffer: LIST_MAX_BYTES, encoding: 'utf8', windowsHide: true },
+    const child = execFile(provider.bin, provider.listFilesArgs(),
+      { cwd, timeout, maxBuffer: LIST_MAX_BYTES, encoding: 'utf8', windowsHide: true },
       (err, stdout) => {
         running.delete(child);
-        if (err) reject(new Error('the file list could not be read'));
-        else resolve([...new Set(String(stdout).split('\0').filter((f) => f && isMarkdown(f)))]);
+        if (err) return reject(new Error('the file list could not be read'));
+        const files = new Set();
+        const repos = new Set();
+        for (const line of String(stdout).split('\0')) {
+          if (!line) continue;
+          const { file, repo } = provider.parseListEntry(line);
+          if (repo) repos.add(repo);
+          else if (isMarkdown(file)) files.add(file);
+        }
+        resolve({ files: [...files], repos: [...repos].sort() });
       });
     running.add(child);
     closeProbeStdin(child);
@@ -147,31 +160,71 @@ function versionedFiles(provider, cwd, running) {
 /** The directory names that make a folder a repository, one per provider. */
 const markers = () => vcs.list().map((p) => p.marker).filter(Boolean);
 
+/** The folder `rel` below `root` when it is there and reached through no link: true, false (a link, or no look), null (gone). */
+function plainFolder(root, rel) {
+  let at = root;
+  for (const part of rel.split('/')) {
+    if (!part || part === '.' || part === '..' || isAsarArchive(part)) return false;
+    at = path.join(at, part);
+    let st;
+    try { st = fs.lstatSync(at); } catch (err) { return gone(err) ? null : false; }
+    if (st.isSymbolicLink()) return false;
+    if (!st.isDirectory()) return null;
+  }
+  return true;
+}
+
+/**
+ * The Markdown files of the repositories in `queue` (folders below `root`), and of those inside them, each through its own
+ * version control, so what it ignores stays unread. A few are listed at once, under one time limit. What is past a bound,
+ * reached through a link, configured to open a network path or cannot answer is counted in `count.reposLeftOut`.
+ */
+async function readNested(root, queue, limits, running, files, count) {
+  const deadline = Date.now() + limits.nestedBudgetMs;
+  let taken = 0;
+  const one = async (rel) => {
+    const plain = plainFolder(root, rel);
+    if (plain === null) return;
+    if (!plain) throw new Error('reached through a link');
+    const dir = path.join(root, rel);
+    const names = fs.readdirSync(dir);
+    const marker = names.find((n) => markers().includes(n.toLowerCase()));
+    // A submodule that was never checked out is an empty folder: there is nothing to read.
+    if (!marker && !names.length) return;
+    if (taken++ >= limits.maxNestedRepos) throw new Error('over the bound');
+    const provider = vcs.list().find((p) => marker && p.marker === marker.toLowerCase());
+    if (!provider || typeof provider.listFilesArgs !== 'function') throw new Error('no file list');
+    if (provider.configNamesNetwork(dir)) throw new Error('its configuration names a network path');
+    const left = deadline - Date.now();
+    if (left <= 0) throw new Error('out of time');
+    const list = await versionedList(provider, dir, running, Math.min(LIST_TIMEOUT_MS, left));
+    for (const f of list.files) files.push(`${rel}/${f}`);
+    for (const r of list.repos) queue.push(`${rel}/${r}`);
+  };
+  const active = new Set();
+  while (queue.length || active.size) {
+    while (queue.length && active.size < limits.nestedParallel) {
+      const job = one(queue.shift()).catch(() => { count.reposLeftOut++; }).finally(() => active.delete(job));
+      active.add(job);
+    }
+    if (active.size) await Promise.race(active);
+  }
+}
+
 /**
  * Without version control at the root: the Markdown files below it. No link is followed, generated folders are skipped. A
- * folder that is a repository is never walked: its own version control lists it, so what it ignores stays unread. Past the
- * bound, or when that list cannot be read, the folder is left out and counted.
+ * folder that is a repository is never walked: it is handed back in `repos`, for its own version control to list.
  */
-async function walk(root, limits, running) {
-  const out = [];
-  const count = { cut: false, unreadable: 0, reposLeftOut: 0 };
+function walk(root, limits) {
+  const files = [];
+  const repos = [];
+  const count = { cut: false, unreadable: 0 };
   const names = markers();
   let seen = 0;
-  let repos = 0;
-  const nested = async (dir, prefix, marker) => {
-    try {
-      if (repos++ >= limits.maxNestedRepos) throw new Error('over the bound');
-      fs.statSync(path.join(dir, marker));
-      const provider = vcs.detect(dir);
-      if (!provider || typeof provider.listFilesArgs !== 'function') throw new Error('no file list');
-      for (const f of await versionedFiles(provider, dir, running)) out.push(prefix + f);
-    } catch { count.reposLeftOut++; }
-  };
-  const visit = async (dir, prefix, depth) => {
+  const visit = (dir, prefix, depth) => {
     let entries;
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { count.unreadable++; return; }
-    const marker = depth && entries.find((e) => names.includes(e.name.toLowerCase()));
-    if (marker) { await nested(dir, prefix, marker.name); return; }
+    if (depth && entries.some((e) => names.includes(e.name.toLowerCase()))) { repos.push(prefix.slice(0, -1)); return; }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
       if (++seen > limits.maxWalkEntries) { count.cut = true; return; }
@@ -179,12 +232,12 @@ async function walk(root, limits, running) {
       if (e.isDirectory()) {
         if (isBuildDir(e.name)) continue;
         if (depth >= MAX_WALK_DEPTH) { count.cut = true; continue; }
-        await visit(path.join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
-      } else if (e.isFile() && isMarkdown(e.name)) out.push(prefix + e.name);
+        visit(path.join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
+      } else if (e.isFile() && isMarkdown(e.name)) files.push(prefix + e.name);
     }
   };
-  await visit(root, '', 0);
-  return { files: out.sort(), ...count };
+  visit(root, '', 0);
+  return { files, repos, ...count };
 }
 
 /**
@@ -205,14 +258,19 @@ function assertNoRepository(root) {
 }
 
 /**
- * The project-relative paths ('/' separated) of its Markdown files: what version control knows or would add, else a walk.
- * Throws when version control is there and cannot answer: a walk would read what the project ignores.
+ * The project-relative paths ('/' separated) of its Markdown files: what version control knows or would add, else a walk, and
+ * in both cases what the repositories inside know. Throws when version control is there at the root and cannot answer: a walk
+ * would read what the project ignores.
  */
 async function listFiles(root, limits, running) {
   const provider = vcs.detect(root);
   if (!provider) assertNoRepository(root);
-  if (!provider || typeof provider.listFilesArgs !== 'function') return walk(root, limits, running);
-  return { files: (await versionedFiles(provider, root, running)).sort(), cut: false, unreadable: 0, reposLeftOut: 0 };
+  const list = !provider || typeof provider.listFilesArgs !== 'function'
+    ? walk(root, limits)
+    : { cut: false, unreadable: 0, ...await versionedList(provider, root, running) };
+  const count = { cut: list.cut, unreadable: list.unreadable, reposLeftOut: 0 };
+  await readNested(root, list.repos, limits, running, list.files, count);
+  return { files: list.files.sort(), ...count };
 }
 
 const gone = (err) => err.code === 'ENOENT' || err.code === 'ENOTDIR';
@@ -333,11 +391,34 @@ function createIndex(projectRoot, overrides) {
     notes = count;
   });
 
+  let closed = false;
   const sync = async () => {
+    if (closed) throw new Error('closed');
     // Its links are resolved by the caller already; this settles the spelling, and fails when the folder is gone.
     root = root || fs.realpathSync.native(projectRoot);
     if (!fs.statSync(root).isDirectory()) throw new Error('no project folder');
-    update(await listFiles(root, limits, running));
+    const listed = await listFiles(root, limits, running);
+    if (closed) throw new Error('closed');
+    try { update(listed); } catch (err) {
+      // The transaction is undone, the map beside it is not: start the next update from nothing.
+      db.exec('delete from s');
+      known.clear();
+      throw err;
+    }
+  };
+
+  // One update runs at a time. Whoever asks while it runs gets the next one, together with all others who wait.
+  let current = Promise.resolve();
+  let next = null;
+  const fresh = () => {
+    if (!next) {
+      next = current.catch(() => {}).then(() => {
+        next = null;
+        current = sync();
+        return current;
+      });
+    }
+    return next;
   };
 
   /** A requested path to the listed one. Windows names a file without regard to case. */
@@ -395,10 +476,11 @@ function createIndex(projectRoot, overrides) {
   return {
     async handle(op, args) {
       if (!Object.prototype.hasOwnProperty.call(ops, op)) throw new Error('unknown request');
-      await sync();
+      await fresh();
       return { ...ops[op](args || {}), notes };
     },
     close() {
+      closed = true;
       for (const child of running) child.kill();
       running.clear();
       db.close();
@@ -409,11 +491,6 @@ function createIndex(projectRoot, overrides) {
 if (!isMainThread && parentPort && workerData && typeof workerData.docsRoot === 'string') {
   let index = null;
   let ended = false;
-  let queue = Promise.resolve();
-  const drop = () => {
-    try { if (index) index.close(); } catch { /* already closed */ }
-    index = null;
-  };
   const answer = async (m) => {
     if (ended) return;
     try {
@@ -421,8 +498,7 @@ if (!isMainThread && parentPort && workerData && typeof workerData.docsRoot === 
       const result = await index.handle(m.op, m.args);
       if (!ended) parentPort.postMessage({ id: m.id, result });
     } catch {
-      // The index may be half updated: the next request builds it new. A raw message may carry a path, so none is passed on.
-      drop();
+      // A raw message may carry a path, so none is passed on.
       if (!ended) parentPort.postMessage({ id: m.id, failed: true });
     }
   };
@@ -430,11 +506,11 @@ if (!isMainThread && parentPort && workerData && typeof workerData.docsRoot === 
     if (!m || typeof m !== 'object') return;
     if (m.end) {
       ended = true;
-      drop();
+      try { if (index) index.close(); } catch { /* already closed */ }
       parentPort.close();
       return;
     }
-    queue = queue.then(() => answer(m));
+    answer(m);
   });
 }
 

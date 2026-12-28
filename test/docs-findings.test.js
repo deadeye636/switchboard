@@ -18,7 +18,8 @@ const WORKER = path.join(__dirname, '..', 'src', 'workers', 'docs-worker.js');
 
 function folder(t, files = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-findings-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // A killed child can hold its working folder for a moment (EPERM on Windows).
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
   return dir;
 }
@@ -153,16 +154,21 @@ test('F4: sixteen files full of short headings do not end the worker', async (t)
 // --- F5: check, then read ---
 
 test('F5: a file swapped between the check and the read is not read', async (t) => {
-  const dir = folder(t, { 'a.md': '# yak\n' });
+  const dir = folder(t, { 'a.md': '# yak, and a heading longer than the other file\n' });
   const outside = folder(t, { 'o.md': '# okapi secret\n' });
   const file = path.join(fs.realpathSync.native(dir), 'a.md');
-  const real = fs.lstatSync;
-  t.mock.method(fs, 'lstatSync', (p, ...rest) => {
-    const st = real.call(fs, p, ...rest);
-    if (p === file) { fs.rmSync(file); fs.linkSync(path.join(outside, 'o.md'), file); }
-    return st;
+  const openSync = fs.openSync;
+  let swapped = false;
+  t.mock.method(fs, 'openSync', (p, ...rest) => {
+    if (p === file && !swapped) {
+      swapped = true;
+      fs.rmSync(file);
+      fs.linkSync(path.join(outside, 'o.md'), file);
+    }
+    return openSync.call(fs, p, ...rest);
   });
   const res = await search(index(t, dir), 'okapi');
+  assert.equal(swapped, true);
   assert.deepEqual(res.hits, []);
   assert.equal(res.notes.unreadable, 1);
 });
@@ -291,4 +297,145 @@ test('the teardown ends the documentation workers before the database closes, an
   assert.ok(called.indexOf('stopDocsReader') >= 0 && called.indexOf('stopDocsReader') < called.indexOf('closeDb'), called.join(' '));
   const main = stripComments(fs.readFileSync(path.join(__dirname, '..', 'src', 'main.js'), 'utf8'));
   assert.match(main, /stopDocsReader: \(\) => docsReader\.stop\(\)/);
+});
+
+// --- G1: repositories inside a repository ---
+
+const commit = (dir) => execFileSync(git.bin, ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', 'commit', '-q', '-m', 'x'], { cwd: dir, stdio: 'ignore' });
+const add = (dir, rel) => execFileSync(git.bin, ['-c', 'advice.addEmbeddedRepo=false', 'add', rel], { cwd: dir, stdio: 'ignore' });
+function repo(dir, files) {
+  for (const [rel, text] of Object.entries(files)) write(dir, rel, text);
+  gitInit(dir);
+  add(dir, '.');
+  commit(dir);
+}
+/** A superproject whose documents are all in other repositories: a gitlink (with one inside it), an untracked one, an ignored one. */
+function superproject(t) {
+  const dir = folder(t);
+  gitInit(dir);
+  write(dir, '.gitignore', 'trees/\n');
+  repo(path.join(dir, 'sub', 'deep'), { 'd.md': '# yak\n' });
+  repo(path.join(dir, 'sub'), { '.gitignore': 'secret.md\n', 's.md': '# yak\n', 'secret.md': '# yak\n' });
+  add(dir, 'sub');
+  repo(path.join(dir, 'loose'), { 'l.md': '# yak\n' });
+  repo(path.join(dir, 'trees', 'one'), { 'w.md': '# yak\n' });
+  return dir;
+}
+
+test('G1: documents of a submodule and of an untracked inner repository are searched, an ignored one stays out', async (t) => {
+  const res = await search(index(t, superproject(t)), 'yak');
+  assert.deepEqual(res.hits.map((h) => h.file).sort(), ['loose/l.md', 'sub/deep/d.md', 'sub/s.md']);
+  assert.equal(res.notes.reposLeftOut, 0);
+});
+
+test('G1: an inner repository past the bound or behind a link is counted; an empty submodule folder is not', async (t) => {
+  const dir = superproject(t);
+  let res = await search(index(t, dir, { maxNestedRepos: 1 }), 'yak');
+  assert.equal(res.notes.reposLeftOut, 1);
+  fs.rmSync(path.join(dir, 'sub'), { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, 'sub'));
+  res = await search(index(t, dir), 'yak');
+  assert.deepEqual([res.hits.map((h) => h.file), res.notes.reposLeftOut], [['loose/l.md'], 0]);
+  fs.rmdirSync(path.join(dir, 'sub'));
+  fs.symlinkSync(path.join(dir, 'trees'), path.join(dir, 'sub'), 'junction');
+  res = await search(index(t, dir), 'yak');
+  assert.ok(!res.hits.some((h) => h.file.startsWith('sub/')));
+  assert.equal(res.notes.reposLeftOut, 1);
+});
+
+test('G1: the status line does not say "no Markdown files" when something was left out', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'panels', 'settings-panel.js'), 'utf8');
+  const fn = /function docsStatusText\(res\) \{[\s\S]*?\n  \}/.exec(src)[0];
+  const text = new Function(`${fn}; return docsStatusText;`)();
+  assert.equal(text({ ok: true, files: 0, notes: {} }), 'This project has no Markdown files.');
+  for (const notes of [{ reposLeftOut: 1 }, { unreadable: 1 }, { listCut: true }]) {
+    assert.match(text({ ok: true, files: 0, notes }), /^No Markdown file can be searched\. /);
+  }
+});
+
+// --- G2: many repositories ---
+
+function manyRepos(t, n) {
+  const dir = folder(t);
+  for (let i = 0; i < n; i++) {
+    write(dir, `r${i}/a.md`, '# yak\n');
+    gitInit(path.join(dir, `r${i}`));
+  }
+  return dir;
+}
+
+test('G2: nested lists run a few at a time, and what does not fit the time is counted', async (t) => {
+  const dir = manyRepos(t, 6);
+  const pause = 300;
+  t.mock.method(git, 'listFilesArgs', () => ['-c', `alias.x=!sleep ${pause / 1000}`, 'x']);
+  const from = Date.now();
+  const res = await search(index(t, dir, { nestedParallel: 6, nestedBudgetMs: 20000 }), 'yak');
+  assert.ok(Date.now() - from < 6 * pause, `${Date.now() - from} ms`);
+  assert.equal(res.notes.reposLeftOut, 0);
+  const late = await search(index(t, dir, { nestedParallel: 1, nestedBudgetMs: 1 }), 'yak');
+  assert.equal(late.notes.reposLeftOut, 6);
+  assert.ok(LIMITS.nestedParallel > 1 && LIMITS.nestedBudgetMs > 0);
+});
+
+test('G2: requests that wait together share one update', async (t) => {
+  const dir = folder(t, { 'a.md': '# yak\n' });
+  gitInit(dir);
+  const it = index(t, dir);
+  const listing = t.mock.method(git, 'listFilesArgs');
+  const all = await Promise.all(Array.from({ length: 6 }, () => search(it, 'yak')));
+  assert.ok(all.every((r) => r.hits.length === 1));
+  assert.ok(listing.mock.callCount() <= 2, `${listing.mock.callCount()} lists`);
+  write(dir, 'b.md', '# yak\n');
+  assert.equal((await search(it, 'yak')).hits.length, 2);
+});
+
+test('G2: a waiting call gets its time from the last answer of the worker', async (t) => {
+  setup(t, { timeoutMs: 600 }, "const { parentPort } = require('worker_threads'); let q = Promise.resolve(); parentPort.on('message', (m) => { if (m.end) return parentPort.close(); q = q.then(() => new Promise((r) => setTimeout(r, 250))).then(() => parentPort.postMessage({ id: m.id, result: { ok: true, hits: [] } })); })");
+  const docs = reader.createDocsReader({ projectPath: folder(t) });
+  const all = await Promise.all(Array.from({ length: 6 }, () => docs.search({ query: 'x' })));
+  assert.deepEqual(all.map((r) => r.ok), [true, true, true, true, true, true]);
+});
+
+// --- G3: a nested repository's config that names a network path ---
+
+test('G3: a nested repository whose config names a network path is not opened', async (t) => {
+  const bad = [
+    '[core]\n\texcludesFile = //host.invalid/share/x\n',
+    '[core]\n\tworktree = "\\\\\\\\host.invalid\\\\share"\n',
+    '[include]\n\tpath = \\\\\\\\host.invalid\\\\share\\\\c\n',
+    '[core] excludesfile = \\\n//host.invalid/share/x\n',
+    '[include]\n\tpath = other\n',
+  ];
+  const dir = manyRepos(t, bad.length + 1);
+  bad.forEach((text, i) => fs.appendFileSync(path.join(dir, `r${i}`, '.git', 'config'), text));
+  write(dir, 'gitdir/a.md', '# yak\n');
+  write(dir, 'gitdir/.git', 'gitdir: //host.invalid/share/x\n');
+  const listing = t.mock.method(git, 'listFilesArgs');
+  const res = await search(index(t, dir), 'yak');
+  assert.deepEqual(res.hits.map((h) => h.file), [`r${bad.length}/a.md`]);
+  assert.equal(res.notes.reposLeftOut, bad.length + 1);
+  assert.equal(listing.mock.callCount(), 1);
+});
+
+// --- G4: the project folder is looked at on every call ---
+
+test('G4: a project folder that now leads elsewhere gets another worker', async (t) => {
+  const one = folder(t, { 'one.md': '# yak\n' });
+  const two = folder(t, { 'two.md': '# yak\n' });
+  const link = path.join(folder(t), 'link');
+  fs.symlinkSync(one, link, 'junction');
+  const workers = setup(t);
+  const docs = reader.createDocsReader({ projectPath: link });
+  assert.deepEqual((await docs.search({ query: 'yak' })).hits.map((h) => h.file), ['one.md']);
+  fs.rmSync(link, { recursive: true, force: true });
+  fs.symlinkSync(two, link, 'junction');
+  assert.deepEqual((await docs.search({ query: 'yak' })).hits.map((h) => h.file), ['two.md']);
+  assert.equal(workers.length, 2);
+  await workers[0].ended;
+});
+
+// --- G5: the whole argument list ---
+
+test('G5: the file list is asked with these arguments and no others', () => {
+  assert.deepEqual(git.listFilesArgs(), ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--stage', '--cached', '--others', '--exclude-standard']);
 });

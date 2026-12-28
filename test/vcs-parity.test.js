@@ -294,6 +294,6 @@ for (const p of providers) {
   test(`${p.id}: listFilesArgs is a hook or null`, () => {
     assert.ok(p.listFilesArgs === null || typeof p.listFilesArgs === 'function');
     assert.ok(p.marker === null || (typeof p.marker === 'string' && p.marker));
-    if (p.listFilesArgs) assert.deepEqual(p.listFilesArgs({ extensions: ['.md'] }).slice(-2), ['--', ':(icase)*.md']);
+    if (p.listFilesArgs) assert.ok(typeof p.parseListEntry === 'function' && typeof p.configNamesNetwork === 'function' && p.marker);
   });
 }

@@ -70,7 +70,8 @@
     const also = (notes.unreadable > 0 ? ` ${notes.unreadable} could not be read.` : '')
       + (notes.reposLeftOut > 0 ? ` ${notes.reposLeftOut} ${notes.reposLeftOut === 1 ? 'repository' : 'repositories'} inside the folder left out.` : '');
     const cut = also + (notes.sectionsCut ? ' Not every section is searched.' : '') + (notes.listCut ? ' The folder was not walked completely.' : '');
-    if (!res.files && !out) return `This project has no Markdown files.${cut}`;
+    // "No Markdown files" only when nothing was left unlooked at.
+    if (!res.files && !out) return notes.unreadable > 0 || notes.reposLeftOut > 0 || notes.listCut ? `No Markdown file can be searched.${cut}` : 'This project has no Markdown files.';
     const why = reasons.length === 1 ? reasons[0][1] : reasons.map(([key, words]) => `${notes[key]} ${words}`).join(', ');
     return `${res.files} Markdown ${res.files === 1 ? 'file' : 'files'} can be searched${out ? `, ${out} left out (${why})` : ''}.${cut}`;
   }

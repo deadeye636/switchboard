@@ -16,6 +16,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { parseGitStatus } = require('./parse-git-status');
 const { parseNumstat, parseLog } = require('./parse-git-changes');
+const { networkShareOf } = require('../app/network-path');
 
 // Walk up from cwd to the nearest repository. `.git` may be a DIRECTORY (normal repo) or a FILE
 // (worktree / submodule: `gitdir: <path>`), so existence — not directory-ness — is the test (#277 H2).
@@ -134,11 +135,59 @@ function parse(raw, opts) {
   return parseGitStatus(raw, opts);
 }
 
-// Argv for the files with one of these extensions that git knows or would add, below `cwd`, NUL separated (#973).
-function listFilesArgs({ extensions = [] } = {}) {
+// Argv for everything git knows or would add below `cwd`, NUL separated (#973). `--stage` gives the mode, which tells a
+// submodule from a file; no pathspec, because one for file names would drop the folders that are repositories.
+function listFilesArgs() {
   // `core.fsmonitor` off: it names a program, and a repository found inside a project's folder brings its own config.
-  return ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
-    ...extensions.map((e) => `:(icase)*${e}`)];
+  return ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--stage', '--cached', '--others', '--exclude-standard'];
+}
+
+// One entry of that list: `{ file }`, or `{ repo }` for a folder with a list of its own (a submodule, mode 160000, or an
+// untracked repository, named with a trailing slash).
+function parseListEntry(entry) {
+  const staged = /^(\d{6}) [0-9a-f]+ \d\t/.exec(entry);
+  const name = staged ? entry.slice(staged[0].length) : entry;
+  if (staged && staged[1] === '160000') return { repo: name };
+  if (!staged && name.endsWith('/')) return { repo: name.slice(0, -1) };
+  return { file: name };
+}
+
+// Whether the configuration of the repository at `dir` makes git open a network path (`core.excludesFile`, `core.worktree`,
+// the `gitdir:` of a `.git` file, …). Read as text, bounded, before git runs there. Fails closed: true also for a config that
+// is a link, too large or unreadable, and for one that includes another file, which is not followed.
+const MAX_CONFIG_BYTES = 64 * 1024;
+function configNamesNetwork(dir) {
+  const read = (file) => {
+    let st;
+    try { st = fs.lstatSync(file); } catch (err) { if (err.code === 'ENOENT') return ''; throw err; }
+    if (!st.isFile() || st.size > MAX_CONFIG_BYTES) throw new Error('not a config file');
+    return fs.readFileSync(file, 'utf8');
+  };
+  try {
+    let gitDir = path.join(dir, '.git');
+    const st = fs.lstatSync(gitDir);
+    if (st.isSymbolicLink()) return true;
+    if (!st.isDirectory()) {
+      const to = /^gitdir:\s*(.+)$/m.exec(read(gitDir));
+      if (!to || networkShareOf(to[1].trim())) return true;
+      gitDir = path.resolve(dir, to[1].trim());
+    }
+    const common = read(path.join(gitDir, 'commondir')).trim();
+    if (common && networkShareOf(common)) return true;
+    const configs = [path.join(gitDir, 'config.worktree'), path.join(common ? path.resolve(gitDir, common) : gitDir, 'config')];
+    return configs.some((file) => read(file).replace(/\\\r?\n/g, '').split(/\r?\n/).some((raw) => {
+      let line = raw.trim();
+      if (!line || line[0] === '#' || line[0] === ';') return false;
+      if (/^\[\s*include/i.test(line)) return true;
+      line = line.replace(/^\[(?:"(?:\\.|[^"])*"|[^\]"])*\]/, '');
+      const eq = line.indexOf('=');
+      if (eq < 0) return false;
+      const value = line.slice(eq + 1).replace(/\\(.)|"/g, (_m, c) => c || '').trim();
+      return !!networkShareOf(value);
+    }));
+  } catch {
+    return true;
+  }
 }
 
 // Argv for a single file's diff (#285). Run with `cwd` = the repo. `staged` picks the index-vs-HEAD
@@ -418,6 +467,8 @@ module.exports = {
   statusArgs,
   worktreeStatusArgs,
   listFilesArgs,
+  parseListEntry,
+  configNamesNetwork,
   diffArgs,
   showArgs,
   // Session changes (#870). A provider without them answers null for each.
