@@ -2721,6 +2721,8 @@ spawn.init({
   createSsh: (scope) => sshService.forSession(scope),
   // #963: and what it may ask about its own context.
   createSessionContext: (scope) => sessionContext.forSession(scope),
+  // #973: and the reader of its project's documentation.
+  createDocsReader: (scope) => docsReader.createDocsReader(scope),
   // #964: and the project check it runs, when it was started as one.
   isCheckSession: (launch) => checkRun.isCheck(launch),
   createCheck: (scope) => checkRun.forSession(scope),

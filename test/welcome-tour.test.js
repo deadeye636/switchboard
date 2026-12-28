@@ -680,7 +680,7 @@ test('the tour writes down no real backend id or label', () => {
 
 test('the extra tools the CLIs pane calls off by default are off by default', () => {
   // The tour says it about every CLI, so every descriptor that offers one of them is read.
-  const ids = ['discoveryTools', 'reviewTools', 'taskTools', 'browserTools', 'sshTools', 'contextTools'];
+  const ids = ['discoveryTools', 'reviewTools', 'taskTools', 'browserTools', 'sshTools', 'contextTools', 'docsTools'];
   const fields = require('../src/backends').list().flatMap((b) => (b.configFields || []).filter((f) => ids.includes(f.id)));
   assert.deepStrictEqual([...new Set(fields.map((f) => f.id))].sort(), [...ids].sort(), 'each of them is still offered');
   assert.ok(fields.every((f) => f.default === false));

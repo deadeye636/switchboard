@@ -227,6 +227,24 @@ test('the context tools (#963): their object reaches the registration and is rel
   assert.equal(ctx.registered.length, 1);
 });
 
+test('the documentation tools (#973): their reader reads the folder the session runs in and is released with it', async () => {
+  const ctx = setup();
+  const built = [];
+  ctx.createDocsReader = (scope) => { const d = { scope, released: 0, release() { this.released++; } }; built.push(d); return d; };
+  spawn.init(ctx);
+  assert.equal((await open('cn-docs-1', { discoveryTools: false, docsTools: true })).ok, true);
+  const reg = ctx.registered.at(-1);
+  assert.deepEqual(reg.groups, ['docs']);
+  assert.equal(reg.docs, built[0]);
+  assert.equal(built[0].scope.projectPath, CWD);
+  fakePty.exit(0);
+  assert.equal(built[0].released, 1);
+
+  await open('cn-docs-2', { discoveryTools: false });
+  await open('cn-docs-3', { discoveryTools: false, docsTools: true, spawnedBy: 'parent-session' });
+  assert.equal(built.length, 1, 'neither without the option nor for a child');
+});
+
 test('a factory that answers null leaves the reader without access and the session starts', async () => {
   const ctx = setup();
   ctx.projectAccessFor = () => null;

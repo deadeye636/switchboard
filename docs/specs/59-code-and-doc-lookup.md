@@ -1,6 +1,6 @@
 # 59 — Code and documentation lookup for agents
 
-Issue #971. Status: **measured and decided** (O3); the core of the documentation tools is built, its launch switch is not (#973). Read first: spec 34 (the app's MCP server and its tool groups), spec 38
+Issue #971. Status: **measured and decided** (O3); the documentation tools are built, off by default (#973). Read first: spec 34 (the app's MCP server and its tool groups), spec 38
 (the catalog of external servers).
 
 An agent that can ask for a symbol, its callers or one section of a document does not have to read whole files. This spec holds what kinds of
@@ -119,6 +119,11 @@ worker.
 - A file reached through any link below the project root is not read, also when the link stays inside the project.
 - Only `#` headings start a section; an underlined heading does not.
 - With git but no usable list (git missing or failing) the tools answer with an error instead of walking the folder.
+- The switch is the launch option `docsTools` (claude, codex, agy, pi and their GUI drivers), with a global switch under Settings →
+  Switchboard tools. Off by default, no consent prompt: the tools only read, below the session's own folder. A session a review or task
+  started gets none, and neither does a project check.
+- The folder is the one the session is started in, so a session in a git worktree reads that checkout. A terminal session started with the
+  CLI's own worktree option moves itself after the start; until it is resumed the tools read the folder it was started in.
 
 ## Open
 

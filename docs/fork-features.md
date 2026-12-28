@@ -553,6 +553,10 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   value is not known. `requestCompaction` compacts a GUI session after the running turn and then sends a prompt the agent wrote for itself,
   marked as such. The setting `agentCompaction` is off, ask or automatic, global and per project. Clicked on the demo with Claude Haiku;
   Codex and Pi were tested against stand-ins only. Spec: [`specs/56-session-context.md`](specs/56-session-context.md).
+- **Documentation by section (#973)** — an opt-in `docsTools` launch option on Claude, Codex, agy and Pi, in the terminal and the GUI,
+  adds a `docs` group to the session's own MCP endpoint: `searchDocs` (at most five sections), `readDocSection` and `docOutline`. It reads
+  the Markdown files of the folder the session is started in that git knows or would add, through a full-text index held in memory by a
+  worker thread. Tested without a CLI. Spec: [`specs/59-code-and-doc-lookup.md`](specs/59-code-and-doc-lookup.md).
 - **Tasks on another backend (#804)** — an opt-in `taskTools` launch option on the callers that have `reviewTools`
   adds a `tasks` group to the session's own MCP endpoint: `startTask` answers an id and a branch at once, `taskResult`
   answers running, `needs-input` while a question waits, or the result, and since #942 `cancelTask` stops it (worktree
