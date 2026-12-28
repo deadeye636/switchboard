@@ -8,7 +8,10 @@
 const AREAS = {
   size: 'text that loads in every session and is needed only for some work, or not at all.',
   repetition: 'the same rule in several files, where one place would do.',
-  'skills-agents': 'skills and agents that overlap, or whose description does not say when to use them.',
+  'skills-agents': 'skills and agents that overlap, or whose description does not say when to use them. '
+    + 'Also rules that make handing work to agents the normal case: planning, writing code or small fixes go to an orchestrator or a specialist, although one session can do them itself and a hand-over loses what it knows. '
+    + 'Report that as one finding: the rule, the agents that then have no task of their own, and where knowledge only they hold goes first. '
+    + 'Keep an agent that checks independently, works in parallel, keeps large output out of the context, or guards data, money or production.',
   instructions: 'instructions that contradict each other or the code, that are out of date, or that a linter or formatter of the project already enforces.',
   fit: 'skills, agents and rules that do not match the languages, tools and work of this project.',
   docs: 'the same state kept in two places (documents, plans, issues), or a document that describes something that is no longer so.',
@@ -60,6 +63,7 @@ function checkPrompt(measured, { areas, defects }) {
     '- The largest effect first. Say for each whether it is small or large, and prefer the small change that brings most of the effect over a rework.',
     '- `files` lists every other file the change edits. The user sees that list and accepts it with the finding.',
     '- The proposal names files of the project only. What has to change outside of it goes into `byHand`.',
+    '- `title` is what the user reads first: what is wrong, in one short sentence without file names.',
     '- Each one names the harm it does in this project and a change to an existing file. Read the file before you report it; a guess is no finding.',
     '- A missing agent, skill, folder or document is no finding.',
     '- Propose nothing that makes the setup heavier: no new documents, plans, checklists, roles, tools or check rounds, and no more text in every session than now.',

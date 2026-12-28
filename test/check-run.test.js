@@ -40,7 +40,7 @@ function setup({ target = { id: 'x', label: 'X', options: { gate: 'read' }, appl
   h.run = () => checkRun.stateOf(project).run;
   return h;
 }
-const finding = (extra) => ({ check: 'process', file: 'CLAUDE.md', line: 4, problem: 'A plan for every typo.', proposal: 'Only above 50 lines.', effort: 'small', ...extra });
+const finding = (extra) => ({ check: 'process', title: 'A plan for every typo', file: 'CLAUDE.md', line: 4, problem: 'A plan for every typo.', proposal: 'Only above 50 lines.', effort: 'small', ...extra });
 
 test('a finding without what it needs is refused in a sentence, and nothing is stored', async () => {
   const h = setup();
@@ -48,6 +48,7 @@ test('a finding without what it needs is refused in a sentence, and nothing is s
   const refused = async (args, words) => { const r = await h.call('reportFindings', args); assert.ok(r.error); assert.match(r.text, words); };
   await refused({}, /findings must be a list/);
   await refused({ findings: [finding({ proposal: ' ' })] }, /Finding 1 needs a proposal/);
+  await refused({ findings: [finding({ title: undefined })] }, /Finding 1 needs a title/);
   await refused({ findings: [finding(), finding({ check: 'x' })] }, /Finding 2: check must be one of/);
   await refused({ findings: [finding({ effort: undefined })] }, /effort must be small or large/);
   await refused({ findings: [finding({ files: 'a.md' })] }, /files must be a list/);
@@ -70,6 +71,8 @@ test('from the start to the result: read-only options, the pick, one prompt in t
   h.edge('idle');
   assert.equal(h.run().state, 'reported');
   assert.deepEqual(h.run().findings.map((f) => [f.id, f.outside]), [['F1', false], ['F2', false], ['F3', true]]);
+  assert.deepEqual(h.run().findings.map((f) => f.loadedBy), [[], [], []], 'no measured file is named');
+  assert.equal(h.run().loaders, undefined);
   assert.deepEqual([h.sent, h.modes], [[], []], 'nothing is sent before the user applies');
 
   const no = async (choice, words) => { const r = await checkRun.apply(PROJECT, choice); assert.equal(r.ok, false); assert.match(r.reason, words); };
@@ -267,6 +270,13 @@ test('a file is outside the project however it is written', async () => {
   await h.start();
   await h.call('reportFindings', { findings: ['~/.claude/CLAUDE.md', '%USERPROFILE%/x.md', '$HOME/x.md', '../x.md', 'docs/~x.md', '~x.md'].map((file) => finding({ file })) });
   assert.deepEqual(h.run().findings.map((f) => f.outside), [true, true, true, true, false, false]);
+});
+
+test('a finding says which CLIs load a file it changes', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: [finding({ file: './A.md' }), finding({ file: 'x.md', files: [path.join(PROJECT, 'A.md')] }), finding({ file: 'sub/A.md' })] });
+  assert.deepEqual(h.run().findings.map((f) => f.loadedBy), [['a'], ['a'], []]);
 });
 
 test('Apply while the session still ends its turn waits for the next one', async () => {

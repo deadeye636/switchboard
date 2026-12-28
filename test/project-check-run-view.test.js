@@ -13,7 +13,7 @@ const TARGET = { id: 'x', label: 'X', options: { gate: 'read' }, fields: ['level
 const RUN = {
   at: 1, sessionId: 's1', state: 'reported', up: true, before: [], after: [], results: [], choice: { areas: ['size', 'process'], defects: 'ask' },
   findings: [
-    { id: 'F1', check: 'process', file: 'A.md', line: 4, problem: '<img src=x>', proposal: 'Shorter.', tokens: 1200, question: '', recommendation: '', outside: false },
+    { id: 'F1', check: 'process', title: '<img src=y> Plans', effort: 'small', file: 'A.md', line: 4, problem: '<img src=x>', proposal: 'Shorter.', tokens: 1200, question: '', recommendation: '', outside: false },
     { id: 'F2', check: 'size', file: 'B.md', line: null, problem: 'p', proposal: 'q', tokens: null, question: 'Keep?', recommendation: 'Yes.', outside: false },
     { id: 'F3', check: 'size', file: '/home/A.md', line: 1, problem: 'p', proposal: 'q', tokens: null, question: '', recommendation: '', outside: true },
   ],
@@ -64,6 +64,9 @@ test('starting measures, launches the read-only session with the chosen fields a
 test('findings are picked, questions answered first, and nothing outside the project can be ticked', async () => {
   const h = await setup(RUN);
   assert.equal(h.host.querySelector('img'), null, 'as text');
+  assert.deepEqual([...h.host.querySelectorAll('.pc-finding-text')].map((t) => t.textContent), ['<img src=y> Plans', 'p', 'p'], 'without a title the problem stands for it');
+  const old = await setup({ ...RUN, findings: [{ ...RUN.findings[1], problem: 'Rules, e.g. for tabs, contradict each other. More.' }] });
+  assert.equal(old.host.querySelector('.pc-finding-text').textContent, 'Rules, e.g. for tabs, contradict each other.');
   assert.deepEqual([...h.host.querySelectorAll('.pc-finding input[type=checkbox]')].map((c) => c.dataset.id), ['F1', 'F2']);
   const apply = () => h.host.querySelector('[data-action="apply"]');
   assert.ok(apply().disabled);
@@ -88,9 +91,108 @@ test('findings are picked, questions answered first, and nothing outside the pro
 test('a larger rework is marked and not ticked, and what is to do by hand is said', async () => {
   const h = await setup({ ...RUN, findings: [{ ...RUN.findings[0], effort: 'small', files: ['docs/b.md', 'c.md'], byHand: 'The memory file.' }, { ...RUN.findings[1], effort: 'large' }] });
   assert.deepEqual([...h.host.querySelectorAll('.pc-finding input[type=checkbox]')].map((c) => c.checked), [true, false]);
-  assert.match(h.host.textContent, /Also changes: docs\/b\.md, c\.md/);
-  assert.match(h.host.textContent, /By hand, outside the project: The memory file\./);
-  assert.equal([...h.host.querySelectorAll('.pc-level')].filter((e) => e.textContent === 'Larger rework').length, 1);
+  assert.deepEqual(titles(h), ['Small changes', 'Larger rework']);
+  assert.doesNotMatch(h.host.textContent, /The memory file/, 'one line until it is opened');
+  const title = () => h.host.querySelector('[data-open="F1"]');
+  title().focus();
+  title().click();
+  assert.deepEqual([title().getAttribute('aria-expanded'), h.document.activeElement], ['true', title()], 'the keyboard stays on it');
+  assert.match(h.host.textContent, /Also changesdocs\/b\.md, c\.md/);
+  assert.match(h.host.textContent, /By hand, outside the projectThe memory file\./);
+  title().click();
+  assert.doesNotMatch(h.host.textContent, /The memory file/);
+});
+
+const titles = (h) => [...h.host.querySelectorAll('.pc-card-title')].filter((t) => t.tagName === 'H2').map((t) => t.textContent);
+const step = (h) => [...h.host.steps.children].map((s) => (s.hasAttribute('aria-current') ? 'now' : s.classList.contains('pc-step-done') ? 'done' : '-')).join(' ');
+
+test('what the ticked findings save follows the ticks', async () => {
+  const h = await setup({ ...RUN, before: [{ key: 'b', label: 'B', always: 0 }, { key: 'a', label: 'A', always: 1500 }] });
+  const saved = () => /stays ≈ ([\d,]+)goes with the ticked findings ≈ ([\d,]+)/.exec(h.host.textContent).slice(1);
+  assert.match(h.host.textContent, /≈ 1,500 tokens in every session of A/);
+  const open = () => [...h.host.querySelectorAll('[aria-expanded="true"]')].map((b) => b.dataset.open);
+  assert.deepEqual(open(), ['F2'], 'the one with a question');
+  const marked = () => [...h.host.querySelectorAll('.pc-level')].filter((e) => e.textContent === 'Question').length;
+  assert.equal(marked(), 0);
+  h.host.querySelector('[data-open="F2"]').click();
+  assert.equal(marked(), 1, 'folded, it says that it waits for an answer');
+  assert.deepEqual(saved(), ['300', '1,200']);
+  h.host.querySelector('[data-id="F1"]').click();
+  assert.deepEqual(saved(), ['1,500', '0']);
+  h.run = { ...h.run, state: 'done', accepted: ['F2'], results: [{ id: 'F2', done: true, note: 'Moved.' }] };
+  await h.changed('/p');
+  assert.deepEqual(open(), [], 'the results in one line each');
+  assert.match(h.host.textContent, /DoneSizeB\.mdMoved\./);
+});
+
+test('the saving counts for the CLI that loads the files, and is left out where that is not known', async () => {
+  const before = [{ key: 'a', label: 'A', always: 3000 }, { key: 'b', label: 'B', always: 8000 }];
+  const [one, two, three] = RUN.findings;
+  const h = await setup({ ...RUN, before, findings: [{ ...one, loadedBy: ['a'] }, { ...two, tokens: 500, loadedBy: [] }, three] });
+  assert.match(h.host.textContent, /≈ 3,000 tokens in every session of A.*stays ≈ 1,800goes with the ticked findings ≈ 1,200/);
+  assert.match(h.host.textContent, /≈ 1,200 tokens less/);
+  const old = await setup({ ...RUN, before });
+  assert.doesNotMatch(old.host.textContent, /stays/);
+});
+
+test('text that is new to a CLI is shown without a share', async () => {
+  const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], before: [{ key: 'a', label: 'A', always: 0 }], after: [{ key: 'a', label: 'A', always: 300 }] });
+  assert.match(h.host.textContent, /≈ 300 tokens more text in every session of A.*Before≈ 0After≈ 300/);
+});
+
+test('a refused Apply is said in the bar with the button', async () => {
+  const h = await setup(RUN);
+  h.window.api.projectCheck.apply = async () => ({ ok: false, reason: 'Not running.' });
+  h.button('Use the recommendation').click();
+  h.host.querySelector('[data-action="apply"]').click();
+  await settle();
+  assert.equal(h.host.querySelector('.pc-foot [role="alert"]').textContent, 'Not running.');
+});
+
+test('neither a notice nor a redraw takes the keyboard from where it is', async () => {
+  const h = await setup(RUN);
+  const at = () => h.document.activeElement;
+  const answer = h.host.querySelector('[data-answer="F2"]');
+  answer.value = 'Only for releases';
+  answer.dispatchEvent(new h.window.Event('input'));
+  answer.focus();
+  answer.setSelectionRange(4, 4);
+  await h.changed('/p');
+  assert.deepEqual([at().dataset.answer, at().value, at().selectionStart], ['F2', 'Only for releases', 4]);
+  h.button('Use the recommendation').focus();
+  h.button('Use the recommendation').click();
+  assert.equal(at().dataset.use, 'F2');
+  h.host.querySelector('[data-field="level"]').focus();
+  await h.changed('/p');
+  assert.equal(at().dataset.field, 'level', 'in the start form too');
+  h.host.querySelector('[data-open="F1"]').focus();
+  for (const state of ['applying', 'applying', 'done']) {
+    h.run = { ...RUN, state, accepted: ['F1'] };
+    await h.changed('/p');
+    assert.equal(at().dataset.open, 'F1', state);
+  }
+});
+
+test('what was ticked in one project is still there after a look at another', async () => {
+  const h = await setup(RUN);
+  h.host.querySelector('[data-id="F1"]').click();
+  for (const p of ['/q', '/p']) {
+    h.host.replaceWith(h.window.openCheckRun({ path: p, label: p }));
+    h.host = h.document.querySelector('.pc-run');
+    await settle();
+    assert.equal(h.host.querySelector('[data-id="F1"]').checked, p === '/q', p);
+  }
+});
+
+test('the steps say where the check stands, and the part leads only when there is something to read', async () => {
+  const h = await setup(null);
+  const at = async (run) => { h.run = run && { ...RUN, ...run }; await h.changed('/p'); return `${step(h)} ${h.host.dataset.leads}`; };
+  assert.equal(`${step(h)} ${h.host.dataset.leads}`, 'done now - - false');
+  assert.equal(await at({ state: 'running', findings: [], other: [] }), 'done now - - true');
+  assert.equal(await at({}), 'done done now - true');
+  assert.equal(await at({ state: 'waiting', accepted: ['F1'] }), 'done done done now true');
+  assert.equal(await at({ state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: '' }] }), 'done done done done true');
+  assert.equal(await at({ findings: [], other: [] }), 'done done - - false');
 });
 
 test('findings that arrive on the open page are ticked; by the recommendations no answer is asked for', async () => {
@@ -108,7 +210,8 @@ test('findings that arrive on the open page are ticked; by the recommendations n
 
 test('defects are offered once at the end, the severe ones ticked', async () => {
   const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: 'cut' }], before: [{ key: 'a', label: 'A', always: 1000 }], after: [{ key: 'a', label: 'A', always: 900 }] });
-  assert.match(h.host.textContent, /1 finding applied, 0 skipped\. Nothing was committed\..*1,000 → 900 tokens/);
+  assert.match(h.host.textContent, /1 finding applied, 0 skipped\. Nothing was committed\..*10 % less text in every session of A.*Before≈ 1,000After≈ 900/);
+  assert.deepEqual(titles(h), ['What was done', 'Not accepted', 'Outside the project', 'Possible defects found on the way']);
   assert.equal(h.host.querySelector('[data-action="apply"]'), null);
   assert.deepEqual([...h.host.querySelectorAll('.pc-other input')].map((c) => c.checked), [true, false]);
   h.button('Record 1 defect').click();

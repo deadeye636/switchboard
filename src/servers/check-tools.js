@@ -12,6 +12,7 @@ const FAILED = 'The request could not be completed.';
 const MAX_FINDINGS = 10;
 const MAX_OTHER = 20;
 const MAX_FILES = 20;
+const MAX_TITLE = 140;
 const MAX_TEXT = 2000;
 
 const { AREAS: CHECKS } = require('../app/check-prompts');
@@ -47,6 +48,7 @@ const CHECK_TOOLS = [
             type: 'object',
             properties: {
               check: { type: 'string', enum: CHECKS },
+              title: { type: 'string', description: 'What is wrong, in one short sentence of at most 80 characters. The list shows only this until the user opens the finding.' },
               file: { type: 'string', description: 'The file to change, relative to the project, or absolute when it lies outside.' },
               line: { type: 'integer' },
               files: { type: 'array', items: { type: 'string' }, description: 'Every other file the change edits, one path each, relative to the project. Not the ones you only mention.' },
@@ -58,7 +60,7 @@ const CHECK_TOOLS = [
               question: { type: 'string', description: 'Optional. Only when the change depends on something the user alone can decide.' },
               recommendation: { type: 'string', description: 'Your answer to the question. Required with a question.' },
             },
-            required: ['check', 'file', 'problem', 'proposal', 'effort'],
+            required: ['check', 'title', 'file', 'problem', 'proposal', 'effort'],
           },
         },
         other: OTHER_SCHEMA,
@@ -116,13 +118,13 @@ function filesOf(value, i) {
 const RUN = {
   reportFindings(check, args) {
     const findings = listOf(args.findings, 'findings', MAX_FINDINGS).map((f, i) => {
-      for (const key of ['file', 'problem', 'proposal']) if (!textOf(f[key])) throw new Refusal(`Finding ${i + 1} needs a ${key}.`);
+      for (const key of ['title', 'file', 'problem', 'proposal']) if (!textOf(f[key])) throw new Refusal(`Finding ${i + 1} needs a ${key}.`);
       if (!CHECKS.includes(f.check)) throw new Refusal(`Finding ${i + 1}: check must be one of ${CHECKS.join(', ')}.`);
       if (!EFFORTS.includes(f.effort)) throw new Refusal(`Finding ${i + 1}: effort must be small or large.`);
       const question = textOf(f.question);
       if (question && !textOf(f.recommendation)) throw new Refusal(`Finding ${i + 1} asks a question and needs a recommendation.`);
       return {
-        check: f.check, file: textOf(f.file), line: lineOf(f.line), files: filesOf(f.files, i), problem: textOf(f.problem), proposal: textOf(f.proposal), effort: f.effort, byHand: textOf(f.byHand),
+        check: f.check, title: textOf(f.title).replace(/\s+/g, ' ').slice(0, MAX_TITLE), file: textOf(f.file), line: lineOf(f.line), files: filesOf(f.files, i), problem: textOf(f.problem), proposal: textOf(f.proposal), effort: f.effort, byHand: textOf(f.byHand),
         tokens: Number.isInteger(f.tokens) && f.tokens > 0 ? f.tokens : null, question, recommendation: question ? textOf(f.recommendation) : '',
       };
     });

@@ -15,7 +15,7 @@ the app measures what needs no model, and one session judges the rest and report
 | C1 | Size: what loads at the start and what on demand, and the limits of each CLI | app | built |
 | C2 | Paths, links, npm scripts, imports and hook scripts that lead nowhere | app | built |
 | C3 | Passages that stand more than once | app finds, session judges | built |
-| C4 | Skills and agents: overlapping, unclear description ("not seen in use" is planned) | session | built |
+| C4 | Skills and agents: overlapping, unclear description, work handed to agents that one session does itself ("not seen in use" is planned) | session | built |
 | C5 | Contradicting or outdated instructions, and rules a linter or formatter of the project already enforces | session | built |
 | C6 | Agents and skills fit the stack and the work | session | built |
 | C7 | Docs, plans and issues: two sources of truth, stale state | session | built |
@@ -97,7 +97,7 @@ cannot be used is shown switched off with the reason. A worktree's row has no me
 
 **The page** is a main-area view like Tasks and Bookmarks, and a pane tab in panes mode. It names no loader, so its tab stays in its window. It shows one CLI
 at a time, picked on the card with its total; sizes, references, repeats and files below belong to that CLI. A reference therefore carries the
-keys of the CLIs that load its file. The project's files are open and the global ones folded. Every measurement is fresh: nothing is stored, and
+keys of the CLIs that load its file. What was measured shows as counts first, and each list opens on a click. Every measurement is fresh: nothing is stored, and
 the button in the header measures again without losing the place.
 
 **A click on a file** opens it in the editor from the settings, or in the system's default app. The app's own file panel belongs to a session, and there is
@@ -113,6 +113,11 @@ It may not propose anything that makes the setup heavier, nor weaken a rule that
 (`checkTargets`, `src/backends/review-targets.js`). The profile names the options that start it read-only, the permission modes it applies and records in, and the
 launch options the user may set. Claude (GUI) is the only one so far: plan mode, then `acceptEdits` to apply and `default` to record or to be asked before each point. In plan mode Claude answers on Sonnet at the least (spec 39).
 
+**Work handed to agents.** Rules that send planning, coding and small fixes to an orchestrator or a specialist date from weaker models: one session can do that work, and
+every hand-over loses what it knows. The prompt asks for them as one finding, with what only those agents know moved first. An agent stays when it checks independently, works in parallel,
+keeps large output out of the context, or guards data, money or production. Before the sentence was in the prompt, a run on a project with fourteen mandatory agents reported what
+followed from them and not the rule itself; with it, on a demo project (2026-12-28, `haiku`), the session dropped three of four agents, moved a fact only one of them held, and kept the one that checks amounts.
+
 **The user sets how far it goes**, before the start and remembered with the run: which of the seven areas to look at, and what becomes of possible defects of the project
 itself (owner, 2026-12-28, because not everything a model finds is a defect).
 
@@ -125,9 +130,14 @@ itself (owner, 2026-12-28, because not everything a model finds is a defect).
 Nothing is repaired in passing. Before it files one, the session checks it in the code again and leaves out what is no defect or is intended. The project's own tracker and its rules apply.
 
 **Findings arrive through a tool.** Only this session gets the group `check` (`src/servers/check-tools.js`): `reportFindings` and `reportResult`. A finding
-without file, problem, proposal or effort is refused in a sentence. `effort` is small or large: a larger rework is marked and not ticked beforehand. What would have to
+without title, file, problem, proposal or effort is refused in a sentence. `effort` is small or large: a larger rework is marked and not ticked beforehand. What would have to
 change outside the project (`byHand`) is shown for the user and kept out of the work. `files` names every other file the change edits; the page shows them, and one outside the project is refused.
 The list is taken once: a second one would replace what the user is picking from. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
+
+**The page** (`src/renderer/views/project-check-run.js`) has one line per finding: the title, the area, the file and what it saves. The rest opens below it, and a ticked finding with a question starts open.
+Small changes stand apart from larger reworks and from what lies outside the project. Above them is the size of the text in every session, with the part the ticked findings take off (the session's own estimates), for the CLI that loads the files the findings are about;
+the way to apply stays at the lower edge while the list scrolls. The page's head says where the check stands: measured, checked, picked, applied. While there is nothing to decide, this half stands
+below the totals, otherwise above them. After applying, the lines carry the results, and where the size changed the app's own figures stand above them, before and after. A run from before there were titles shows the first sentence of its problem.
 
 **The user decides once.** Findings are ticked on the page and the open questions are answered there, before anything is applied. Three ways to go on:
 answer first, then work through (the default); by the recommendations without questions; or ask before each point. A finding about a file outside the project is

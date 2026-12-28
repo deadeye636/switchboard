@@ -22,7 +22,7 @@ function setup(globals = {}) {
     calls, api: { openSettingsWindow: log('settings'), openInEditor: async (p) => { calls.push(['editor', p]); return { ok: true }; } },
     sidebarShortName: (p) => p, sidebarProjects: [],
     remapProject: log('remap'), archiveProjectGroup: log('archive'), hideAllViewers: log('hideAllViewers'), returnToTerminal: log('close'),
-    showControlToast: log('toast'), placeholder: { style: {} }, terminalArea: { style: {} }, ...globals,
+    showControlToast: log('toast'), checkBar: () => window.document.createElement('span'), placeholder: { style: {} }, terminalArea: { style: {} }, ...globals,
   });
   for (const f of ['lib/icons.js', 'lib/project-name.js', 'views/project-check-view.js', 'shell/project-menu.js']) {
     vm.runInContext(fs.readFileSync(path.join(RENDERER, f), 'utf8'), dom.getInternalVMContext(), { filename: f });
@@ -121,7 +121,8 @@ test('the page shows one CLI at a time: its totals, limits first, its references
   await settle();
   assert.deepEqual(h.calls.at(-1), ['editor', '/p/one/A.md']);
   assert.equal(sectionText(h, 'Passages that stand more than once').querySelectorAll('.pc-file').length, 2);
-  assert.equal(sectionText(h, 'Global files').open, false);
+  assert.ok([...viewer.querySelectorAll('.pc-section')].every((s) => !s.open), 'the counts first, the lists on a click');
+  assert.equal(refs.querySelector('.pc-count').textContent, '2');
   assert.match(viewer.querySelector('.pc-notes').textContent, /a note.*1 more reference is not listed\..*C does not say\./);
 
   viewer.querySelector('[data-cli="b"]').click();
@@ -129,6 +130,29 @@ test('the page shows one CLI at a time: its totals, limits first, its references
   assert.match(sectionText(h, 'Size').textContent, /No file is over a limit of B\./);
   assert.equal(h.document.activeElement.dataset.cli, 'b', 'the keyboard stays where it was');
   assert.doesNotMatch(viewer.querySelector('.pc-notes').textContent, /not listed/, 'what was left out of A is not said of B');
+});
+
+test('the judging half stands below the totals, and above them once there is something to decide', async () => {
+  const h = setup();
+  const part = h.document.createElement('section');
+  part.innerHTML = '<button></button>';
+  part.steps = h.document.createElement('ol');
+  Object.assign(h.window, { openCheckRun: () => part });
+  h.window.api.measureProject = async () => ANSWER;
+  await h.window.openProjectCheck('/p/one', 'One');
+  const cards = h.document.querySelector('.pc-clis');
+  assert.ok(h.document.querySelector('.tv-header').contains(part.steps));
+  assert.equal(cards.nextElementSibling, part);
+  part.firstChild.focus();
+  const tell = (leads) => { part.dataset.leads = leads; part.dispatchEvent(new h.window.CustomEvent('check-run-moves', { bubbles: true })); };
+  tell('true');
+  assert.equal(cards.previousElementSibling, part);
+  assert.equal(h.document.activeElement, part.firstChild, 'with the keyboard where it was');
+  await h.window.measureProjectCheck();
+  assert.equal(h.document.querySelector('.pc-clis').previousElementSibling, part, 'and it stays there when it is measured again');
+  assert.equal(h.document.activeElement, part.firstChild, 'the keyboard too');
+  tell('false');
+  assert.equal(h.document.querySelector('.pc-clis').nextElementSibling, part);
 });
 
 test('a refusal is said, a failed call too, and a late answer of another project is dropped', async () => {

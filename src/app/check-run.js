@@ -18,7 +18,7 @@ const { createReader } = require('../backends/context-files');
 const { checkPrompt, applyPrompt, recordPrompt, MODES, AREAS, DEFECTS } = require('./check-prompts');
 
 let ctx = null;
-const prepared = new Map(); // owner -> { before, choice } of the run that is about to start
+const prepared = new Map(); // owner -> { before, choice, loaders } of the run that is about to start
 const live = new Map();     // terminal tag -> { owner, projectPath, busy, skip, observer, applying, sessionId, own }
 
 /**
@@ -89,7 +89,9 @@ async function prepare(projectPath, given) {
   const measured = await ctx.measure(projectPath);
   if (!measured.ok) return measured;
   const choice = choiceOf(given);
-  prepared.set(ownerOf(projectPath), { before: totalsOf(measured), choice });
+  // Which CLI loads which of the project's files, for `loadedBy` of a finding; dropped from the row once the findings are there.
+  const loaders = measured.clis.map((c) => ({ key: c.cli.key, files: c.files.filter((f) => f.scope === 'project').map((f) => f.path) }));
+  prepared.set(ownerOf(projectPath), { before: totalsOf(measured), choice, loaders });
   return { ok: true, backendId: target.id, options: { ...target.options, projectCheck: true }, prompt: checkPrompt(measured, choice) };
 }
 
@@ -142,8 +144,9 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
       if (run.accepted) return { ok: false, text: 'The findings were handed over already. Use reportResult for what became of them.' };
       // A second list would replace the one the user is picking from, and forget which defects were recorded.
       if (!['running', 'stopped'].includes(run.state)) return { ok: false, text: 'The findings were handed over already. The user decides now.' };
+      const loadedBy = (f) => (run.loaders || []).filter((c) => [f.file, ...f.files].some((name) => c.files.some((p) => sameSpelling(path.resolve(projectPath, name), path.resolve(projectPath, p))))).map((c) => c.key);
       save(owner, {
-        ...run, state: 'reported', findings: placed,
+        ...run, state: 'reported', loaders: undefined, findings: placed.map((f) => (run.loaders ? { ...f, loadedBy: loadedBy(f) } : f)),
         other: defects({ ...run, other: [] }, other),
       });
       return { ok: true, text: `Taken: ${findings.length} finding(s). The user decides now. End your turn with one sentence.` };

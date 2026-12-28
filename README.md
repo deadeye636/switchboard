@@ -486,6 +486,9 @@ The "…" menu of a project's row opens it. It shows what Claude and Codex load 
 context window, and what is broken in those files: a rule that is cut, a path or a hook that leads nowhere, a passage that stands
 twice. A click opens the file. No model is asked and nothing is changed.
 
+If you want it judged as well, one Claude (GUI) session reads the setup and lists what to improve, one line per finding with what it
+saves. You tick, it applies, and the page shows how much text every session carries before and after.
+
 ## Settings
 
 ![Settings](docs/images/settings.png)

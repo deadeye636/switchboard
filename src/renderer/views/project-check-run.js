@@ -30,10 +30,12 @@
     ['collect', 'Put all into one issue, without asking'],
   ];
 
-  let host = null;       // the element on the page
+  const STEPS = ['Measured', 'Checked', 'Picked', 'Applied'];
+
+  let host = null;       // the element on the page; `host.steps` goes into the page's head
   let project = null;    // { path, label }
   let shown = null;      // the last answer of `projectCheck.state`
-  let draft = null;      // what the user picked for the run `draft.of` names
+  const drafts = new Map(); // project path -> what the user picked for the run `draft.of` names
   let busy = false;      // a start or a send is on its way
   let error = '';
   let asked = 0;
@@ -48,7 +50,7 @@
   const say = (message) => showControlToast({ message, timeoutMs: 5000 });
 
   function button(text, onClick, { main = false, disabled = false } = {}) {
-    const btn = make('button', main ? 'new-session-start-btn' : 'new-session-secondary-btn', text);
+    const btn = make('button', main ? 'new-session-start-btn pc-main' : 'new-session-secondary-btn', text);
     btn.type = 'button';
     btn.disabled = disabled || busy;
     btn.addEventListener('click', onClick);
@@ -62,6 +64,21 @@
       option.selected = String(value) === String(chosen);
       select.appendChild(option);
     }
+  }
+
+  const num = (n) => Number(n || 0).toLocaleString('en-US');
+
+  /** A bar of shares: `[[amount, class], …]` of `total`, by default of their sum. The figures stand beside it as text. */
+  function checkBar(parts, total = parts.reduce((sum, [n]) => sum + n, 0)) {
+    const bar = make('span', 'pc-bar');
+    bar.setAttribute('aria-hidden', 'true');
+    for (const [n, cls] of parts) {
+      if (!(n > 0)) continue;
+      const part = make('span', cls);
+      part.style.width = `${Math.min(100, (n / total) * 100)}%`;
+      bar.appendChild(part);
+    }
+    return bar;
   }
 
   /** One call to main with the buttons off; what it refuses is said on the page. */
@@ -81,9 +98,16 @@
   function draftFor(run) {
     // A run is drawn before it has findings; the pick starts with them.
     const of = `${project.path}|${run.at}|${run.findings.length}`;
+    let draft = drafts.get(project.path);
     if (!draft || draft.of !== of) {
       draft = { of, way: WAYS[0][0], answers: {},
-        picked: new Set(run.findings.filter((f) => !f.outside && f.effort !== 'large').map((f) => f.id)), other: null };
+        picked: new Set(run.findings.filter((f) => !f.outside && f.effort !== 'large').map((f) => f.id)), other: null, open: null, deciding: null };
+      drafts.set(project.path, draft);
+    }
+    // While the user decides, a question must not hide: its finding starts open. Afterwards the results do, one line each.
+    if (draft.deciding !== canApply(run)) {
+      draft.deciding = canApply(run);
+      draft.open = new Set(draft.deciding ? run.findings.filter((f) => f.question && draft.picked.has(f.id)).map((f) => f.id) : []);
     }
     // A defect that came with the result is offered like the first ones: the severe ones are ticked.
     draft.other = draft.other || new Map();
@@ -115,9 +139,11 @@
   }
 
   async function startForm({ again = false } = {}) {
-    const box = make('div', 'pc-start');
+    // After a run it is folded: what is on the page then is the findings.
+    const box = make(again ? 'details' : 'div', 'pc-start pc-card');
     const { target } = shown;
-    box.appendChild(make('p', 'pc-hint', 'One session reads the project and reports what to improve. It changes nothing until you apply a finding.'));
+    box.appendChild(again ? make('summary', 'pc-card-title', 'Run the check once more') : make('h2', 'pc-card-title', 'Have a session look at it'));
+    box.appendChild(make('p', 'pc-hint', 'It reads the project and reports what to improve. It changes nothing until you apply a finding.'));
     if (!target) {
       box.appendChild(make('p', 'pc-hint', 'No backend that can run a check is ready.'));
       return box;
@@ -125,7 +151,7 @@
     const backend = getBackend(target.id) || { id: target.id };
     let stored = {};
     try { stored = storedDefaultsFor(await window.api.getEffectiveSettings(project.path), backend); } catch { /* the backend's own defaults */ }
-    const row = make('div', 'pc-start-row');
+    const row = make('div', 'pc-start-row pc-start-fields');
     for (const id of target.fields) {
       const field = (backend.configFields || []).find((f) => f.id === id);
       if (!field) continue;
@@ -150,12 +176,11 @@
       row.appendChild(label);
     }
     const last = (shown.run && shown.run.choice) || { areas: Object.keys(CHECKS), defects: 'ask' };
-    const areas = make('div', 'pc-start-row');
+    const areas = make('div', 'pc-start-row pc-chips');
     areas.setAttribute('role', 'group');
     areas.setAttribute('aria-label', 'What to look at');
-    areas.appendChild(make('span', 'pc-text', 'Look at'));
     for (const [id, text] of Object.entries(CHECKS)) {
-      const label = make('label', 'pc-start-field');
+      const label = make('label', 'pc-chip');
       const tick = make('input');
       tick.type = 'checkbox';
       tick.checked = last.areas.includes(id);
@@ -168,8 +193,9 @@
     way.dataset.action = 'defects';
     addChoices(way, DEFECTS, last.defects);
     defects.append(make('span', 'pc-text', 'Possible defects found on the way'), way);
-    row.appendChild(button(again ? 'Check again' : 'Start check', () => start(box), { main: !again }));
-    box.append(areas, defects, row, make('p', 'pc-hint', `Runs on ${target.label}.`));
+    row.prepend(defects);
+    row.append(make('span', 'pc-spacer'), button(again ? 'Check again' : 'Start check', () => start(box), { main: !again }));
+    box.append(areas, row, make('p', 'pc-hint', `Runs on ${target.label}.`));
     window.modelChoices.bind(box);
     return box;
   }
@@ -183,58 +209,106 @@
     refresh(); // it may have been started again
   }
 
-  function place(f) {
-    const file = make('span', 'pc-target', f.line ? `${f.file}:${f.line}` : f.file);
-    return file;
+  const place = (f) => make('span', 'pc-target', f.line ? `${f.file}:${f.line}` : f.file);
+
+  /** A run from before there were titles has only its problem: the first sentence stands for it. */
+  function titleOf(f) {
+    if (f.title) return f.title;
+    const first = (/^.*?[.!?](?=\s+\p{Lu}|\s*$)/su.exec(f.problem) || [f.problem])[0];
+    return first.length > 140 ? `${first.slice(0, 139)}…` : first;
   }
 
+  function part(title, text) {
+    const box = make('div', 'pc-part');
+    box.append(make('span', 'pc-part-title', title), make('p', 'pc-part-text', text));
+    return box;
+  }
+
+  function questionPart(f, run, pick) {
+    const box = make('div', 'pc-ask');
+    box.appendChild(make('p', 'pc-question', f.question));
+    if (canApply(run) && !f.outside && pick.way === 'clarify-first' && pick.picked.has(f.id)) {
+      const row = make('div', 'pc-start-row');
+      const input = make('input', 'settings-input');
+      input.type = 'text';
+      input.value = pick.answers[f.id] || '';
+      input.placeholder = 'Your answer';
+      input.setAttribute('aria-label', `Answer: ${f.question}`);
+      input.dataset.answer = f.id;
+      input.addEventListener('input', () => { pick.answers[f.id] = input.value; tellOpen(run, pick); });
+      const use = button('Use the recommendation', () => { pick.answers[f.id] = f.recommendation; render(); });
+      use.dataset.use = f.id;
+      row.append(input, use);
+      box.appendChild(row);
+    }
+    box.appendChild(make('p', 'pc-hint', `Recommended: ${f.recommendation}`));
+    return box;
+  }
+
+  /** One line per finding: what is wrong, where, what it saves. The rest opens below it. */
   function findingCard(f, run, pick) {
-    const deciding = canApply(run);
     const card = make('div', 'pc-finding');
-    const head = make('label', 'pc-finding-head');
-    if (deciding && !f.outside) {
+    const result = (run.results || []).find((r) => r.id === f.id);
+    if (canApply(run) && !f.outside) {
       const box = make('input');
       box.type = 'checkbox';
       box.checked = pick.picked.has(f.id);
+      box.setAttribute('aria-label', titleOf(f));
       box.addEventListener('change', () => { if (box.checked) pick.picked.add(f.id); else pick.picked.delete(f.id); render(); });
       box.dataset.id = f.id;
-      head.appendChild(box);
+      card.appendChild(box);
     }
-    head.append(make('span', 'pc-tag', CHECKS[f.check] || f.check), place(f));
-    if (f.effort === 'large') head.appendChild(make('span', 'pc-level pc-level-depends', 'Larger rework'));
-    if (f.tokens) head.appendChild(make('span', 'pc-cost', `≈ ${f.tokens.toLocaleString('en-US')} tokens less per session`));
-    card.append(head, make('p', 'pc-finding-problem', f.problem), make('p', 'pc-text', f.proposal));
-    if (f.files && f.files.length) card.appendChild(make('p', 'pc-hint', `Also changes: ${f.files.join(', ')}`));
-    if (f.byHand) card.appendChild(make('p', 'pc-hint', `By hand, outside the project: ${f.byHand}`));
-    if (f.outside) card.appendChild(make('p', 'pc-hint', 'This file lies outside the project and affects others too. It is only shown here.'));
-    if (f.question) {
-      card.appendChild(make('p', 'pc-question', f.question));
-      if (deciding && !f.outside && pick.way === 'clarify-first' && pick.picked.has(f.id)) {
-        const row = make('div', 'pc-start-row');
-        const input = make('input', 'settings-input');
-        input.type = 'text';
-        input.value = pick.answers[f.id] || '';
-        input.placeholder = 'Your answer';
-        input.setAttribute('aria-label', `Answer: ${f.question}`);
-        input.addEventListener('input', () => { pick.answers[f.id] = input.value; tellOpen(run, pick); });
-        row.append(input, button('Use the recommendation', () => { pick.answers[f.id] = f.recommendation; render(); }));
-        card.appendChild(row);
-      }
-      card.appendChild(make('p', 'pc-hint', `Recommended: ${f.recommendation}`));
+    const main = make('div', 'pc-finding-main');
+    const open = pick.open.has(f.id);
+    const head = make('button', 'pc-finding-title');
+    head.type = 'button';
+    head.dataset.open = f.id;
+    head.setAttribute('aria-expanded', String(open));
+    head.appendChild(make('span', 'pc-finding-text', titleOf(f)));
+    if (f.tokens) head.appendChild(make('span', 'pc-saves', `≈ ${num(f.tokens)} tokens less`));
+    head.addEventListener('click', () => { if (open) pick.open.delete(f.id); else pick.open.add(f.id); render(); });
+    const where = make('div', 'pc-finding-where');
+    if (result) where.appendChild(make('span', `pc-level ${result.done ? 'pc-level-done' : 'pc-level-depends'}`, result.done ? 'Done' : 'Skipped'));
+    where.append(make('span', 'pc-tag', CHECKS[f.check] || f.check), place(f));
+    if (!open && canApply(run) && isOpenQuestion(f, pick)) where.appendChild(make('span', 'pc-level pc-level-depends', 'Question'));
+    main.append(head, where);
+    if (result && result.note) main.appendChild(make('p', 'pc-part-text', result.note));
+    if (open) {
+      const more = make('div', 'pc-finding-more');
+      more.append(part('Why it matters', f.problem), part('Change', f.proposal));
+      if (f.files && f.files.length) more.appendChild(part('Also changes', f.files.join(', ')));
+      if (f.byHand) more.appendChild(part('By hand, outside the project', f.byHand));
+      if (f.outside) more.appendChild(make('p', 'pc-hint', 'This file lies outside the project and affects others too. It is only shown here.'));
+      if (f.question) more.appendChild(questionPart(f, run, pick));
+      main.appendChild(more);
     }
-    const result = (run.results || []).find((r) => r.id === f.id);
-    if (result) {
-      const line = make('p', 'pc-text');
-      line.append(make('span', `pc-level ${result.done ? 'pc-level-done' : 'pc-level-depends'}`, result.done ? 'Done' : 'Skipped'), ` ${result.note}`);
-      card.appendChild(line);
-    }
+    card.appendChild(main);
     return card;
   }
 
+  /** The findings in the groups the user decides by, and after applying by what became of them. */
+  function findingGroups(run, pick) {
+    const inside = run.findings.filter((f) => !f.outside);
+    const taken = new Set(run.accepted || []);
+    const groups = canApply(run)
+      ? [['Small changes', '', inside.filter((f) => f.effort !== 'large')], ['Larger rework', 'Not ticked: each one is a decision of its own.', inside.filter((f) => f.effort === 'large')]]
+      : [[run.state === 'done' ? 'What was done' : 'Accepted', '', inside.filter((f) => taken.has(f.id))], ['Not accepted', '', inside.filter((f) => !taken.has(f.id))]];
+    groups.push(['Outside the project', 'Only shown. A change there affects your other projects too.', run.findings.filter((f) => f.outside)]);
+    return groups.filter(([, , list]) => list.length).map(([title, hint, list]) => {
+      const box = make('section', 'pc-card');
+      const head = make('div', 'pc-card-head');
+      const ticked = canApply(run) && list.some((f) => !f.outside) ? `${list.filter((f) => pick.picked.has(f.id)).length} of ${list.length} ticked` : '';
+      head.append(make('h2', 'pc-card-title', title), make('span', 'pc-hint', [hint, ticked].filter(Boolean).join(' ')));
+      box.append(head, ...list.map((f) => findingCard(f, run, pick)));
+      return box;
+    });
+  }
+
   const underWay = (run) => ['running', 'applying', 'waiting'].includes(run.state);
+  const mayStart = (run) => !run || run.state === 'waiting' || !underWay(run);
   const canApply = (run) => run.findings.length > 0 && (run.state === 'reported' || (run.state === 'stopped' && !run.results.length));
-  const openQuestions = (run, pick) => (pick.way === 'clarify-first'
-    ? run.findings.filter((f) => f.question && pick.picked.has(f.id) && !(pick.answers[f.id] || '').trim()).length : 0);
+  const isOpenQuestion = (f, pick) => pick.way === 'clarify-first' && !!f.question && pick.picked.has(f.id) && !(pick.answers[f.id] || '').trim();
+  const openQuestions = (run, pick) => run.findings.filter((f) => isOpenQuestion(f, pick)).length;
 
   /** The button follows the typing without a redraw, which would take the focus from the field. */
   function tellOpen(run, pick) {
@@ -243,11 +317,13 @@
     if (!btn) return;
     btn.disabled = busy || !run.up || !pick.picked.size || open > 0;
     btn.textContent = `Apply ${count(pick.picked.size, 'finding', 'findings')}`;
-    host.querySelector('.pc-open').textContent = open ? `${count(open, 'question is', 'questions are')} still open.` : '';
+    host.querySelector('.pc-open').textContent = !run.up ? 'The session is not running. Show it to start it again, then apply.'
+      : open ? `${count(open, 'question is', 'questions are')} still open.` : '';
   }
 
+  /** What is ticked and the way to apply it. It stays in reach at the lower edge while the findings scroll. */
   function applyRow(run, pick) {
-    const row = make('div', 'pc-start-row');
+    const row = make('div', 'pc-foot');
     const way = make('select', 'settings-select');
     way.setAttribute('aria-label', 'How to work through the findings');
     way.dataset.action = 'way';
@@ -257,7 +333,7 @@
     apply.dataset.action = 'apply';
     const open = make('span', 'pc-text pc-open');
     open.setAttribute('role', 'status');
-    row.append(way, apply, open);
+    row.append(open, make('span', 'pc-spacer'), way, apply);
     return row;
   }
 
@@ -268,8 +344,8 @@
   };
 
   function otherPart(run, pick) {
-    const box = make('div', 'pc-other');
-    box.append(make('h3', 'pc-load', 'Possible defects found on the way'), make('p', 'pc-hint', OTHER_HINTS[run.choice.defects] || OTHER_HINTS.ask));
+    const box = make('section', 'pc-card pc-other');
+    box.append(make('h2', 'pc-card-title', 'Possible defects found on the way'), make('p', 'pc-hint', OTHER_HINTS[run.choice.defects] || OTHER_HINTS.ask));
     for (const o of run.other) {
       const row = make('label', 'pc-row');
       const tick = make('input');
@@ -288,7 +364,7 @@
     const ids = run.other.filter((o) => !o.recorded && pick.other.get(o.id)).map((o) => o.id);
     if (run.other.some((o) => !o.recorded)) {
       const row = make('div', 'pc-start-row');
-      row.appendChild(button(`Record ${count(ids.length, 'defect', 'defects')}`, () => during(() => window.api.projectCheck.record(project.path, ids)), { disabled: !ids.length || !run.up }));
+      row.append(make('span', 'pc-spacer'), button(`Record ${count(ids.length, 'defect', 'defects')}`, () => during(() => window.api.projectCheck.record(project.path, ids)), { main: true, disabled: !ids.length || !run.up }));
       box.appendChild(row);
     }
     return box;
@@ -305,42 +381,116 @@
     return 'The session ended without a report.';
   }
 
+  function totalPart(figure, label, cls = '') {
+    const box = make('p', 'pc-total');
+    box.append(make('span', `pc-total-figure${cls}`, figure), ` ${label}`);
+    return box;
+  }
+
+  /** What the ticked findings would take off the text of every session, by the session's own estimates. */
+  function savingCard(run, pick) {
+    const paying = run.before.filter((b) => b.always > 0);
+    // Whose text a finding is about: main says it (`loadedBy`). A run from before that leaves it open unless only one CLI loads anything.
+    const isOf = (f, cli) => (f.loadedBy ? f.loadedBy.includes(cli.key) : paying.length === 1);
+    const weight = (cli) => run.findings.filter((f) => isOf(f, cli)).length;
+    const cli = [...paying].sort((a, b) => weight(b) - weight(a) || b.always - a.always)[0];
+    if (!cli || !weight(cli)) return [];
+    const saved = Math.min(cli.always, run.findings.reduce((sum, f) => sum + (pick.picked.has(f.id) && isOf(f, cli) ? f.tokens || 0 : 0), 0));
+    const box = make('section', 'pc-card');
+    const words = make('div', 'pc-keys');
+    for (const [cls, name, n] of [['pc-part-project', 'stays', cli.always - saved], ['pc-part-saved', 'goes with the ticked findings', saved]]) {
+      const key = make('span', 'pc-key');
+      key.append(make('span', `pc-dot ${cls}`), `${name} `, make('strong', null, `≈ ${num(n)}`));
+      words.appendChild(key);
+    }
+    box.append(totalPart(`≈ ${num(cli.always)}`, `tokens in every session of ${cli.label}`), checkBar([[cli.always - saved, 'pc-part-project'], [saved, 'pc-part-saved']]), words);
+    return [box];
+  }
+
+  /** Before and after, measured by the app. A CLI whose text did not change is not listed. */
   function sizeChange(run) {
-    return run.after.map((a) => {
+    return run.after.flatMap((a) => {
       const was = run.before.find((b) => b.key === a.key);
-      return was && was.always !== a.always ? `${a.label}: ≈ ${was.always.toLocaleString('en-US')} → ${a.always.toLocaleString('en-US')} tokens in every session` : null;
-    }).filter(Boolean);
+      if (!was || was.always === a.always) return [];
+      const share = Math.abs(((a.always - was.always) / was.always) * 100);
+      const less = a.always < was.always;
+      const box = make('section', 'pc-card');
+      box.appendChild(totalPart(`${was.always ? `${share < 1 ? 'Under 1' : Math.round(share)} %` : `≈ ${num(a.always)} tokens`} ${less ? 'less' : 'more'}`, `text in every session of ${a.label}`, less ? ' pc-total-less' : ' pc-total-more'));
+      const top = Math.max(a.always, was.always);
+      for (const [name, n, cls] of [['Before', was.always, 'pc-part-was'], ['After', a.always, less ? 'pc-part-saved' : 'pc-part-more']]) {
+        const row = make('div', 'pc-compare');
+        row.append(make('span', 'pc-text', name), checkBar([[n, cls]], top), make('strong', null, `≈ ${num(n)}`));
+        box.appendChild(row);
+      }
+      return [box];
+    });
+  }
+
+  /** Where the check stands, in the page's head. */
+  function drawSteps(run) {
+    let at = 1;
+    if (run && run.state === 'done') at = STEPS.length;
+    else if (run && (run.state === 'applying' || run.state === 'waiting' || run.accepted)) at = 3;
+    else if (run && (run.state === 'reported' || run.findings.length)) at = 2;
+    const over = run && run.state === 'reported' && !run.findings.length; // nothing to do: no step is waiting
+    host.steps.replaceChildren(...STEPS.map((name, i) => {
+      const step = make('li', `pc-step${i < at ? ' pc-step-done' : ''}`);
+      if (i === at && !over) step.setAttribute('aria-current', 'step');
+      const mark = make('span', 'pc-step-mark', i < at ? '✓' : String(i + 1));
+      mark.setAttribute('aria-hidden', 'true');
+      step.append(mark, make('span', 'pc-step-name', name));
+      return step;
+    }));
+  }
+
+  /** Above the measurement while there is something to read or decide, below its totals otherwise. The page does the moving. */
+  function tellPlace(run) {
+    const leads = String(!!run && (underWay(run) || run.findings.length > 0 || run.other.length > 0));
+    if (host.dataset.leads === leads) return;
+    host.dataset.leads = leads;
+    host.dispatchEvent(new CustomEvent('check-run-moves', { bubbles: true }));
   }
 
   function render() {
     if (!host || !shown) return;
-    // The control in use is found again by what it is, so that a tick does not lose the keyboard.
+    // The control in use is found again by what it is, so that neither a tick nor a notice takes the keyboard from it.
     const at = document.activeElement;
-    const back = host.contains(at) && (at.dataset.id ? `[data-id="${at.dataset.id}"]` : at.dataset.action ? `[data-action="${at.dataset.action}"]` : '');
+    const caret = at && at.dataset.answer ? [at.selectionStart, at.selectionEnd] : null;
+    const back = !host.contains(at) ? '' : ['id', 'open', 'answer', 'use', 'action'].filter((key) => at.dataset[key]).map((key) => `[data-${key}="${at.dataset[key]}"]`)[0];
     const { run } = shown;
     const body = [];
     if (run) {
       const pick = draftFor(run);
-      const head = make('div', 'pc-start-row');
+      const head = make('div', 'pc-run-head');
       const state = make('span', 'pc-run-state', sayState(run));
       state.setAttribute('role', 'status');
-      head.append(state, button('Show the session', () => showSessionOf(run)));
-      body.push(head, ...sizeChange(run).map((t) => make('p', 'pc-hint', t)));
-      body.push(...run.findings.map((f) => findingCard(f, run, pick)));
-      if (canApply(run)) {
-        if (run.findings.some((f) => !f.outside)) body.push(applyRow(run, pick));
-        if (!run.up) body.push(make('p', 'pc-hint', 'The session is not running. Show it to start it again, then apply.'));
-      }
+      const show = button('Show the session', () => showSessionOf(run));
+      show.dataset.action = 'show';
+      head.append(state, show);
+      body.push(head, ...sizeChange(run), ...(canApply(run) ? savingCard(run, pick) : []), ...findingGroups(run, pick));
+      if (canApply(run) && run.findings.some((f) => !f.outside)) body.push(applyRow(run, pick));
       if (run.other.length && !underWay(run) && (!canApply(run) || !pick.picked.size)) body.push(otherPart(run, pick));
     }
-    if (error) { const said = make('p', 'pc-error', error); said.setAttribute('role', 'alert'); body.push(said); }
+    if (error) {
+      const said = make('p', 'pc-error', error);
+      said.setAttribute('role', 'alert');
+      // Beside the button that was refused: below the list nobody would see it.
+      const foot = body.find((el) => el.classList.contains('pc-foot'));
+      if (foot) foot.prepend(said); else body.push(said);
+    }
     const keep = host.querySelector('.pc-start');
-    host.replaceChildren(make('h2', 'pc-section-title pc-run-title', 'Check by a session'), ...body);
-    if (!run || run.state === 'waiting' || !underWay(run)) {
+    host.replaceChildren(...body);
+    if (mayStart(run)) {
       if (keep) { keep.querySelectorAll('button').forEach((b) => { b.disabled = busy; }); host.appendChild(keep); }
     }
     if (run && host.querySelector('[data-action="apply"]')) tellOpen(run, draftFor(run));
-    if (back) host.querySelector(back)?.focus();
+    drawSteps(run);
+    tellPlace(run);
+    const again = keep && keep.contains(at) && host.contains(keep) ? at : back && host.querySelector(back);
+    if (again && document.activeElement !== again) {
+      again.focus({ preventScroll: true });
+      if (caret) again.setSelectionRange(...caret);
+    }
   }
 
   /** Read the run again and draw it. The start form is built anew only when the run is another one, so typed values stay. */
@@ -352,17 +502,20 @@
     const before = shown;
     shown = res && res.ok ? res : { target: null, run: null };
     if (!res || !res.ok) error = (res && res.reason) || 'The last check could not be read.';
-    if (!before || !host.querySelector('.pc-start')) {
+    if (mayStart(shown.run) && (!before || !host.querySelector('.pc-start'))) {
       const form = await startForm({ again: !!shown.run });
       if (ticket !== asked) return;
-      host.replaceChildren(form);
+      host.querySelector('.pc-start')?.remove();
+      host.appendChild(form); // beside what is there: `render` has to find the control in use
     }
     render();
   }
 
   /** The element for the page, filled as soon as main has answered. */
   function openCheckRun(next) {
-    host = make('section', 'pc-section pc-run');
+    host = make('section', 'pc-run');
+    host.steps = make('ol', 'pc-steps');
+    host.steps.setAttribute('aria-label', 'Progress of the check');
     host.setAttribute('aria-label', 'Check by a session');
     project = next;
     shown = null;
@@ -390,4 +543,5 @@
   });
 
   window.openCheckRun = openCheckRun;
+  window.checkBar = checkBar;
 })();

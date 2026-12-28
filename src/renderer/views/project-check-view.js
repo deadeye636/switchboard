@@ -9,7 +9,7 @@
 // passages come from the project's files.
 //
 // Reaches at call time: hideAllViewers (views/plans-memory-view.js), returnToTerminal, placeholder, terminalArea (app.js),
-// showControlToast (dialogs/control-dialogs.js), openCheckRun (views/project-check-run.js), window.api.
+// showControlToast (dialogs/control-dialogs.js), openCheckRun, checkBar (views/project-check-run.js), window.api.
 
 (function () {
   'use strict';
@@ -65,7 +65,7 @@
 
   /** A foldable part of the page. `rows` are elements; with none, `empty` is said instead. */
   function section(id, title, n, rows, { empty = '', open = true, hint = '' } = {}) {
-    const box = make('details', 'pc-section');
+    const box = make('details', `pc-section${n === '0' ? ' pc-section-none' : ''}`);
     box.open = folded.has(id) ? folded.get(id) : open;
     box.addEventListener('toggle', () => { folded.set(id, box.open); });
     const head = make('summary', 'pc-section-head');
@@ -73,6 +73,18 @@
     box.appendChild(head);
     if (hint && rows.length) box.appendChild(make('p', 'pc-hint', hint));
     if (rows.length) box.append(...rows); else box.appendChild(make('p', 'pc-hint', empty));
+    return box;
+  }
+
+  /** The words to a bar: a colour, a name and a figure each. */
+  function keys(rows) {
+    const box = make('span', 'pc-keys');
+    for (const [part, name, n] of rows) {
+      const key = make('span', 'pc-key');
+      if (part) key.appendChild(make('span', `pc-dot ${part}`));
+      key.append(`${name} `, make('strong', null, num(n)));
+      box.appendChild(key);
+    }
     return box;
   }
 
@@ -86,8 +98,9 @@
       make('span', 'pc-cli-name', entry.cli.label),
       make('span', 'pc-cli-total', `${about(entry.totals.always)} tokens`),
       make('span', 'pc-cli-sub', 'in every session, before the first prompt'),
+      window.checkBar([[entry.totals.global, 'pc-part-global'], [entry.totals.project, 'pc-part-project']]),
+      keys([['pc-part-global', 'Global', entry.totals.global], ['pc-part-project', 'Project', entry.totals.project], ['', 'On demand up to', entry.totals.onDemand]]),
       ...(shareOf(entry) ? [make('span', 'pc-cli-sub', shareOf(entry))] : []),
-      make('span', 'pc-cli-sub', `Global ${num(entry.totals.global)} · Project ${num(entry.totals.project)} · On demand up to ${num(entry.totals.onDemand)}`),
     );
     card.addEventListener('click', () => {
       if (shownCli === entry.cli.key) return;
@@ -149,9 +162,28 @@
     return out;
   }
 
+  /**
+   * Where the judging half stands: under the totals while there is nothing to decide, above them as soon as there is. It says so in
+   * `data-leads` and with the event `check-run-moves`. Moved only when it stands wrong, because moving takes the focus.
+   */
+  function placeRun() {
+    const body = viewer.querySelector('.tv-body');
+    const cards = body && body.querySelector('.pc-clis');
+    if (!runPart || !cards) return;
+    const leads = runPart.dataset.leads === 'true';
+    if ((leads ? runPart.nextElementSibling : runPart.previousElementSibling) === cards) return;
+    const at = document.activeElement;
+    if (leads) cards.before(runPart); else cards.after(runPart);
+    if (at && runPart.contains(at)) at.focus({ preventScroll: true });
+  }
+  viewer.addEventListener('check-run-moves', placeRun);
+
   function renderBody() {
     const body = viewer.querySelector('.tv-body');
-    body.replaceChildren(...(runPart && answer.ok ? [runPart] : []));
+    // The judging half stays where it is: taking it out would take the keyboard from it.
+    const kept = answer.ok ? runPart : null;
+    for (const el of [...body.children]) if (el !== kept) el.remove();
+    if (kept && kept.parentNode !== body) body.appendChild(kept);
     if (!answer.ok) { body.appendChild(make('div', 'tv-empty', answer.reason || 'The project could not be measured.')); return; }
     const entry = answer.clis.find((c) => c.cli.key === shownCli) || answer.clis[0];
     if (entry) {
@@ -161,21 +193,24 @@
       cards.setAttribute('aria-label', 'Show the files of');
       cards.append(...answer.clis.map(cliCard));
       body.appendChild(cards);
+      placeRun();
 
       const sizes = sizeRows(entry.files);
       const refs = answer.references.filter((r) => r.clis.includes(shownCli));
       const twice = answer.duplicates.filter((d) => d.cli.key === shownCli);
-      body.append(
-        section('size', 'Size', num(sizes.length), sizes, { empty: `No file is over a limit of ${entry.cli.label}.` }),
-        section('references', 'References that lead nowhere', num(refs.length + entry.more.references), referenceRows(refs), { empty: 'Every path, link and script that was looked for is there.' }),
+      const checks = make('div', 'pc-checks');
+      checks.append(
+        section('size', 'Size', num(sizes.length), sizes, { open: false, empty: `No file is over a limit of ${entry.cli.label}.` }),
+        section('references', 'References that lead nowhere', num(refs.length + entry.more.references), referenceRows(refs), { open: false, empty: 'Every path, link and script that was looked for is there.' }),
         section('duplicates', 'Passages that stand more than once', num(twice.length + entry.more.duplicates), duplicateRows(twice), {
-          empty: 'No passage is repeated.', hint: 'Whether a repetition is intended is yours to judge.',
+          open: false, empty: 'No passage is repeated.', hint: 'Whether a repetition is intended is yours to judge.',
         }),
       );
+      body.appendChild(checks);
       for (const [scope, title] of [['project', 'Files of the project'], ['global', 'Global files']]) {
         const files = entry.files.filter((f) => f.scope === scope);
         body.appendChild(section(`files-${scope}`, title, count(files.length, 'file', 'files'), fileRows(files), {
-          empty: 'None.', open: scope === 'project', hint: scope === 'global' ? 'These load in every project. A change here affects all of them.' : '',
+          empty: 'None.', open: false, hint: scope === 'global' ? 'These load in every project. A change here affects all of them.' : '',
         }));
       }
     }
@@ -192,7 +227,7 @@
   }
 
   function renderFrame() {
-    const head = make('div', 'tv-header');
+    const head = make('div', 'tv-header pc-head');
     const heading = make('span', 'tv-heading', `Project check · ${project.label}`);
     heading.title = project.path;
     const again = make('button', 'tv-refresh', '⟳');
@@ -205,7 +240,7 @@
     close.title = 'Close (Esc)';
     close.setAttribute('aria-label', 'Close');
     close.addEventListener('click', () => returnToTerminal());
-    head.append(heading, make('span', 'pc-spacer'), again, close);
+    head.append(heading, make('span', 'pc-spacer'), ...(runPart && runPart.steps ? [runPart.steps] : []), again, close);
     viewer.replaceChildren(head, make('div', 'tv-body pc-body'));
   }
 
