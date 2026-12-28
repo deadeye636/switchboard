@@ -926,7 +926,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   that costs before the first prompt. It shows the share of the context window, names files over a limit, references that lead nowhere, hooks whose script is gone, and passages that stand more than once, and a click
   opens the file. No model is asked and nothing is changed. Each backend says itself what it loads; Pi, Hermes and agy do not yet.
   From the same page one Claude (GUI) session can judge the rest: contradicting or outdated instructions, overlapping skills, rules that make small work heavy or hand it to agents for no gain. It reads only and reports
-  at most ten findings. Each is one line that opens on a click, with what it saves. You tick the ones you want, answer the open questions once, and the same session applies them without asking about every file. Which areas it looks at is yours to tick. For possible defects it notices in the project you choose: ask at the end, do not report, an issue for each, or all in one issue.
+  at most ten findings, sorted by what they bring: quick and worth it, worth it but larger, can wait. Each is one line that opens on a click, with what it saves. You tick the ones you want, answer the open questions once, and the same session applies them without asking about every file. Which areas it looks at is yours to tick. For possible defects it notices in the project a switch decides whether issues are filed, from which level on and in which form; switched off, they are only listed or left out.
+  Afterwards the page lists every changed file, shows the change and takes it back, one or all, also without git.
   Spec: [`specs/57-project-check.md`](specs/57-project-check.md).
 - **View menu** — the project order (Activity / A–Z / Manual) sits in the
   sidebar, where the list is, instead of only behind the settings dialog. What it sets is an override

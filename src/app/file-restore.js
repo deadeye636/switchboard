@@ -90,14 +90,14 @@ async function sweep() {
 }
 
 /** What is at a path: `{ kind: 'file', hash, size, mtimeMs, mode, bytes? }`, `{ kind: 'missing' }`, or `{ kind: 'other' }`. */
-async function look(file, { keep = false } = {}) {
+async function look(file, { keep = false, max = MAX_COPY_BYTES } = {}) {
   let st = null;
   try { st = await fs.promises.lstat(file); } catch (err) {
     if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return { kind: 'missing' };
     throw err;
   }
   if (!st.isFile() || st.nlink > 1) return { kind: 'other' };
-  if (st.size > MAX_COPY_BYTES) throw Object.assign(new Error('too large'), { code: 'TOO_LARGE' });
+  if (st.size > max) throw Object.assign(new Error('too large'), { code: 'TOO_LARGE' });
   const bytes = await fs.promises.readFile(file);
   return { kind: 'file', hash: sha(bytes), size: st.size, mtimeMs: st.mtimeMs, mode: st.mode, ...(keep ? { bytes } : {}) };
 }
@@ -342,4 +342,4 @@ function registerIpc(ipc) {
   ipc.handle('file-restore-pending', (_event, sessionId) => (id(sessionId) ? pending(sessionId) : { ok: true, restore: null }));
 }
 
-module.exports = { init, registerIpc, preview, restore, undo, pending, sweep, KEEP_MS, MAX_COPY_BYTES, DIR_NAME };
+module.exports = { init, registerIpc, preview, restore, undo, pending, sweep, look, stateOf, sha, KEEP_MS, MAX_COPY_BYTES, DIR_NAME };

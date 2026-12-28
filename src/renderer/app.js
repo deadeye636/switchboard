@@ -2557,6 +2557,7 @@ async function reapplyGlobalSettings() {
   // sidebar and on the session cards (#174).
   window._refreshProjectTagFilter?.();
   window.bookmarksTags?.reloadTags?.();
+  window.refreshCheckRun?.();   // #964: a backend that was switched on can run a project check
   // #277: VCS chip globals apply live on a settings change, not only at boot.
   vcsChipEnabled = g.vcsChipEnabled !== false;
   vcsShowBadge = g.vcsShowBadge === true;

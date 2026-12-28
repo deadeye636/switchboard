@@ -9,7 +9,7 @@
 //
 // Reaches at call time: launchNewSession, openSession, sessionMap (app.js), getBackend (backends/backend-registry.js),
 // storedDefaultsFor, textControlHtml (dialogs/dialogs.js), modelChoices (lib/model-choices.js), showControlToast
-// (dialogs/control-dialogs.js), findProjectGroup (lib/project-name.js), openProjectCheck, measureProjectCheck (views/project-check-view.js), window.api.
+// (dialogs/control-dialogs.js), findProjectGroup (lib/project-name.js), renderDiff (diff-render.js), openProjectCheck, measureProjectCheck (views/project-check-view.js), window.api.
 
 (function () {
   'use strict';
@@ -23,22 +23,26 @@
     ['ask-each', 'Ask me before each point'],
   ];
 
-  const DEFECTS = [
-    ['ask', 'Ask me at the end'],
-    ['off', 'Do not report'],
-    ['each', 'File an issue for each, without asking'],
-    ['collect', 'Put all into one issue, without asking'],
-  ];
+  // Possible defects found on the way: with the switch on they are filed, from a level on and in a form; with it off, listed or left out.
+  const LEVELS = [['severe', 'Severe only'], ['medium', 'Severe and medium'], ['all', 'All']];
+  const FORMS = [['split', 'Severe ones alone, the rest in one'], ['each', 'One issue each'], ['collect', 'All in one issue']];
+  const UNFILED = [['ask', 'List them, I pick'], ['off', 'Do not report them']];
+  const SEVERITIES = { severe: 'Severe', medium: 'Medium', minor: 'Minor' };
+
+  const GAINS = { high: 'High gain', medium: 'Medium gain', low: 'Low gain' };
+  const HELPS = { mistakes: 'prevents mistakes', speed: 'faster work', text: 'less text' };
 
   const STEPS = ['Measured', 'Checked', 'Picked', 'Applied'];
 
   let host = null;       // the element on the page; `host.steps` goes into the page's head
   let project = null;    // { path, label }
   let shown = null;      // the last answer of `projectCheck.state`
+  let changed = null;    // what applying changed (`projectCheck.changes`), null while there is nothing to show
   const drafts = new Map(); // project path -> what the user picked for the run `draft.of` names
   let busy = false;      // a start or a send is on its way
   let error = '';
   let asked = 0;
+  let held = null;       // [key, name] of the control that was in use when a call to main switched it off
 
   function make(tag, cls, text) {
     const el = document.createElement(tag);
@@ -95,13 +99,16 @@
     await refresh();
   }
 
+  // Main sorts and groups (`group`). A run from before has only the size of the change.
+  const groupOf = (f) => f.group || (f.effort === 'large' ? 'larger' : 'now');
+
   function draftFor(run) {
     // A run is drawn before it has findings; the pick starts with them.
     const of = `${project.path}|${run.at}|${run.findings.length}`;
     let draft = drafts.get(project.path);
     if (!draft || draft.of !== of) {
       draft = { of, way: WAYS[0][0], answers: {},
-        picked: new Set(run.findings.filter((f) => !f.outside && f.effort !== 'large').map((f) => f.id)), other: null, open: null, deciding: null };
+        picked: new Set(run.findings.filter((f) => !f.outside && groupOf(f) === 'now').map((f) => f.id)), other: null, open: null, deciding: null, later: false, diffs: new Map(), ask: null };
       drafts.set(project.path, draft);
     }
     // While the user decides, a question must not hide: its finding starts open. Afterwards the results do, one line each.
@@ -109,9 +116,9 @@
       draft.deciding = canApply(run);
       draft.open = new Set(draft.deciding ? run.findings.filter((f) => f.question && draft.picked.has(f.id)).map((f) => f.id) : []);
     }
-    // A defect that came with the result is offered like the first ones: the severe ones are ticked.
+    // A defect that came with the result is offered like the first ones: ticked are those the choice covers, without one the severe ones.
     draft.other = draft.other || new Map();
-    for (const o of run.other) if (!draft.other.has(o.id)) draft.other.set(o.id, o.severe);
+    for (const o of run.other) if (!draft.other.has(o.id)) draft.other.set(o.id, run.choice.issues === 'on' ? o.due : o.severity === 'severe');
     return draft;
   }
 
@@ -123,7 +130,9 @@
     for (const el of form.querySelectorAll('[data-field]')) options[el.dataset.field] = el.value.trim();
     const choice = {
       areas: [...form.querySelectorAll('[data-area]')].filter((el) => el.checked).map((el) => el.dataset.area),
-      defects: form.querySelector('[data-action="defects"]').value,
+      issues: form.querySelector('[data-action="issues"]').checked ? 'on' : form.querySelector('[data-action="unfiled"]').value,
+      from: form.querySelector('[data-action="from"]').value,
+      form: form.querySelector('[data-action="form"]').value,
     };
     if (!choice.areas.length) { error = 'Tick at least one thing to look at.'; render(); return; }
     await during(async () => {
@@ -138,6 +147,48 @@
     });
   }
 
+  /** Why no check can start here, and the way to change that. */
+  function offPart(off) {
+    const [first] = off;
+    if (!first) return [make('p', 'pc-hint', 'No backend that can run a check is ready.')];
+    const how = !first.mode ? 'Switch it on, then save.'
+      : `${first.ownerOff ? `Switch on ${first.owner} and set its mode` : `Set the mode of ${first.owner}`} so that it includes ${first.mode}, then save.`;
+    const why = !first.missing ? `The check runs on ${first.label}, and that is switched off. ${how}`
+      : `The check runs on ${first.label}, and that cannot be started here. ${first.reason || 'Its command line tool was not found on this computer.'}`;
+    const row = make('div', 'pc-start-row');
+    const open = button('Open the backend settings', () => window.api.openSettingsWindow('global', null, { cat: 'backends' }), { main: true });
+    open.dataset.action = 'backends';
+    row.appendChild(open);
+    return [make('p', 'pc-part-text', why), row];
+  }
+
+  /** What becomes of possible defects of the project: a switch, and beside it only what belongs to its position. */
+  function issuesPart(last) {
+    const row = make('div', 'pc-start-row pc-issues');
+    const label = make('label', 'pc-switch');
+    const slider = make('span', 'settings-toggle');
+    const input = make('input');
+    input.type = 'checkbox';
+    input.checked = last.issues === 'on';
+    input.dataset.action = 'issues';
+    slider.append(input, make('span', 'settings-toggle-slider'));
+    label.append(slider, make('span', null, 'File issues for defects found on the way'));
+    const pick = (action, text, choices, chosen) => {
+      const select = make('select', 'settings-select');
+      select.dataset.action = action;
+      select.setAttribute('aria-label', text);
+      addChoices(select, choices, chosen);
+      return select;
+    };
+    const on = [pick('from', 'Which ones become an issue', LEVELS, last.from), pick('form', 'How they are filed', FORMS, last.form)];
+    const off = pick('unfiled', 'What happens to them instead', UNFILED, last.issues === 'off' ? 'off' : 'ask');
+    const follow = () => { for (const el of on) el.hidden = !input.checked; off.hidden = input.checked; };
+    input.addEventListener('change', follow);
+    follow();
+    row.append(label, ...on, off);
+    return row;
+  }
+
   async function startForm({ again = false } = {}) {
     // After a run it is folded: what is on the page then is the findings.
     const box = make(again ? 'details' : 'div', 'pc-start pc-card');
@@ -145,7 +196,7 @@
     box.appendChild(again ? make('summary', 'pc-card-title', 'Run the check once more') : make('h2', 'pc-card-title', 'Have a session look at it'));
     box.appendChild(make('p', 'pc-hint', 'It reads the project and reports what to improve. It changes nothing until you apply a finding.'));
     if (!target) {
-      box.appendChild(make('p', 'pc-hint', 'No backend that can run a check is ready.'));
+      box.append(...offPart(shown.off || []));
       return box;
     }
     const backend = getBackend(target.id) || { id: target.id };
@@ -175,7 +226,7 @@
       label.appendChild(control);
       row.appendChild(label);
     }
-    const last = (shown.run && shown.run.choice) || { areas: Object.keys(CHECKS), defects: 'ask' };
+    const last = (shown.run && shown.run.choice) || { areas: Object.keys(CHECKS), issues: 'on', from: 'medium', form: 'split' };
     const areas = make('div', 'pc-start-row pc-chips');
     areas.setAttribute('role', 'group');
     areas.setAttribute('aria-label', 'What to look at');
@@ -188,14 +239,8 @@
       label.append(tick, make('span', null, text));
       areas.appendChild(label);
     }
-    const defects = make('label', 'pc-start-field');
-    const way = make('select', 'settings-select');
-    way.dataset.action = 'defects';
-    addChoices(way, DEFECTS, last.defects);
-    defects.append(make('span', 'pc-text', 'Possible defects found on the way'), way);
-    row.prepend(defects);
     row.append(make('span', 'pc-spacer'), button(again ? 'Check again' : 'Start check', () => start(box), { main: !again }));
-    box.append(areas, row, make('p', 'pc-hint', `Runs on ${target.label}.`));
+    box.append(areas, issuesPart(last), row, make('p', 'pc-hint', `Runs on ${target.label}.${again ? ' A new check replaces this result, and with it the way to take its changes back.' : ''}`));
     window.modelChoices.bind(box);
     return box;
   }
@@ -269,6 +314,7 @@
     head.addEventListener('click', () => { if (open) pick.open.delete(f.id); else pick.open.add(f.id); render(); });
     const where = make('div', 'pc-finding-where');
     if (result) where.appendChild(make('span', `pc-level ${result.done ? 'pc-level-done' : 'pc-level-depends'}`, result.done ? 'Done' : 'Skipped'));
+    if (GAINS[f.gain]) where.appendChild(make('span', `pc-level pc-gain-${f.gain}`, `${GAINS[f.gain]} · ${HELPS[f.helps] || ''}`));
     where.append(make('span', 'pc-tag', CHECKS[f.check] || f.check), place(f));
     if (!open && canApply(run) && isOpenQuestion(f, pick)) where.appendChild(make('span', 'pc-level pc-level-depends', 'Question'));
     main.append(head, where);
@@ -291,12 +337,18 @@
     const inside = run.findings.filter((f) => !f.outside);
     const taken = new Set(run.accepted || []);
     const groups = canApply(run)
-      ? [['Small changes', '', inside.filter((f) => f.effort !== 'large')], ['Larger rework', 'Not ticked: each one is a decision of its own.', inside.filter((f) => f.effort === 'large')]]
+      ? [['Quick and worth it', '', inside.filter((f) => groupOf(f) === 'now')], ['Worth it, but larger', 'Not ticked: each one is a decision of its own.', inside.filter((f) => groupOf(f) === 'larger')],
+        ['Can wait', 'Little gain, so not ticked.', inside.filter((f) => groupOf(f) === 'later'), true]]
       : [[run.state === 'done' ? 'What was done' : 'Accepted', '', inside.filter((f) => taken.has(f.id))], ['Not accepted', '', inside.filter((f) => !taken.has(f.id))]];
     groups.push(['Outside the project', 'Only shown. A change there affects your other projects too.', run.findings.filter((f) => f.outside)]);
-    return groups.filter(([, , list]) => list.length).map(([title, hint, list]) => {
-      const box = make('section', 'pc-card');
-      const head = make('div', 'pc-card-head');
+    return groups.filter(([, , list]) => list.length).map(([title, hint, list, folded]) => {
+      const box = make(folded ? 'details' : 'section', 'pc-card');
+      const head = make(folded ? 'summary' : 'div', 'pc-card-head');
+      if (folded) {
+        head.dataset.action = 'later';
+        box.open = pick.later;
+        box.addEventListener('toggle', () => { pick.later = box.open; });
+      }
       const ticked = canApply(run) && list.some((f) => !f.outside) ? `${list.filter((f) => pick.picked.has(f.id)).length} of ${list.length} ticked` : '';
       head.append(make('h2', 'pc-card-title', title), make('span', 'pc-hint', [hint, ticked].filter(Boolean).join(' ')));
       box.append(head, ...list.map((f) => findingCard(f, run, pick)));
@@ -329,7 +381,7 @@
     way.dataset.action = 'way';
     addChoices(way, WAYS, pick.way);
     way.addEventListener('change', () => { pick.way = way.value; render(); });
-    const apply = button('', () => during(() => window.api.projectCheck.apply(project.path, { ids: [...pick.picked], answers: { ...pick.answers }, mode: pick.way })), { main: true });
+    const apply = button('', () => during(() => window.api.projectCheck.apply(project.path, { ids: [...pick.picked], answers: { ...pick.answers }, mode: pick.way, leave: run.other.filter((o) => run.choice.issues === 'on' && !pick.other.get(o.id)).map((o) => o.id) })), { main: true });
     apply.dataset.action = 'apply';
     const open = make('span', 'pc-text pc-open');
     open.setAttribute('role', 'status');
@@ -337,15 +389,18 @@
     return row;
   }
 
-  const OTHER_HINTS = {
-    ask: 'Nothing was repaired. Tick the ones to record: a severe one becomes an issue of its own, the others go together into one. The session checks each once more before it files it.',
-    each: 'Nothing was repaired. Each one is filed as an issue at the end, as chosen before the start.',
-    collect: 'Nothing was repaired. All go into one issue at the end, as chosen before the start.',
-  };
+  const FORM_TEXT = { split: 'a severe one becomes an issue of its own, the others go together into one', each: 'each one becomes an issue of its own', collect: 'all go together into one issue' };
+
+  function otherHint(run) {
+    const how = `${FORM_TEXT[run.choice.form]}. The session checks each once more before it files it.`;
+    if (run.choice.issues !== 'on') return `Nothing was repaired. Tick the ones to file: ${how}`;
+    const left = run.other.some((o) => !o.due) ? ' Below the level you chose they are only listed; tick one to file it too.' : '';
+    return `Nothing was repaired. They are filed as you chose: ${how}${left}`;
+  }
 
   function otherPart(run, pick) {
     const box = make('section', 'pc-card pc-other');
-    box.append(make('h2', 'pc-card-title', 'Possible defects found on the way'), make('p', 'pc-hint', OTHER_HINTS[run.choice.defects] || OTHER_HINTS.ask));
+    box.append(make('h2', 'pc-card-title', 'Possible defects found on the way'), make('p', 'pc-hint', otherHint(run)));
     for (const o of run.other) {
       const row = make('label', 'pc-row');
       const tick = make('input');
@@ -355,7 +410,7 @@
       tick.addEventListener('change', () => { pick.other.set(o.id, tick.checked); render(); });
       tick.dataset.id = o.id;
       row.appendChild(tick);
-      if (o.severe) row.appendChild(make('span', 'pc-level pc-level-limit', 'Severe'));
+      row.appendChild(make('span', `pc-level${{ severe: ' pc-level-limit', medium: ' pc-level-depends' }[o.severity] || ''}`, SEVERITIES[o.severity] || o.severity));
       if (o.recorded) row.appendChild(make('span', 'pc-tag', 'handed over'));
       if (o.file) row.appendChild(place(o));
       row.appendChild(make('span', 'pc-text', o.problem));
@@ -364,10 +419,103 @@
     const ids = run.other.filter((o) => !o.recorded && pick.other.get(o.id)).map((o) => o.id);
     if (run.other.some((o) => !o.recorded)) {
       const row = make('div', 'pc-start-row');
-      row.append(make('span', 'pc-spacer'), button(`Record ${count(ids.length, 'defect', 'defects')}`, () => during(() => window.api.projectCheck.record(project.path, ids)), { main: true, disabled: !ids.length || !run.up }));
+      row.append(make('span', 'pc-spacer'), button(`File ${count(ids.length, 'defect', 'defects')}`, () => during(() => window.api.projectCheck.record(project.path, ids)), { main: true, disabled: !ids.length || !run.up }));
       box.appendChild(row);
     }
     return box;
+  }
+
+  // --- what applying changed ---
+
+  const KINDS = { new: 'New', deleted: 'Deleted', changed: 'Changed' };
+
+  /** Put files back, or forward again. A file somebody changed since is asked about first, on the card. */
+  function take(pick, choice) {
+    pick.ask = null;
+    return during(async () => {
+      const res = await window.api.projectCheck.take(project.path, choice);
+      if (!res || !res.conflicts) return res;
+      pick.ask = { ...choice, token: res.token, names: res.conflicts };
+      return { ok: true };
+    });
+  }
+
+  function takeButton(text, key, choice, pick) {
+    const btn = button(text, () => take(pick, choice));
+    btn.dataset.take = key;
+    return btn;
+  }
+
+  async function toggleDiff(f, pick) {
+    if (pick.diffs.delete(f.id)) { render(); return; }
+    pick.diffs.set(f.id, null);
+    render();
+    let res = null;
+    try { res = await window.api.projectCheck.diff(project.path, f.id); } catch { /* said in its place */ }
+    if (pick.diffs.has(f.id)) pick.diffs.set(f.id, res || { ok: false, reason: 'The change could not be shown.' });
+    render();
+  }
+
+  function diffPart(res) {
+    const box = make('div', 'pc-diff');
+    box.tabIndex = 0; // it scrolls
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'The change');
+    if (res && res.ok && res.text) box.innerHTML = renderDiff(res.text); // escapes every line
+    else box.appendChild(make('p', 'pc-hint', res ? res.note || res.reason : 'Loading…'));
+    return box;
+  }
+
+  function changeRow(f, pick) {
+    const row = make('div', 'pc-change');
+    const line = make('div', 'pc-change-line');
+    const open = pick.diffs.has(f.id);
+    const name = make('button', 'pc-finding-title pc-change-name');
+    name.type = 'button';
+    name.dataset.diff = f.name;
+    name.setAttribute('aria-expanded', String(open));
+    name.appendChild(make('span', 'pc-finding-text', f.name));
+    name.addEventListener('click', () => toggleDiff(f, pick));
+    line.append(make('span', 'pc-tag', KINDS[f.kind]), name);
+    if (f.state === 'back') line.appendChild(make('span', 'pc-level pc-level-done', 'Taken back'));
+    if (f.state === 'unsure') line.appendChild(make('span', 'pc-level pc-level-depends', 'By the check or since'));
+    if (f.state === 'edited') line.appendChild(make('span', 'pc-level pc-level-depends', 'Changed again since'));
+    const back = f.state !== 'back';
+    const btn = takeButton(back ? 'Take back' : 'Put the change back', f.name, { ids: [f.id], back }, pick);
+    btn.setAttribute('aria-label', `${btn.textContent}: ${f.name}`);
+    line.appendChild(btn);
+    row.appendChild(line);
+    if (open) row.appendChild(diffPart(pick.diffs.get(f.id)));
+    return row;
+  }
+
+  /** Every file that is another one than before, with its change and the way back. */
+  function changesPart(pick) {
+    if (!changed || !(changed.files.length || changed.lost.length)) return [];
+    const { files, lost } = changed;
+    const box = make('section', 'pc-card pc-changes');
+    const head = make('div', 'pc-card-head');
+    head.appendChild(make('h2', 'pc-card-title', 'What changed'));
+    if (files.length) {
+      const back = files.some((f) => f.state !== 'back');
+      head.appendChild(takeButton(back ? 'Take back all' : 'Put all changes back', 'all', { ids: null, back }, pick));
+    }
+    box.appendChild(head);
+    if (pick.ask) {
+      const { names, ...choice } = pick.ask;
+      const ask = make('div', 'pc-ask');
+      ask.setAttribute('role', 'alert');
+      ask.append(make('p', 'pc-question', `${names.join(', ')} may hold changes made after the check. Going on loses them.`));
+      const row = make('div', 'pc-start-row');
+      const leave = button('Leave everything as it is', () => { pick.ask = null; render(); });
+      leave.dataset.take = 'leave';
+      row.append(takeButton('Go on and overwrite', 'over', choice, pick), leave);
+      ask.appendChild(row);
+      box.appendChild(ask);
+    }
+    box.append(...files.map((f) => changeRow(f, pick)));
+    if (lost.length) box.appendChild(make('p', 'pc-hint pc-lost', `Changed, or possibly so. There is no copy from before, so take these back by hand: ${lost.join(', ')}.`));
+    return [box];
   }
 
   function sayState(run) {
@@ -376,8 +524,8 @@
     if (state === 'applying') return `The session is working on ${count(run.accepted.length, 'finding', 'findings')}. It asks there before it deletes a file or runs a command.`;
     if (state === 'waiting') return 'The session waits for your answer. Give it there.';
     if (state === 'done') return `${count(run.results.filter((r) => r.done).length, 'finding', 'findings')} applied, ${run.results.filter((r) => !r.done).length} skipped. Nothing was committed.`;
-    if (state === 'reported') return findings.length ? `${count(findings.length, 'finding', 'findings')}, the largest effect first.` : 'Nothing to do. The setup fits.';
-    if (findings.length) return run.accepted ? 'The session ended before it said what became of the findings. Look at the changes in the project.' : 'These are the findings of the last check.';
+    if (state === 'reported') return findings.length ? `${count(findings.length, 'finding', 'findings')}, sorted by what they bring.` : 'Nothing to do. The setup fits.';
+    if (findings.length) return run.accepted ? 'The session ended before it said what became of the findings.' : 'These are the findings of the last check.';
     return 'The session ended without a report.';
   }
 
@@ -394,7 +542,7 @@
     const isOf = (f, cli) => (f.loadedBy ? f.loadedBy.includes(cli.key) : paying.length === 1);
     const weight = (cli) => run.findings.filter((f) => isOf(f, cli)).length;
     const cli = [...paying].sort((a, b) => weight(b) - weight(a) || b.always - a.always)[0];
-    if (!cli || !weight(cli)) return [];
+    if (!cli || !run.findings.some((f) => f.tokens && isOf(f, cli))) return [];
     const saved = Math.min(cli.always, run.findings.reduce((sum, f) => sum + (pick.picked.has(f.id) && isOf(f, cli) ? f.tokens || 0 : 0), 0));
     const box = make('section', 'pc-card');
     const words = make('div', 'pc-keys');
@@ -456,7 +604,9 @@
     // The control in use is found again by what it is, so that neither a tick nor a notice takes the keyboard from it.
     const at = document.activeElement;
     const caret = at && at.dataset.answer ? [at.selectionStart, at.selectionEnd] : null;
-    const back = !host.contains(at) ? '' : ['id', 'open', 'answer', 'use', 'action'].filter((key) => at.dataset[key]).map((key) => `[data-${key}="${at.dataset[key]}"]`)[0];
+    const inUse = host.contains(at) ? ['id', 'open', 'answer', 'use', 'diff', 'take', 'action'].find((k) => at.dataset[k]) : null;
+    // The name may be a path, so it is compared and not written into a selector.
+    const [key, name] = inUse ? [inUse, at.dataset[inUse]] : (at === document.body && held) || [];
     const { run } = shown;
     const body = [];
     if (run) {
@@ -467,7 +617,11 @@
       const show = button('Show the session', () => showSessionOf(run));
       show.dataset.action = 'show';
       head.append(state, show);
-      body.push(head, ...sizeChange(run), ...(canApply(run) ? savingCard(run, pick) : []), ...findingGroups(run, pick));
+      body.push(head, ...sizeChange(run), ...(canApply(run) ? savingCard(run, pick) : []));
+      // First what became of the findings, then the files, then the rest.
+      const groups = findingGroups(run, pick);
+      if (!canApply(run)) body.push(...groups.splice(0, 1));
+      body.push(...changesPart(pick), ...groups);
       if (canApply(run) && run.findings.some((f) => !f.outside)) body.push(applyRow(run, pick));
       if (run.other.length && !underWay(run) && (!canApply(run) || !pick.picked.size)) body.push(otherPart(run, pick));
     }
@@ -486,7 +640,9 @@
     if (run && host.querySelector('[data-action="apply"]')) tellOpen(run, draftFor(run));
     drawSteps(run);
     tellPlace(run);
-    const again = keep && keep.contains(at) && host.contains(keep) ? at : back && host.querySelector(back);
+    const again = keep && keep.contains(at) && host.contains(keep) ? at : key && [...host.querySelectorAll(`[data-${key}]`)].find((el) => el.dataset[key] === name)
+      || (key === 'take' && host.querySelector('[data-take="all"]')); // the question is answered, its buttons are gone
+    held = key && again && again.disabled ? [key, name] : null;
     if (again && document.activeElement !== again) {
       again.focus({ preventScroll: true });
       if (caret) again.setSelectionRange(...caret);
@@ -499,10 +655,19 @@
     let res = null;
     try { res = await window.api.projectCheck.state(project.path); } catch { /* said below */ }
     if (ticket !== asked) return;
+    let files = null;
+    if (res && res.ok && res.run && res.run.accepted && !underWay(res.run)) {
+      try { files = (await window.api.projectCheck.changes(project.path)).changes || null; } catch { /* then there is no list */ }
+      if (ticket !== asked) return;
+    }
     const before = shown;
     shown = res && res.ok ? res : { target: null, run: null };
+    changed = files;
     if (!res || !res.ok) error = (res && res.reason) || 'The last check could not be read.';
-    if (mayStart(shown.run) && (!before || !host.querySelector('.pc-start'))) {
+    // Built anew when a backend came or went as well: the form says which one it runs on, or how to get one.
+    const runsOn = (answer) => JSON.stringify([(answer.target || {}).id, answer.off]);
+    const other = !!before && runsOn(before) !== runsOn(shown);
+    if (mayStart(shown.run) && (!before || other || !host.querySelector('.pc-start'))) {
       const form = await startForm({ again: !!shown.run });
       if (ticket !== asked) return;
       host.querySelector('.pc-start')?.remove();
@@ -519,6 +684,7 @@
     host.setAttribute('aria-label', 'Check by a session');
     project = next;
     shown = null;
+    changed = null;
     error = '';
     refresh();
     return host;
@@ -541,6 +707,9 @@
       actionLabel: 'Show', onAction: () => window.openProjectCheck(projectPath, label),
     });
   });
+
+  // What was switched on in the settings or the welcome tour shows here without opening the page again (`reapplyGlobalSettings`, app.js).
+  window.refreshCheckRun = () => { if (host && host.isConnected && shown && !busy) refresh(); };
 
   window.openCheckRun = openCheckRun;
   window.checkBar = checkBar;

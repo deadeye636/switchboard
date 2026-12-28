@@ -8,7 +8,8 @@ const fs = require('node:fs');
 
 const tools = require('../src/servers/check-tools');
 const checkRun = require('../src/app/check-run');
-const { checkTargets } = require('../src/backends/review-targets');
+const changes = require('../src/app/check-changes');
+const { checkTargets, checkTargetsOff } = require('../src/backends/review-targets');
 
 const PROJECT = path.join(os.tmpdir(), 'check-run-project');
 const OUTSIDE = path.join(os.tmpdir(), 'elsewhere', 'CLAUDE.md');
@@ -17,10 +18,14 @@ const measured = (always) => ({
   clis: [{ cli: { key: 'a', label: 'A' }, totals: { always, global: 1, project: 2, onDemand: 3 }, files: [{ path: 'A.md', scope: 'project', kind: 'instructions', load: 'always', tokens: 9, demandTokens: 0 }] }],
 });
 
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-data-'));
+test.after(() => fs.rmSync(DATA, { recursive: true, force: true }));
+
 function setup({ target = { id: 'x', label: 'X', options: { gate: 'read' }, applyMode: 'edits', recordMode: 'asks', fields: [], plainEdit: (input) => !(input && input.runs) }, project = PROJECT } = {}) {
   const h = { rows: new Map(), sent: [], modes: [], told: 0, up: new Set(), always: 100, id: 's1', sendFails: false };
+  changes.init({ dataDir: DATA, log: { warn() {}, info() {} } });
   checkRun.init({
-    measure: async () => measured(h.always), targets: () => (target ? [target] : []),
+    measure: async () => measured(h.always), targets: () => (target ? [target] : []), targetsOff: () => [{ label: 'X', owner: '', mode: '', missing: false }],
     getSetting: (k) => (h.rows.has(k) ? JSON.parse(h.rows.get(k)) : null), setSetting: (k, v) => h.rows.set(k, JSON.stringify(v)),
     agentRpc: {
       observe: (id, observer) => { h.observer = observer; },
@@ -40,7 +45,8 @@ function setup({ target = { id: 'x', label: 'X', options: { gate: 'read' }, appl
   h.run = () => checkRun.stateOf(project).run;
   return h;
 }
-const finding = (extra) => ({ check: 'process', title: 'A plan for every typo', file: 'CLAUDE.md', line: 4, problem: 'A plan for every typo.', proposal: 'Only above 50 lines.', effort: 'small', ...extra });
+const finding = (extra) => ({ check: 'process', title: 'A plan for every typo', file: 'CLAUDE.md', line: 4, problem: 'A plan for every typo.', proposal: 'Only above 50 lines.', effort: 'small', gain: 'high', helps: 'mistakes', ...extra });
+const defect = (extra) => ({ file: 'a.js', problem: 'Sum', severity: 'medium', ...extra });
 
 test('a finding without what it needs is refused in a sentence, and nothing is stored', async () => {
   const h = setup();
@@ -50,24 +56,27 @@ test('a finding without what it needs is refused in a sentence, and nothing is s
   await refused({ findings: [finding({ proposal: ' ' })] }, /Finding 1 needs a proposal/);
   await refused({ findings: [finding({ title: undefined })] }, /Finding 1 needs a title/);
   await refused({ findings: [finding(), finding({ check: 'x' })] }, /Finding 2: check must be one of/);
-  await refused({ findings: [finding({ effort: undefined })] }, /effort must be small or large/);
+  await refused({ findings: [finding({ effort: undefined })] }, /effort must be one of small, large/);
+  await refused({ findings: [finding({ gain: 'huge' })] }, /Finding 1: gain must be one of high, medium, low/);
+  await refused({ findings: [finding({ helps: undefined })] }, /helps must be one of/);
   await refused({ findings: [finding({ files: 'a.md' })] }, /files must be a list/);
   await refused({ findings: [finding({ question: 'Which?' })] }, /needs a recommendation/);
   await refused({ findings: Array(11).fill(finding()) }, /at most 10/);
   await refused({ findings: [], other: [{}] }, /other 1 needs a problem/);
+  await refused({ findings: [], other: [defect(), { problem: 'x' }] }, /other 2: severity must be one of severe, medium, minor/);
   assert.equal(h.run().state, 'running');
   assert.match((await tools.run('reportFindings', { findings: [] }, {})).content[0].text, /not a project check/);
 });
 
 test('from the start to the result: read-only options, the pick, one prompt in the applying mode, measured again', async () => {
   const h = setup();
-  const ready = await h.start();
+  const ready = await h.start({ issues: 'ask' });
   assert.deepEqual(ready.options, { gate: 'read', projectCheck: true });
   assert.match(ready.prompt, /gone\/x\.js/);
   h.edge('idle');
   assert.equal(h.run().state, 'running', 'idle before the first turn is no end');
   h.edge('busy');
-  assert.equal((await h.call('reportFindings', { findings: [finding({ byHand: 'The memory file.' }), finding({ question: 'Keep it for releases?', recommendation: 'Yes.' }), finding({ file: OUTSIDE })], other: [{ problem: 'Sum is wrong', severe: true }] })).error, false);
+  assert.equal((await h.call('reportFindings', { findings: [finding({ byHand: 'The memory file.' }), finding({ question: 'Keep it for releases?', recommendation: 'Yes.' }), finding({ file: OUTSIDE })], other: [{ problem: 'Sum is wrong', severity: 'severe' }] })).error, false);
   h.edge('idle');
   assert.equal(h.run().state, 'reported');
   assert.deepEqual(h.run().findings.map((f) => [f.id, f.outside]), [['F1', false], ['F2', false], ['F3', true]]);
@@ -89,7 +98,7 @@ test('from the start to the result: read-only options, the pick, one prompt in t
   h.edge('busy');
   assert.match((await h.call('reportResult', { results: [{ id: 'F1', done: true }] })).text, /Missing: F2/);
   h.always = 80;
-  assert.equal((await h.call('reportResult', { results: [{ id: 'F1', done: true, note: 'ok' }, { id: 'F2', done: false, note: 'gone' }], other: [{ problem: 'Second' }] })).error, false);
+  assert.equal((await h.call('reportResult', { results: [{ id: 'F1', done: true, note: 'ok' }, { id: 'F2', done: false, note: 'gone' }], other: [{ problem: 'Second', severity: 'minor' }] })).error, false);
   const run = h.run();
   assert.deepEqual([run.state, run.before[0].always, run.after[0].always], ['done', 100, 80]);
   assert.deepEqual(run.other.map((o) => o.id), ['D1', 'D2']);
@@ -182,7 +191,7 @@ test('a path on a foreign network share is outside, and nothing touches it', { s
   const h = setup();
   await h.start();
   const share = '\\\\host.invalid\\share\\a.md';
-  assert.match((await h.call('reportFindings', { findings: [finding({ files: [share] })] })).text, /F1: .* outside the project/);
+  assert.match((await h.call('reportFindings', { findings: [finding({ files: [share] })] })).text, /A plan for every typo.*a\.md lies outside the project/);
   assert.equal(h.run().state, 'running', 'it may hand them over again');
   await h.call('reportFindings', { findings: [finding({ file: share }), finding({ file: '//host.invalid/share/b.md' })] });
   assert.ok(h.run().findings.every((f) => f.outside));
@@ -242,8 +251,8 @@ test('asked before each point, no edit is answered for the user, only the report
 
 test('defects are sent once: not by a second report, a second click, or because they were named again', async () => {
   const h = setup();
-  const other = [{ file: 'a.js', problem: 'Sum' }];
-  await h.start({ defects: 'each' });
+  const other = [defect()];
+  await h.start({ issues: 'on', from: 'all', form: 'each' });
   h.edge('busy');
   await h.call('reportFindings', { findings: [], other });
   assert.match((await h.call('reportFindings', { findings: [finding()], other })).text, /handed over already/);
@@ -258,7 +267,7 @@ test('defects are sent once: not by a second report, a second click, or because 
   await h.start();
   await h.call('reportFindings', { findings: [finding()], other });
   await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
-  await h.call('reportResult', { results: [{ id: 'F1', done: true }], other: [...other, { file: 'b.js', problem: 'Sum' }] });
+  await h.call('reportResult', { results: [{ id: 'F1', done: true }], other: [...other, defect({ file: 'b.js' })] });
   assert.deepEqual(h.run().other.map((o) => [o.id, o.file]), [['D1', 'a.js'], ['D2', 'b.js']]);
   h.sendFails = true;
   assert.equal((await checkRun.record(PROJECT, ['D1'])).ok, false);
@@ -295,10 +304,10 @@ test('Apply while the session still ends its turn waits for the next one', async
 
 test('the user chooses what is looked at and what becomes of defects', async () => {
   const h = setup();
-  const other = [{ problem: 'Sum' }, { problem: 'Typo' }];
-  const all = await h.start({ areas: ['nonsense'], defects: 'nonsense' });
-  assert.match(all.prompt, /- size: [\s\S]*- process: /);
-  assert.equal(h.run().choice.defects, 'ask');
+  const other = [defect(), defect({ problem: 'Typo', severity: 'minor' })];
+  const all = await h.start({ areas: ['nonsense'], issues: 'ask', form: 'each' });
+  assert.match(all.prompt, /- size: [\s\S]*- process: [\s\S]*the user picks from a list/);
+  assert.deepEqual([h.run().choice.issues, h.run().choice.form], ['ask', 'split'], 'the form belongs to filing');
   h.edge('busy');
   await h.call('reportFindings', { findings: [], other });
   h.edge('idle');
@@ -306,13 +315,13 @@ test('the user chooses what is looked at and what becomes of defects', async () 
   assert.deepEqual(h.sent, [], 'asked, not filed');
 
   h.id = 's2';
-  const some = await h.start({ areas: ['docs'], defects: 'off' });
+  const some = await h.start({ areas: ['docs'], issues: 'off' });
   assert.ok(/- docs: /.test(some.prompt) && !/- size: /.test(some.prompt) && /leave `other` empty/.test(some.prompt));
   await h.call('reportFindings', { findings: [], other });
   assert.deepEqual(h.run().other, []);
 
   h.id = 's3';
-  await h.start({ defects: 'collect' });
+  await h.start({ issues: 'on', from: 'all', form: 'collect' });
   h.edge('busy');
   await h.call('reportFindings', { findings: [finding()], other });
   h.edge('idle');
@@ -328,6 +337,134 @@ test('the user chooses what is looked at and what becomes of defects', async () 
   h.edge('idle');
   for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
   assert.equal(h.sent.length, 2, 'once');
+});
+
+test('issues are filed from the chosen level on, and a rule of the project that has them filed is no finding', async () => {
+  const h = setup();
+  const later = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  const other = ['minor', 'medium', 'severe'].map((severity) => defect({ problem: `a ${severity} one`, severity }));
+  const ready = await h.start({ issues: 'nonsense' });
+  assert.deepEqual({ ...h.run().choice, areas: null }, { areas: null, issues: 'on', from: 'medium', form: 'split' }, 'the default');
+  assert.match(ready.prompt, /the user wants issues filed for them \(severe and medium ones; a severe one gets an issue of its own.*is right and no finding/);
+  assert.doesNotMatch(ready.prompt, /put it as a question/);
+  h.edge('busy');
+  await h.call('reportFindings', { findings: [], other });
+  assert.deepEqual(h.run().other.map((o) => o.due), [false, true, true]);
+  h.edge('idle');
+  await later();
+  assert.equal(h.sent.length, 1);
+  assert.ok(/\[medium\].*\n.*\[severe\]/.test(h.sent[0]) && !h.sent[0].includes('a minor one'));
+  assert.deepEqual(h.run().other.map((o) => !!o.recorded), [false, true, true]);
+  h.edge('busy');
+  h.edge('idle');
+  await later();
+  assert.equal(h.sent.length, 1);
+  assert.equal((await checkRun.record(PROJECT, ['D1'])).ok, true, 'one below the level when the user ticks it');
+
+  const [key, row] = [...h.rows][0];
+  for (const [defects, issues, form, due] of [['ask', 'ask', 'split', false], ['off', 'off', 'split', false], ['each', 'on', 'each', true], ['collect', 'on', 'collect', true]]) {
+    h.rows.set(key, JSON.stringify({ ...JSON.parse(row), choice: { areas: ['size'], defects }, other: [{ id: 'D1', file: '', problem: 'x', severe: true }, { id: 'D2', file: '', problem: 'y', severe: false }] }));
+    const run = h.run();
+    assert.deepEqual([run.choice.issues, run.choice.form, run.other[1].due, run.other.map((o) => o.severity)], [issues, form, due, ['severe', 'medium']], `a run from before: ${defects}`);
+  }
+});
+
+test('findings are sorted by what they bring before they get their numbers', async () => {
+  const h = setup();
+  await h.start();
+  const one = (title, gain, effort, helps) => finding({ title, gain, effort, helps });
+  await h.call('reportFindings', { findings: [one('a', 'low', 'small', 'mistakes'), one('b', 'high', 'large', 'text'), one('c', 'medium', 'small', 'text'), one('d', 'medium', 'small', 'mistakes'), one('e', 'high', 'small', 'text'), one('f', 'medium', 'small', 'mistakes')] });
+  assert.deepEqual(h.run().findings.map((f) => `${f.id}${f.title} ${f.group}`), ['F1e now', 'F2d now', 'F3f now', 'F4c now', 'F5b larger', 'F6a later']);
+});
+
+test('what applying changed is there once the turn is over, and can be taken back', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-changes-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const file = (name) => path.join(project, name);
+  const read = (name) => (fs.existsSync(file(name)) ? fs.readFileSync(file(name), 'utf8') : null);
+  fs.writeFileSync(file('CLAUDE.md'), 'long');
+  fs.writeFileSync(file('A.md'), 'loaded'); // no finding names it, the measuring does
+  const h = setup({ project });
+  const noted = async () => { for (let i = 0; i < 200; i++) { const { changes: c } = await checkRun.changesOf(project); if (c) return c.files.map((f) => `${f.name} ${f.kind} ${f.state}`); await new Promise((r) => setTimeout(r, 5)); } return null; };
+  await h.start({ issues: 'off' });
+  h.edge('busy');
+  await h.call('reportFindings', { findings: [finding()] });
+  h.edge('idle');
+  assert.deepEqual(await checkRun.changesOf(project), { ok: true, changes: null });
+  h.sendFails = true;
+  await checkRun.apply(project, { ids: ['F1'], mode: 'recommended' });
+  h.sendFails = false;
+  const both = await Promise.all([1, 2].map(() => checkRun.apply(project, { ids: ['F1'], mode: 'recommended' })));
+  assert.deepEqual([both.map((r) => r.ok), h.sent.length], [[true, false], 1], 'a second click while the files are copied');
+  h.edge('busy');
+  fs.writeFileSync(file('CLAUDE.md'), 'short');
+  fs.unlinkSync(file('A.md'));
+  fs.writeFileSync(file('moved.md'), 'from there');
+  h.always = 80;
+  await h.call('reportResult', { results: [{ id: 'F1', done: true }], files: ['CLAUDE.md', 'moved.md', '../elsewhere.md'] });
+  assert.equal((await checkRun.changesOf(project)).changes, null, 'the turn still goes on');
+  assert.match((await checkRun.takeBack(project, {})).reason, /Wait until/);
+  h.edge('idle');
+  assert.deepEqual(await noted(), ['A.md deleted applied', 'CLAUDE.md changed applied', 'moved.md new applied']);
+  const { files } = (await checkRun.changesOf(project)).changes;
+  assert.match((await checkRun.changeDiff(project, files[1].id)).text, /-long\n\+short/);
+  h.always = 100;
+  assert.equal((await checkRun.takeBack(project, { ids: null, back: true })).ok, true);
+  assert.deepEqual(['CLAUDE.md', 'A.md', 'moved.md'].map(read), ['long', 'loaded', null]);
+  assert.equal(h.run().after[0].always, 100, 'measured again');
+  assert.deepEqual(await noted(), ['A.md deleted back', 'CLAUDE.md changed back', 'moved.md new back']);
+});
+
+test('changes of a session that went away while applying are found, and without copies nothing is applied', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-gone-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(project, 'CLAUDE.md'), 'long');
+  const h = setup({ project });
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()] });
+  const blocked = path.join(DATA, 'a-file');
+  fs.writeFileSync(blocked, '');
+  changes.init({ dataDir: blocked, log: { warn() {}, info() {} } });
+  assert.match((await checkRun.apply(project, { ids: ['F1'], mode: 'recommended' })).reason, /could not be copied.*Nothing was applied/);
+  assert.deepEqual([h.sent, h.modes, h.run().state], [[], [], 'reported']);
+  changes.init({ dataDir: DATA, log: { warn() {}, info() {} } });
+  assert.equal((await checkRun.apply(project, { ids: ['F1'], mode: 'recommended' })).ok, true);
+  fs.writeFileSync(path.join(project, 'CLAUDE.md'), 'half');
+  h.up.clear();
+  checkRun.forSession({ tag: `t-${h.id}`, projectPath: project, sessionId: () => h.id, isNew: false }); // the app was started again
+  assert.deepEqual((await checkRun.changesOf(project)).changes.files.map((f) => f.state), ['unsure']);
+});
+
+test('a reader of the changes does not end a second applying, and a defect the user unticked is not filed', async (t) => {
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'check-run-twice-'));
+  t.after(() => fs.rmSync(project, { recursive: true, force: true }));
+  const write = (text) => fs.writeFileSync(path.join(project, 'CLAUDE.md'), text);
+  write('1');
+  const h = setup({ project });
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()], other: [defect(), defect({ problem: 'Second' })] });
+  await checkRun.apply(project, { ids: ['F1'], mode: 'recommended', leave: ['D2'] });
+  assert.deepEqual(h.run().other.map((o) => o.due), [true, false]);
+  h.edge('busy');
+  write('2');
+  h.edge('idle');
+  assert.equal(h.run().state, 'stopped');
+  let over = false;
+  const reader = (async () => { while (!over) { await checkRun.changesOf(project); await new Promise((r) => setImmediate(r)); } })();
+  assert.equal((await checkRun.apply(project, { ids: ['F1'], mode: 'recommended', leave: ['D1'] })).ok, true);
+  h.edge('busy');
+  write('3');
+  fs.writeFileSync(path.join(project, 'new.md'), 'x');
+  await h.call('reportResult', { results: [{ id: 'F1', done: true }], files: ['CLAUDE.md', 'new.md'] });
+  h.edge('idle');
+  let found = null;
+  for (let i = 0; i < 200 && !found; i++) { found = (await checkRun.changesOf(project)).changes; await new Promise((r) => setTimeout(r, 5)); }
+  over = true;
+  await reader;
+  assert.deepEqual(found.files.map((f) => `${f.name} ${f.kind} ${f.state}`), ['CLAUDE.md changed applied', 'new.md new applied']);
+  assert.deepEqual(h.run().other.map((o) => [o.id, o.due, !!o.recorded]), [['D1', false, false], ['D2', true, true]]);
+  assert.equal((await checkRun.takeBack(project, {})).ok, true);
+  assert.equal(fs.readFileSync(path.join(project, 'CLAUDE.md'), 'utf8'), '1');
 });
 
 test('more text at every start after applying is said to the session', async () => {
@@ -397,8 +534,10 @@ test('only the session the page started, or that run resumed, has the tools; a n
   h.id = 's2';
   assert.match(late.content[0].text, /newer check/);
   assert.deepEqual(h.run().findings, []);
+  assert.deepEqual(checkRun.stateOf(PROJECT).off, []);
   setup({ target: null });
   assert.equal((await checkRun.prepare(PROJECT)).ok, false);
+  assert.equal(checkRun.stateOf(PROJECT).off.length, 1, 'which one could');
 });
 
 test('a target is a launchable backend with the hook, and its applying mode is one it can switch to', () => {
@@ -413,4 +552,17 @@ test('a target is a launchable backend with the hook, and its applying mode is o
     for (const id of t.fields) assert.ok(b.configFields.some((f) => f.id === id), `${t.id}: ${id}`);
   }
   assert.deepEqual(checkTargets(all, new Set()), []);
+
+  assert.deepEqual(checkTargetsOff(all, new Set(all.map((b) => b.id))), []);
+  const off = checkTargetsOff(all, new Set());
+  assert.deepEqual(off.map((o) => o.label), found.map((t) => t.label));
+  for (const o of off) assert.ok(!o.mode === !o.owner, 'a mode is named with whose it is');
+  const gone = checkTargetsOff(all.map((b) => ({ ...b, available: false })), new Set());
+  assert.ok(gone.every((o) => o.missing));
+  const driver = { ...all.find((b) => b.id === found[0].id), id: 'gui', label: 'X (GUI)', transcriptsOf: 'x', modeLabel: 'GUI', available: true };
+  const pair = (own, extra) => checkTargetsOff([{ id: 'x', label: 'X', ...own }, { ...driver, ...extra }], new Set(['x']));
+  assert.deepEqual(pair({ enabled: true }), [{ label: 'X (GUI)', owner: 'X', ownerOff: false, mode: 'GUI', missing: false, reason: '' }]);
+  assert.equal(pair({ enabled: false })[0].ownerOff, true);
+  assert.equal(pair({}, { available: false, unavailableReason: 'Only a shim.' })[0].reason, 'Only a shim.');
+  assert.deepEqual(pair({}, { status: 'planned' }), []);
 });

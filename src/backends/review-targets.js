@@ -88,4 +88,21 @@ function checkTargets(descriptors, launchable) {
   });
 }
 
-module.exports = { reviewTargets, taskTargets, checkTargets, profileOf, callerChoicesOf };
+/**
+ * -> [{ label, owner, ownerOff, mode, missing, reason }] — the backends that could run a check and cannot be launched now, for the page to say what to do.
+ * `missing`: its CLI cannot be used, `reason` its own sentence about that; otherwise it is switched off. `owner` and `mode` name the switch
+ * where a backend is one way of driving another's CLI (`transcriptsOf`, `modeLabel`), and are empty for one that stands alone; `ownerOff`
+ * says that this CLI is off altogether, because its mode can be set only while it is on.
+ */
+function checkTargetsOff(descriptors, launchable) {
+  const byId = new Map(descriptors.map((d) => [d.id, d]));
+  return checkTargets(descriptors, new Set([...byId.keys()]
+    .filter((id) => !launchable.has(id) && byId.get(id).status === 'ready'))).map(({ id, label }) => {
+    const d = byId.get(id);
+    const owner = byId.get(d.transcriptsOf);
+    return { label, owner: owner ? String(owner.label || owner.id) : '', ownerOff: !!owner && owner.enabled === false, mode: owner && d.modeLabel ? String(d.modeLabel) : '',
+      missing: d.available === false, reason: d.available === false && typeof d.unavailableReason === 'string' ? d.unavailableReason : '' };
+  });
+}
+
+module.exports = { reviewTargets, taskTargets, checkTargets, checkTargetsOff, profileOf, callerChoicesOf };

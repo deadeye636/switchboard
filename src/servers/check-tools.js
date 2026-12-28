@@ -12,12 +12,16 @@ const FAILED = 'The request could not be completed.';
 const MAX_FINDINGS = 10;
 const MAX_OTHER = 20;
 const MAX_FILES = 20;
+const MAX_CHANGED = 200;
 const MAX_TITLE = 140;
 const MAX_TEXT = 2000;
 
 const { AREAS: CHECKS } = require('../app/check-prompts');
 
 const EFFORTS = ['small', 'large'];
+const GAINS = ['high', 'medium', 'low'];
+const HELPS = ['mistakes', 'speed', 'text'];
+const SEVERITIES = ['severe', 'medium', 'minor'];
 
 const OTHER_SCHEMA = {
   type: 'array',
@@ -27,9 +31,12 @@ const OTHER_SCHEMA = {
     type: 'object',
     properties: {
       file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string', description: 'What is wrong and how you know.' },
-      severe: { type: 'boolean', description: 'true for a wrong figure, lost or leaked data, or a security hole.' },
+      severity: {
+        type: 'string', enum: SEVERITIES,
+        description: 'severe: a wrong figure, lost or leaked data, or a security hole. medium: something does not work as it should and somebody will notice. minor: cosmetic, rare or harmless.',
+      },
     },
-    required: ['problem'],
+    required: ['problem', 'severity'],
   },
 };
 
@@ -55,12 +62,14 @@ const CHECK_TOOLS = [
               problem: { type: 'string', description: 'What goes wrong in this project because of it. One or two sentences.' },
               proposal: { type: 'string', description: 'The change, exact enough to be made without asking again.' },
               effort: { type: 'string', enum: EFFORTS, description: 'small: a few lines, done in minutes. large: text is moved between files, a file is split or rewritten, or many places change.' },
+              gain: { type: 'string', enum: GAINS, description: 'How much the change brings. high: it shows in most sessions or prevents a costly mistake. medium: it shows now and then. low: the user would hardly miss it.' },
+              helps: { type: 'string', enum: HELPS, description: 'By what it helps most. mistakes: it prevents wrong work. speed: work gets done faster. text: less text in every session.' },
               byHand: { type: 'string', description: 'Optional. What the user has to change outside the project for this (global files, memory, settings of an account). Never put it into the proposal.' },
               tokens: { type: 'integer', description: 'Optional. About how many tokens every session saves.' },
               question: { type: 'string', description: 'Optional. Only when the change depends on something the user alone can decide.' },
               recommendation: { type: 'string', description: 'Your answer to the question. Required with a question.' },
             },
-            required: ['check', 'title', 'file', 'problem', 'proposal', 'effort'],
+            required: ['check', 'title', 'file', 'problem', 'proposal', 'effort', 'gain', 'helps'],
           },
         },
         other: OTHER_SCHEMA,
@@ -83,9 +92,10 @@ const CHECK_TOOLS = [
             required: ['id', 'done'],
           },
         },
+        files: { type: 'array', items: { type: 'string' }, description: 'Every file you changed, created or deleted for this, one path each, relative to the project. The user sees the list and can take each one back.' },
         other: OTHER_SCHEMA,
       },
-      required: ['results'],
+      required: ['results', 'files'],
     },
   },
 ];
@@ -98,6 +108,11 @@ const lineOf = (v) => (Number.isInteger(v) && v > 0 ? v : null);
 
 class Refusal extends Error {}
 
+function oneOf(value, allowed, what) {
+  if (!allowed.includes(value)) throw new Refusal(`${what} must be one of ${allowed.join(', ')}.`);
+  return value;
+}
+
 function listOf(value, name, max) {
   if (!Array.isArray(value)) throw new Refusal(`${name} must be a list.`);
   if (value.length > max) throw new Refusal(`${name} holds ${value.length} entries; at most ${max}. Keep the ones with the largest effect and call again.`);
@@ -106,12 +121,12 @@ function listOf(value, name, max) {
 
 const otherOf = (value) => (value === undefined || value === null ? [] : listOf(value, 'other', MAX_OTHER)).map((o, i) => {
   if (!textOf(o.problem)) throw new Refusal(`other ${i + 1} needs a problem.`);
-  return { file: textOf(o.file), line: lineOf(o.line), problem: textOf(o.problem), severe: o.severe === true };
+  return { file: textOf(o.file), line: lineOf(o.line), problem: textOf(o.problem), severity: oneOf(o.severity, SEVERITIES, `other ${i + 1}: severity`) };
 });
 
-function filesOf(value, i) {
+function filesOf(value, what, max = MAX_FILES) {
   if (value === undefined || value === null) return [];
-  if (!Array.isArray(value) || value.length > MAX_FILES) throw new Refusal(`Finding ${i + 1}: files must be a list of at most ${MAX_FILES} paths.`);
+  if (!Array.isArray(value) || value.length > max) throw new Refusal(`${what} must be a list of at most ${max} paths.`);
   return value.map(textOf).filter(Boolean);
 }
 
@@ -119,12 +134,11 @@ const RUN = {
   reportFindings(check, args) {
     const findings = listOf(args.findings, 'findings', MAX_FINDINGS).map((f, i) => {
       for (const key of ['title', 'file', 'problem', 'proposal']) if (!textOf(f[key])) throw new Refusal(`Finding ${i + 1} needs a ${key}.`);
-      if (!CHECKS.includes(f.check)) throw new Refusal(`Finding ${i + 1}: check must be one of ${CHECKS.join(', ')}.`);
-      if (!EFFORTS.includes(f.effort)) throw new Refusal(`Finding ${i + 1}: effort must be small or large.`);
+      for (const [key, allowed] of [['check', CHECKS], ['effort', EFFORTS], ['gain', GAINS], ['helps', HELPS]]) oneOf(f[key], allowed, `Finding ${i + 1}: ${key}`);
       const question = textOf(f.question);
       if (question && !textOf(f.recommendation)) throw new Refusal(`Finding ${i + 1} asks a question and needs a recommendation.`);
       return {
-        check: f.check, title: textOf(f.title).replace(/\s+/g, ' ').slice(0, MAX_TITLE), file: textOf(f.file), line: lineOf(f.line), files: filesOf(f.files, i), problem: textOf(f.problem), proposal: textOf(f.proposal), effort: f.effort, byHand: textOf(f.byHand),
+        check: f.check, title: textOf(f.title).replace(/\s+/g, ' ').slice(0, MAX_TITLE), file: textOf(f.file), line: lineOf(f.line), files: filesOf(f.files, `Finding ${i + 1}: files`), problem: textOf(f.problem), proposal: textOf(f.proposal), effort: f.effort, gain: f.gain, helps: f.helps, byHand: textOf(f.byHand),
         tokens: Number.isInteger(f.tokens) && f.tokens > 0 ? f.tokens : null, question, recommendation: question ? textOf(f.recommendation) : '',
       };
     });
@@ -132,7 +146,7 @@ const RUN = {
   },
   reportResult(check, args) {
     const results = listOf(args.results, 'results', MAX_FINDINGS).map((r) => ({ id: textOf(r.id), done: r.done === true, note: textOf(r.note) }));
-    return check.result({ results, other: otherOf(args.other) });
+    return check.result({ results, files: filesOf(args.files, 'files', MAX_CHANGED), other: otherOf(args.other) });
   },
 };
 
@@ -150,4 +164,4 @@ async function run(toolName, args, { check, log } = {}) {
   }
 }
 
-module.exports = { CHECK_TOOLS, CHECK_TOOL_NAMES, run, MAX_FINDINGS, NO_CHECK, FAILED };
+module.exports = { CHECK_TOOLS, CHECK_TOOL_NAMES, GAINS, HELPS, run, MAX_FINDINGS, NO_CHECK, FAILED };

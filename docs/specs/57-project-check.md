@@ -106,7 +106,7 @@ none here. The line is shown but not passed on, because the editor command takes
 ## The run, as built
 
 **In proportion.** The check serves the work on a project and must not become the work (owner, 2026-12-28). A run therefore writes no plan and no
-report, files no issue by itself, starts no subagents and no check rounds, and asks nothing per step. It hands over at most ten findings, and none is a good result.
+report, files no issue while it judges or applies, starts no subagents and no check rounds, and asks nothing per step. It hands over at most ten findings, and none is a good result.
 It may not propose anything that makes the setup heavier, nor weaken a rule that protects data, secrets, money, production, commits or releases.
 
 **One run is one session.** The page measures, then starts a session on the first backend that answers `checkProfile()` and can be launched
@@ -119,25 +119,36 @@ keeps large output out of the context, or guards data, money or production. Befo
 followed from them and not the rule itself; with it, on a demo project (2026-12-28, `haiku`), the session dropped three of four agents, moved a fact only one of them held, and kept the one that checks amounts.
 
 **The user sets how far it goes**, before the start and remembered with the run: which of the seven areas to look at, and what becomes of possible defects of the project
-itself (owner, 2026-12-28, because not everything a model finds is a defect).
+itself (owner, 2026-12-28). For those there is a switch, "File issues for defects found on the way":
 
-| Choice | What happens |
-|---|---|
-| Ask me at the end (default) | They are listed, the user ticks the ones to record: a severe one (a wrong figure, lost or leaked data, a security hole) as an issue of its own, the others together in one |
-| Do not report | The session is told to report none, and one that comes anyway is dropped |
-| An issue for each / all into one issue | Recorded without a question once nothing is left to apply |
+| Switch | What the user sets | What happens |
+|---|---|---|
+| on (default) | from which level: severe, severe and medium (default), all; in which form: severe ones alone and the rest in one (default), one each, all in one | Those at or above the level are filed once nothing is left to apply. The ones below are listed and can be ticked |
+| off | list them (default), or do not report them | Listed ones are filed only when the user ticks them, a severe one alone and the others together. Unreported ones are dropped |
+
+A defect is `severe` (a wrong figure, lost or leaked data, a security hole), `medium` (something does not work and somebody will notice) or `minor`. Filing runs in the mode that asks, so a command still
+shows its card. A run from before the switch keeps its old choice until the next start.
+
+**The choice is the measure for the project's own rules.** A project may have a rule that every defect becomes an issue, and its owner may want that. The first prompt recommended the opposite, and a run
+on this repository duly proposed to abolish such a rule. The prompt now names the user's choice as settled: a rule that agrees is no finding, one that says the opposite is.
 
 Nothing is repaired in passing. Before it files one, the session checks it in the code again and leaves out what is no defect or is intended. The project's own tracker and its rules apply.
 
 **Findings arrive through a tool.** Only this session gets the group `check` (`src/servers/check-tools.js`): `reportFindings` and `reportResult`. A finding
-without title, file, problem, proposal or effort is refused in a sentence. `effort` is small or large: a larger rework is marked and not ticked beforehand. What would have to
+without title, file, problem, proposal, `effort`, `gain` or `helps` is refused in a sentence. What would have to
 change outside the project (`byHand`) is shown for the user and kept out of the work. `files` names every other file the change edits; the page shows them, and one outside the project is refused.
 The list is taken once: a second one would replace what the user is picking from. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
 
-**The page** (`src/renderer/views/project-check-run.js`) has one line per finding: the title, the area, the file and what it saves. The rest opens below it, and a ticked finding with a question starts open.
-Small changes stand apart from larger reworks and from what lies outside the project. Above them is the size of the text in every session, with the part the ticked findings take off (the session's own estimates), for the CLI that loads the files the findings are about;
+**Sorted by what it brings.** The session says for each finding how much (`gain`: high, medium, low) and by what (`helps`: prevents mistakes, faster work, less text), and whether the change is small or large
+(`effort`). The app sorts and groups by that before it gives out the numbers, so they follow the page: quick and worth it (ticked), worth it but larger (not ticked), can wait (low gain, folded, not ticked).
+There is no score: a number would claim a precision the judgement does not have.
+
+**The page** (`src/renderer/views/project-check-run.js`) has one line per finding: the title, the gain, the area, the file and what it saves. The rest opens below it, and a ticked finding with a question starts open.
+What lies outside the project stands apart. Above them is the size of the text in every session, with the part the ticked findings take off (the session's own estimates), for the CLI that loads the files the findings are about;
 the way to apply stays at the lower edge while the list scrolls. The page's head says where the check stands: measured, checked, picked, applied. While there is nothing to decide, this half stands
 below the totals, otherwise above them. After applying, the lines carry the results, and where the size changed the app's own figures stand above them, before and after. A run from before there were titles shows the first sentence of its problem.
+
+**Without a backend that can run it** the page names the one that could (`checkTargetsOff`), says which switch is off or, in the backend's own words, why its CLI cannot be used, and opens the backend settings. It follows a settings change by itself.
 
 **The user decides once.** Findings are ticked on the page and the open questions are answered there, before anything is applied. Three ways to go on:
 answer first, then work through (the default); by the recommendations without questions; or ask before each point. A finding about a file outside the project is
@@ -158,11 +169,24 @@ about reaches the user, also when the check applies as well (`hook_asked`).
 
 **After applying** the app measures again and shows the text of every session before and after; the session is told when it grew. Nothing is committed.
 
+**What changed can be seen and taken back** (`src/app/check-changes.js`). Right before applying, the app copies the files the accepted findings name and the project's files its agents load. If a copy cannot be written, nothing is
+applied. When the session's turn is over, each file is looked at again and its new state is copied too. The page lists every file that differs, shows the change, and takes it back per file or for all; what was taken
+back can be put back again. No repository is needed, and a deleted or a new file is covered as well. A new file nobody named beforehand is found through the measuring or the list in `reportResult`, and
+known to be new because the folders around the copied files were listed. A file the session changed without having named it before has no copy; it is named as such.
+
+- A file changed again since is asked about first, and the answer counts only for the content it was asked about.
+- When the app was closed in the middle, the changes are noted the next time the page is opened. What is there then may be the user's own work, so each of these files is marked and asked about
+  before it is taken back, and a new file no finding named is left out of the list.
+- Only plain files of up to 4 MB inside the project, none behind a link and none with a second name on the disk, checked again right before a write. An accepted finding about another kind of file is applied
+  all the same, and the list says that this file has no copy.
+- While the findings are applied, a change of the user's own to one of these files cannot be told from the session's.
+- The copies lie in `check-changes/` in the data folder, those of the last applying per project. Older than 30 days they go at the next start or the next applying. A new check replaces the result, and with it the way back; the page says so.
+
 **What is kept** is the last run of a project, as the settings row `projectCheck:<owner>` (`src/app/check-run.js`). There is no history and no comparison of runs.
 A session that ends its turn without its report, or whose app was closed, leaves a stopped run; a late report still counts. Asked before each point, the session ends its turn with
 a question: the run then waits, and nothing is answered for the user meanwhile.
 
-**Not built from the plan:** the comparison of file hashes (O5). The read-only mode is the CLI's, and `git diff` shows what applying changed.
+**Not built from the plan:** the comparison of file hashes while judging (O5). The read-only mode is the CLI's.
 
 Measured on a demo project with seven planted problems (2026-12-28, Claude Code, `--model haiku`): 20 s, all seven found, the protecting rule left alone, the planted
 calculation error in the defects list, no file changed. Applying one finding took 22 s without a card. Applying seven in one go asked once, before it deleted a rule file.
