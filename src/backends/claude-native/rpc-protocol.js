@@ -132,6 +132,7 @@
 const crypto = require('crypto');
 const { neutralToConfig } = require('../claude/mcp-inject');
 const { parseSpec, windowFor } = require('../claude/model-windows');
+const { EDIT_PATH_FIELD } = require('../claude/change-events');
 const { textOf, argsFromText, oneLineDescription, safeError, NOTICES, IMAGE_INPUT } = require('../rpc-shared');
 // Claude's slash-command grammar, from Claude's own reader — one copy of it, beside the transcript format
 // it belongs to (#229, #680).
@@ -851,6 +852,12 @@ function createDecoder() {
     if (project.length) answers.project = ALLOW_PROJECT;
     answers.refuse = REFUSE;
     const reason = askReason(r, permissions.length > 0 || project.length > 0);
+    // The one file this call writes, for a core observer that may allow it (#964: a check applying an accepted finding; Claude
+    // asks for every file under `.claude/`, whatever the mode). Measured on 2.1.358: that check says `safetyCheck`; a PreToolUse hook that asks says
+    // `hook`, or adds `hook_asked` to a safety check. A rule or a hook of the user's is theirs to answer, so only the bare check names the file.
+    const byUser = !!r.matched_ask_rule || r.hook_asked === true || ['rule', 'hook'].includes(r.decision_reason_type);
+    const appTool = byUser ? '' : (/^mcp__switchboard__(\w+)$/.exec(base.tool) || [])[1]; // a tool of the app's own server (mcp-inject.js)
+    const edits = !byUser && r.decision_reason_type === 'safetyCheck' && Object.hasOwn(EDIT_PATH_FIELD, r.tool_name) ? input[EDIT_PATH_FIELD[r.tool_name]] : null;
     return [{
       op: 'ask',
       request: {
@@ -863,6 +870,8 @@ function createDecoder() {
         // question its terminal would put, and a tool its rules allow never reaches this card.
         note: 'Claude Code asks this under its own permission rules, as it would in a terminal.',
         ...(reason ? { reason } : {}),
+        ...(typeof edits === 'string' && edits ? { edits } : {}),
+        ...(appTool ? { appTool } : {}),
         permissions,
         ...(permissions.length ? { sessionLabel: sessionLabel(permissions) } : {}),
         ...(project.length ? { projectPermissions: project, projectLabel: projectLabel(project), projectNote: projectNote(project) } : {}),

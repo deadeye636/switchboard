@@ -2,14 +2,14 @@
 //
 // A main-area view like Bookmarks and Tasks, opened from the project row's menu (shell/project-menu.js) and hosted as a pane
 // tab in panes mode (VIEW_KINDS in views/panes-view.js). It shows one answer of `window.api.measureProject` and measures again
-// on request; it starts no session and changes no file.
+// on request; that starts no session and changes no file. Above it stands the judging half (views/project-check-run.js).
 //
 // The answer is main's (`src/app/project-check.js`): which files a CLI loads, the limits and the sentences about them come from
 // the backends. Nothing here names a CLI, a file or a number of theirs. Every text goes in with textContent, because names and
 // passages come from the project's files.
 //
 // Reaches at call time: hideAllViewers (views/plans-memory-view.js), returnToTerminal, placeholder, terminalArea (app.js),
-// showControlToast (dialogs/control-dialogs.js), window.api.
+// showControlToast (dialogs/control-dialogs.js), openCheckRun (views/project-check-run.js), window.api.
 
 (function () {
   'use strict';
@@ -28,6 +28,7 @@
   let project = null;        // { path, label }
   let answer = null;         // the last measurement of `project`
   let shownCli = null;       // the key of the CLI whose files are shown
+  let runPart = null;        // the judging half's element, kept over every redraw of the measurement
   let asked = 0;             // a late answer of an earlier request is dropped
   const folded = new Map();  // section id -> open, as the user left it
 
@@ -150,7 +151,7 @@
 
   function renderBody() {
     const body = viewer.querySelector('.tv-body');
-    body.replaceChildren();
+    body.replaceChildren(...(runPart && answer.ok ? [runPart] : []));
     if (!answer.ok) { body.appendChild(make('div', 'tv-empty', answer.reason || 'The project could not be measured.')); return; }
     const entry = answer.clis.find((c) => c.cli.key === shownCli) || answer.clis[0];
     if (entry) {
@@ -236,6 +237,7 @@
     window.__bookmarksReturnTarget = null;
     project = { path: projectPath, label };
     answer = null;
+    runPart = window.openCheckRun ? window.openCheckRun(project) : null;
     folded.clear();
     hideAllViewers();
     // hideAllViewers puts the terminal area back, and that lies over this view (views/tasks-view.js does the same).
@@ -247,4 +249,5 @@
   }
 
   window.openProjectCheck = openProjectCheck;
+  window.measureProjectCheck = measure;
 })();

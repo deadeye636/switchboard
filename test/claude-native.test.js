@@ -453,6 +453,15 @@ test('an ask under an ask rule says which rule, and why nothing lasting is offer
     'no source, no place named');
   assert.equal(reasonOf({ decision_reason: 'Because.' }).reason, 'Claude Code: Because.', 'a sentence alone is drawn alone');
 
+  // The file an edit writes is named for a core observer (#964), unless a rule or a hook of the user's asks about it.
+  const edit = { tool_name: 'Edit', input: { file_path: '/p/.claude/rules/a.md' } };
+  assert.equal(reasonOf({ ...edit, decision_reason_type: 'safetyCheck' }).edits, '/p/.claude/rules/a.md');   // measured on 2.1.358, like the next two
+  for (const users of [{ decision_reason_type: 'safetyCheck', hook_asked: true }, { decision_reason_type: 'hook' }, { decision_reason_type: 'rule' }, { decision_reason_type: 'safetyCheck', matched_ask_rule: { tool_name: 'Edit' } }, {}]) {
+    assert.equal(reasonOf({ ...edit, ...users }).edits, undefined, JSON.stringify(users));
+  }
+  assert.equal(reasonOf({ input: { file_path: '/p/a.md' }, decision_reason_type: 'safetyCheck' }).edits, undefined, 'a command writes no named file');
+  assert.deepEqual(['mcp__switchboard__reportResult', 'mcp__other__reportResult', 'Edit'].map((tool) => reasonOf({ tool_name: tool }).appTool), ['reportResult', undefined, undefined]);
+
   // Not measured, but the card must not contradict its own buttons: with a lasting allow offered, no "nothing lasting".
   const both = reasonOf({ decision_reason_type: 'rule',
     permission_suggestions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'x' }], behavior: 'allow', destination: 'localSettings' }] });

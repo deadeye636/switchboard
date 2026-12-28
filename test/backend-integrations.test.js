@@ -218,6 +218,7 @@ const ALLOWED_BINDINGS = {
   'src/renderer/shell/sidebar-events.js': [],
   'src/renderer/shell/sidebar-vcs.js': [],
   'src/renderer/shell/project-menu.js': [],
+  'src/renderer/views/project-check-run.js': [],
   'src/renderer/views/project-check-view.js': [],
   'src/renderer/shell/session-nav.js': [],
   'src/renderer/views/grid-view.js': [],

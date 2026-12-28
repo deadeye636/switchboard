@@ -170,6 +170,7 @@ chart rather than a row of zeroes.
 - **Project check** — what every session of a project pays for before the first prompt: the instruction files, rules, skills and
   agents Claude and Codex load, with estimated tokens, the ones over a limit, paths, scripts and
   hooks that lead nowhere, and passages that stand twice. Measured without a model, from the "…" menu of a project's row.
+  If you want more, one Claude (GUI) session reads the setup, reports up to ten findings and applies the ones you tick.
   → [`docs/specs/57-project-check.md`](docs/specs/57-project-check.md)
 - **Subagents for Pi** — an opt-in `subagent` tool that hands one task to an agent from a markdown
   definition, run as a separate Pi process with a fresh context; the result says what it cost.

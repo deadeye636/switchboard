@@ -51,6 +51,7 @@ const NOT_INHERITED = {
   resumeLaunchOptions: '#754 — a template\'s transcript model may be a name its env bundle maps from an alias, and handing it back as the launch model could override that mapping; a template resumes on its configured default',
   listSharedHooks: '#635 — the hook half of what a SOURCE offers; a template is never a source, for the reason sharedResources gives',
   reviewProfile: 'spec 39 — a review starts the built-in pipe driver with its own read-only profile; src/backends/review-targets.js skips isProfile, so a template answering it would be a second target over one binary',
+  checkProfile: 'spec 57 — a project check starts the built-in pipe driver; src/backends/review-targets.js skips isProfile here too',
   taskProfile: 'spec 41 — a task starts the built-in pipe driver with its own profile; src/backends/review-targets.js skips isProfile for tasks too, so a template answering it would be a second target over one binary',
   childChoices: '#940 — what a caller may pick for a review or task on this target; src/backends/review-targets.js skips isProfile, so a template is never a target and its declaration would be read by nobody',
   idleMaintenance: 'spec 45 — the consumer asks a live session on a pipe, and BASE_IDS in src/backends/profiles.js refuses a template on a pipe driver (test/backend-parity.test.js holds that), so the answer would describe a session it cannot have',

@@ -75,4 +75,16 @@ function taskTargets(descriptors, launchable) {
   return targetsBy('taskProfile', descriptors, launchable);
 }
 
-module.exports = { reviewTargets, taskTargets, profileOf, callerChoicesOf };
+/**
+ * -> [{ id, label, options, applyMode, recordMode, fields }] — the backends a project check can run on (#964, spec 57), over `checkProfile()`:
+ * `options` start it read-only, `applyMode` is the permission mode it applies accepted findings in, `recordMode` the one it records defects in, `fields` the launch options the user
+ * may set for the run. A backend without the hook runs none.
+ */
+function checkTargets(descriptors, launchable) {
+  return targetsBy('checkProfile', descriptors, launchable).map(({ id, label, options }) => {
+    const { applyMode, recordMode, fields } = descriptors.find((d) => d && d.id === id).checkProfile();
+    return { id, label, options, applyMode, recordMode, fields: Array.isArray(fields) ? fields : [] };
+  });
+}
+
+module.exports = { reviewTargets, taskTargets, checkTargets, profileOf, callerChoicesOf };

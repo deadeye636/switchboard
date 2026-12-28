@@ -1,0 +1,257 @@
+'use strict';
+// #964 (spec 57), the judging half: the tools a check's session hands its lists over with, and the run they feed, with a fake session.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const os = require('node:os');
+
+const tools = require('../src/servers/check-tools');
+const checkRun = require('../src/app/check-run');
+const { checkTargets } = require('../src/backends/review-targets');
+
+const PROJECT = path.join(os.tmpdir(), 'check-run-project');
+const OUTSIDE = path.join(os.tmpdir(), 'elsewhere', 'CLAUDE.md');
+const measured = (always) => ({
+  ok: true, references: [{ path: 'A.md', line: 3, kind: 'path', target: 'gone/x.js' }], duplicates: [],
+  clis: [{ cli: { key: 'a', label: 'A' }, totals: { always, global: 1, project: 2, onDemand: 3 }, files: [{ path: 'A.md', scope: 'project', kind: 'instructions', load: 'always', tokens: 9, demandTokens: 0 }] }],
+});
+
+function setup({ target = { id: 'x', label: 'X', options: { gate: 'read' }, applyMode: 'edits', recordMode: 'asks', fields: [] } } = {}) {
+  const h = { rows: new Map(), sent: [], modes: [], told: 0, up: new Set(), always: 100, id: 's1', sendFails: false };
+  checkRun.init({
+    measure: async () => measured(h.always), targets: () => (target ? [target] : []),
+    getSetting: (k) => (h.rows.has(k) ? JSON.parse(h.rows.get(k)) : null), setSetting: (k, v) => h.rows.set(k, JSON.stringify(v)),
+    agentRpc: {
+      observe: (id, observer) => { h.observer = observer; },
+      setMode: async (id, mode) => { h.modes.push(mode); return { ok: true }; },
+      sendTurn: async (id, { text }) => { if (h.sendFails) return { ok: false, error: 'busy' }; h.sent.push(text); return { ok: true }; },
+    },
+    isRunning: (id) => h.up.has(id), notifyChanged: () => { h.told += 1; }, log: { warn() {}, info() {} },
+  });
+  h.start = async (choice) => {
+    const ready = await checkRun.prepare(PROJECT, choice);
+    h.up.add(h.id);
+    h.check = checkRun.forSession({ tag: `t-${h.id}`, projectPath: PROJECT, sessionId: () => h.id, isNew: true });
+    return ready;
+  };
+  h.call = async (name, args) => { const r = await tools.run(name, args, { check: h.check }); return { error: !!r.isError, text: r.content[0].text }; };
+  h.edge = (edge) => checkRun.track({ edge, handle: { tag: `t-${h.id}` } });
+  h.run = () => checkRun.stateOf(PROJECT).run;
+  return h;
+}
+const finding = (extra) => ({ check: 'process', file: 'CLAUDE.md', line: 4, problem: 'A plan for every typo.', proposal: 'Only above 50 lines.', ...extra });
+
+test('a finding without what it needs is refused in a sentence, and nothing is stored', async () => {
+  const h = setup();
+  await h.start();
+  const refused = async (args, words) => { const r = await h.call('reportFindings', args); assert.ok(r.error); assert.match(r.text, words); };
+  await refused({}, /findings must be a list/);
+  await refused({ findings: [finding({ proposal: ' ' })] }, /Finding 1 needs a proposal/);
+  await refused({ findings: [finding(), finding({ check: 'x' })] }, /Finding 2: check must be one of/);
+  await refused({ findings: [finding({ question: 'Which?' })] }, /needs a recommendation/);
+  await refused({ findings: Array(11).fill(finding()) }, /at most 10/);
+  await refused({ findings: [], other: [{}] }, /other 1 needs a problem/);
+  assert.equal(h.run().state, 'running');
+  assert.match((await tools.run('reportFindings', { findings: [] }, {})).content[0].text, /not a project check/);
+});
+
+test('from the start to the result: read-only options, the pick, one prompt in the applying mode, measured again', async () => {
+  const h = setup();
+  const ready = await h.start();
+  assert.deepEqual(ready.options, { gate: 'read', projectCheck: true });
+  assert.match(ready.prompt, /gone\/x\.js/);
+  h.edge('idle');
+  assert.equal(h.run().state, 'running', 'idle before the first turn is no end');
+  h.edge('busy');
+  assert.equal((await h.call('reportFindings', { findings: [finding(), finding({ question: 'Keep it for releases?', recommendation: 'Yes.' }), finding({ file: OUTSIDE })], other: [{ problem: 'Sum is wrong', severe: true }] })).error, false);
+  h.edge('idle');
+  assert.equal(h.run().state, 'reported');
+  assert.deepEqual(h.run().findings.map((f) => [f.id, f.outside]), [['F1', false], ['F2', false], ['F3', true]]);
+  assert.deepEqual([h.sent, h.modes], [[], []], 'nothing is sent before the user applies');
+
+  const no = async (choice, words) => { const r = await checkRun.apply(PROJECT, choice); assert.equal(r.ok, false); assert.match(r.reason, words); };
+  await no({ ids: ['F1'], mode: 'x' }, /Choose how/);
+  await no({ ids: ['F3'], mode: 'recommended' }, /No finding is selected/);
+  await no({ ids: ['F2'], answers: {}, mode: 'clarify-first' }, /open question/);
+  assert.deepEqual([h.sent, h.modes], [[], []]);
+
+  assert.deepEqual(await checkRun.apply(PROJECT, { ids: ['F1', 'F2', 'F3'], answers: { F2: 'No, drop it.' }, mode: 'clarify-first' }), { ok: true });
+  assert.deepEqual(h.modes, ['edits']);
+  assert.match(h.sent[0], /F1\. CLAUDE\.md:4[\s\S]*Answer: No, drop it\./);
+  assert.ok(!h.sent[0].includes(OUTSIDE));
+  h.edge('busy');
+  assert.match((await h.call('reportResult', { results: [{ id: 'F1', done: true }] })).text, /Missing: F2/);
+  h.always = 80;
+  assert.equal((await h.call('reportResult', { results: [{ id: 'F1', done: true, note: 'ok' }, { id: 'F2', done: false, note: 'gone' }], other: [{ problem: 'Second' }] })).error, false);
+  const run = h.run();
+  assert.deepEqual([run.state, run.before[0].always, run.after[0].always], ['done', 100, 80]);
+  assert.deepEqual(run.other.map((o) => o.id), ['D1', 'D2']);
+
+  assert.deepEqual(await checkRun.record(PROJECT, ['D1']), { ok: true });
+  assert.deepEqual(h.modes, ['edits', 'asks'], 'recording runs in the mode that asks');
+  assert.match(h.sent[1], /Check each one in the code first[\s\S]*A severe defect gets an issue of its own/);
+  assert.match(h.sent[1], /\[severe\] Sum is wrong/);
+  assert.ok(!h.sent[1].includes('Second'));
+  assert.deepEqual(h.run().other.map((o) => !!o.recorded), [true, false]);
+  assert.equal((await checkRun.record(PROJECT, ['D1'])).ok, false, 'not twice');
+});
+
+test('an accepted finding answers the question about its own file, and nothing else', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: [finding({ file: '.claude/rules/a.md', proposal: 'Delete line 4 of docs/b.md, too.' }), finding({ file: 'other.md' }), finding({ file: '.claude/settings.json' })] });
+  await checkRun.apply(PROJECT, { ids: ['F1', 'F3'], mode: 'recommended' });
+  const ask = (edits, extra) => h.observer.onAsk({ kind: 'approval', answers: { once: 'allow' }, ...(edits ? { edits: path.resolve(PROJECT, edits) } : {}), ...extra });
+  assert.deepEqual(ask('.claude/rules/a.md'), { value: 'allow' });
+  assert.deepEqual(ask('docs/b.md'), { value: 'allow' });
+  for (const other of ['other.md', 'rules/a.md', 'a.md', '.claude/settings.json', '../.claude/rules/a.md', null]) assert.equal(ask(other), null, String(other));
+  assert.equal(ask('docs/b.md', { kind: 'plan' }), null);
+  assert.deepEqual(ask(null, { appTool: 'reportResult' }), { value: 'allow' });
+  assert.equal(ask(null, { appTool: 'startTask' }), null);
+  h.edge('busy');
+  h.edge('idle');
+  assert.equal(h.observer, null, 'over with the turn');
+});
+
+test('a file is outside the project however it is written', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: ['~/.claude/CLAUDE.md', '%USERPROFILE%/x.md', '$HOME/x.md', '../x.md', 'docs/~x.md', '~x.md'].map((file) => finding({ file })) });
+  assert.deepEqual(h.run().findings.map((f) => f.outside), [true, true, true, true, false, false]);
+});
+
+test('Apply while the session still ends its turn waits for the next one', async () => {
+  const h = setup();
+  await h.start();
+  h.edge('busy');
+  await h.call('reportFindings', { findings: [finding()] });
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
+  h.edge('idle');
+  assert.equal(h.run().state, 'applying');
+  assert.ok(h.observer);
+  h.edge('busy');
+  h.edge('idle');
+  assert.deepEqual([h.run().state, h.observer], ['stopped', null]);
+});
+
+test('the user chooses what is looked at and what becomes of defects', async () => {
+  const h = setup();
+  const other = [{ problem: 'Sum' }, { problem: 'Typo' }];
+  const all = await h.start({ areas: ['nonsense'], defects: 'nonsense' });
+  assert.match(all.prompt, /- size: [\s\S]*- process: /);
+  assert.equal(h.run().choice.defects, 'ask');
+  h.edge('busy');
+  await h.call('reportFindings', { findings: [], other });
+  h.edge('idle');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(h.sent, [], 'asked, not filed');
+
+  h.id = 's2';
+  const some = await h.start({ areas: ['docs'], defects: 'off' });
+  assert.ok(/- docs: /.test(some.prompt) && !/- size: /.test(some.prompt) && /leave `other` empty/.test(some.prompt));
+  await h.call('reportFindings', { findings: [], other });
+  assert.deepEqual(h.run().other, []);
+
+  h.id = 's3';
+  await h.start({ defects: 'collect' });
+  h.edge('busy');
+  await h.call('reportFindings', { findings: [finding()], other });
+  h.edge('idle');
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(h.sent, [], 'not before the findings are dealt with');
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
+  h.edge('busy');
+  await h.call('reportResult', { results: [{ id: 'F1', done: true }] });
+  h.edge('idle');
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.match(h.sent[1], /Sum[\s\S]*Typo[\s\S]*All of them go together into one issue/);
+  h.edge('busy');
+  h.edge('idle');
+  for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(h.sent.length, 2, 'once');
+});
+
+test('more text at every start after applying is said to the session', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()] });
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' });
+  h.always = 101;
+  assert.match((await h.call('reportResult', { results: [{ id: 'F1', done: true }] })).text, /larger than before/);
+});
+
+test('no findings is a result, and a session that ends without one has stopped', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: [] });
+  assert.deepEqual([h.run().state, h.run().findings], ['reported', []]);
+  h.id = 's2';
+  await h.start();
+  h.edge('busy');
+  h.edge('idle');
+  assert.equal(h.run().state, 'stopped');
+  await h.call('reportFindings', { findings: [finding()] });
+  assert.equal(h.run().state, 'reported', 'a late report still counts');
+  h.id = 's3';
+  await h.start();
+  h.up.delete('s3');
+  assert.equal(h.run().state, 'stopped', 'the app was closed in the middle');
+  h.up.add('s3');
+  checkRun.forSession({ tag: 't2', projectPath: PROJECT, sessionId: () => 's3', isNew: false });
+  assert.equal(h.run().state, 'stopped', 'and its session was resumed');
+});
+
+test('asked before each point the session may pause; a prompt that was not taken leaves the findings as they were', async () => {
+  const h = setup();
+  await h.start();
+  await h.call('reportFindings', { findings: [finding()] });
+  h.sendFails = true;
+  assert.deepEqual(await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'ask-each' }), { ok: false, reason: 'busy' });
+  assert.equal(h.run().state, 'reported');
+  h.sendFails = false;
+  await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'ask-each' });
+  h.edge('busy');
+  h.edge('idle');
+  assert.deepEqual([h.run().state, h.observer], ['waiting', null], 'nothing is answered for the user meanwhile');
+  h.edge('busy');
+  assert.equal(h.run().state, 'applying');
+  assert.ok(h.observer);
+  h.edge('idle');
+  h.up.clear();
+  assert.match((await checkRun.apply(PROJECT, { ids: ['F1'], mode: 'recommended' })).reason, /not running/);
+});
+
+test('only the session the page started, or that run resumed, has the tools; a newer check takes the row', async () => {
+  const h = setup();
+  const is = (extra) => checkRun.isCheck({ projectPath: PROJECT, sessionId: 's1', isNew: false, options: null, ...extra });
+  assert.equal(is(), false);
+  assert.equal(is({ isNew: true }), false);
+  assert.equal(is({ isNew: true, options: { projectCheck: true } }), true);
+  await h.start();
+  assert.equal(is(), true);
+  assert.equal(is({ sessionId: 'other' }), false);
+  const old = h.check;
+  h.id = 's2';
+  await h.start();
+  h.id = 's1';
+  const late = await tools.run('reportFindings', { findings: [finding()] }, { check: old });
+  h.id = 's2';
+  assert.match(late.content[0].text, /newer check/);
+  assert.deepEqual(h.run().findings, []);
+  setup({ target: null });
+  assert.equal((await checkRun.prepare(PROJECT)).ok, false);
+});
+
+test('a target is a launchable backend with the hook, and its applying mode is one it can switch to', () => {
+  const backends = require('../src/backends');
+  const all = backends.list();
+  const found = checkTargets(all, new Set(all.map((b) => b.id)));
+  assert.ok(found.length > 0);
+  for (const t of found) {
+    const b = backends.get(t.id);
+    const mode = b.configFields.find((f) => f.id === 'permissionMode');
+    assert.ok(mode.choices.includes(t.options.permissionMode) && [t.applyMode, t.recordMode].every((m) => b.rpc.modeCycle.includes(m)), t.id);
+    for (const id of t.fields) assert.ok(b.configFields.some((f) => f.id === id), `${t.id}: ${id}`);
+  }
+  assert.deepEqual(checkTargets(all, new Set()), []);
+});

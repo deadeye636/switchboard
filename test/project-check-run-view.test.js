@@ -1,0 +1,135 @@
+'use strict';
+// #964 (spec 57): the page's judging half over jsdom with a stubbed main.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { JSDOM } = require('jsdom');
+
+const FILE = path.join(__dirname, '..', 'src', 'renderer', 'views', 'project-check-run.js');
+const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+const TARGET = { id: 'x', label: 'X', options: { gate: 'read' }, fields: ['level'] };
+const RUN = {
+  at: 1, sessionId: 's1', state: 'reported', up: true, before: [], after: [], results: [], choice: { areas: ['size', 'process'], defects: 'ask' },
+  findings: [
+    { id: 'F1', check: 'process', file: 'A.md', line: 4, problem: '<img src=x>', proposal: 'Shorter.', tokens: 1200, question: '', recommendation: '', outside: false },
+    { id: 'F2', check: 'size', file: 'B.md', line: null, problem: 'p', proposal: 'q', tokens: null, question: 'Keep?', recommendation: 'Yes.', outside: false },
+    { id: 'F3', check: 'size', file: '/home/A.md', line: 1, problem: 'p', proposal: 'q', tokens: null, question: '', recommendation: '', outside: true },
+  ],
+  other: [{ id: 'D1', file: 'x.js', line: 2, problem: 'wrong sum', severe: true }, { id: 'D2', file: '', line: null, problem: 'typo', severe: false }],
+};
+
+async function setup(run) {
+  const dom = new JSDOM('<!DOCTYPE html><body></body>', { url: 'http://localhost/', runScripts: 'outside-only' });
+  const { window } = dom;
+  const h = { calls: [], run, window, document: window.document };
+  const log = (name, answer) => async (...args) => { h.calls.push([name, ...JSON.parse(JSON.stringify(args))]); return answer; };
+  Object.assign(window, {
+    api: {
+      getEffectiveSettings: async () => ({}),
+      projectCheck: {
+        state: async () => ({ ok: true, target: TARGET, run: h.run }), prepare: log('prepare', { ok: true, prompt: 'P', options: { gate: 'read', projectCheck: true } }),
+        apply: log('apply', { ok: true }), record: log('record', { ok: true }), onChanged: (cb) => { h.changed = cb; },
+      },
+    },
+    getBackend: () => ({ id: 'x', configFields: [{ id: 'level', label: 'Level', type: 'select', choices: ['', 'low'], default: '' }] }),
+    storedDefaultsFor: () => ({ level: 'low' }), modelChoices: { selectAttrs: () => '', bind() {} }, sessionMap: new window.Map([['s1', { sessionId: 's1' }]]),
+    openSession: log('open'), launchNewSession: log('launch', undefined), openProjectCheck: log('page'), showControlToast: (t) => h.calls.push(['toast', t.message]),
+    sidebarShortName: (p) => p, findProjectGroup: () => null,
+  });
+  vm.runInContext(fs.readFileSync(FILE, 'utf8'), dom.getInternalVMContext(), { filename: FILE });
+  h.host = window.document.body.appendChild(window.openCheckRun({ path: '/p', label: 'P' }));
+  h.button = (text) => [...h.host.querySelectorAll('button')].find((b) => b.textContent.startsWith(text));
+  await settle();
+  return h;
+}
+
+test('starting measures, launches the read-only session with the chosen fields and comes back to the page', async () => {
+  const h = await setup(null);
+  assert.equal(h.host.querySelector('[data-field="level"]').value, 'low', 'the project\'s own default');
+  const areas = [...h.host.querySelectorAll('[data-area]')];
+  assert.ok(areas.length === 7 && areas.every((a) => a.checked));
+  for (const a of areas) a.checked = false;
+  h.button('Start check').click();
+  await settle();
+  assert.deepEqual([h.calls, h.host.querySelector('[role="alert"]').textContent], [[], 'Tick at least one thing to look at.']);
+  for (const a of areas) a.checked = ['size', 'process'].includes(a.dataset.area);
+  h.host.querySelector('[data-action="defects"]').value = 'collect';
+  h.button('Start check').click();
+  await settle();
+  assert.deepEqual(h.calls, [['prepare', '/p', { areas: ['size', 'process'], defects: 'collect' }], ['launch', { projectPath: '/p' }, { level: 'low', gate: 'read', projectCheck: true, backendId: 'x' }, 'P'], ['page', '/p', 'P']]);
+});
+
+test('findings are picked, questions answered first, and nothing outside the project can be ticked', async () => {
+  const h = await setup(RUN);
+  assert.equal(h.host.querySelector('img'), null, 'as text');
+  assert.deepEqual([...h.host.querySelectorAll('.pc-finding input[type=checkbox]')].map((c) => c.dataset.id), ['F1', 'F2']);
+  const apply = () => h.host.querySelector('[data-action="apply"]');
+  assert.ok(apply().disabled);
+  assert.equal(h.host.querySelector('.pc-other'), null, 'the defects come at the end');
+  assert.match(h.host.querySelector('.pc-open').textContent, /1 question is still open/);
+  const answer = h.host.querySelector('.pc-finding input[type=text]');
+  answer.focus();
+  answer.value = 'No';
+  answer.dispatchEvent(new h.window.Event('input'));
+  assert.equal(h.document.activeElement, answer, 'typing does not redraw the field');
+  assert.equal(apply().disabled, false);
+  const box = h.host.querySelector('[data-id="F1"]');
+  box.focus();
+  box.click();
+  assert.equal(h.document.activeElement.dataset.id, 'F1');
+  assert.equal(apply().textContent, 'Apply 1 finding');
+  apply().click();
+  await settle();
+  assert.deepEqual(h.calls, [['apply', '/p', { ids: ['F2'], answers: { F2: 'No' }, mode: 'clarify-first' }]]);
+});
+
+test('findings that arrive on the open page are ticked; by the recommendations no answer is asked for', async () => {
+  const h = await setup({ ...RUN, state: 'running', findings: [], other: [] });
+  assert.match(h.host.textContent, /is reading the project/);
+  assert.equal(h.button('Start check'), undefined);
+  h.run = RUN;
+  await h.changed('/p');
+  const way = h.host.querySelector('[data-action="way"]');
+  way.value = 'recommended';
+  way.dispatchEvent(new h.window.Event('change'));
+  assert.equal(h.host.querySelector('.pc-finding input[type=text]'), null);
+  assert.equal(h.host.querySelector('[data-action="apply"]').disabled, false);
+});
+
+test('defects are offered once at the end, the severe ones ticked', async () => {
+  const h = await setup({ ...RUN, state: 'done', accepted: ['F1'], results: [{ id: 'F1', done: true, note: 'cut' }], before: [{ key: 'a', label: 'A', always: 1000 }], after: [{ key: 'a', label: 'A', always: 900 }] });
+  assert.match(h.host.textContent, /1 finding applied, 0 skipped\. Nothing was committed\..*1,000 → 900 tokens/);
+  assert.equal(h.host.querySelector('[data-action="apply"]'), null);
+  assert.deepEqual([...h.host.querySelectorAll('.pc-other input')].map((c) => c.checked), [true, false]);
+  h.button('Record 1 defect').click();
+  await settle();
+  assert.deepEqual(h.calls, [['record', '/p', ['D1']]]);
+});
+
+test('switching to another project during a start leaves its page usable and is not undone', async () => {
+  const h = await setup(null);
+  let go;
+  h.window.api.projectCheck.prepare = () => new Promise((r) => { go = r; });
+  h.button('Start check').click();
+  h.host.replaceWith(h.window.openCheckRun({ path: '/q', label: 'Q' }));
+  h.host = h.document.querySelector('.pc-run');
+  await settle();
+  go({ ok: true, prompt: 'P', options: {} });
+  await settle();
+  assert.equal(h.button('Start check').disabled, false);
+  assert.ok(!h.calls.some(([name]) => name === 'page'));
+});
+
+test('no findings is said, a refusal too, and a report elsewhere brings a notice', async () => {
+  const h = await setup({ ...RUN, findings: [], other: [] });
+  assert.match(h.host.textContent, /Nothing to do\. The setup fits\./);
+  h.window.api.projectCheck.prepare = async () => ({ ok: false, reason: 'No.' });
+  h.button('Check again').click();
+  await settle();
+  assert.equal(h.host.querySelector('[role="alert"]').textContent, 'No.');
+  h.run = RUN;
+  await h.changed('/q');
+  assert.deepEqual(h.calls.at(-1), ['toast', 'Project check · /q: 3 findings.']);
+});

@@ -110,4 +110,4 @@ function createClaudeChangeExtractor() {
 
 // `createLineCursor` lives in the shared core (`../change-events.js`); it is re-exported here for the callers that import it from this file.
 
-module.exports = { createClaudeChangeExtractor, createLineCursor };
+module.exports = { createClaudeChangeExtractor, createLineCursor, EDIT_PATH_FIELD };

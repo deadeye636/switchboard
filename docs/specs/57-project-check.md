@@ -1,7 +1,7 @@
 # 57 — Project check
 
-Issue #964. Status: **stage 1 built**: the measuring half (`src/backends/context-files.js`, the `contextFiles` hook of Claude
-and Codex, `src/app/project-check.js`) and its page (`src/renderer/views/project-check-view.js`). The judging half is not. The formats and numbers below are in
+Issue #964. Status: **stage 1 and the small version of stage 2 built**: the measuring half (`src/backends/context-files.js`, the `contextFiles` hook of Claude
+and Codex, `src/app/project-check.js`) and its page (`src/renderer/views/project-check-view.js`), and one session that judges and applies ("The run, as built"). The formats and numbers below are in
 `docs/backend-formats.md`, "What each CLI loads from files".
 
 ## What it is for
@@ -14,13 +14,14 @@ the app measures what needs no model, and one session judges the rest and report
 |---|---|---|---|
 | C1 | Size: what loads at the start and what on demand, and the limits of each CLI | app | built |
 | C2 | Paths, links, npm scripts, imports and hook scripts that lead nowhere | app | built |
-| C3 | Passages that stand more than once | app finds, session judges | finding is built |
-| C4 | Skills and agents: not seen in use, overlapping, unclear description | app and session | planned |
-| C5 | Contradicting or outdated instructions, and rules a linter or formatter of the project already enforces | session | planned |
-| C6 | Agents and skills fit the stack and the work | session | planned |
-| C7 | Docs, plans and issues: two sources of truth, stale state | session | planned |
+| C3 | Passages that stand more than once | app finds, session judges | built |
+| C4 | Skills and agents: overlapping, unclear description ("not seen in use" is planned) | session | built |
+| C5 | Contradicting or outdated instructions, and rules a linter or formatter of the project already enforces | session | built |
+| C6 | Agents and skills fit the stack and the work | session | built |
+| C7 | Docs, plans and issues: two sources of truth, stale state | session | built |
 | C8 | Compared with the current state of the art, with source and date | session with web search | planned, off by default |
 | C9 | An external project, given by URL | session, on its own | planned |
+| C10 | Way of working: a plan, a report, a check round, an issue or a confirmation for every small thing | session | built |
 
 ## Decided by the owner
 
@@ -101,6 +102,50 @@ the button in the header measures again without losing the place.
 
 **A click on a file** opens it in the editor from the settings, or in the system's default app. The app's own file panel belongs to a session, and there is
 none here. The line is shown but not passed on, because the editor command takes only a file.
+
+## The run, as built
+
+**In proportion.** The check serves the work on a project and must not become the work (owner, 2026-12-28). A run therefore writes no plan and no
+report, files no issue by itself, starts no subagents and no check rounds, and asks nothing per step. It hands over at most ten findings, and none is a good result.
+It may not propose anything that makes the setup heavier, nor weaken a rule that protects data, secrets, money, production, commits or releases.
+
+**One run is one session.** The page measures, then starts a session on the first backend that answers `checkProfile()` and can be launched
+(`checkTargets`, `src/backends/review-targets.js`). The profile names the options that start it read-only, the permission modes it applies and records in, and the
+launch options the user may set. Claude (GUI) is the only one so far: plan mode, then `acceptEdits` to apply and `default` to record. In plan mode Claude answers on Sonnet at the least (spec 39).
+
+**The user sets how far it goes**, before the start and remembered with the run: which of the seven areas to look at, and what becomes of possible defects of the project
+itself (owner, 2026-12-28, because not everything a model finds is a defect).
+
+| Choice | What happens |
+|---|---|
+| Ask me at the end (default) | They are listed, the user ticks the ones to record: a severe one (a wrong figure, lost or leaked data, a security hole) as an issue of its own, the others together in one |
+| Do not report | The session is told to report none, and one that comes anyway is dropped |
+| An issue for each / all into one issue | Recorded without a question once nothing is left to apply |
+
+Nothing is repaired in passing. Before it files one, the session checks it in the code again and leaves out what is no defect or is intended. The project's own tracker and its rules apply.
+
+**Findings arrive through a tool.** Only this session gets the group `check` (`src/servers/check-tools.js`): `reportFindings` and `reportResult`. A finding
+without file, problem or proposal is refused in a sentence. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
+
+**The user decides once.** Findings are ticked on the page and the open questions are answered there, before anything is applied. Three ways to go on:
+answer first, then work through (the default); by the recommendations without questions; or ask before each point. A finding about a file outside the project is
+shown and cannot be ticked. A point that turns out wrong or unclear is skipped and named at the end.
+
+**An accepted finding answers the question about its own file.** Claude asks for every file under `.claude/`, also in `acceptEdits`, and those are the files this is about. While
+findings are applied, an edit of a Markdown file inside the project that an accepted finding names is allowed without a card, and so is the report. A deletion, a command, a settings file
+and a hook are still asked about. Only Claude's own protected-file check is answered (`decision_reason_type: safetyCheck`, measured on 2.1.358): an edit that a rule or a hook of the user's asks
+about reaches the user, also when the check applies as well (`hook_asked`).
+
+**After applying** the app measures again and shows the text of every session before and after; the session is told when it grew. Nothing is committed.
+
+**What is kept** is the last run of a project, as the settings row `projectCheck:<owner>` (`src/app/check-run.js`). There is no history and no comparison of runs.
+A session that ends its turn without its report, or whose app was closed, leaves a stopped run; a late report still counts. Asked before each point, the session ends its turn with
+a question: the run then waits, and nothing is answered for the user meanwhile.
+
+**Not built from the plan:** the comparison of file hashes (O5). The read-only mode is the CLI's, and `git diff` shows what applying changed.
+
+Measured on a demo project with seven planted problems (2026-12-28, Claude Code, `--model haiku`): 20 s, all seven found, the protecting rule left alone, the planted
+calculation error in the defects list, no file changed. Applying one finding took 22 s without a card. Applying seven in one go asked once, before it deleted a rule file.
 
 ## What was measured for the judging half
 

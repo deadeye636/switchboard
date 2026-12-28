@@ -383,6 +383,9 @@ module.exports = {
   // for first, and the review runner refuses every ask. No prompt suggestions: a review is one turn, and a suggested
   // next prompt nobody reads is a model call for nothing.
   reviewProfile: () => ({ options: { permissionMode: 'plan', promptSuggestionsOff: true } }),
+  // The project check (#964, spec 57): plan mode while it judges. Applying runs in the mode that takes edits inside the project without
+  // a question each; a command and a file outside it are still asked about. Recording a defect edits nothing, so it runs in the mode that asks.
+  checkProfile: () => ({ options: { permissionMode: 'plan', promptSuggestionsOff: true }, applyMode: 'acceptEdits', recordMode: 'default', fields: ['model', 'effort'] }),
   // #940: the model and the effort a caller may pick, by option, each released through a field above.
   childChoices: CALLER_CHOICES.childChoices,
   // The profile a writing task starts with (spec 41 E3, E4): `default`, the mode in which Claude asks before an edit

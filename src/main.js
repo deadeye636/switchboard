@@ -742,6 +742,18 @@ projectCheck.init({
 });
 projectCheck.registerIpc(ipcMain);
 
+// And the session that judges it: its findings, and applying the ones the user accepts (#964).
+const checkRun = require('./app/check-run');
+checkRun.init({
+  measure: (projectPath) => projectCheck.measureProject({ projectPath }),
+  targets: () => require('./backends/review-targets').checkTargets(backends.list(), backends.launchableIds()),
+  getSetting, setSetting, log,
+  agentRpc: { setMode: (...args) => agentRpc.setMode(...args), sendTurn: (...args) => agentRpc.sendTurn(...args), observe: (...args) => agentRpc.observe(...args) },
+  isRunning: (sessionId) => { const s = activeSessions.get(sessionId); return !!s && !s.exited; },
+  notifyChanged: (projectPath) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('project-check-changed', projectPath); },
+});
+checkRun.registerIpc(ipcMain);
+
 // --- IPC: delete-worktree ---
 // The layout the path has to match is `shared/worktree-path.js` (#582) — the same one the sidebar nests
 // by, so a worktree can no longer be deletable as one without being displayed as one.
@@ -2553,6 +2565,7 @@ agentRpc.init({
   // Each listener on its own: one that throws must not skip the others.
   onMaintenanceEdge: (report) => {
     try { sessionContext.track(report); } catch (err) { log.warn(`[session-context] an edge was not taken: ${err.message}`); }
+    try { checkRun.track(report); } catch (err) { log.warn(`[check-run] an edge was not taken: ${err.message}`); }
     try { idleMaintenance.track(report); } catch (err) { log.warn(`[idle-maintenance] an edge was not taken: ${err.message}`); }
     try { mcpReload.track(report); } catch (err) { log.warn(`[mcp-reload] an edge was not taken: ${err.message}`); }
   },
@@ -2700,6 +2713,9 @@ spawn.init({
   createSsh: (scope) => sshService.forSession(scope),
   // #963: and what it may ask about its own context.
   createSessionContext: (scope) => sessionContext.forSession(scope),
+  // #964: and the project check it runs, when it was started as one.
+  isCheckSession: (launch) => checkRun.isCheck(launch),
+  createCheck: (scope) => checkRun.forSession(scope),
   // #223 live re-binding: where a backend may put its per-spawn binding file (userData — never the
   // user's own CLI config), the URL its hook posts to, and the way to forget a dead terminal's claim.
   bindingDir: path.join(app.getPath('userData'), 'clear-bindings'),

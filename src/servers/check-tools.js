@@ -1,0 +1,138 @@
+/**
+ * check-tools.js — the `check` tool group of a project check's own session (#964, spec 57): schemas, argument checks and a pure
+ * `run`. No socket, no Electron: the run's object (src/app/check-run.js `forSession`) arrives as `entry.check`.
+ *
+ * Both tools only hand a list to the app and change nothing in the project, which is what `readOnlyHint` says: a CLI in its
+ * read-only mode may then call them without asking.
+ */
+'use strict';
+
+const NO_CHECK = 'This session is not a project check.';
+const FAILED = 'The request could not be completed.';
+const MAX_FINDINGS = 10;
+const MAX_OTHER = 20;
+const MAX_TEXT = 2000;
+
+const { AREAS: CHECKS } = require('../app/check-prompts');
+
+const OTHER_SCHEMA = {
+  type: 'array',
+  description: 'Likely defects of the project itself that you came across (a wrong result, lost or leaked data, a security hole, a broken script). '
+    + 'Only what you saw in the file; do not go looking, and leave out what may be intended. Empty when the prompt asks for none.',
+  items: {
+    type: 'object',
+    properties: {
+      file: { type: 'string' }, line: { type: 'integer' }, problem: { type: 'string', description: 'What is wrong and how you know.' },
+      severe: { type: 'boolean', description: 'true for a wrong figure, lost or leaked data, or a security hole.' },
+    },
+    required: ['problem'],
+  },
+};
+
+const CHECK_TOOLS = [
+  {
+    name: 'reportFindings',
+    annotations: { readOnlyHint: true },
+    description: `Hand over what the check found. Call it once, at the end, with at most ${MAX_FINDINGS} findings, the one with the largest effect first. `
+      + 'An empty list is a good result: it means there is nothing to do. The user picks from the list; nothing is changed by this call.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        findings: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              check: { type: 'string', enum: CHECKS },
+              file: { type: 'string', description: 'The file to change, relative to the project, or absolute when it lies outside.' },
+              line: { type: 'integer' },
+              problem: { type: 'string', description: 'What goes wrong in this project because of it. One or two sentences.' },
+              proposal: { type: 'string', description: 'The change, exact enough to be made without asking again.' },
+              tokens: { type: 'integer', description: 'Optional. About how many tokens every session saves.' },
+              question: { type: 'string', description: 'Optional. Only when the change depends on something the user alone can decide.' },
+              recommendation: { type: 'string', description: 'Your answer to the question. Required with a question.' },
+            },
+            required: ['check', 'file', 'problem', 'proposal'],
+          },
+        },
+        other: OTHER_SCHEMA,
+      },
+      required: ['findings'],
+    },
+  },
+  {
+    name: 'reportResult',
+    annotations: { readOnlyHint: true },
+    description: 'Say what became of the findings the user accepted. Call it once, after the last one.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        results: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: { id: { type: 'string' }, done: { type: 'boolean' }, note: { type: 'string', description: 'What was changed, or why it was skipped. One sentence.' } },
+            required: ['id', 'done'],
+          },
+        },
+        other: OTHER_SCHEMA,
+      },
+      required: ['results'],
+    },
+  },
+];
+const CHECK_TOOL_NAMES = CHECK_TOOLS.map((t) => t.name);
+
+const fail = (text) => ({ isError: true, content: [{ type: 'text', text }] });
+const ok = (text) => ({ content: [{ type: 'text', text }] });
+const textOf = (v) => (typeof v === 'string' ? v.trim().slice(0, MAX_TEXT) : '');
+const lineOf = (v) => (Number.isInteger(v) && v > 0 ? v : null);
+
+class Refusal extends Error {}
+
+function listOf(value, name, max) {
+  if (!Array.isArray(value)) throw new Refusal(`${name} must be a list.`);
+  if (value.length > max) throw new Refusal(`${name} holds ${value.length} entries; at most ${max}. Keep the ones with the largest effect and call again.`);
+  return value.map((v) => (v && typeof v === 'object' ? v : {}));
+}
+
+const otherOf = (value) => (value === undefined || value === null ? [] : listOf(value, 'other', MAX_OTHER)).map((o, i) => {
+  if (!textOf(o.problem)) throw new Refusal(`other ${i + 1} needs a problem.`);
+  return { file: textOf(o.file), line: lineOf(o.line), problem: textOf(o.problem), severe: o.severe === true };
+});
+
+const RUN = {
+  reportFindings(check, args) {
+    const findings = listOf(args.findings, 'findings', MAX_FINDINGS).map((f, i) => {
+      for (const key of ['file', 'problem', 'proposal']) if (!textOf(f[key])) throw new Refusal(`Finding ${i + 1} needs a ${key}.`);
+      if (!CHECKS.includes(f.check)) throw new Refusal(`Finding ${i + 1}: check must be one of ${CHECKS.join(', ')}.`);
+      const question = textOf(f.question);
+      if (question && !textOf(f.recommendation)) throw new Refusal(`Finding ${i + 1} asks a question and needs a recommendation.`);
+      return {
+        check: f.check, file: textOf(f.file), line: lineOf(f.line), problem: textOf(f.problem), proposal: textOf(f.proposal),
+        tokens: Number.isInteger(f.tokens) && f.tokens > 0 ? f.tokens : null, question, recommendation: question ? textOf(f.recommendation) : '',
+      };
+    });
+    return check.report({ findings, other: otherOf(args.other) });
+  },
+  reportResult(check, args) {
+    const results = listOf(args.results, 'results', MAX_FINDINGS).map((r) => ({ id: textOf(r.id), done: r.done === true, note: textOf(r.note) }));
+    return check.result({ results, other: otherOf(args.other) });
+  },
+};
+
+/** Run one check tool. Never throws. */
+async function run(toolName, args, { check, log } = {}) {
+  try {
+    if (!Object.prototype.hasOwnProperty.call(RUN, toolName)) return fail(`Unknown tool: ${toolName}`);
+    if (!check) return fail(NO_CHECK);
+    const res = await RUN[toolName](check, args && typeof args === 'object' ? args : {});
+    return res.ok ? ok(res.text) : fail(res.text);
+  } catch (err) {
+    if (err instanceof Refusal) return fail(err.message);
+    if (log && typeof log.warn === 'function') log.warn(`[mcp] ${toolName} failed: ${err && err.name}`);
+    return fail(FAILED);
+  }
+}
+
+module.exports = { CHECK_TOOLS, CHECK_TOOL_NAMES, run, MAX_FINDINGS, NO_CHECK, FAILED };

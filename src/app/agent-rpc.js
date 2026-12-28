@@ -3032,7 +3032,7 @@ module.exports = {
   },
   // For the tests, which drive a fake child through the same functions the IPC calls.
   attach, sendTurn, noteDraft, abortTurn, stopShellLine, answerAsk, listCommands, listSkills, completeArguments, completeSessionPaths, navigateBranch,
-  stopTask, taskOutput, cycleMode, listModels, setModel, setTuning, liveWindowOf, liveContextOf, heldAction, listServers, serverAction, reloadMcp,
+  stopTask, taskOutput, cycleMode, setMode, listModels, setModel, setTuning, liveWindowOf, liveContextOf, heldAction, listServers, serverAction, reloadMcp,
   PARTIAL_INTERVAL_MS, RESPONSE_TIMEOUT_MS, STARTUP_TIMEOUT_MS,
   // What of a maintenance turn is folded, live and read back (spec 45), pure.
   maintenanceEntry, stampWithRecords,

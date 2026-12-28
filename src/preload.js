@@ -36,6 +36,14 @@ contextBridge.exposeInMainWorld('api', {
   matchInstructionContent: (scope, query) => ipcRenderer.invoke('match-instruction-content', scope, query),
   // #964: what the project's agent setup costs and where it is broken (no model). A registered project's path.
   measureProject: (projectPath) => ipcRenderer.invoke('measure-project', projectPath),
+  // …and the session that judges it: the last run, a new one, and what becomes of its findings.
+  projectCheck: {
+    state: (projectPath) => ipcRenderer.invoke('project-check-state', projectPath),
+    prepare: (projectPath, choice) => ipcRenderer.invoke('project-check-prepare', projectPath, choice),
+    apply: (projectPath, choice) => ipcRenderer.invoke('project-check-apply', projectPath, choice),
+    record: (projectPath, ids) => ipcRenderer.invoke('project-check-record', projectPath, ids),
+    onChanged: (callback) => { ipcRenderer.on('project-check-changed', (_event, projectPath) => callback(projectPath)); },
+  },
   // #823 T10: a project's `.work-files/` on the Instructions page, by id (read-only; Delete is the only write).
   getInstructionWorkFiles: (scope) => ipcRenderer.invoke('get-instruction-work-files', scope),
   readInstructionWorkFile: (id, scope) => ipcRenderer.invoke('read-instruction-work-file', id, scope),
