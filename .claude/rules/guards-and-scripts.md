@@ -17,9 +17,9 @@ what no header can hold and what has drifted repeatedly.
 Almost every guard here works by writing down what it expects and comparing. That written-down half is a
 copy, and a copy drifts. Three that did, each found after the fact:
 
-- `WHERE_IT_GOES` in `test/main-no-new-ipc.test.js` against the table in `.claude/rules/main-process.md`
+- `WHERE_IT_GOES` in `test/main-no-new-ipc.test.js` against a table `.claude/rules/main-process.md` used to hold
   — six modules apart the first time, nine the second. The test's copy is the FAILURE MESSAGE, so it is the half an agent reads, and a
-  handler whose area was missing from it became a `GRANDFATHERED` entry instead of moving.
+  handler whose area was missing from it became a `GRANDFATHERED` entry instead of moving. The table is gone since; the test holds the only list.
 - `ALLOWED_BINDINGS` in `test/backend-integrations.test.js` against what a rule said its size was.
 - `MANAGED` in the old `scripts/check-*-help.js` against what the app actually sends — see below.
 

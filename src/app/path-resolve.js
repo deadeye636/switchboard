@@ -10,7 +10,7 @@
 //
 // It mirrors `findOnPath` / `pathIndex` in `src/backends/file-store.js` — PATHEXT, first directory then first
 // extension, case folding on Windows — and does NOT import it: `src/app/` may not reach into a backend folder.
-// #790 (uv / uvx / pipx) is the second caller.
+// `external-mcp-check.js` is the only direct caller; #790 (uv / uvx / pipx) asks through it.
 //
 // THREE answers, and the third is the one that matters (`.claude/rules/backends.md`, #546): `missing` is a claim
 // that needs evidence. It is given only when every directory on PATH was read, or was absent (`ENOENT` /

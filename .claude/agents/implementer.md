@@ -27,3 +27,21 @@ You receive one step (`T<n>`), write the minimal code for it, and verify it with
 6. **No click test here.** You cannot drive the app. A renderer change is not done until the main
    session has clicked it (CLAUDE.md reflex 2) — list it under Risks as "needs click test".
 7. **Report** with the `output-contract` skill.
+
+## How the caller brings a worktree step back
+
+This part is for the session that spawned you, not for you. `test-runner` and `verifier` get the worktree
+path and branch and check there. Then the caller applies the step with `git cherry-pick --no-commit <sha>`,
+so it lands in the main tree uncommitted. Before that, a read-only preflight, because a conflict under
+`--no-commit` cannot be aborted (no `CHERRY_PICK_HEAD`) and would leave conflict markers in the shared tree:
+
+- `git rev-list --count $(git merge-base HEAD <sha>)..<sha>` must print `1` — a worktree step is exactly
+  one commit, otherwise earlier commits would be dropped silently;
+- `git -c core.quotePath=false diff --name-only --no-renames <sha>^ <sha>` — the step's files, both sides
+  of a rename included;
+- `git --literal-pathspecs status --porcelain --ignored -- <files>` must print nothing (no local,
+  untracked or ignored file in the way);
+- `git --literal-pathspecs diff --quiet <sha>^ HEAD -- <files>` must succeed (those files are identical in
+  `HEAD` and in the step's parent, so the pick cannot conflict).
+
+If a check fails, or git still refuses, touch nothing and hand back to the user.

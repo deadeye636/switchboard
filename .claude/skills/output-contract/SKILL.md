@@ -1,11 +1,11 @@
 ---
 name: output-contract
-description: Standard report format and escalation codes for subagent reports to the orchestrator or main session. Short, with file:line, no pasted source. Trigger - "/output-contract", "output contract", "status report", "agent reporting format".
+description: Standard report format and escalation codes for subagent reports to the main session. Short, with file:line, no pasted source. Trigger - "/output-contract", "output contract", "status report", "agent reporting format".
 ---
 
 # Agent output contract
 
-Advisors, `implementer` and `planner` report in this shape. `test-runner` and `verifier` keep the
+`implementer` and `backend-format-expert` report in this shape. `test-runner` and `verifier` keep the
 verdict formats in their own agent files; those formats take precedence over this one.
 
 ## Structure

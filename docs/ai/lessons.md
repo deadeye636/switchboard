@@ -6,8 +6,8 @@ because "we tried it, here is what broke" is the part that stops an argument.
 A new entry is a `##` heading that names the trap, with the issue number, and answers four things:
 the symptom (what broke), the root cause, why the tests or the first assumption missed it, and the
 invariant or guard that now prevents it. Record one when a suite passed but the behaviour was broken,
-when an architectural assumption failed, or after a critical bug. Planner and orchestrator read this
-file before they design a plan.
+when an architectural assumption failed, or after a critical bug. Search it for
+the area before a larger change.
 
 ## A green suite is not a working app
 
@@ -1317,7 +1317,7 @@ when the old process does. Changing that would take a supervising launcher, whic
 
 ## A cherry-pick without a commit cannot be aborted (#737)
 
-**Symptom.** The orchestrator flow brings a worktree step back with `git cherry-pick --no-commit`, so
+**Symptom.** The worktree flow brings a step back with `git cherry-pick --no-commit`, so
 the step lands uncommitted and is committed only after the click test. A dry run in a throwaway clone
 showed what happens on a conflict: the file is left with conflict markers (`AA`), and
 `git cherry-pick --abort` fails with "no cherry-pick or revert in progress".
@@ -1328,7 +1328,7 @@ Getting back would take `git reset` or `git checkout --`, both banned in the sha
 **Why it was missed.** The rule said "on a conflict, stop and hand back to the user", which assumed
 there was a clean state to stop in. Nobody had run the failure path.
 
-**Invariant.** Before the pick, a read-only preflight (`.claude/agents/orchestrator.md` rule 5): the
+**Invariant.** Before the pick, a read-only preflight (`.claude/agents/implementer.md`): the
 step is exactly one commit; its files, listed with `--no-renames`, are clean in the main tree
 (ignored files included) and identical in `HEAD` and in the step's parent. The first draft listed
 files with plain `git diff --name-only`, whose rename detection reports only the new path: a step

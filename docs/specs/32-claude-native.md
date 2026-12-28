@@ -1187,7 +1187,7 @@ turn, and in pi-native the model has to read the file itself.
 - busy/ready from the pipe only (#659).
 
 The core learned these as declarations of the `rpc` half in #657, where it used to assume Pi's shape.
-`.claude/rules/backends.md` lists them.
+`.claude/rules/backends-native.md` lists them.
 
 **Not shared, on purpose:**
 

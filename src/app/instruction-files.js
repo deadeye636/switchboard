@@ -3,9 +3,8 @@
 // Two halves, one reason to live together: both ask every backend's `memorySources` and `listResources`.
 //
 // 1. The scan helpers that used to sit in `plans-memory.js` (`memoryBackends`, `visibleProjectPaths`,
-//    `storeFoldersFor`, `scanMdFiles`, `claim`, `collectSource`), moved here WITHOUT a change of behaviour so
-//    the Agent Files tab and the Instructions inventory cannot answer differently while both exist. The tab keeps
-//    requiring them from here until it goes (T11/T12).
+//    `storeFoldersFor`, `scanMdFiles`, `claim`, `collectSource`), moved here WITHOUT a change of behaviour. The
+//    Agent Files tab they also served is gone (#823).
 // 2. The neutral INSTRUCTION INVENTORY (T5): one row per file for one scope (global, or one registered project) —
 //    instruction files, the CLI's memory, its settings files, output styles and resources — with doors that read
 //    and save a row BY ITS OPAQUE ID, never by a path. Every call lists again and takes a row only by equality of

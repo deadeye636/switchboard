@@ -12,7 +12,9 @@
 // there has already decided to talk to that host.
 //
 // Electron-free and DB-free: the caller hands in the project paths. Used by main.js's panel readers and
-// writer, and through ctx by `file-watch.js`.
+// writer, by `open-path` and `open-in-editor` (an OSC 8 link's target is not the text clicked), through ctx by
+// `file-watch.js`, and by the MCP bridge through `setPathGuard`, which refuses every network path until then.
+// `documents.js` refuses network paths on its own. `test/network-path.test.js` checks the wiring by source.
 
 // `\\host\share\…`, `//host/share/…` and any mix of the two; `\\?\UNC\host\share\…`. A device path
 // (`\\.\…`, `\\?\…` that is not a drive) is answered as a share of its own, so it is refused unless a project

@@ -113,7 +113,7 @@ test('a runtime\'s rpc half declares nothing the core does not read', () => {
     assert.deepEqual(unread, [],
       `${b.id}: its rpc half declares ${unread.join(', ')}, which src/app/agent-rpc.js never reads. A line reader, an `
       + 'ask registry or a busy tracker belongs to the core; a new optional hook is read there first and listed in '
-      + '.claude/rules/backends.md ("What the rpc half declares").');
+      + '.claude/rules/backends-native.md ("What the rpc half declares").');
   }
 });
 

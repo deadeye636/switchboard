@@ -9,7 +9,7 @@
 //
 // A spelling mismatch is spelled here as a TRAILING SEPARATOR, which folds on every platform: `\` and
 // `/` fold only where the host folds them, so a fixture that writes one directory both ways is a Windows
-// fixture and this suite runs on Linux CI too (`.claude/rules/backends.md`).
+// fixture and this suite runs on Linux CI too (`docs/specs/10-project-registry.md`, "Known gaps").
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');

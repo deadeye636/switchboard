@@ -163,7 +163,8 @@ function stop() {
 
 function start() {
   const scriptPath = path.join(ctx.dataDir(), 'win-spell-suggest.ps1');
-  // A BOM, or Windows PowerShell reads the file as the system's code page.
+  // A BOM, or Windows PowerShell reads the file as the system's code page. The file is the app's own and rewritten at each
+  // start, so `safe-write.js` (CLAUDE.md reflex 11) is not needed.
   fs.writeFileSync(scriptPath, `\uFEFF${SCRIPT}`);
   const env = ctx.env || process.env;
   const exe = path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');

@@ -8,21 +8,9 @@ session's context for decisions, not for file dumps, test logs, or unstructured 
 Subagents are leaves: Claude Code gives a subagent no Agent tool, so whatever you spawn reports back
 to you and spawns nothing itself.
 
-- **Main session.** Talks to the user, settles decisions, drives the app for the click test. In a
-  normal session it also makes small edits itself (see below).
-- **`orchestrator`** — not a subagent. Start a session with `claude --agent orchestrator` for a
-  multi-step plan; that main session then writes no code and no documents and dispatches everything
-  below. Spawned as a subagent it would be inert. Starting it is not yet a go to build: the user
-  approves each plan once, and that go covers every `implementer` step of that plan — not the next
-  plan, and not steps added after the approval.
-- **`planner`** — writes specs (`docs/specs/`) and plan bundles (`docs/plans/<number>-<slug>/PLAN.md`)
-  with step IDs `T1:`, `T2:`. Read-only on code.
-- **Domain advisors** (read-only, with web research):
-  - `electron-desktop-expert` — process lifecycle, preload IPC, native module ABI, packaging.
-  - `terminal-pty-expert` — xterm.js, ConPTY, ANSI/VT sequences, screen buffers.
-  - `backend-format-expert` — CLI transcript grammars, SQLite stores, Protobuf.
-  - `performance-memory-expert` — event loop, workers, SQLite and FTS5, memory bounds.
-  - `ui-codemirror-expert` — morphdom, CodeMirror 6, keyboard navigation.
+- **Main session.** Talks to the user, settles decisions, designs, plans and edits, drives the app for the
+  click test.
+- **`backend-format-expert`** — CLI transcript grammars, SQLite stores, Protobuf. Read-only, with web research.
 - **Workers:**
   - `implementer` — one step ID at a time.
   - `test-runner` — noisy runs; returns pass/fail, the count, and the decisive line per failure.
@@ -30,7 +18,8 @@ to you and spawns nothing itself.
 
 ## Delegate without asking
 
-1. **Domain advice** — consult the matching advisor before designing a cross-cutting change.
+1. **Domain advice** — the main session designs and plans itself; ask `backend-format-expert` only for a
+   CLI's transcript or store format.
 2. **Broad search or analysis** — "where is X used", a sweep across more than a handful of files, a
    map of an area before a change. Use `Explore` or `caveman:cavecrew-investigator`. Ask for the
    conclusion with `file:line`, not the contents.
@@ -47,16 +36,17 @@ to you and spawns nothing itself.
    one tree. A worktree step is committed to its branch, verified there, and brought back with
    `git cherry-pick --no-commit` after a read-only preflight: the step is one commit, and its files
    (both sides of a rename) are clean in the main tree and identical in `HEAD` and in the step's
-   parent — see `.claude/agents/orchestrator.md` rule 5. When the preflight fails or git refuses,
+   parent — see `.claude/agents/implementer.md`. When the preflight fails or git refuses,
    the main session touches nothing and hands back to the user. In both modes the step ends
    uncommitted in the main tree and is committed only after tests, verifier and click test confirm
    it (CLAUDE.md reflex 1). One go covers every step of the plan it was given for — not the next
-   plan, and not steps added after it.
+   plan, and not steps added after it. A plan step for `implementer` has an ID `T<n>`, an acceptance
+   criterion and the command that proves it, and becomes one commit. Ask at the go whether another
+   session works in this checkout.
 
 ## Do it in the main session
 
 - An edit to one to three files, a lookup whose target is known, iterative debugging in dialogue.
-  (Not when the session runs as `orchestrator` — then the `implementer` does it.)
 - Anything the click test depends on — the main session drives the app and reads the result
   (`docs/ai/driving-the-app.md`).
 - Decisions. An agent reports; it does not settle an open point from an issue or a plan.
@@ -66,8 +56,8 @@ to you and spawns nothing itself.
 - At most three concurrent subagents.
 - **Circuit breaker:** an `implementer` that fails its tests after two consecutive fix attempts stops
   and reports `blocked` with `iteration_limit`. Do not resend the same step unchanged.
-- **Model:** advisors, `planner` and `implementer` run on Sonnet; rerun a step on Opus when it reports
-  `complexity_high` or the blast radius is wide. `verifier` and `orchestrator` run on Opus.
+- **Model:** `backend-format-expert` and `implementer` run on Sonnet; rerun a step on Opus when it reports
+  `complexity_high` or the blast radius is wide. `verifier` runs on Opus.
 
 ## What every prompt carries
 

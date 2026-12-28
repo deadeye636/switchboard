@@ -6,6 +6,8 @@
 // longer than a tool call may take; after that it answers with an id and the agent asks again (E9). So a question that waits for the
 // user and a long command look the same to the agent.
 //
+// The question of a settings page's Test is drawn in the settings window, so settings.html loads project-access-ask.js.
+//
 // ctx: hosts, exec, consent, record(sessionId, kind, label, detail), isForeignNetworkFile(path), pickFolder(window), windowOf(sender), log.
 // Electron-free, db-free, names no backend.
 

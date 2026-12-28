@@ -1,7 +1,7 @@
 'use strict';
 // Per-spawn MCP injection (spec 34, "The injection capability"). Turns "sources" into neutral server rows,
 // drops the rows a backend cannot take, asks the descriptor's `buildMcpInjection` hook, and hands back
-// `{ args, env, release }`. Electron-free and db-free: everything it needs arrives as arguments, so
+// `{ args, env, names, externalNames, release }`. Electron-free and db-free: everything it needs arrives as arguments, so
 // `node --test` loads it. It names no backend; what a CLI accepts is a descriptor declaration.
 //
 // A source is a function `(ctx) => row[] | Promise<row[]>`, or an array of rows. Plan A has one source,

@@ -76,7 +76,7 @@ First-stage modes: **Off, Keep warm, Compact only, Warm then compact**, a finite
   backend answers `yes` / `limited` (with a note) / `no`; `test/backend-capabilities.test.js` pins each answer. A
   template copies capabilities by hand in `profileToDescriptor`; `test/template-descriptor-shape.test.js` fails on a key
   neither forwarded nor listed in `NOT_INHERITED` with a reason.
-- A new optional `rpc` hook is read in `agent-rpc.js` first, then declared (`.claude/rules/backends.md`,
+- A new optional `rpc` hook is read in `agent-rpc.js` first, then declared (`.claude/rules/backends-native.md`,
   `test/runtime-backends.test.js`).
 
 ## Design

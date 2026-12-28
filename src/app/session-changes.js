@@ -351,7 +351,7 @@ function pathMapOf(rawPaths, cwd, root) {
 /**
  * The cached sessions E8 counts: those whose project directory is at or inside the checkout root `base` (the repository
  * root, spec 47 E8), so a session in a subfolder counts for one at the top. Containment is a KEY compare (`pathKey`, the
- * memoised real path, `.claude/rules/main-process.md`): it files rows into project buckets, it guards nothing. Bounded:
+ * memoised real path, `src/app/path-containment.js`): it files rows into project buckets, it guards nothing. Bounded:
  * only rows touched since `since` are looked at, at most `MAX_OTHER_PROJECTS` distinct project directories (newest
  * first) are keyed, and the caller keeps `MAX_OTHER_SESSIONS` sessions. Without a checkout (`hasRoot` false) the
  * directory itself is the whole scope.

@@ -23,8 +23,8 @@ const path = require('path');
 const MAIN = path.join(__dirname, '..', 'src', 'main.js');
 
 // The handlers #213 deliberately left in main.js (76 then; count the list for today's number). Append to this list ONLY with a reason, and only
-// after asking whether the handler belongs in one of the modules in the "Where an IPC handler goes"
-// table (.claude/rules/main-process.md). Shrinking it is always right.
+// after asking whether the handler belongs in one of the modules in `WHERE_IT_GOES`
+// below. Shrinking it is always right.
 const GRANDFATHERED = [
   'archive-session', 'backend-can-fork', 'backends-list', 'bookmark-counts-by-project', 'bookmark-list',
   'bookmark-list-admin', 'bookmark-remove', 'bookmark-toggle', 'clipboard-write-text',
@@ -55,17 +55,11 @@ const GRANDFATHERED = [
 // get-stats handler was deleted. A name left here would let its handler be written back into main.js.
 
 // Where a new handler goes instead. A red test that only says "no" ends as a new allow-list entry, so it
-// has to name the alternative. .claude/rules/main-process.md's "Where an IPC handler goes" carries the
-// same modules in
-// prose — a rule with no mechanism gets skipped, a mechanism with no rule just gets an entry added to its
-// list. Change one, change the other. The test below checks that every module named here still exists, so
-// at least the advice cannot rot into a dead path.
-//
-// "Change one, change the other" was written and then not done: for six modules this list said nothing
-// while the rule's table named them, and this list is the half an agent actually reads — it is the
-// failure message. A handler with no home here becomes a GRANDFATHERED entry, which is the outcome the
-// whole file exists to prevent. Nothing checks that the two agree; the test below only checks that the
-// paths named here exist, so a module missing from BOTH stays missing quietly.
+// has to name the alternative. This is the ONE list of homes: .claude/rules/main-process.md points here and
+// keeps no copy. Add a module that owns IPC handlers here in the commit that creates it, because a handler
+// with no home in this list becomes a GRANDFATHERED entry, which is the outcome the whole file exists to
+// prevent. The test below only checks that the paths named here exist, so a missing module stays missing
+// quietly.
 const WHERE_IT_GOES = `
 A NEW IPC handler does not go in src/main.js. Pick the module that owns the area:
 
@@ -181,7 +175,7 @@ test('the modules this guard points a new handler at still exist', () => {
   const missing = paths.filter(p => !fs.existsSync(path.join(__dirname, '..', p)));
   assert.deepEqual(missing, [],
     `this guard's failure message sends a new handler to module(s) that do not exist: ${missing.join(', ')}\n` +
-    'Fix WHERE_IT_GOES here and the matching table in .claude/rules/main-process.md.');
+    'Fix WHERE_IT_GOES in this file.');
 });
 
 test('main.js registers no IPC handler this guard cannot read', () => {
