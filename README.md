@@ -477,6 +477,14 @@ started (#809). The left sidebar lists the projects with a trend line, a Rhythm 
 and a weekday-by-hour grid, and the tables export as CSV or JSON. Rate limits are a compact strip that
 ignores the filter, because they belong to a subscription, not a project.
 
+## Project check
+
+![Project check](docs/images/project-check.png)
+
+The "…" menu of a project's row opens it. It shows what Claude and Codex load before your first prompt, what that takes of the
+context window, and what is broken in those files: a rule that is cut, a path or a hook that leads nowhere, a passage that stands
+twice. A click opens the file. No model is asked and nothing is changed.
+
 ## Settings
 
 ![Settings](docs/images/settings.png)
