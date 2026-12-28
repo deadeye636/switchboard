@@ -72,6 +72,7 @@ below). Every one of them is built unless its row says **planned** or **in progr
 | 55 | [Files back to before a prompt](55-restore-files.md) — **built** for Claude (GUI); the CLI's own checkpoints put the files back, the app keeps the copies for the undo, a fork takes the conversation back too | #924 | No — touches the pipe core and the fork launch |
 | 56 | [A session's own context](56-session-context.md) — **built**; an agent reads how full its context is, with the sidebar's figures, and can have its session compacted after the turn, with a prompt it wrote for itself; the user's setting decides, off by default | #963 | No — touches the pipe core and the parsers |
 | 57 | [Project check](57-project-check.md) — **stage 1 built**: what a project's instruction files, rules, skills and agents cost and where they are broken, measured without a model and shown on a page of its own (#964); one session that judges the rest and reports findings to pick from is planned | #964 | Yes |
+| 58 | [Messages between sessions](58-session-messages.md) — **planned**, nothing built (#962); who may write to whom, when a message is held for the user, and the ways into a running session per backend | #962 | No |
 
 ## Shared architecture (read once, applies to all specs)
 

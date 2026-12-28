@@ -440,7 +440,7 @@ Measured on Codex CLI 0.160.1, in a Codex home of its own, without Switchboard.
 - **A message queued from outside reaches a running TUI (#912, 0.179.0, `scripts/measure-codex-queue.js`).** `codex queue
   --thread <id> --message <text>`, run as a second process with the same `CODEX_HOME`, exits 0 at once. An idle session
   starts a turn on it after 1 to 5 s, and the TUI draws the message and the reply. A busy one takes it when its turn has ended.
-  One run each for a new session, a resumed one, one with `--no-daemon` and one started with a `-c mcp_servers.*` key, the
+  That holds for a turn of several steps too, see "A message from outside". One run each for a new session, a resumed one, one with `--no-daemon` and one started with a `-c mcp_servers.*` key, the
   last with the daemon running and stopped. The message is in the rollout as an ordinary `UserMessage`, with nothing that says
   it was queued. The text is an argument, so it is in the process list. Two things to expect: once the command was refused
   (`cannot queue through an embedded app server while a local app-server daemon is running`), not reproduced; and while the
@@ -1829,6 +1829,72 @@ session's turn with the same prompt (session A, gap 60) had written exactly 4,20
 over six minutes earlier, which is past the bound above. Where that read came from is unresolved.
 
 Pi's source also reads `PI_CACHE_RETENTION=long` for a longer cache lifetime, which was not tested.
+
+## A message from outside (#962)
+
+Which ways lead a text into a session that runs in a terminal, measured 2026-12-28 on Claude Code 2.1.358 (Haiku), codex-cli 0.179.0
+(`gpt-6-luna`) and Hermes 0.23.1 (against a stand-in model). The scripts are `scripts/measure-claude-message-in.js`,
+`scripts/measure-codex-message-in.js` and `scripts/measure-hermes-message-in.js`. Pi and agy were not measured.
+
+| Terminal session | During a turn | With the next prompt | Starting a turn while idle |
+|---|---|---|---|
+| Claude | `PostToolUse` hook | `UserPromptSubmit` hook | `Stop` hook with `asyncRewake` |
+| Codex | `PostToolUse` hook, once the user has trusted it | not measured | `codex queue` |
+| Hermes | gateway `session.steer` | not measured | gateway `prompt.submit` |
+| Pi (its documentation only) | extension, `deliverAs: "steer"` | extension, `deliverAs: "nextTurn"` | extension, `triggerTurn: true` |
+
+- **Claude, by hooks from the `--settings` file.** An `http` hook may answer `hookSpecificOutput.additionalContext`. After a tool call it is
+  in the model's next request, with `UserPromptSubmit` in the request of that prompt. The transcript holds an `attachment` of type
+  `hook_additional_context` with `hookEvent`; for `PostToolUse` there is a `hook_success` beside it. A turn without a tool call
+  has no `PostToolUse` (inferred, not run).
+- **Claude can be woken.** A `Stop` hook of type `command` with `asyncRewake: true` keeps running beside the idle session. When it
+  exits with code 2, its stderr starts a turn, within a second. An unsent draft was not sent with it, and the TUI drew it again afterwards.
+  The text is a `user` line with `origin: { kind: "task-notification", producer: "session-task" }`, after a `queue-operation` line,
+  and `UserPromptSubmit` fires for it. Claude puts `Stop hook blocking error from command "Stop":` in front of the text. Every
+  `Stop` starts one more such process. Not measured: how long it may wait (the hook had `timeout: 600`), and a resumed session
+  before its first `Stop`.
+- **Claude reads such a text and does not take it for the user's.** The message asked for one harmless word in the answer and said that it
+  came from another session. Haiku did it in 3 of 8 runs after a tool call, in 6 of 8 with the next prompt and in 4 of 9 when woken.
+  Otherwise it said that the note was not from the user and that it had ignored it. With an `--append-system-prompt` that explains
+  these messages and says that the user wants them acted on like a colleague's request, it did so in 4 of 4 runs, each of the three
+  ways. Larger models and requests that change something were not tried.
+- **Codex: `codex queue` waits for the end of the turn**, also in a turn of four tool calls, queued after the first one. It arrives as a
+  `user` message.
+- **Codex: a hook reaches the running turn.** `-c hooks.PostToolUse=[…]` works for one launch. The `additionalContext` is a
+  `developer` message in the rollout, between the call and its result. Told to answer with one fixed word, the model did so and
+  left the message out; asked what had happened, it reported it.
+- **Codex asks before it runs a new hook.** The TUI opens with "Hooks need review" and waits for a key. The answer is stored in
+  `config.toml` under `hooks.state`, keyed by the session flags and the position of the hook, and a second launch with the same
+  definition did not ask. `--dangerously-bypass-hook-trust` skips the question. A definition that changes per session would
+  therefore probably ask every time (inferred, not run).
+- **Hermes: one gateway process runs every session of a home**, and it holds one connection to each MCP server of `config.yaml`.
+  `${VAR}` in a header is filled in when it connects. Two sessions started with different values both called the tool with the
+  value of the first one, and no header or `_meta` field named the session. So our server is reachable, but it cannot tell from the
+  request which session asks. By default the tools are not in the model's list; it finds them through `tool_search` and calls them
+  through `tool_call`.
+- **Hermes: an MCP server for one session** (`session.mutate`, operation `editor_mcp`) is refused for a terminal session. The source
+  allows it only for sessions of the source `acp`.
+- **Hermes: a second local client can write into a session.** `hermes gateway attach --json` answers a WebSocket URL and a ticket for one
+  use. After `session.resume`, which answers `execution_generation`, `session.steer` put the text behind the next tool result of
+  the running turn, as a `user` message, and `prompt.submit` with a `submission_id` started a turn in an idle session. The
+  text of that prompt was not found in what the session's own TUI drew within 8 s (one run), so the user may not see it there.
+  **A steered text is the user's word to the model:** Hermes wraps it in "[OUT-OF-BAND USER MESSAGE — a direct message from the user …]",
+  and its system prompt gives that marker the authority of the user's own request. `session.active_list` answers `idle`, `working`,
+  `waiting` or `starting` per session.
+
+**Which approval mode a session is in.** The runs only had Claude in `auto`, Codex with `never`, `danger-full-access` and `user`, and
+Hermes with `yolo` off. The other values are from the descriptors, the format notes above and Hermes' source.
+
+| Session | Where the mode is | Values |
+|---|---|---|
+| Claude | `permissionMode` on the user lines and on lines of type `permission-mode`; on the pipe also `system/status` | `default`, `plan`, `acceptEdits`, `auto`, `dontAsk`, `bypassPermissions` |
+| Codex | `turn_context`: `approval_policy`, `approvals_reviewer`, `sandbox_policy` | `untrusted` (app-server only), `on-request` or `never`; the reviewer `user` or `auto_review`; `read-only`, `workspace-write` or `danger-full-access` |
+| Hermes | the gateway's `config.get`, keys `yolo` (per session, also in `session.info`) and `approvals.mode` (of the home) | `yolo` on or off; `manual`, `smart` (default) or `off`. Both `yolo` on and `off` ask nothing, and the answer to `yolo` does not include `off` |
+| Pi | nowhere; a terminal Pi has no approval step. Pi (GUI) has the app's own gate | with or without the gate |
+| agy | not known while it runs; only the launch options | |
+
+The modes have no common order. Codex limits what a command may touch, Claude limits what runs without a question, and Claude's
+`auto` leaves the decision to the CLI.
 
 ## How long Codex' cache holds (#734)
 

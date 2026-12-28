@@ -53,16 +53,18 @@ const now = () => new Date(clock += 1000).toISOString();
 function fileSession(id, lineOf, parse, head = []) {
   const file = path.join(dir, `${id}-${files++}.jsonl`);
   let lines = head.map(j);
-  const put = () => fs.writeFileSync(file, lines.map((l) => `${l}\n`).join(''));
-  const add = (line) => { lines.push(j(line)); put(); };
-  put();
+  // Written when somebody is about to read it, not once per line: the tests add 80 lines and more in between. Asking for `file` or
+  // calling `read` writes what is new. A line added after the last of these is not on disk yet, and a reader given the path earlier misses it.
+  let changed = true;
+  const put = () => { if (changed) fs.writeFileSync(file, lines.map((l) => `${l}\n`).join('')); changed = false; return file; };
+  const add = (line) => { lines.push(j(line)); changed = true; };
   return {
-    file, lines: () => lines, add,
+    get file() { return put(); }, lines: () => lines, add,
     say: (role, text) => add(lineOf(role, text)),
     tools: () => add(lineOf('tool')),
     // A rewritten file: a line in the middle is gone, so later lines can stand where others stood.
-    change(rnd) { if (lines.length > head.length + 3) { lines.splice(head.length + rnd.below(lines.length - head.length - 1), 1); put(); } },
-    read: (prev) => parse(file, prev),
+    change(rnd) { if (lines.length > head.length + 3) { lines.splice(head.length + rnd.below(lines.length - head.length - 1), 1); changed = true; } },
+    read: (prev) => parse(put(), prev),
   };
 }
 
