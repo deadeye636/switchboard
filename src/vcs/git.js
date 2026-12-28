@@ -136,7 +136,8 @@ function parse(raw, opts) {
 
 // Argv for the files with one of these extensions that git knows or would add, below `cwd`, NUL separated (#973).
 function listFilesArgs({ extensions = [] } = {}) {
-  return ['--no-optional-locks', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
+  // `core.fsmonitor` off: it names a program, and a repository found inside a project's folder brings its own config.
+  return ['--no-optional-locks', '-c', 'core.fsmonitor=false', 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
     ...extensions.map((e) => `:(icase)*${e}`)];
 }
 
@@ -402,6 +403,7 @@ function probe() {
 module.exports = {
   id: 'git',
   label: 'Git',
+  marker: '.git',            // the entry that makes a folder a repository
   get bin() { return resolveBin(); },
   resolveBin,
   // What this VCS actually has — drives which chip segments render. A provider that lacks a segment

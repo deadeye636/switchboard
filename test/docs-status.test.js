@@ -39,11 +39,11 @@ function setup(t, over = {}, script = null) {
   return workers;
 }
 
-test('status: how many files the search covers and what is left out, numbers only', (t) => {
+test('status: how many files the search covers and what is left out, numbers only', async (t) => {
   const dir = project(t, { 'a.md': '# A\n', 'big.md': 'x'.repeat(200) });
   const it = createIndex(dir, { maxFileBytes: 100 });
   t.after(() => it.close());
-  assert.deepEqual(it.handle('status'), { ok: true, files: 1, notes: { tooLarge: 1, overTotal: 0, overFiles: 0, sectionsCut: false, listCut: false } });
+  assert.deepEqual(await it.handle('status'), { ok: true, files: 1, notes: { tooLarge: 1, overTotal: 0, overFiles: 0, unreadable: 0, reposLeftOut: 0, sectionsCut: false, listCut: false } });
 });
 
 test('the request of the settings page: counted, then its worker ends', async (t) => {
@@ -136,6 +136,7 @@ test('the project page: each state of the line', async (t) => {
       '5 Markdown files can be searched, 4 left out (1 over the size limit, 3 over the file limit). Not every section is searched. The folder was not walked completely.'],
     [{ ok: true, files: 0, notes: NOTES }, 'This project has no Markdown files.'],
     [{ ok: false, text: reader.MSG.network }, reader.MSG.network],
+    [{ ok: true, files: 3, notes: { ...NOTES, unreadable: 2, reposLeftOut: 1 } }, '3 Markdown files can be searched. 2 could not be read. 1 repository inside the folder left out.'],
     [null, 'The documentation could not be read.'],
   ]) {
     const page = await openProject(t, async () => answer);

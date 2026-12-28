@@ -8,13 +8,15 @@
 // in the teardown before the database closes. A worker that crashes or does not answer in time is dropped: that call gets a
 // plain sentence, the next one a new worker.
 //
-// REFUSALS are decided here, lexically, before anything touches the disk: a project on a network share nobody added, and a
-// file name that is absolute, leaves the project or is not Markdown. Which files exist, the links and the real-path
-// containment are the worker's (its header has the rule). No answer holds an absolute path or an error message.
+// REFUSALS are decided here before the worker sees anything: a project on a network share nobody added, and a file name that
+// is absolute, leaves the project or is not Markdown. The project's own links are resolved here, one `lstat`/`readlink` at a
+// time and asynchronously, so a link that leads to a share is refused before anything follows it. Nothing on this thread reads
+// the disk synchronously. Which files exist, the links below the root and the real-path containment are the worker's (its
+// header has the rule). No answer holds an absolute path or an error message.
 
+const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
-const { pathKey } = require('./path-containment');
 const { isForeignNetworkPath, networkShareOf } = require('./network-path');
 
 const WORKER_FILE = path.join(__dirname, '..', 'workers', 'docs-worker.js');
@@ -22,13 +24,18 @@ const RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 256, maxYoungGen
 const TIMEOUT_MS = 15000;
 const IDLE_MS = 5 * 60 * 1000;
 const MAX_FILE_NAME_CHARS = 1024;
+const MAX_LINK_HOPS = 40;
+const END_GRACE_MS = 500;   // for a worker to end by itself, and with it the program it waits for
 
 const MSG = Object.freeze({
   noProject: 'This session has no project, so there is no documentation to read.',
   network: 'The documentation of a project on this network share is not read.',
   badFile: 'Name a Markdown file of this project by its relative path, as searchDocs gives it.',
   'not-found': 'No such documentation file in this project.',
-  'left-out': 'This file is left out: it is over the size limit of the documentation tools. Read it as a file.',
+  'left-out-tooLarge': 'This file is left out: it is over the size limit for one file. Read it as a file.',
+  'left-out-overTotal': 'This file is left out: the documentation is over the total size limit. Read it as a file.',
+  'left-out-overFiles': 'This file is left out: the project has more Markdown files than the limit. Read it as a file.',
+  'left-out-unreadable': 'This file could not be read.',
   'no-section': 'No section at this line.',
   failed: 'The documentation could not be read. Try again.',
   timeout: 'Reading the documentation took too long and was stopped. Try again.',
@@ -80,7 +87,16 @@ function endWorker(entry, code) {
   entry.pending.clear();
   for (const finish of open) finish({ code });
   if (!worker) return Promise.resolve();
-  try { return Promise.resolve(worker.terminate()).catch(() => {}); } catch { return Promise.resolve(); }
+  // Asked to end first, so it kills the program it waits for; ended from here when it does not answer.
+  return new Promise((resolve) => {
+    let grace = null;
+    const done = () => { clearTimeout(grace); resolve(); };
+    const terminate = () => { try { Promise.resolve(worker.terminate()).then(done, done); } catch { done(); } };
+    worker.once('exit', done);
+    grace = setTimeout(terminate, END_GRACE_MS);
+    if (grace.unref) grace.unref();
+    try { worker.postMessage({ end: true }); } catch { terminate(); }
+  });
 }
 
 function workerOf(entry) {
@@ -135,6 +151,35 @@ function ask(entry, op, args) {
   });
 }
 
+// --- the project's folder -----------------------------------------------------------------------------
+
+/**
+ * The project folder with every link in it resolved: `{ path }`, or `{ code }`. A link's target is asked the network question
+ * before anything goes there.
+ */
+async function resolveLinks(folder) {
+  let current = path.resolve(folder);
+  try {
+    for (let hops = 0; hops <= MAX_LINK_HOPS;) {
+      const { root } = path.parse(current);
+      const parts = current.slice(root.length).split(path.sep).filter(Boolean);
+      let at = root;
+      let followed = false;
+      for (let i = 0; i < parts.length && !followed; i++) {
+        at = path.join(at, parts[i]);
+        if (!(await fs.promises.lstat(at)).isSymbolicLink()) continue;
+        const target = path.resolve(path.dirname(at), await fs.promises.readlink(at));
+        if (foreign(target)) return { code: 'network' };
+        current = path.join(target, ...parts.slice(i + 1));
+        followed = true;
+        hops++;
+      }
+      if (!followed) return { path: current };
+    }
+  } catch { /* gone, or not to be looked at */ }
+  return { code: 'failed' };
+}
+
 // --- the readers --------------------------------------------------------------------------------------
 
 /** One registration's reader: `search`, `section`, `outline`, `status`, each `{ ok, … }` or `{ ok: false, text }`, and `release`. */
@@ -148,13 +193,19 @@ function createDocsReader({ projectPath } = {}) {
     if (typeof projectPath !== 'string' || !projectPath || !path.isAbsolute(projectPath)) return refused('noProject');
     if (foreign(projectPath)) return refused('network');
     if (!entry) {
-      const key = pathKey(projectPath);
-      entry = pool.get(key);
+      const found = await resolveLinks(projectPath);
+      if (released || stopped) return refused('closed');
+      if (!found.path) return refused(found.code);
+      // A call that came in meanwhile may have joined already.
       if (!entry) {
-        entry = { key, root: projectPath, users: new Set(), worker: null, pending: new Map(), idle: null };
-        pool.set(key, entry);
+        const key = process.platform === 'win32' ? found.path.toLowerCase() : found.path;
+        entry = pool.get(key);
+        if (!entry) {
+          entry = { key, root: found.path, users: new Set(), worker: null, pending: new Map(), idle: null };
+          pool.set(key, entry);
+        }
+        entry.users.add(user);
       }
-      entry.users.add(user);
     }
     const { result, code } = await ask(entry, op, args);
     if (released || stopped) return refused('closed');
@@ -197,6 +248,10 @@ function createDocsReader({ projectPath } = {}) {
 async function projectStatus(projectPath) {
   if (typeof projectPath !== 'string' || !projectPath || !path.isAbsolute(projectPath)) return refused('unknownProject');
   if (foreign(projectPath)) return refused('network');
+  // Before the list is asked: that question resolves the path, so a link to a share has to be refused first. A folder that
+  // is gone goes on to the list, which decides on the path as named.
+  const found = await resolveLinks(projectPath);
+  if (found.code === 'network') return refused('network');
   const folder = path.resolve(projectPath);
   if (foreign(folder)) return refused('network');
   let listed = false;

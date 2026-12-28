@@ -3,39 +3,46 @@
 // `src/app/docs-reader.js`. It lists the Markdown files, cuts them into sections and searches them with FTS5 in a database in
 // memory. Nothing is written to disk and nothing is watched: every request first brings the index up to date by stat.
 //
-// Everything here is synchronous on purpose: the thread has one caller, a request runs to its end before the next one is read,
-// and the one program it starts (version control's file list) is waited for, so ending the worker leaves no child behind.
+// The file system is read synchronously, the thread has one caller. The one program it starts (version control's file list) is
+// started asynchronously, so a hanging one does not keep the thread from being ended; requests run one after the other. A
+// message `{ end: true }` kills what still runs and ends the thread.
 //
-// CONTAINMENT: a file is read only when it is in the list below, no part of it below the root is a link (checked with `lstat`,
-// so a link that points to a network share is never followed), and its real path is inside the root (`path-containment.js`).
+// CONTAINMENT: the root arrives with its links already resolved and checked against network shares (`src/app/docs-reader.js`).
+// A file is read only when it is in the list below, no part of it below the root is a link (checked with `lstat`, so a link
+// that points to a network share is never followed), its real path is inside the root (`path-containment.js`), and the file
+// opened is the one that was checked.
 //
 // workerData: { docsRoot }. A request is `{ id, op: 'search'|'section'|'outline'|'status', args }`, the reply `{ id, result }` or
 // `{ id, failed: true }`. No reply holds an absolute path or an error message.
 
 const fs = require('fs');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
 const { parentPort, workerData, isMainThread } = require('worker_threads');
 const vcs = require('../vcs');
 const { isInside } = require('../app/path-containment');
 const { isBuildDir, isAsarArchive } = require('../app/build-dirs');
+const { closeProbeStdin } = require('../app/terminal/shell-profiles');
 
 const EXTENSIONS = ['.md', '.markdown'];
 const MAX_FILES = 2000;
 const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_SECTIONS = 20000;
+const MAX_FILE_SECTIONS = 2000;
+const MAX_NESTED_REPOS = 50;         // repositories inside a folder that is none
 const MAX_ANSWER_CHARS = 16000;       // one section, one outline
 const MAX_HITS = 5;
 const MAX_TITLE_CHARS = 200;
 const MAX_EXCERPT_CHARS = 400;
-const MAX_QUERY_CHARS = 1000;
+const MAX_QUERY_CHARS = 1000;         // of the words searched
+const MAX_QUERY_SCAN_CHARS = 100000;
 const MAX_QUERY_WORDS = 32;
 const MAX_WALK_ENTRIES = 50000;
 const MAX_WALK_DEPTH = 12;
 const LIST_TIMEOUT_MS = 10000;
 const LIST_MAX_BYTES = 8 * 1024 * 1024;
-const LIMITS = Object.freeze({ maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES, maxSections: MAX_SECTIONS, maxAnswerChars: MAX_ANSWER_CHARS, maxWalkEntries: MAX_WALK_ENTRIES });
+const LIMITS = Object.freeze({ maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES, maxSections: MAX_SECTIONS, maxFileSections: MAX_FILE_SECTIONS, maxNestedRepos: MAX_NESTED_REPOS, maxAnswerChars: MAX_ANSWER_CHARS, maxWalkEntries: MAX_WALK_ENTRIES });
 
 const STOP_WORDS = new Set(('a an and are as at be but by can do does for from has have how i if in into is it its may of on or '
   + 'should so than that the their then there these they this to was we what when where which who why will with would you your').split(' '));
@@ -45,88 +52,175 @@ const clip = (s, max) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 // --- the parser ---------------------------------------------------------------------------------------
 
+/** A heading's text without the closing `#`s. Scans from the end: a pattern here is quadratic on a long line. */
+function headingTitle(rest) {
+  const s = rest.trim();
+  let i = s.length;
+  while (i && s[i - 1] === '#') i--;
+  const closing = i < s.length && (i === 0 || s[i - 1] === ' ' || s[i - 1] === '\t');
+  return clip(closing ? s.slice(0, i).trimEnd() : s, MAX_TITLE_CHARS);
+}
+
 /**
- * A Markdown text as `{ lines, sections }`. A section is a heading and the lines up to the next heading of any level:
- * `{ line, end, level, title }`, 1-based, `end` inclusive. The text before the first heading is a section of level 0
- * (title `name`) when it holds anything; a file without headings is that one section. A `#` inside a code fence or the
- * front matter is no heading. Only `#` headings count, not the underlined kind.
+ * A Markdown text as `{ text, lineCount, sections, cut }`. A section is a heading and the lines up to the next heading of any
+ * level: `{ line, end, level, title, from, to }`, lines 1-based with `end` inclusive, `from`/`to` offsets into `text` (the
+ * file with `\n` line ends). The text before the first heading is a section of level 0 (title `name`) when it holds anything;
+ * a file without headings is that one section. A `#` inside a code fence or the front matter is no heading. Only `#` headings
+ * count, not the underlined kind. At most `max` sections: the last one then runs to the end and `cut` is true.
  */
-function parseSections(text, name) {
-  const lines = String(text).replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
+function parseSections(source, name, max = MAX_FILE_SECTIONS) {
+  const lines = String(source).replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
   if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  const text = lines.join('\n');
   let start = 0;
   if (/^---\s*$/.test(lines[0] || '')) {
     const close = lines.findIndex((l, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(l));
     if (close > 0) start = close + 1;
   }
-  const sections = [{ line: 1, end: lines.length, level: 0, title: name }];
+  const sections = [{ line: 1, end: lines.length, level: 0, title: name, from: 0, to: text.length }];
+  let cut = false;
   let fence = null;
-  for (let i = start; i < lines.length; i++) {
+  let at = 0;
+  for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
+    const from = at;
+    at += l.length + 1;
+    if (i < start) continue;
+    const t = l.trimStart();
+    const mark = /^(`{3,}|~{3,})/.exec(t);
     if (fence) {
-      const close = l.match(/^\s*(`{3,}|~{3,})\s*$/);
-      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
+      if (mark && mark[1][0] === fence[0] && mark[1].length >= fence.length && !t.slice(mark[1].length).trim()) fence = null;
       continue;
     }
-    const open = l.match(/^\s*(`{3,}(?=[^`]*$)|~{3,})/);
-    if (open) { fence = open[1]; continue; }
-    const h = l.match(/^ {0,3}(#{1,6})(?:[ \t]+(.*))?$/);
+    if (mark && !(mark[1][0] === '`' && t.includes('`', mark[1].length))) { fence = mark[1]; continue; }
+    const h = /^ {0,3}(#{1,6})/.exec(l);
     if (!h) continue;
-    const title = (h[2] || '').replace(/(^|[ \t])#+[ \t]*$/, '').trim();
-    sections[sections.length - 1].end = i;
-    sections.push({ line: i + 1, end: lines.length, level: h[1].length, title });
+    const rest = l.slice(h[0].length);
+    if (rest && rest[0] !== ' ' && rest[0] !== '\t') continue;
+    // The level-0 section counts only when it holds something, so it is weighed at the first heading.
+    if (sections.length === 1 && !sections[0].level && !text.slice(0, from).trim()) sections.pop();
+    if (sections.length >= max) { cut = true; break; }
+    if (sections.length) { const last = sections[sections.length - 1]; last.end = i; last.to = Math.max(last.from, from - 1); }
+    sections.push({ line: i + 1, end: lines.length, level: h[1].length, title: headingTitle(rest), from, to: text.length });
   }
-  const first = sections[0];
-  if (!lines.slice(0, first.end).join('').trim()) sections.shift();
-  return { lines, sections };
+  if (sections.length === 1 && !sections[0].level && !text.trim()) sections.pop();
+  if (sections.length > max) { cut = true; sections.length = max; }
+  return { text, lineCount: lines.length, sections, cut };
 }
 
-/** The FTS5 query for the words of `query`, each quoted and OR'ed, so nothing in it is read as syntax. '' for no word. */
+/**
+ * `{ match, cut }`: the FTS5 query for the words of `query`, each quoted and OR'ed, so nothing in it is read as syntax ('' for
+ * no word), and whether words were left out. Stop words go first, then the bounds apply.
+ */
 function matchQuery(query) {
-  const words = [...new Set((String(query || '').slice(0, MAX_QUERY_CHARS).match(/[\p{L}\p{M}\p{N}_]+/gu) || []).map((w) => w.toLowerCase()))];
+  const all = String(query || '');
+  const words = [...new Set((all.slice(0, MAX_QUERY_SCAN_CHARS).match(/[\p{L}\p{M}\p{N}_]+/gu) || []).map((w) => w.toLowerCase()))];
   const kept = words.filter((w) => !STOP_WORDS.has(w));
-  return (kept.length ? kept : words).slice(0, MAX_QUERY_WORDS).map((w) => `"${w}"`).join(' OR ');
+  const pool = kept.length ? kept : words;
+  const used = [];
+  let chars = 0;
+  for (const w of pool) {
+    if (used.length >= MAX_QUERY_WORDS || chars + w.length > MAX_QUERY_CHARS) continue;
+    used.push(w);
+    chars += w.length;
+  }
+  return { match: used.map((w) => `"${w}"`).join(' OR '), cut: used.length < pool.length || all.length > MAX_QUERY_SCAN_CHARS };
 }
 
 // --- the file list ------------------------------------------------------------------------------------
 
-/** Without version control: the Markdown files below the root. No link is followed, generated folders are skipped. */
-function walk(root, limits) {
+/** What version control lists below `cwd`, as project-relative Markdown paths. `running` holds the child while it runs. */
+function versionedFiles(provider, cwd, running) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(provider.bin, provider.listFilesArgs({ extensions: EXTENSIONS }),
+      { cwd, timeout: LIST_TIMEOUT_MS, maxBuffer: LIST_MAX_BYTES, encoding: 'utf8', windowsHide: true },
+      (err, stdout) => {
+        running.delete(child);
+        if (err) reject(new Error('the file list could not be read'));
+        else resolve([...new Set(String(stdout).split('\0').filter((f) => f && isMarkdown(f)))]);
+      });
+    running.add(child);
+    closeProbeStdin(child);
+  });
+}
+
+/** The directory names that make a folder a repository, one per provider. */
+const markers = () => vcs.list().map((p) => p.marker).filter(Boolean);
+
+/**
+ * Without version control at the root: the Markdown files below it. No link is followed, generated folders are skipped. A
+ * folder that is a repository is never walked: its own version control lists it, so what it ignores stays unread. Past the
+ * bound, or when that list cannot be read, the folder is left out and counted.
+ */
+async function walk(root, limits, running) {
   const out = [];
+  const count = { cut: false, unreadable: 0, reposLeftOut: 0 };
+  const names = markers();
   let seen = 0;
-  let cut = false;
-  const visit = (dir, prefix, depth) => {
+  let repos = 0;
+  const nested = async (dir, prefix, marker) => {
+    try {
+      if (repos++ >= limits.maxNestedRepos) throw new Error('over the bound');
+      fs.statSync(path.join(dir, marker));
+      const provider = vcs.detect(dir);
+      if (!provider || typeof provider.listFilesArgs !== 'function') throw new Error('no file list');
+      for (const f of await versionedFiles(provider, dir, running)) out.push(prefix + f);
+    } catch { count.reposLeftOut++; }
+  };
+  const visit = async (dir, prefix, depth) => {
     let entries;
-    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { count.unreadable++; return; }
+    const marker = depth && entries.find((e) => names.includes(e.name.toLowerCase()));
+    if (marker) { await nested(dir, prefix, marker.name); return; }
     entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
     for (const e of entries) {
-      if (++seen > limits.maxWalkEntries) { cut = true; return; }
+      if (++seen > limits.maxWalkEntries) { count.cut = true; return; }
       if (isAsarArchive(e.name) || e.isSymbolicLink()) continue;
       if (e.isDirectory()) {
         if (isBuildDir(e.name)) continue;
-        if (depth >= MAX_WALK_DEPTH) { cut = true; continue; }
-        visit(path.join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
+        if (depth >= MAX_WALK_DEPTH) { count.cut = true; continue; }
+        await visit(path.join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
       } else if (e.isFile() && isMarkdown(e.name)) out.push(prefix + e.name);
     }
   };
-  visit(root, '', 0);
-  return { files: out, cut };
+  await visit(root, '', 0);
+  return { files: out.sort(), ...count };
+}
+
+/**
+ * Throws when something on the way up says "repository" but no provider could read it (a broken link, no right to look):
+ * walking would read what it ignores.
+ */
+function assertNoRepository(root) {
+  for (let dir = root; ; dir = path.dirname(dir)) {
+    for (const name of markers()) {
+      try { fs.lstatSync(path.join(dir, name)); } catch (err) {
+        if (err.code === 'ENOENT' || err.code === 'ENOTDIR') continue;
+        throw new Error('the repository could not be looked at');
+      }
+      throw new Error('the repository could not be read');
+    }
+    if (path.dirname(dir) === dir) return;
+  }
 }
 
 /**
  * The project-relative paths ('/' separated) of its Markdown files: what version control knows or would add, else a walk.
  * Throws when version control is there and cannot answer: a walk would read what the project ignores.
  */
-function listFiles(root, limits) {
+async function listFiles(root, limits, running) {
   const provider = vcs.detect(root);
-  if (!provider || typeof provider.listFilesArgs !== 'function') return walk(root, limits);
-  const out = execFileSync(provider.bin, provider.listFilesArgs({ extensions: EXTENSIONS }), {
-    cwd: root, timeout: LIST_TIMEOUT_MS, maxBuffer: LIST_MAX_BYTES, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  return { files: [...new Set(out.split('\0').filter((f) => f && isMarkdown(f)))].sort(), cut: false };
+  if (!provider) assertNoRepository(root);
+  if (!provider || typeof provider.listFilesArgs !== 'function') return walk(root, limits, running);
+  return { files: (await versionedFiles(provider, root, running)).sort(), cut: false, unreadable: 0, reposLeftOut: 0 };
 }
 
-/** The stat of a listed file, or null: gone, not a regular file, reached through a link, or outside the root. */
+const gone = (err) => err.code === 'ENOENT' || err.code === 'ENOTDIR';
+
+/**
+ * `{ st }` for a listed file that may be read, `{ unreadable: true }` when the disk refuses to say, or null: gone, not a
+ * regular file, reached through a link, or outside the root.
+ */
 function statInside(root, rel, dirs) {
   const parts = rel.split('/');
   if (parts.some((p) => !p || p === '.' || p === '..' || isAsarArchive(p))) return null;
@@ -136,17 +230,39 @@ function statInside(root, rel, dirs) {
     at = path.join(at, parts[i]);
     const last = i === parts.length - 1;
     if (!last && dirs.has(at)) { if (!dirs.get(at)) return null; continue; }
-    try { st = fs.lstatSync(at); } catch { st = null; }
-    const ok = !!st && !st.isSymbolicLink() && (last ? st.isFile() : st.isDirectory());
+    try { st = fs.lstatSync(at); } catch (err) { return gone(err) ? null : { unreadable: true }; }
+    const ok = !st.isSymbolicLink() && (last ? st.isFile() : st.isDirectory());
     if (!last) dirs.set(at, ok);
     if (!ok) return null;
   }
-  return isInside(at, root) ? st : null;
+  return isInside(at, root) ? { st } : null;
+}
+
+/** The text of the file that was checked: opened once, compared with the check, read from that handle. Throws otherwise. */
+function readChecked(file, st) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const now = fs.fstatSync(fd);
+    const other = (a, b) => !!a && !!b && a !== b;
+    if (!now.isFile() || now.size !== st.size || now.mtimeMs !== st.mtimeMs || other(now.ino, st.ino) || other(now.dev, st.dev)) {
+      throw new Error('the file changed');
+    }
+    const buf = Buffer.alloc(st.size);
+    let read = 0;
+    while (read < buf.length) {
+      const n = fs.readSync(fd, buf, read, buf.length - read, read);
+      if (!n) break;
+      read += n;
+    }
+    return buf.toString('utf8', 0, read);
+  } finally {
+    fs.closeSync(fd);
+  }
 }
 
 // --- the index ----------------------------------------------------------------------------------------
 
-function createIndex(root, overrides) {
+function createIndex(projectRoot, overrides) {
   const limits = { ...LIMITS, ...(overrides || {}) };
   const Database = require('better-sqlite3');
   const db = new Database(':memory:');
@@ -154,9 +270,11 @@ function createIndex(root, overrides) {
   const insert = db.prepare('insert into s (title, body, file, line) values (?, ?, ?, ?)');
   const remove = db.prepare('delete from s where rowid = ?');
   const find = db.prepare("select file, line, snippet(s, 1, '', '', ' … ', 40) as cut from s where s match ? order by bm25(s, 6, 1), file, line limit ?");
-  const known = new Map();   // rel -> { stamp, bytes, lines, sections, rows: rowid[] }
-  let skipped = new Set();
+  const running = new Set();
+  const known = new Map();   // rel -> { stamp, bytes, text, lineCount, sections, cut, max, rows: rowid[] }
+  let skipped = new Map();   // rel -> why
   let notes = {};
+  let root = null;
 
   const drop = (rel) => {
     const entry = known.get(rel);
@@ -165,121 +283,158 @@ function createIndex(root, overrides) {
     known.delete(rel);
   };
 
-  const sync = db.transaction(() => {
-    if (!fs.statSync(root).isDirectory()) throw new Error('no project folder');
-    const listed = listFiles(root, limits);
+  /** Puts a file's sections into the search, at most `max` of them. */
+  const put = (rel, entry, max) => {
+    for (const id of entry.rows) remove.run(id);
+    Object.assign(entry, parseSections(entry.text, path.basename(rel), max), { max });
+    entry.rows = entry.sections.map((s) => {
+      const body = s.level ? entry.text.indexOf('\n', s.from) + 1 : s.from;
+      return insert.run(`${s.title} ${rel}`, body > 0 && body < s.to ? entry.text.slice(body, s.to) : '', rel, s.line).lastInsertRowid;
+    });
+  };
+
+  const update = db.transaction((listed) => {
     const dirs = new Map();
     const present = new Set();
-    const nowSkipped = new Set();
-    const count = { tooLarge: 0, overTotal: 0, overFiles: 0, sectionsCut: false, listCut: listed.cut };
+    const nowSkipped = new Map();
+    const count = { tooLarge: 0, overTotal: 0, overFiles: 0, unreadable: listed.unreadable, reposLeftOut: listed.reposLeftOut, sectionsCut: false, listCut: listed.cut };
     let bytes = 0;
     let used = 0;
     for (const rel of listed.files) {
-      const st = statInside(root, rel, dirs);
-      if (!st) continue;
-      const skip = (why) => { count[why]++; nowSkipped.add(rel); };
+      const skip = (why) => { count[why]++; nowSkipped.set(rel, why); };
+      const found = statInside(root, rel, dirs);
+      if (!found) continue;
+      if (found.unreadable) { skip('unreadable'); continue; }
+      const st = found.st;
       if (present.size >= limits.maxFiles) { skip('overFiles'); continue; }
       if (st.size > limits.maxFileBytes) { skip('tooLarge'); continue; }
       if (bytes + st.size > limits.maxTotalBytes) { skip('overTotal'); continue; }
       const stamp = `${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+      const max = Math.max(0, Math.min(limits.maxFileSections, limits.maxSections - used));
       let entry = known.get(rel);
       if (!entry || entry.stamp !== stamp) {
         let text;
-        try { text = fs.readFileSync(path.join(root, rel), 'utf8'); } catch { continue; }
+        try { text = readChecked(path.join(root, rel), st); } catch (err) {
+          if (!gone(err)) skip('unreadable');
+          continue;
+        }
         drop(rel);
-        entry = { stamp, bytes: st.size, rows: [], ...parseSections(text, path.basename(rel)) };
+        entry = { stamp, bytes: st.size, rows: [], text };
+        put(rel, entry, max);
         known.set(rel, entry);
-      }
+      } else if ((entry.cut && max > entry.max) || entry.sections.length > max) put(rel, entry, max);
       present.add(rel);
       bytes += entry.bytes;
-      const take = Math.min(entry.sections.length, limits.maxSections - used);
-      if (take < entry.sections.length) count.sectionsCut = true;
-      used += take;
-      if (entry.rows.length === take) continue;
-      for (const id of entry.rows) remove.run(id);
-      entry.rows = entry.sections.slice(0, take).map((s) => insert.run(
-        `${s.title} ${rel}`, entry.lines.slice(s.level ? s.line : s.line - 1, s.end).join('\n'), rel, s.line).lastInsertRowid);
+      used += entry.sections.length;
+      if (entry.cut) count.sectionsCut = true;
     }
     for (const rel of [...known.keys()]) if (!present.has(rel)) drop(rel);
     skipped = nowSkipped;
     notes = count;
   });
 
+  const sync = async () => {
+    // Its links are resolved by the caller already; this settles the spelling, and fails when the folder is gone.
+    root = root || fs.realpathSync.native(projectRoot);
+    if (!fs.statSync(root).isDirectory()) throw new Error('no project folder');
+    update(await listFiles(root, limits, running));
+  };
+
   /** A requested path to the listed one. Windows names a file without regard to case. */
   const resolve = (file) => {
     if (known.has(file) || skipped.has(file)) return file;
     if (process.platform !== 'win32') return null;
     const want = file.toLowerCase();
-    return [...known.keys(), ...skipped].find((k) => k.toLowerCase() === want) || null;
+    return [...known.keys(), ...skipped.keys()].find((k) => k.toLowerCase() === want) || null;
   };
+  // The sections bound is the search's: a file read or outlined is parsed with the per-file bound alone.
   const fileOf = (file) => {
     const rel = resolve(file);
     if (rel === null) return { error: { ok: false, code: 'not-found' } };
-    if (skipped.has(rel)) return { error: { ok: false, code: 'left-out' } };
-    return { rel, entry: known.get(rel) };
+    if (skipped.has(rel)) return { error: { ok: false, code: `left-out-${skipped.get(rel)}` } };
+    const { text } = known.get(rel);
+    return { rel, parsed: parseSections(text, path.basename(rel), limits.maxFileSections) };
   };
-  // A section past the section bound is not in the search, but its file is read and outlined like any other.
   const ops = {
     // For the project's settings page: how much the search covers. Numbers only.
     status() {
       return { ok: true, files: known.size };
     },
     search({ query }) {
-      const match = matchQuery(query);
+      const { match, cut } = matchQuery(query);
       const hits = (match ? find.all(match, MAX_HITS) : []).map((r) => {
         const s = known.get(r.file).sections.find((x) => x.line === r.line);
-        return { file: r.file, line: r.line, title: clip(s.title, MAX_TITLE_CHARS), excerpt: clip(String(r.cut || '').replace(/\s+/g, ' ').trim(), MAX_EXCERPT_CHARS) };
+        return { file: r.file, line: r.line, title: s.title, excerpt: clip(String(r.cut || '').replace(/\s+/g, ' ').trim(), MAX_EXCERPT_CHARS) };
       });
-      return { ok: true, files: known.size, hits };
+      return { ok: true, files: known.size, hits, queryCut: cut };
     },
     section({ file, line }) {
-      const { error, rel, entry } = fileOf(file);
+      const { error, rel, parsed } = fileOf(file);
       if (error) return error;
-      const s = entry.sections.find((x) => line >= x.line && line <= x.end);
+      const s = parsed.sections.find((x) => line >= x.line && line <= x.end);
       if (!s) return { ok: false, code: 'no-section' };
-      const text = entry.lines.slice(s.line - 1, s.end).join('\n').replace(/\s+$/, '');
-      return { ok: true, file: rel, line: s.line, end: s.end, title: clip(s.title, MAX_TITLE_CHARS), text: text.slice(0, limits.maxAnswerChars), cut: text.length > limits.maxAnswerChars };
+      const text = parsed.text.slice(s.from, s.to).trimEnd();
+      return { ok: true, file: rel, line: s.line, end: s.end, title: s.title, text: text.slice(0, limits.maxAnswerChars), cut: text.length > limits.maxAnswerChars };
     },
     outline({ file }) {
-      const { error, rel, entry } = fileOf(file);
+      const { error, rel, parsed } = fileOf(file);
       if (error) return error;
       const headings = [];
       let chars = 0;
-      let cut = false;
-      for (const s of entry.sections) {
+      let cut = parsed.cut;
+      for (const s of parsed.sections) {
         if (!s.level) continue;
-        const title = clip(s.title, MAX_TITLE_CHARS);
-        chars += title.length + 16;
+        chars += s.title.length + 16;
         if (chars > limits.maxAnswerChars) { cut = true; break; }
-        headings.push({ line: s.line, level: s.level, title });
+        headings.push({ line: s.line, level: s.level, title: s.title });
       }
-      return { ok: true, file: rel, lines: entry.lines.length, headings, cut };
+      return { ok: true, file: rel, lines: parsed.lineCount, headings, cut, empty: !parsed.text.trim() };
     },
   };
 
   return {
-    handle(op, args) {
+    async handle(op, args) {
       if (!Object.prototype.hasOwnProperty.call(ops, op)) throw new Error('unknown request');
-      sync();
+      await sync();
       return { ...ops[op](args || {}), notes };
     },
-    close: () => db.close(),
+    close() {
+      for (const child of running) child.kill();
+      running.clear();
+      db.close();
+    },
   };
 }
 
 if (!isMainThread && parentPort && workerData && typeof workerData.docsRoot === 'string') {
   let index = null;
-  parentPort.on('message', (m) => {
-    if (!m || typeof m !== 'object') return;
+  let ended = false;
+  let queue = Promise.resolve();
+  const drop = () => {
+    try { if (index) index.close(); } catch { /* already closed */ }
+    index = null;
+  };
+  const answer = async (m) => {
+    if (ended) return;
     try {
       index = index || createIndex(workerData.docsRoot, workerData.limits);
-      parentPort.postMessage({ id: m.id, result: index.handle(m.op, m.args) });
+      const result = await index.handle(m.op, m.args);
+      if (!ended) parentPort.postMessage({ id: m.id, result });
     } catch {
       // The index may be half updated: the next request builds it new. A raw message may carry a path, so none is passed on.
-      try { if (index) index.close(); } catch { /* already closed */ }
-      index = null;
-      parentPort.postMessage({ id: m.id, failed: true });
+      drop();
+      if (!ended) parentPort.postMessage({ id: m.id, failed: true });
     }
+  };
+  parentPort.on('message', (m) => {
+    if (!m || typeof m !== 'object') return;
+    if (m.end) {
+      ended = true;
+      drop();
+      parentPort.close();
+      return;
+    }
+    queue = queue.then(() => answer(m));
   });
 }
 

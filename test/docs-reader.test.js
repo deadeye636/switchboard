@@ -96,6 +96,7 @@ test('teardown ends every worker and answers what is open', async (t) => {
   const workers = setup(t, {}, () => new Worker("require('worker_threads').parentPort.on('message', () => {})", { eval: true }));
   const docs = reader.createDocsReader({ projectPath: project(t) });
   const open = docs.search({ query: 'x' });
+  while (!workers.length) await new Promise((r) => setTimeout(r, 10));
   await reader.stop();
   assert.equal((await open).text, reader.MSG.closed);
   await workers[0].ended;
@@ -129,7 +130,7 @@ test('a crash or a timeout is a plain sentence and the next call works', async (
   assert.equal((await docs.search({ query: 'herd' })).hits.length, 1);
 });
 
-test('a failure in the worker passes no message on', async (t) => {
+test('a project folder that is gone is a plain sentence', async (t) => {
   setup(t);
   const docs = reader.createDocsReader({ projectPath: path.join(project(t), 'gone') });
   assert.deepEqual(await docs.search({ query: 'herd' }), { ok: false, text: reader.MSG.failed });

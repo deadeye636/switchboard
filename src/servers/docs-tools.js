@@ -50,6 +50,8 @@ function noteLines(notes) {
   if (n.overTotal) out.push(`Note: ${n.overTotal} file(s) are left out: the documentation is over the total size limit.`);
   if (n.overFiles) out.push(`Note: ${n.overFiles} file(s) are left out: the project has more Markdown files than the limit.`);
   if (n.sectionsCut) out.push('Note: the search does not cover every section: the project has more than the limit.');
+  if (n.unreadable) out.push(`Note: ${n.unreadable} file(s) or folder(s) could not be read.`);
+  if (n.reposLeftOut) out.push(`Note: repositories inside the folder that are left out: ${n.reposLeftOut}.`);
   if (n.listCut) out.push('Note: the folder is too large or too deep to be walked completely; some files may be missing.');
   return out;
 }
@@ -61,9 +63,10 @@ const RUN = {
     if (typeof args.query !== 'string' || !args.query.trim()) return fail('query must be a non-empty string');
     const res = await docs.search({ query: args.query });
     if (!res.ok) return fail(res.text);
-    if (!res.files) return answer(['No Markdown file of this project could be searched.'], res.notes);
-    if (!res.hits.length) return answer(['No section holds these words.'], res.notes);
-    return answer(res.hits.map((h) => `${h.file}:${h.line} ${h.title}${h.excerpt ? `\n  ${h.excerpt}` : ''}`), res.notes);
+    const cut = res.queryCut ? ['Note: only the first words of the query were searched.'] : [];
+    if (!res.files) return answer(['No Markdown file of this project could be searched.', ...cut], res.notes);
+    if (!res.hits.length) return answer(['No section holds these words.', ...cut], res.notes);
+    return answer([...res.hits.map((h) => `${h.file}:${h.line} ${h.title}${h.excerpt ? `\n  ${h.excerpt}` : ''}`), ...cut], res.notes);
   },
   async readDocSection(docs, args) {
     if (!Number.isInteger(args.line) || args.line < 1) return fail('line must be a whole number, 1 or more');
@@ -75,6 +78,7 @@ const RUN = {
   async docOutline(docs, args) {
     const res = await docs.outline({ file: args.file });
     if (!res.ok) return fail(res.text);
+    if (res.empty) return ok(`${res.file} is empty.`);
     if (!res.headings.length) return ok(`${res.file} has no headings. readDocSection with line 1 reads it.`);
     const cut = res.cut ? ['[cut here: the file has more headings.]'] : [];
     return ok([`${res.file} (${res.lines} lines)`, ...res.headings.map((h) => `${h.line} ${'#'.repeat(h.level)} ${h.title}`), ...cut].join('\n'));
