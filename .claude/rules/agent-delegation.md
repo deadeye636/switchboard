@@ -67,7 +67,8 @@ The agent knows only its prompt. A missing line is a rule it will break.
 - The files or the issue number to start from, the step ID if there is one, and the rule file for the
   area (the table in `CLAUDE.md`).
 - Decisions from the conversation that touch the task — they are in no issue.
-- Navigation through the index: jcodemunch for code, jdocmunch for `docs/` and `.claude/rules/`.
+- Navigation: Grep, Glob and Read for code; `searchDocs` and `readDocSection` for `docs/` and `.claude/rules/` when the
+  session has them (the documentation tools, spec 59).
 - **The shared-tree ban, verbatim:** no `git stash`, `git reset`, `git checkout --`, no branch
   switch; an older revision only through `git show <ref>:<path>`.
 - The expected output shape — the `output-contract` skill, or the verdict format of `test-runner` and

@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Surgical code implementer bound to exactly one plan step (T<n>) at a time. Makes the minimal change, runs the targeted tests, and stops after two failed fix attempts. Spawn only on the user's say-so; one at a time in the shared tree, or with isolation "worktree" when another session, a second implementer, or the caller's own uncommitted edits could collide.
-tools: Read, Grep, Glob, Bash, Edit, Write, mcp__jcodemunch__resolve_repo, mcp__jcodemunch__search_symbols, mcp__jcodemunch__search_text, mcp__jcodemunch__get_file_outline, mcp__jcodemunch__get_symbol_source, mcp__jcodemunch__get_context_bundle, mcp__jcodemunch__find_references, mcp__jcodemunch__get_blast_radius, mcp__jdocmunch__doc_resolve_repo, mcp__jdocmunch__search_sections, mcp__jdocmunch__get_section, mcp__jdocmunch__get_document_outline
+tools: Read, Grep, Glob, Bash, Edit, Write, mcp__switchboard__searchDocs, mcp__switchboard__readDocSection, mcp__switchboard__docOutline
 model: sonnet
 ---
 
