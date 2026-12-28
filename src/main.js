@@ -737,6 +737,8 @@ projectCheck.init({
     const options = (require('./app/settings').effectiveSettings(projectPath).launchDefaults || {})[descriptor.id];
     return (options && options.model) || null;
   },
+  sessionsOf: getCachedByProjectPath,
+  figuresOf: (sessionId) => sessionCache.contextFiguresOf(getCachedSession(sessionId), { reportedWindowOf: getReportedWindow }),
 });
 projectCheck.registerIpc(ipcMain);
 

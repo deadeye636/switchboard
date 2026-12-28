@@ -8,7 +8,7 @@
 const path = require('path');
 
 const toml = require('smol-toml');
-const { createReader, splitFrontmatter, foldersBetween } = require('../context-files');
+const { createReader, splitFrontmatter, foldersBetween, deadHooks } = require('../context-files');
 
 const DEFAULT_MAX_BYTES = 32 * 1024;
 const NAMES = ['AGENTS.override.md', 'AGENTS.md'];
@@ -27,10 +27,25 @@ async function settingsOf(reader, home) {
     fallbacks: names.filter((n) => typeof n === 'string' && n && !/[\\/]/.test(n)),
     listsDescriptions: !!(config.features && config.features.omit_skill_descriptions === false),
     switches: switches.filter((s) => s && typeof s === 'object'),
+    runsHooks: !(config.features && (config.features.hooks === false || config.features.codex_hooks === false)),
   };
 }
 
-/** @param {object} deps `{ codexHome(), userHome(), listResources({ projectPath }), expandResource(entry) }` */
+/** The command hooks of a `hooks.json` or of `[hooks]` in a `config.toml`; Windows can have a command of its own. */
+function commandHooks(config) {
+  const out = [];
+  const events = config && config.hooks && typeof config.hooks === 'object' ? Object.values(config.hooks).filter(Array.isArray) : [];
+  for (const group of events.flat()) {
+    for (const h of group && Array.isArray(group.hooks) ? group.hooks : []) {
+      if (!h || h.type !== 'command') continue;
+      const command = (process.platform === 'win32' && (h.commandWindows || h.command_windows)) || h.command;
+      if (typeof command === 'string') out.push(command);
+    }
+  }
+  return out;
+}
+
+/** @param {object} deps `{ codexHome(), userHome(), listResources({ projectPath }), expandResource(entry), isTrusted(projectPath) }` */
 function createContextFiles(deps) {
   return async function contextFiles({ projectPath = null } = {}) {
     const home = deps.codexHome();
@@ -110,7 +125,29 @@ function createContextFiles(deps) {
         files.push({ path: file, name: path.basename(file, path.extname(file)), scope, kind: 'agent', load: 'on-demand', text, always: 0, onDemand: text.length, flags: [] });
       }
     }
-    return { files, broken: [], notes: [...notes, ...reader.skippedNotes()] };
+    // Hooks of the user and of each folder on the way down. They run from the session's folder, so a relative path counts for a project only.
+    const broken = [];
+    const vars = { REPO_ROOT: repo };
+    const looked = new Set();
+    let untrusted = false;
+    for (const [dir, scope] of settings.runsHooks ? [[home, 'global'], ...chain.map((d) => [path.join(d, '.codex'), 'project'])] : []) {
+      for (const [name, parse] of [['hooks.json', JSON.parse], ['config.toml', toml.parse]]) {
+        const file = path.join(dir, name);
+        if (looked.has(keyOf(file))) continue; // a project in the user's home
+        looked.add(keyOf(file));
+        const { text } = await reader.read(file);
+        let commands = [];
+        try { commands = text ? commandHooks(parse(text)) : []; } catch { continue; }
+        if (!commands.length) continue;
+        if (scope === 'project' && ![projectPath, repo].some((p) => p && deps.isTrusted(p))) { untrusted = true; continue; }
+        const shown = scope === 'global' ? '~/.codex/' + name : path.relative(projectPath, file).split(path.sep).join('/');
+        const dead = await deadHooks(reader, text, commands, { vars, folder: scope === 'project' ? projectPath : null });
+        for (const row of dead.rows) broken.push({ path: file, name: shown, scope, kind: 'hook', ...row });
+        if (dead.cut) notes.push(`${shown} holds more hooks than are looked at.`);
+      }
+    }
+    if (untrusted) notes.push("Codex loads a project's hooks only once the project is trusted. No trust is recorded for this folder, so its hooks were not looked at.");
+    return { files, broken, notes: [...notes, ...reader.skippedNotes()] };
   };
 }
 

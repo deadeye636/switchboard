@@ -923,7 +923,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
 - **A menu on the project row (#964)** — Project check, Project settings, Archive all sessions and, for a project whose folder is missing,
   Change project path are in the "…" menu of the row. They used to be buttons of their own. Tasks, bookmarks, changes and New session stay in the row.
 - **Project check (#964)** — a page that shows which instruction files, rules, skills, agents and commands Claude and Codex load for a project, and what
-  that costs before the first prompt. It names files over a limit, references that lead nowhere and passages that stand more than once, and a click
+  that costs before the first prompt. It shows the share of the context window, names files over a limit, references that lead nowhere, hooks whose script is gone, and passages that stand more than once, and a click
   opens the file. No model is asked and nothing is changed. Each backend says itself what it loads; Pi, Hermes and agy do not yet.
   Spec: [`specs/57-project-check.md`](specs/57-project-check.md).
 - **View menu** — the project order (Activity / A–Z / Manual) sits in the

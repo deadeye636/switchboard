@@ -11,7 +11,7 @@
 const os = require('os');
 const path = require('path');
 
-const { createReader, splitFrontmatter, lineCount, linesOf, foldersBetween } = require('../context-files');
+const { createReader, splitFrontmatter, lineCount, linesOf, foldersBetween, deadHooks } = require('../context-files');
 const { repoOfGitdir, worktreeDirsIn } = require('../../shared/worktree-path');
 const { parseSpec, windowFor } = require('./model-windows');
 
@@ -33,6 +33,18 @@ const AGENTS_NAMES = ['AGENTS.md', path.join('.claude', 'AGENTS.md')];
 const TEXT_FILE = /\.(?:mdx?|markdown|txt|json[c5]?|ya?ml|toml|ini|cfg|csv|xml|html?|[cm]?[jt]sx?|py|rb|go|rs|java|sh|ps1|sql)$/i;
 
 const num = (n) => n.toLocaleString('en-US');
+
+/** The command hooks of one settings file. With `args` the CLI starts `command` itself; without, a shell reads it as a line. */
+function commandHooks(settings) {
+  const out = [];
+  const events = settings.hooks && typeof settings.hooks === 'object' ? Object.values(settings.hooks) : [];
+  for (const group of events.flat()) {
+    for (const h of group && Array.isArray(group.hooks) ? group.hooks : []) {
+      if (h && h.type === 'command' && typeof h.command === 'string') out.push(Array.isArray(h.args) ? [h.command, ...h.args] : h.command);
+    }
+  }
+  return out;
+}
 
 /** The limit for a file that loads on demand, or null when no spec names a model whose window is known. */
 function demandLimit(specs) {
@@ -134,7 +146,8 @@ function createContextFiles(deps) {
     // it, and also when this app runs on an isolated home.
     const isUserHome = (dir) => keyOf(dir) === keyOf(userDir) || keyOf(path.join(dir, '.claude')) === keyOf(home);
     // Highest precedence first: local, project, user. The choice of instruction files is read from the user's file only.
-    const settings = await Promise.all(deps.settingsFiles(projectPath).map(async (f) => parsed(await reader.read(f))));
+    const settingsTexts = await Promise.all(deps.settingsFiles(projectPath).map((f) => reader.read(f)));
+    const settings = settingsTexts.map(parsed);
     const limit = demandLimit(deps.modelSpecs(model, settings.map((s) => s.model).filter((m) => typeof m === 'string' && m.trim())));
     const setting = (key) => { const s = settings.find((x) => x[key] !== undefined); return s ? s[key] : undefined; };
     const plugin = (settings[settings.length - 1].pluginConfigs || {});
@@ -309,6 +322,21 @@ function createContextFiles(deps) {
       if (p.state !== 'enabled') continue;
       for (const [folder, kind] of [['skills', 'skill'], ['agents', 'agent'], ['commands', 'command']]) {
         await addFolder(path.join(p.path, folder), { kind, scope: p.scope === 'project' ? 'project' : 'global', prefix: p.name + ':', fromPlugin: true });
+      }
+    }
+
+    // Hooks run from the folder the session is in, so a relative path is only judged for a project's own settings.
+    if (setting('disableAllHooks') !== true) {
+      const vars = { CLAUDE_PROJECT_DIR: projectPath, REPO_ROOT: projectPath && await reader.repoRootOf(projectPath) };
+      const looked = new Set();
+      for (const [i, file] of deps.settingsFiles(projectPath).entries()) {
+        const commands = looked.has(keyOf(file)) ? [] : commandHooks(settings[i]);
+        looked.add(keyOf(file));
+        if (!commands.length) continue;
+        const scope = keyOf(path.dirname(file)) === keyOf(home) ? 'global' : 'project';
+        const dead = await deadHooks(reader, settingsTexts[i].text, commands, { vars, folder: scope === 'project' ? projectPath : null });
+        for (const row of dead.rows) broken.push({ path: file, name: nameOf(file), scope, kind: 'hook', ...row });
+        if (dead.cut) notes.push(`${nameOf(file)} holds more hooks than are looked at.`);
       }
     }
 

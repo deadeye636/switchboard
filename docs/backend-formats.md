@@ -1945,12 +1945,20 @@ it says "measured". The code is `src/backends/claude/context-files.js` and `src/
   `disable-model-invocation`; without a description the first line stands in. Skills, agents and commands also come from the folders above, up to the
   repository root, agents from subfolders of `agents/` too. `skillOverrides` hides or shortens a skill. The guide advises under 200 lines for an instruction file and under 500 for a `SKILL.md`.
 
+Command hooks stand under `hooks.<event>[].hooks[]` as `{ type: "command", command, args? }` in the user's `settings.json` and the project's
+`.claude/settings.json` and `settings.local.json`, and add up over them. With `args` the CLI starts `command` itself, without it a shell reads the
+line (Git Bash on Windows unless `shell` says otherwise). They run in the session's current folder; `CLAUDE_PROJECT_DIR` is the folder the session
+started in. `disableAllHooks` switches them off, by the usual precedence ([hooks](https://code.claude.com/docs/en/hooks)).
+
 **Codex** ([AGENTS.md](https://developers.openai.com/codex/guides/agents-md), [skills](https://developers.openai.com/codex/skills)).
 - At the start: the first non-empty of `AGENTS.override.md` and `AGENTS.md` in its home, then one file per folder from the repository root down to the
   working folder, with `project_doc_fallback_filenames` after those two. It stops at `project_doc_max_bytes`, 32 KiB by default. The guide does not say
   whether the file in the home counts toward that; the code counts the project's chain only.
 - Skills come from its home and from `.agents/skills` in the user's folder and in every folder of that chain. Since 0.176.0 the list holds name and
   location; descriptions only with `omit_skill_descriptions = false` under `[features]`. `[[skills.config]]` switches one off by path or name.
+- Hooks stand in `hooks.json` or under `[hooks]` in `config.toml`, in its home and in a trusted project's `.codex`; both are loaded. Same nesting as
+  Claude's; `commandWindows` (TOML also `command_windows`) replaces `command` on Windows. They run in the session's folder. `[features] hooks = false`,
+  before that `codex_hooks`, switches them off ([hooks](https://developers.openai.com/codex/hooks)). Read from a summary of that page, no hook was run.
 
 ### Which records say that a skill or an agent was used
 

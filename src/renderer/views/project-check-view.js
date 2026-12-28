@@ -23,7 +23,7 @@
     ['on-demand', 'When a matching file or folder is touched'],
   ];
   const LEVELS = { limit: 'Over the limit', depends: 'Depends on the model', advice: 'Advice' };
-  const REF_KINDS = { path: 'path', link: 'link', script: 'npm script', import: 'import' };
+  const REF_KINDS = { path: 'path', link: 'link', script: 'npm script', import: 'import', hook: 'hook' };
 
   let project = null;        // { path, label }
   let answer = null;         // the last measurement of `project`
@@ -40,6 +40,15 @@
   const num = (n) => Number(n || 0).toLocaleString('en-US');
   const about = (n) => `≈ ${num(n)}`;
   const count = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+
+  /** What the total takes of the window the CLI's last session here ran in. */
+  function shareOf(entry) {
+    const window = entry.windowTokens;
+    if (!window) return '';
+    const share = (entry.totals.always / window) * 100;
+    const size = window >= 1e6 ? `${Math.round(window / 1e5) / 10}M` : `${Math.round(window / 1000)}K`;
+    return `${share < 0.1 ? 'under 0.1' : share.toFixed(share < 10 ? 1 : 0)} % of the ${size} context window of the last session here`;
+  }
 
   function fileButton(file, line) {
     const btn = make('button', 'pc-file', line ? `${file.name}:${line}` : file.name);
@@ -76,6 +85,7 @@
       make('span', 'pc-cli-name', entry.cli.label),
       make('span', 'pc-cli-total', `${about(entry.totals.always)} tokens`),
       make('span', 'pc-cli-sub', 'in every session, before the first prompt'),
+      ...(shareOf(entry) ? [make('span', 'pc-cli-sub', shareOf(entry))] : []),
       make('span', 'pc-cli-sub', `Global ${num(entry.totals.global)} · Project ${num(entry.totals.project)} · On demand up to ${num(entry.totals.onDemand)}`),
     );
     card.addEventListener('click', () => {

@@ -34,8 +34,9 @@ function claudeHook(f, specs = []) {
     listPlugins: (q) => { f.pluginsAskedFor = q.projectPath; return { plugins: f.plugins || [] }; },
   });
 }
-function codexHook(f) {
+function codexHook(f, extra = {}) {
   return codexFiles.createContextFiles({
+    isTrusted: () => true, ...extra,
     codexHome: () => f.home, userHome: () => f.user,
     listResources: codexResources.createListResources({ codexHome: () => f.home }), expandResource: codexResources.expandResource,
   });
@@ -377,4 +378,99 @@ test('Claude: a package name and an import in a comment are not reported as miss
   const g = fixture({ 'project/CLAUDE.md': 'x'.repeat(4 * 1024 * 1024 + 1), 'project/AGENTS.md': 'a' });
   const big = await claudeHook(g)({ projectPath: g.project });
   assert.deepEqual([loaded(big), big.notes.filter((n) => /left out/.test(n))], [[], ['One file was left out: over 4 MB.']]);
+});
+
+const hooksOf = (...commands) => JSON.stringify({
+  permissions: { allow: commands.map((c) => `Bash(${c.command || c})`) },
+  hooks: { Stop: [{ hooks: commands.map((c) => (typeof c === 'string' ? { type: 'command', command: c } : { type: 'command', ...c })) }] },
+}, null, 1);
+const deadHooks = (r) => r.broken.filter((b) => b.kind === 'hook').map((b) => b.target);
+
+test('Claude: a hook whose script is gone is reported with file and line, one that is there is not', async () => {
+  const f = fixture({
+    'project/tools/here.sh': '', 'project/tools/a b.sh': '',
+    'project/.claude/settings.json': hooksOf('bash "$CLAUDE_PROJECT_DIR"/tools/here.sh', 'bash "$CLAUDE_PROJECT_DIR"/tools/gone.sh', '"${CLAUDE_PROJECT_DIR}/tools/a b.sh"', 'node ./tools/gone.js --fix',
+      { command: 'node', args: ['${CLAUDE_PROJECT_DIR}/tools/gone too.mjs', '--x'] }, { command: '${CLAUDE_PROJECT_DIR}/tools/here.sh', args: [] }),
+    'home/settings.json': hooksOf('sh ~/no-such-folder-964/x.sh', 'node tools/relative.js', { type: 'http', url: 'http://127.0.0.1/x.js' }),
+  });
+  const r = await claudeHook(f)({ projectPath: f.project });
+  const gone = '$CLAUDE_PROJECT_DIR/tools/gone.sh';
+  assert.deepEqual(deadHooks(r), [gone, './tools/gone.js', '${CLAUDE_PROJECT_DIR}/tools/gone too.mjs', '~/no-such-folder-964/x.sh']);
+  const text = fs.readFileSync(path.join(f.project, '.claude', 'settings.json'), 'utf8').split('\n');
+  const at = (t) => r.broken.find((b) => b.target === t);
+  // The line of the hook, not of the permission that names the same script further up, and also for a quoted path.
+  assert.match(text[at(gone).line - 1], /"command": .*gone\.sh/);
+  assert.match(text[at('./tools/gone.js').line - 1], /"command": .*gone\.js/);
+  assert.match(text[at('${CLAUDE_PROJECT_DIR}/tools/gone too.mjs').line - 1], /^\s+"\$\{CLAUDE.*gone too/);
+  assert.deepEqual([at(gone).name, at(gone).scope, at('~/no-such-folder-964/x.sh').scope], ['.claude/settings.json', 'project', 'global']);
+});
+
+test('Claude: hooks that are switched off are not looked at', async () => {
+  const f = fixture({ 'project/.claude/settings.json': hooksOf('sh ./tools/gone.sh'), 'home/settings.json': '{"disableAllHooks":true}' });
+  assert.deepEqual(deadHooks(await claudeHook(f)({ projectPath: f.project })), []);
+});
+
+test('only the script a command surely starts is looked at', async () => {
+  const { createReader, deadHooks: dead } = require('../src/backends/context-files');
+  const f = fixture({ 'project/x': '' });
+  const missing = async (command, extra = {}) => (await dead(createReader([f.project]), '', [command], { folder: f.project, vars: { MINE: f.project, REPO_ROOT: f.project }, ...extra })).rows.map((r) => r.target);
+  for (const quiet of [
+    '[ -f ./a/x.sh ] && ./a/x.sh', 'test -x ./a/x.sh && ./a/x.sh', 'if exist a\\x.cmd a\\x.cmd', 'command -v ./a/x.sh && ./a/x.sh', 'ls ./a/x.sh 2>/dev/null && ./a/x.sh', '[ "$X" = 1 -a -f ./a/x.sh ] && ./a/x.sh',
+    'cd sub && ./a/x.sh', 'env -C sub ./a/x.sh', 'x.sh', 'node x.js', 'npx eslint.js', '$UNKNOWN/a/x.sh', '%UNKNOWN%\\a\\x.cmd', './a/*.js', 'echo hi > ./a/x.js', 'curl -o ./a/x.sh https://example.com/a/x.sh',
+    'npx eslint --config=./a/eslint.config.js', 'node --experimental-loader a/hooks.mjs ./a/y.js', 'node --require=./a/x.js ./a/y.js', 'node -r ./a/x.js ./a/y.js', 'node -e "./a/x.js"', 'bash -c "node ./a/x.js"', 'python -m a/x.py', 'touch ./tmp/x.py', 'cp x a/x.sh && ./a/x.sh',
+    'grep -v dist/bundle.js', 'git diff main -- src/gone.js', 'npx vercel/next.js', 'ssh host ~/bin/x.sh', 'true # ./old/x.sh', 'A=./a/x.sh', '# ./old/x.sh', 'npm run build && node ./dist/x.js',
+    ['pwsh', '-Command', './a/x.ps1'], ['pwsh', '-File'], ['bash', '-c', 'cd sub; "$1"', '--', './a/y.sh'], [], '', '   ', '"' + 'a/'.repeat(3000) + 'x.sh"',
+  ]) assert.deepEqual(await missing(quiet), [], JSON.stringify(quiet).slice(0, 80));
+  for (const [command, target] of [
+    ['MINE=1 OTHER="a b" node "$MINE/a/x.js"; ./b/y.sh', '$MINE/a/x.js'], ['HOOK=./a/x.sh bash -e ./b/y.sh|cat', './b/y.sh'], ['./a/x.sh', './a/x.sh'], ['node --no-warnings ./a/x.js 2>/dev/null || true', './a/x.js'],
+    [['pwsh', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', './a/x.ps1', '-Y'], './a/x.ps1'], ['cmd /d /c a\\x.cmd', 'a\\x.cmd'], ['& "$env:MINE/a/x.ps1"', '$env:MINE/a/x.ps1'], ['/bin/sh ./a/x.sh', './a/x.sh'],
+    ['python3 -u "$(git rev-parse --show-toplevel)/a/x.py"', '$(git rev-parse --show-toplevel)/a/x.py'], [['node', '${MINE}/a b/x.js'], '${MINE}/a b/x.js'],
+  ]) assert.deepEqual(await missing(command), [target], JSON.stringify(command));
+  assert.deepEqual(await missing('./a/x.sh', { folder: null }), [], 'without a folder a relative path is no claim');
+  if (process.platform === 'win32') {
+    const bash = '/' + f.project[0].toLowerCase() + f.project.slice(2).replace(/\\/g, '/');
+    assert.deepEqual(await missing(`sh ${bash}/gone/x.sh`), [bash + '/gone/x.sh']);
+    assert.deepEqual(await missing('/usr/local/x.sh'), []);
+    assert.deepEqual(await missing('sh //srv.invalid/s/x.sh'), []);
+  }
+});
+
+test('a settings file full of hooks is cut at a fixed number and said so', async () => {
+  const f = fixture({ 'project/.claude/settings.json': hooksOf(...Array.from({ length: 8000 }, (_, i) => `sh ./gone/${i}.sh`)) });
+  const { answer: r, paths } = await touched(() => claudeHook(f)({ projectPath: f.project }));
+  assert.equal(new Set(paths.filter((q) => /gone.\d+\.sh$/.test(q))).size, 200, 'the rest was not looked for either');
+  assert.equal(deadHooks(r).length, 200);
+  assert.ok(r.notes.includes('.claude/settings.json holds more hooks than are looked at.'));
+});
+
+test('Codex: hooks of hooks.json and config.toml, the Windows command on Windows, none when the feature is off or the project is not trusted', async () => {
+  const both = JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'sh "$(git rev-parse --show-toplevel)/a/unix.sh"', commandWindows: 'pwsh -File ./a/win.ps1' }] }] } }, null, 1);
+  const files = {
+    'project/.git/x': '', 'project/.codex/hooks.json': both,
+    'home/config.toml': '[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = "command"\ncommand = \'node "~/no-such-folder-964/y.js"\'\n',
+  };
+  const f = fixture(files);
+  const r = await codexHook(f)({ projectPath: f.project });
+  assert.deepEqual(r.broken.map((b) => [b.name, b.scope, b.target, b.line]), [
+    ['~/.codex/config.toml', 'global', '~/no-such-folder-964/y.js', 4],
+    ['.codex/hooks.json', 'project', ...(process.platform === 'win32' ? ['./a/win.ps1', 9] : ['$(git rev-parse --show-toplevel)/a/unix.sh', 8])],
+  ]);
+  const off = fixture({ ...files, 'home/config.toml': '[features]\nhooks = false\n' });
+  assert.deepEqual((await codexHook(off)({ projectPath: off.project })).broken, []);
+  const stranger = await codexHook(f, { isTrusted: () => false })({ projectPath: f.project });
+  assert.deepEqual(stranger.broken.map((b) => b.scope), ['global']);
+  assert.ok(stranger.notes.some((n) => /only once the project is trusted/.test(n)));
+});
+
+test('the line is that of the hook: past a folder called hooks further up, and past a longer command that holds the same text', async () => {
+  const text = JSON.stringify({
+    env: { X: '.claude/hooks' }, permissions: { allow: ['Bash(./.claude/hooks/other.sh)', 'Bash(./.claude/hooks/gone.sh)'] },
+    hooks: { Stop: [{ hooks: [{ type: 'command', command: 'cd sub && ./.claude/hooks/gone.sh' }, { type: 'command', command: './.claude/hooks/gone.sh' }] }] },
+  }, null, 1);
+  const f = fixture({ 'project/.claude/settings.json': text });
+  const r = await claudeHook(f)({ projectPath: f.project });
+  const wanted = text.split('\n').findIndex((l) => l.includes('"command": "./.claude/hooks/gone.sh"')) + 1;
+  assert.deepEqual(r.broken.map((b) => [b.target, b.line]), [['./.claude/hooks/gone.sh', wanted]]);
+  const other = fixture({ 'project/.claude/settings.json': '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"sh .\\u002fa/x.sh"}]}]}}' });
+  assert.deepEqual((await claudeHook(other)({ projectPath: other.project })).broken.map((b) => [b.target, b.line]), [['./a/x.sh', null]], 'no line rather than a wrong one');
 });

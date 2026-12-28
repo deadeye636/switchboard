@@ -117,7 +117,7 @@ const stmts = {
   // Without these two columns every subagent transcript resolved to a path that does not exist, so the
   // remap skipped them and the delete missed them.
   cacheGetByProjectPath: db.prepare(
-    "SELECT sessionId, folder, projectPath, filePath, parentSessionId, agentId,"
+    "SELECT sessionId, folder, projectPath, filePath, parentSessionId, agentId, modified,"
     + " COALESCE(backendId, 'claude') AS backendId"
     + ' FROM session_cache WHERE projectPath = ?'
   ),

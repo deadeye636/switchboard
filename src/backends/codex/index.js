@@ -329,6 +329,7 @@ module.exports = {
     userHome: () => (process.env.SWITCHBOARD_STORE_CODEX ? path.dirname(codexHome()) : os.homedir()),
     listResources: resources.createListResources({ codexHome }),
     expandResource: resources.expandResource,
+    isTrusted: (folder) => trust.get(folder) === true,
   }),
   // #803: every plugin `config.toml` names, switched on or not, with its state (`./plugins.js`).
   listPlugins: () => ({ ok: true, plugins: plugins.listInstalledPlugins(codexHome()) }),

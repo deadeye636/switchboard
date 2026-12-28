@@ -13,10 +13,10 @@ the app measures what needs no model, and one session judges the rest and report
 | ID | Check | Done by | State |
 |---|---|---|---|
 | C1 | Size: what loads at the start and what on demand, and the limits of each CLI | app | built |
-| C2 | Paths, links, npm scripts and imports that lead nowhere | app | built |
+| C2 | Paths, links, npm scripts, imports and hook scripts that lead nowhere | app | built |
 | C3 | Passages that stand more than once | app finds, session judges | finding is built |
 | C4 | Skills and agents: not seen in use, overlapping, unclear description | app and session | planned |
-| C5 | Contradicting or outdated instructions | session | planned |
+| C5 | Contradicting or outdated instructions, and rules a linter or formatter of the project already enforces | session | planned |
 | C6 | Agents and skills fit the stack and the work | session | planned |
 | C7 | Docs, plans and issues: two sources of truth, stale state | session | planned |
 | C8 | Compared with the current state of the art, with source and date | session with web search | planned, off by default |
@@ -59,6 +59,19 @@ two-part name ending in `.js` whose folder does not exist (`vercel/next.js`, a r
 `lib/x.js` goes unreported when `lib` is gone too. An npm script counts as there when any package in the project defines it, and in a sentence
 only what is clearly a name is taken for one. An import inside an HTML comment is passed over; what Claude does there is not documented. A global file speaks about every project, so only its links and its paths under the
 home folder are checked, and those only in files that load by themselves: a skill may name a file its own run creates.
+
+**A hook whose script is gone** is reported by C2 with the settings file and the line, or without a line when the file writes the command in another way
+(an escaped character). Which files hold hooks is the backend's answer: for Claude the
+user's and the project's settings, for Codex `hooks.json` and `[hooks]` in `config.toml`, of the user and, once the project or its repository root is trusted, on the way down to
+it. Looked at is only what a command surely starts: the script itself, or the file given to a known interpreter, in the first command of the line. So a
+command that checks for its script, changes the folder or names a file as an argument is never reported; the price is that a script behind an `&&` or
+started through another tool (`npx tsx`, `uv run`, `source`) is not found. A path with an unknown variable or a wildcard is no claim, nor is a bare name. A relative path is judged for a project's own hooks only, because
+hooks run from the session's folder. At most 200 hooks of a file are looked at, and the notes say when there are more. Hooks of a plugin, a skill or an
+agent are not looked at, nor is the policy file.
+
+**The share of the context window** stands beside a CLI's total. The window is that of its newest session in the project, asked through the
+sidebar's own figures (spec 56), so the two never disagree. Where that session's window is not known, or there is none, no share is shown. No threshold is
+drawn, because the share alone does not say what is too much.
 
 **C3 compares runs of three words.** Two passages of at least twelve words are the same when 60 % of the shorter one's runs stand in the other.
 At least one copy has to load at every start. It is asked per CLI, because two CLIs never load each other's files, and not for the text of skills,

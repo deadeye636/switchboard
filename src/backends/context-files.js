@@ -9,10 +9,12 @@
 //             always    characters that reach the model at every start (for a listing: the name and description)
 //             onDemand  characters that reach it when the file is used
 //             flags     `{ level: 'limit'|'depends'|'advice', text }`: over a limit, over it with some models only, a recommendation
-//   broken  `{ path, line, target }`: a reference in the CLI's own grammar that leads nowhere (an import)
+//   broken  `{ path, line, target }`: a reference in the CLI's own grammar that leads nowhere (an import). A row about a file that
+//             costs no context, a hook in a settings file, carries `kind`, `name` and `scope` itself, because `files` does not hold it
 //   notes   sentences about what the answer leaves out
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const yaml = require('js-yaml');
@@ -178,4 +180,112 @@ function foldersBetween(top, dir) {
   return out;
 }
 
-module.exports = { createReader, splitFrontmatter, lineCount, linesOf, foldersBetween };
+// ── Scripts a configured hook runs ───────────────────────────────────────────────────────────────────────────────────
+
+const SCRIPT_FILE = /\.(?:sh|bash|zsh|ps1|cmd|bat|exe|[cm]?[jt]s|py|rb|pl|php)$/i;
+const MAX_COMMAND = 5000; // characters of one command
+const MAX_HOOKS = 200;    // hooks of one file
+const REPO_ROOT = '$(git rev-parse --show-toplevel)';
+
+// Programs that run the file they are given, with the options that may stand before it and take no value of their own. Any
+// other option ends the search: what follows could be its value (`node -e "…"`, `bash -c "…"`, `python -m …`).
+const INTERPRETERS = {
+  sh: /^-[eulx]+$/, bash: /^-[eulx]+$/, zsh: /^-[eulx]+$/,
+  node: /^--(?:no-[\w-]+|trace-warnings|trace-uncaught|trace-deprecation)$/, python: /^-[uBEIsSO]+$/, python3: /^-[uBEIsSO]+$/, py: /^-[\d.]+$/, ruby: /^-w$/, perl: /^-w$/, php: null,
+};
+
+/** The words of the first simple command of a line, quotes taken off, in one pass: what follows a `;`, `&&`, `|` or a redirection may never run. */
+function firstCommand(line) {
+  const words = [];
+  let word = null;
+  let quote = '';
+  const text = line.trim().replace(/^&\s+/, ''); // PowerShell's call operator
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '$' && quote !== "'" && text.startsWith(REPO_ROOT, i)) { word = (word || '') + REPO_ROOT; i += REPO_ROOT.length - 1; continue; }
+    if (quote) { if (c === quote) quote = ''; else word += c; continue; }
+    if (c === '"' || c === "'") { quote = c; word = word || ''; continue; }
+    if (c === '\\' && text[i + 1] === ' ') { word = (word || '') + ' '; i++; continue; }
+    if (/[;&|()<>\r\n]/.test(c) || (c === '#' && word == null)) break;
+    if (/\s/.test(c)) { if (word != null) words.push(word); word = null; continue; }
+    word = (word || '') + c;
+  }
+  if (word != null) words.push(word);
+  return words;
+}
+
+/** The script a command surely starts, as the command names it, or null. `command` is a line for a shell, or the words of a program started without one. */
+function scriptOf(command) {
+  let words = command;
+  if (typeof command === 'string') {
+    if (command.length > MAX_COMMAND) return null;
+    words = firstCommand(command);
+    while (words.length && /^[A-Za-z_]\w*=/.test(words[0])) words.shift(); // `NAME=value program`
+  }
+  if (!words.length || !words.every((w) => typeof w === 'string')) return null;
+  const program = words[0].split(/[\\/]/).pop().toLowerCase().replace(/\.exe$/, '');
+  let script = null;
+  if (/^(?:pwsh|powershell)$/.test(program)) script = words[words.findIndex((w) => /^-(?:f|file)$/i.test(w)) + 1 || words.length];
+  else if (program === 'cmd') script = words[words.findIndex((w) => /^\/[ck]$/i.test(w)) + 1 || words.length];
+  else if (Object.hasOwn(INTERPRETERS, program)) {
+    const flag = INTERPRETERS[program];
+    script = words.slice(1).find((w) => !(flag && flag.test(w)));
+  } else script = words[0];
+  return typeof script === 'string' && script.length <= 1000 && !script.startsWith('-') && SCRIPT_FILE.test(script) ? script : null;
+}
+
+/** Where a script named by a command is, or null when that is not certain. */
+function placeOf(script, { vars, folder }) {
+  const known = new Map(Object.entries({ HOME: os.homedir(), USERPROFILE: os.homedir(), ...vars }).filter(([, v]) => v).map(([k, v]) => [k.toUpperCase(), v]));
+  let unknown = false;
+  let p = script.split(REPO_ROOT).join('${REPO_ROOT}').replace(/\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%/gi, (_all, a, b, c, d) => {
+    const value = known.get((a || b || c || d).toUpperCase());
+    if (!value) unknown = true;
+    return value || '';
+  }).replace(/^~(?=[\\/])/, () => os.homedir());
+  if (unknown || /[*?<>|$`{}%"']/.test(p) || !/[\\/]/.test(p)) return null; // a bare name is looked up in PATH
+  if (process.platform === 'win32') {
+    p = p.replace(/^\/([a-z])\//i, '$1:/'); // Git Bash's spelling of a drive
+    if (/^[\\/](?![\\/])/.test(p)) return null; // `/usr/bin/x.sh`: a place only that shell knows
+  }
+  if (path.isAbsolute(p)) return p;
+  return folder && !/\s/.test(p) ? path.resolve(folder, p) : null;
+}
+
+/**
+ * The hooks of one configuration file whose script is not there: `{ rows: [{ target, line }], cut }`, `cut` when the file holds more
+ * hooks than are looked at. `commands` are its command hooks in the order of the file, `vars` the variables the CLI sets
+ * (`REPO_ROOT` for the usual git call), `folder` what a relative path starts from; without it a relative path is no claim.
+ * Only what a command surely starts is looked at, so a self-check, a change of folder or an argument is never reported.
+ */
+async function deadHooks(reader, text, commands, { vars = {}, folder = null } = {}) {
+  const rows = [];
+  const asked = new Map();
+  // From the key on, in JSON or TOML: a permission or a variable further up can hold the same command, or a folder of that name.
+  let from = Math.max(0, text.search(/"hooks"\s*:|\[\[?\s*hooks\b|^\s*hooks\s*=/m));
+  let line = text.slice(0, from).split('\n').length;
+  let counted = from;
+  /** The line of the next place a value stands in, escaped as in JSON or plain; null when the file writes it another way. */
+  const nextLineOf = (value) => {
+    let needle = JSON.stringify(value).slice(1, -1);
+    let at = text.indexOf(needle, from);
+    if (at < 0) { needle = value; at = text.indexOf(needle, from); }
+    if (at < 0) return null;
+    for (; counted < at; counted++) if (text[counted] === '\n') line += 1;
+    from = at + needle.length;
+    return line;
+  };
+  for (const command of commands.slice(0, MAX_HOOKS)) {
+    const script = scriptOf(command);
+    // Asked for a harmless line too: the next one is looked for behind it.
+    const at = typeof command === 'string' || script ? nextLineOf(typeof command === 'string' ? command : script) : null;
+    const place = script && placeOf(script, { vars, folder });
+    if (!place) continue;
+    if (!asked.has(place)) asked.set(place, reader.exists(place));
+    else if (rows.some((r) => r.target === script)) continue; // said once per file
+    if (!(await asked.get(place))) rows.push({ target: script, line: at });
+  }
+  return { rows, cut: commands.length > MAX_HOOKS };
+}
+
+module.exports = { createReader, splitFrontmatter, lineCount, linesOf, foldersBetween, deadHooks };

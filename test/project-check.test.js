@@ -214,3 +214,28 @@ test('a long list of one CLI leaves the other its own rows, and a shared row cou
   assert.deepEqual(r.rows.map((x) => x.clis.join('')), ['a', 'a', 'a', 'ab', 'b']);
   assert.deepEqual([...r.more], [['a', 3]]);
 });
+
+test('the share is taken from the window of the CLI\'s newest main session, and from no older one', async () => {
+  wire();
+  const { backends, log } = check._ctx();
+  const rows = [
+    { sessionId: 'old', backendId: 'one', modified: '2026-01-01T00:00:00Z' },
+    { sessionId: 'child', backendId: 'one', parentSessionId: 'x', modified: '2026-04-01T00:00:00Z' }, { sessionId: 'other', backendId: 'two', modified: '2026-05-01T00:00:00Z' },
+    { sessionId: 'new', backendId: 'one', modified: '2026-02-01T00:00:00Z' },
+  ];
+  const windows = { old: 1, new: 200000, child: 2, other: 3 };
+  const measured = async (extra) => { check.init({ backends, log, ...extra }); return (await check.measureProject({ projectPath: project })).clis[0].windowTokens; };
+  assert.equal(await measured({ sessionsOf: () => rows, figuresOf: (id) => (windows[id] ? { windowTokens: windows[id] } : null) }), 200000);
+  rows.push({ sessionId: 'unknown', backendId: 'one', modified: '2026-06-01T00:00:00Z' });
+  assert.equal(await measured({ sessionsOf: () => rows, figuresOf: (id) => (windows[id] ? { windowTokens: windows[id] } : null) }), null);
+  assert.equal(await measured({}), null);
+  assert.equal(await measured({ sessionsOf: () => { throw new Error('x'); } }), null);
+  assert.equal(await measured({ sessionsOf: () => rows, figuresOf: () => { throw new Error('x'); } }), null);
+});
+
+test('a dead hook keeps its place and its CLI, although its file costs no context', async () => {
+  const { answers } = wire();
+  answers.broken.push({ path: path.join(project, 'settings.json'), name: 'settings.json', scope: 'global', kind: 'hook', target: '~/gone.sh', line: 7 });
+  const r = await check.measureProject({ projectPath: project });
+  assert.deepEqual(r.references.find((x) => x.kind === 'hook'), { path: path.join(project, 'settings.json'), name: 'settings.json', scope: 'global', kind: 'hook', target: '~/gone.sh', line: 7, clis: ['one'] });
+});

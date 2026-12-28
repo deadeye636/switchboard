@@ -87,7 +87,7 @@ test('the button closes its own menu, another project\'s button and a click else
 });
 
 const file = (name, extra) => ({ path: `/p/one/${name}`, name, scope: 'project', kind: 'instructions', load: 'always', tokens: 10, demandTokens: 0, flags: [], ...extra });
-const cli = (key, files, references = 0) => ({ more: { references, duplicates: 0 }, cli: { key, label: key.toUpperCase() }, files, notes: [`${key} note`], totals: { always: 1234, global: 1000, project: 234, onDemand: 5 } });
+const cli = (key, files, references = 0) => ({ windowTokens: key === 'a' ? 200000 : null, more: { references, duplicates: 0 }, cli: { key, label: key.toUpperCase() }, files, notes: [`${key} note`], totals: { always: 1234, global: 1000, project: 234, onDemand: 5 } });
 const ANSWER = {
   ok: true, notes: [], declines: [{ sentence: 'C does not say.' }],
   clis: [
@@ -111,6 +111,8 @@ test('the page shows one CLI at a time: its totals, limits first, its references
   assert.equal(viewer.style.display, 'flex');
   assert.equal(viewer.querySelector('.tv-heading').textContent, 'Project check · One');
   assert.deepEqual([...viewer.querySelectorAll('.pc-cli-total')].map((e) => e.textContent), ['≈ 1,234 tokens', '≈ 1,234 tokens']);
+  const share = '% of the 200K context window of the last session here';
+  assert.deepEqual([...viewer.querySelectorAll('.pc-cli')].map((c) => c.textContent.includes('0.6 ' + share)), [true, false]);
   assert.deepEqual([...sectionText(h, 'Size').querySelectorAll('.pc-level')].map((e) => e.textContent), ['Over the limit', 'Advice']);
   const refs = sectionText(h, 'References that lead nowhere');
   assert.deepEqual([...refs.querySelectorAll('.pc-target')].map((e) => e.textContent), ['src/<img src=x onerror=boom>.js'], 'as text');

@@ -38,7 +38,10 @@ const LISTED = ['skill', 'agent', 'command']; // kinds whose text belongs to the
 
 let ctx = null;
 
-/** @param {object} context `{ backends, log, configuredModel(descriptor, projectPath) }`; the last one may be left out */
+/**
+ * @param {object} context `{ backends, log, configuredModel(descriptor, projectPath), sessionsOf(projectPath), figuresOf(sessionId) }`; the last
+ *   three may be left out. `sessionsOf` answers the stored session rows of a project, `figuresOf` the sidebar's context figures of one.
+ */
 function init(context) {
   ctx = context;
 }
@@ -301,11 +304,22 @@ function capPerCli(rows, max, keysOf) {
   return { rows: out, more };
 }
 
+/** The context window, in tokens, of the CLI's newest session among `rows`; null when it is not known. */
+function lastWindow(rows, cliKey) {
+  const shared = resourceInventory._shared;
+  const ours = rows.filter((r) => {
+    const descriptor = !r.parentSessionId && shared.backendById(r.backendId);
+    return descriptor && shared.cliOf(descriptor).key === cliKey;
+  }).sort((a, b) => new Date(b.modified) - new Date(a.modified));
+  if (!ours.length) return null;
+  try { return (ctx.figuresOf(ours[0].sessionId) || {}).windowTokens || null; } catch { return null; }
+}
+
 const LOAD_ORDER = ['always', 'listing', 'on-demand'];
 
 /**
  * Measure one project: `{ ok, clis, references, duplicates, declines }` or `{ ok: false, reason }`.
- *   clis        per CLI `{ cli, files, totals, notes }`; a file is `{ path, name, scope, kind, load, tokens, demandTokens, flags }`,
+ *   clis        per CLI `{ cli, files, totals, windowTokens, notes }`, `windowTokens` being the window of its last session here or null; a file is `{ path, name, scope, kind, load, tokens, demandTokens, flags }`,
  *               `more: { references, duplicates }` counts the rows of that CLI that were left out
  *   references  C2, one row per file and target; `clis` are the keys of the CLIs that load the file
  *   duplicates  C3, per CLI: two CLIs never load each other's files, so a passage in both costs nothing twice
@@ -321,6 +335,8 @@ async function measureProject({ projectPath } = {}) {
   } catch { return { ok: false, reason: 'The project folder is not there.' }; }
 
   const shared = resourceInventory._shared;
+  let sessions = [];
+  try { sessions = (ctx.sessionsOf && ctx.sessionsOf(projectPath)) || []; } catch { sessions = []; } // the share of the window is left out then
   const clis = [];
   const declines = [];
   const every = new Map(); // one entry per real file, for the checks that do not depend on the CLI
@@ -349,7 +365,7 @@ async function measureProject({ projectPath } = {}) {
     })).sort((a, b2) => LOAD_ORDER.indexOf(a.load) - LOAD_ORDER.indexOf(b2.load) || b2.tokens - a.tokens || b2.demandTokens - a.demandTokens);
     const sum = (scope, key) => files.filter((f) => !scope || f.scope === scope).reduce((n, f) => n + f[key], 0);
     clis.push({
-      cli, files, notes: answer.notes || [],
+      cli, files, windowTokens: lastWindow(sessions, cli.key), notes: answer.notes || [],
       totals: { always: sum(null, 'tokens'), global: sum('global', 'tokens'), project: sum('project', 'tokens'), onDemand: sum(null, 'demandTokens') },
     });
     for (const f of answer.files) {
@@ -359,13 +375,16 @@ async function measureProject({ projectPath } = {}) {
     }
     for (const r of answer.broken || []) {
       const f = answer.files.find((x) => x.path === r.path);
-      broken.push({ path: r.path, name: f ? f.name : path.basename(r.path), scope: f ? f.scope : 'project', line: r.line, kind: 'import', target: r.target });
+      broken.push({
+        path: r.path, name: r.name || (f ? f.name : path.basename(r.path)), scope: r.scope || (f ? f.scope : 'project'),
+        line: r.line, kind: r.kind || 'import', target: r.target, cli: cli.key,
+      });
     }
     for (const d of await duplicatePassages(answer.files.filter((f) => !LISTED.includes(f.kind)))) duplicates.push({ cli, tokens: tokensOf(d.chars), ...d });
   }
 
   const dead = await deadReferences([...every.values()], projectPath);
-  const references = [...broken, ...dead.rows].map((r) => ({ ...r, clis: usedBy.get(pathKey(r.path)) || [] }));
+  const references = [...broken, ...dead.rows].map(({ cli, ...r }) => ({ ...r, clis: usedBy.get(pathKey(r.path)) || [cli] }));
   const refs = capPerCli(references, MAX_REFS, (r) => r.clis);
   const twice = capPerCli(duplicates, MAX_PASSAGES, (d) => [d.cli.key]);
   return {
@@ -389,5 +408,5 @@ function registerIpc(ipcMain) {
 
 module.exports = {
   init, registerIpc, measureProject,
-  _referencesOf: referencesOf, _deadReferences: deadReferences, _duplicatePassages: duplicatePassages, _passagesOf: passagesOf, _capPerCli: capPerCli,
+  _referencesOf: referencesOf, _deadReferences: deadReferences, _duplicatePassages: duplicatePassages, _passagesOf: passagesOf, _capPerCli: capPerCli, _ctx: () => ctx,
 };
