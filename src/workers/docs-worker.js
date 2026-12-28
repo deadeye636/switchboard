@@ -9,7 +9,7 @@
 // CONTAINMENT: a file is read only when it is in the list below, no part of it below the root is a link (checked with `lstat`,
 // so a link that points to a network share is never followed), and its real path is inside the root (`path-containment.js`).
 //
-// workerData: { docsRoot }. A request is `{ id, op: 'search'|'section'|'outline', args }`, the reply `{ id, result }` or
+// workerData: { docsRoot }. A request is `{ id, op: 'search'|'section'|'outline'|'status', args }`, the reply `{ id, result }` or
 // `{ id, failed: true }`. No reply holds an absolute path or an error message.
 
 const fs = require('fs');
@@ -220,6 +220,10 @@ function createIndex(root, overrides) {
   };
   // A section past the section bound is not in the search, but its file is read and outlined like any other.
   const ops = {
+    // For the project's settings page: how much the search covers. Numbers only.
+    status() {
+      return { ok: true, files: known.size };
+    },
     search({ query }) {
       const match = matchQuery(query);
       const hits = (match ? find.all(match, MAX_HITS) : []).map((r) => {

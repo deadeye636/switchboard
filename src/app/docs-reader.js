@@ -1,7 +1,7 @@
 'use strict';
 // docs-reader.js — the reader behind the `docs` MCP tools (#973, spec 59): one per registration, project-scoped, read-only.
-// Free of Electron and of the app database; no IPC. The tools (`src/servers/docs-tools.js`) get `search`, `section`,
-// `outline` and `release`.
+// Free of Electron and of the app database. The tools (`src/servers/docs-tools.js`) get `search`, `section`,
+// `outline` and `release`. The project's settings page asks `status` over one IPC channel (`get-docs-status`).
 //
 // The work happens in `src/workers/docs-worker.js`, one worker per project root, shared by every reader of that root. It
 // starts with the first call, ends when idle for IDLE_MS or when its last reader is released, and `stop()` ends all of them
@@ -33,6 +33,7 @@ const MSG = Object.freeze({
   failed: 'The documentation could not be read. Try again.',
   timeout: 'Reading the documentation took too long and was stopped. Try again.',
   closed: 'The documentation tools are closed.',
+  unknownProject: 'That project is not on the list.',
 });
 
 let ctx = {};
@@ -136,7 +137,7 @@ function ask(entry, op, args) {
 
 // --- the readers --------------------------------------------------------------------------------------
 
-/** One registration's reader: `search`, `section`, `outline`, each `{ ok, … }` or `{ ok: false, text }`, and `release`. */
+/** One registration's reader: `search`, `section`, `outline`, `status`, each `{ ok, … }` or `{ ok: false, text }`, and `release`. */
 function createDocsReader({ projectPath } = {}) {
   const user = {};
   let entry = null;
@@ -170,6 +171,7 @@ function createDocsReader({ projectPath } = {}) {
     search: ({ query } = {}) => call('search', { query: String(query || '') }),
     section: ({ file, line } = {}) => onFile('section', file, { line: Number(line) }),
     outline: ({ file } = {}) => onFile('outline', file),
+    status: () => call('status', {}),
     release() {
       if (released) return;
       released = true;
@@ -184,6 +186,36 @@ function createDocsReader({ projectPath } = {}) {
   };
 }
 
+// --- the settings page --------------------------------------------------------------------------------
+
+/**
+ * How much of a project the tools would search: `{ ok, files, notes }` (numbers and flags only) or `{ ok: false, text }`.
+ * The path comes from a window, so it must be a listed project (`ctx.projectAllowed`), and the network question comes
+ * first: asking about the list already touches the path. The reader is released at once, so a worker stays only while a
+ * session holds one.
+ */
+async function projectStatus(projectPath) {
+  if (typeof projectPath !== 'string' || !projectPath || !path.isAbsolute(projectPath)) return refused('unknownProject');
+  if (foreign(projectPath)) return refused('network');
+  const folder = path.resolve(projectPath);
+  if (foreign(folder)) return refused('network');
+  let listed = false;
+  try { listed = typeof ctx.projectAllowed === 'function' && ctx.projectAllowed(folder) === true; } catch { listed = false; }
+  if (!listed) return refused('unknownProject');
+  const reader = createDocsReader({ projectPath: folder });
+  try {
+    const res = await reader.status();
+    return res.ok ? { ok: true, files: res.files, notes: res.notes } : res;
+  } finally {
+    reader.release();
+  }
+}
+
+/** @param {Electron.IpcMain} ipc */
+function registerIpc(ipc) {
+  ipc.handle('get-docs-status', (_e, projectPath) => projectStatus(projectPath));
+}
+
 /** Ends every worker. Called in the teardown, before the database closes; answers once they are gone. */
 function stop() {
   stopped = true;
@@ -192,4 +224,4 @@ function stop() {
   return Promise.all(ending);
 }
 
-module.exports = { init, createDocsReader, stop, relativeMarkdown, MSG, RESOURCE_LIMITS, TIMEOUT_MS, IDLE_MS };
+module.exports = { init, registerIpc, projectStatus, createDocsReader, stop, relativeMarkdown, MSG, RESOURCE_LIMITS, TIMEOUT_MS, IDLE_MS };

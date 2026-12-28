@@ -131,6 +131,11 @@ template editor show the value of their own cascade under their usual labels. A 
 field stores nothing for it. The consent sentences behind the "?" are written once (`APP_TOOL_CONSENT`) and used by the
 backends' own texts too.
 
+## A line that only informs: the documentation tools (#973)
+
+The project's Project page has one row without a control, under Documentation: how many Markdown files the documentation tools can search
+(spec 59). The page is drawn first and the line filled in when main answers; an answer for a render that was replaced is dropped.
+
 ## One short line per field, the reasons behind a "?" (#919)
 
 A field or note shows one short sentence under its label, at most 20 words. The reasons, edge cases and consent

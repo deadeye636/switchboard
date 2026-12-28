@@ -60,9 +60,33 @@
     else { try { window.close(); } catch {} }
   }
 
+  // The project page's line about the documentation tools (#973): numbers from main, put into words here.
+  function docsStatusText(res) {
+    if (!res || !res.ok || typeof res.files !== 'number') return (res && res.text) || 'The documentation could not be read.';
+    const notes = res.notes || {};
+    const reasons = [['tooLarge', 'over the size limit'], ['overTotal', 'over the total size limit'], ['overFiles', 'over the file limit']]
+      .filter(([key]) => notes[key] > 0);
+    const out = reasons.reduce((n, [key]) => n + notes[key], 0);
+    const cut = (notes.sectionsCut ? ' Not every section is searched.' : '') + (notes.listCut ? ' The folder was not walked completely.' : '');
+    if (!res.files && !out) return `This project has no Markdown files.${cut}`;
+    const why = reasons.length === 1 ? reasons[0][1] : reasons.map(([key, words]) => `${notes[key]} ${words}`).join(', ');
+    return `${res.files} Markdown ${res.files === 1 ? 'file' : 'files'} can be searched${out ? `, ${out} left out (${why})` : ''}.${cut}`;
+  }
+
+  // Writes into the line of the render that asked. A later render replaced that line, so its late answer is dropped.
+  async function fillDocsStatus(projectPath, generation) {
+    const line = settingsViewerBody.querySelector('#sv-docs-status');
+    if (!line) return;
+    let res = null;
+    try { res = await window.api.getDocsStatus(projectPath); } catch { res = null; }
+    if (viewerGeneration !== generation || !line.isConnected) return;
+    line.textContent = docsStatusText(res);
+  }
+
   async function openSettingsViewer(scope, projectPath) {
     settingsGotoHandler = null;   // the previous render's handler addresses a body that is being replaced
     viewerGeneration++;
+    const renderGeneration = viewerGeneration;
     // Every render of the panel binds a few listeners to `document` (the click-away that
     // commits a colour). They outlive the DOM they were bound for — their closures keep the
     // whole replaced settings form alive — and the panel is now re-rendered on every Apply,
@@ -839,6 +863,16 @@
           </div>
         </div>
 
+        <div class="settings-section">
+          <div class="settings-section-title">Documentation</div>
+          <div class="settings-field">
+            <div class="settings-field-info">
+              <div class="settings-field-header"><span class="settings-label">Documentation tools</span>${help}</div>
+              <div class="settings-description" id="sv-docs-status">Counting the Markdown files…</div>
+              <div class="settings-more">Documentation is every Markdown file of this project folder. Files that git ignores are left out; without git, folders with generated files are skipped. The files are read as they are at each call, so there is nothing to reindex. The tools are switched on per backend or under Switchboard tools.</div>
+            </div>
+          </div>
+        </div>
 
         <div class="settings-section">
           <div class="settings-section-title">Issues</div>
@@ -1094,6 +1128,8 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         </div>
       </div>`;
       wireTwoPane();
+      // Not awaited: the page is usable while the files are counted.
+      fillDocsStatus(projectPath, renderGeneration);
       window.settingsExternalMcp.bind(settingsViewerBody, listenerSignal, projectPath);
       // #803: the Plugins group (the views, the Marketplace with "Add to this project", the counts).
       pluginsCtl = window.settingsPlugins.bind(settingsViewerBody, listenerSignal, { scope, projectPath, restoreCat });

@@ -124,6 +124,9 @@ worker.
   started gets none, and neither does a project check.
 - The folder is the one the session is started in, so a session in a git worktree reads that checkout. A terminal session started with the
   CLI's own worktree option moves itself after the start; until it is resumed the tools read the folder it was started in.
+- The project's settings say what the tools can search: one line on the Project page with the number of Markdown files and, per reason,
+  those left out, shown whether the switch is on or off. `get-docs-status` answers numbers only, for a listed project; the reader is
+  released at once, so the worker stays only while a session holds one. There is no reindex button: every call is current.
 
 ## Open
 
