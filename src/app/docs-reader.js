@@ -220,17 +220,15 @@ async function checkFolders(projectPath, list) {
   let listed = false;
   try { listed = typeof ctx.projectAllowed === 'function' && ctx.projectAllowed(path.resolve(projectPath)) === true; } catch { listed = false; }
   if (!listed) return refused('unknownProject');
-  if (!found.path) return refused(found.code);
   if (!Array.isArray(list)) return { ok: false, text: 'The documentation folders were not understood.' };
   if (list.length > docsFolders.MAX_FOLDERS) return { ok: false, text: `At most ${docsFolders.MAX_FOLDERS} documentation folders.` };
-  const folders = [];
   for (const entry of list) {
     const { folder, problem } = docsFolders.normalizeFolder(entry);
-    const wrong = problem || await folderProblem(found.path, folder);
+    // A project folder that is gone has nothing to look at: the names count, and every read checks the disk again.
+    const wrong = problem || (found.path ? await folderProblem(found.path, folder) : '');
     if (wrong) return { ok: false, text: wrong };
-    if (!folders.includes(folder)) folders.push(folder);
   }
-  return { ok: true, folders };
+  return { ok: true, folders: docsFolders.normalizeFolders(list).folders };
 }
 
 /** What the disk says against a named folder, or ''. One step at a time, so no link is followed. */

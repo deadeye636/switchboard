@@ -137,9 +137,28 @@ function tableEnds(lines) {
   return ends;
 }
 
+// Lines that start something else than a title when a punctuation line follows them: a bullet, a line block (`|` alone, not a
+// `|substitution|`), a grid table, a doctest, an anonymous target, a field (`:name: value`, not a `:role:` before its text)
+// and an option with its description (two spaces apart).
+const NOT_A_TITLE = /^(?:(?:[-*+\u2022\u2023\u2043]|\||>>>|__)(?:\s|$)|\+-|\.\.|:[^:`]+:(?:\s|$))/;
+const option = (l) => /^(?:--?|[+/])[A-Za-z0-9]/.test(l) && l.trimEnd().includes('  ');
+// An underline narrower than its title still makes a heading from this length on (docutils warns and takes it).
+const SHORT_ADORNMENT = 4;
+const wideEnough = (length, text) => length >= SHORT_ADORNMENT || length >= columns(text);
+
+/** The overlined title that starts at line `i`, as `{ char, text }`, or null. */
+function overlined(lines, i) {
+  const over = adornment(lines[i]);
+  const text = over && lines[i + 1];
+  if (!over || blank(text) || adornment(text)) return null;
+  const under = adornment(lines[i + 2]);
+  if (!under || under.char !== over.char || under.length !== over.length || !wideEnough(over.length, text.trimEnd())) return null;
+  return { char: over.char, text };
+}
+
 /**
- * The headings of reStructuredText lines: a text line with an underline of one punctuation character at least as wide, the
- * same line above it optionally. A level per adornment style, in order of appearance. Indented lines (literal blocks,
+ * The headings of reStructuredText lines: a text line with an underline of one punctuation character at least as wide (or four
+ * long), the same line above it optionally. A level per adornment style, in order of appearance. Indented lines (literal blocks,
  * directive and comment bodies), transitions and tables make none.
  */
 function* rstHeadings(lines) {
@@ -157,31 +176,29 @@ function* rstHeadings(lines) {
     if (blank(l)) continue;
     if (literal) {
       literal = false;
-      // A quoted literal block: not indented, every line starting with the same punctuation character.
-      if (!indented(l) && PUNCTUATION.has(l[0]) && blank(lines[i - 1])) {
+      // A quoted literal block: not indented, every line starting with the same punctuation character. An overlined title is not one.
+      if (!indented(l) && PUNCTUATION.has(l[0]) && blank(lines[i - 1]) && !overlined(lines, i)) {
         while (i + 1 < lines.length && lines[i + 1][0] === l[0]) i++;
         continue;
       }
     }
     if (ends[i]) { i = ends[i]; continue; }
-    if (l.trimEnd().endsWith('::')) literal = true;
+    // Only a paragraph announces a quoted block: not an indented line, and not a directive such as `.. contents::`.
+    if (!indented(l) && !l.startsWith('..') && l.trimEnd().endsWith('::')) literal = true;
     if (indented(l)) continue;
     const startsBlock = i === free || blank(lines[i - 1]) || indented(lines[i - 1]) || lines[i - 1].startsWith('..');
     if (!startsBlock) continue;
-    const over = adornment(l);
-    if (over) {
-      const text = lines[i + 1];
-      const under = adornment(lines[i + 2]);
-      if (!blank(text) && !adornment(text) && under && under.char === over.char && under.length === over.length
-        && over.length >= columns(text.trimEnd())) {
-        yield { at: i, level: level(`${over.char}${over.char}`), title: title(text) };
+    if (adornment(l)) {
+      const over = overlined(lines, i);
+      if (over) {
+        yield { at: i, level: level(`${over.char}${over.char}`), title: title(over.text) };
         i += 2;
         free = i + 1;
       }
       continue;
     }
     const under = adornment(lines[i + 1]);
-    if (!under || l.startsWith('..') || /^(?:[-*+\u2022\u2023\u2043](?:\s|$)|\||\+-)/.test(l) || under.length < columns(l.trimEnd())) continue;
+    if (!under || NOT_A_TITLE.test(l) || option(l) || !wideEnough(under.length, l.trimEnd())) continue;
     yield { at: i, level: level(under.char), title: title(l) };
     i += 1;
     free = i + 1;
@@ -548,8 +565,7 @@ function createIndex(projectRoot, overrides) {
   });
 
   let closed = false;
-  let wanted = [];   // the folders of the latest request: the update that starts next reads them
-  const sync = async () => {
+  const sync = async (wanted) => {
     if (closed) throw new Error('closed');
     // Its links are resolved by the caller already; this settles the spelling, and fails when the folder is gone.
     root = root || fs.realpathSync.native(projectRoot);
@@ -564,18 +580,19 @@ function createIndex(projectRoot, overrides) {
     }
   };
 
-  // One update runs at a time. Whoever asks while it runs gets the next one, together with all others who wait.
-  let current = Promise.resolve();
-  let next = null;
-  const fresh = () => {
-    if (!next) {
-      next = current.catch(() => {}).then(() => {
-        next = null;
-        current = sync();
-        return current;
-      });
+  // One update runs at a time. Requests that wait for one and name the same folders share it.
+  let tail = Promise.resolve();
+  const waiting = new Map();   // the folders -> the update not yet started
+  const fresh = (folders) => {
+    const key = JSON.stringify(folders);
+    let update = waiting.get(key);
+    if (!update) {
+      update = tail.then(() => { waiting.delete(key); return sync(folders); });
+      waiting.set(key, update);
+      // The next update starts a turn later, so those who waited for this one read its index first.
+      tail = update.catch(() => {}).then(() => new Promise((resolve) => setImmediate(resolve)));
     }
-    return next;
+    return update;
   };
 
   /** A requested path to the listed one. Windows names a file without regard to case. */
@@ -633,8 +650,7 @@ function createIndex(projectRoot, overrides) {
   return {
     async handle(op, args, folders) {
       if (!Object.prototype.hasOwnProperty.call(ops, op)) throw new Error('unknown request');
-      wanted = folders || [];
-      await fresh();
+      await fresh(folders || []);
       return { ...ops[op](args || {}), notes };
     },
     close() {

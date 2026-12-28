@@ -174,8 +174,8 @@ worker.
 - Every call lists the files anew and compares size and times, so there is no watcher and nothing on disk.
 - A file reached through any link below the project root is not read, also when the link stays inside the project.
 - In Markdown only `#` headings start a section; an underlined heading does not.
-- `.rst` files (#974): a text line with an underline of one punctuation character at least as wide (wide characters count two columns),
-  optionally the same line above; a level per style in order of appearance. Indented lines, so literal blocks and directive and comment
+- `.rst` files (#974): a text line with an underline of one punctuation character at least as wide (wide characters count two columns)
+  or at least four characters long, as docutils takes a short one with a warning, optionally the same line above; a level per style in order of appearance. Indented lines, so literal blocks and directive and comment
   bodies, quoted literal blocks, transitions, simple and grid tables make none. No check backtracks.
 - Folders a project names (#974, `docsFolders`, `src/app/docs-folders.js`) are read by the bounded walk without asking git, so what git
   ignores there is read, repositories inside included; `.git` and the folders of `build-dirs.js` are not entered. The names are checked

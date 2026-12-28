@@ -49,10 +49,10 @@ test('R1: underlined and overlined headings, a level per style in order of appea
 test('R1: CRLF, tabs, titles in non-ASCII and wide characters; an underline too short is none', () => {
   assert.deepEqual(heads('Über uns\r\n========\r\n'), ['1:1:Über uns']);
   assert.deepEqual(heads('漢字漢字\n========\n'), ['1:1:漢字漢字']);
-  assert.deepEqual(heads('漢字漢字\n=======\n'), []);
+  assert.deepEqual(heads('漢字\n===\n'), []);
   assert.deepEqual(heads('e\u0301t\u00e9\n===\n'), ['1:1:e\u0301t\u00e9']);
   assert.deepEqual(heads('a\tb\n=========\n'), ['1:1:a b']);
-  assert.deepEqual(heads('a\tb\n====\n'), []);
+  assert.deepEqual(heads('a\tb\n===\n'), []);
   assert.deepEqual(heads('Title\n===\n'), []);
   assert.deepEqual(heads('=====\n  In\n=====\n'), ['1:1:In']);
 });
@@ -192,4 +192,58 @@ test('R5: the project\'s own files come first, so a bound cuts the named folders
 test('R5: a settings export or import carries no documentation folders', () => {
   assert.ok(transfer.IMPORT_DROPPED_KEYS.includes('docsFolders'));
   assert.deepEqual(transfer.mergeImport({}, { docsFolders: ['x'], sidebarWidth: 1 }), { sidebarWidth: 1 });
+});
+
+// --- what the review found ---
+
+test('J1: a substitution title, an overlined title after `::`, and a short underline from four characters on', () => {
+  assert.deepEqual(heads('|project| Guide\n===============\n'), ['1:1:|project| Guide']);
+  for (const before of ['.. contents::\n', '   int std::\n', 'Example::\n']) {
+    assert.deepEqual(heads(`${before}\n=====\nTitle\n=====\n`), [`${before.split('\n').length + 1}:1:Title`], before);
+  }
+  assert.deepEqual(heads('A long title\n====\n'), ['1:1:A long title']);
+  assert.deepEqual(heads('----\nA long title\n----\n'), ['1:1:A long title']);
+  assert.deepEqual(heads('A long title\n===\n'), []);
+  assert.deepEqual(heads('| a line block\n--------------\n'), []);
+  assert.deepEqual(heads('|\n----\n'), []);
+});
+
+test('J2: fields, options, doctest lines and anonymous targets are no titles; a role at the start is', () => {
+  for (const text of [':doc: x\n-------\n', ':field name:\n------------\n', '-a  x\n-----\n', '--all=FILE  read it\n-------------------\n',
+    '/V  verbose\n-----------\n', '>>> x = 1\n---------\n', '__ http://example.invalid\n-------------------------\n']) {
+    assert.deepEqual(heads(text), [], JSON.stringify(text));
+  }
+  assert.deepEqual(heads(':guilabel:`Save` button\n=======================\n'), ['1:1::guilabel:`Save` button']);
+  assert.deepEqual(heads(':py:func:`x`\n============\n'), ['1:1::py:func:`x`']);
+  assert.deepEqual(heads('-1 as a result\n==============\n'), ['1:1:-1 as a result']);
+});
+
+test('J3: requests share an update only when they name the same folders', async (t) => {
+  const dir = folder(t, { '.gitignore': 'manual/\n', 'manual/a.md': '# yak\n', 'own.md': '# yak\n' });
+  gitInit(dir);
+  const it = index(t, dir);
+  const listing = t.mock.method(git, 'listFilesArgs');
+  const all = await Promise.all([search(it, ['manual']), search(it, []), search(it, ['manual']), search(it, [])]);
+  assert.deepEqual(all.map((r) => r.hits.length), [2, 1, 2, 1]);
+  assert.equal(listing.mock.callCount(), 2);
+});
+
+test('J4: the folders of a project whose folder is gone are saved when their names are fine', async (t) => {
+  reader.init({ projectAllowed: () => true });
+  t.after(() => reader.stop());
+  const gone = path.join(folder(t), 'gone');
+  assert.deepEqual(await reader.checkFolders(gone, ['vendor-docs/']), { ok: true, folders: ['vendor-docs'] });
+  assert.equal((await reader.checkFolders(gone, ['..'])).ok, false);
+  reader.init({ projectAllowed: () => false });
+  assert.equal((await reader.checkFolders(gone, ['a'])).ok, false);
+});
+
+test('J5: one folder in another case counts once where the disk ignores case', { skip: process.platform === 'linux' }, async (t) => {
+  assert.deepEqual(normalizeFolders(['Manual', 'manual']), { folders: ['Manual'], refused: 0 });
+  const dir = folder(t, { 'manual/a.md': '# yak\n' });
+  const res = await search(index(t, dir), ['manual', 'MANUAL']);
+  assert.equal(res.notes.folders.read, 1);
+  reader.init({ projectAllowed: () => true });
+  t.after(() => reader.stop());
+  assert.deepEqual(await reader.checkFolders(dir, ['manual', 'Manual']), { ok: true, folders: ['manual'] });
 });

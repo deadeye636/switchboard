@@ -28,19 +28,23 @@ function normalizeFolder(entry) {
   return { folder: parts.join('/') };
 }
 
+/** One key per folder on the disk: the usual file systems of Windows and macOS ignore case. */
+const folderKey = (folder) => (process.platform === 'linux' ? folder : folder.toLowerCase());
+
 /** The entries that are names, without doubles, at most MAX_FOLDERS; `refused` counts the others. */
 function normalizeFolders(list) {
-  const folders = [];
+  const byKey = new Map();
   let refused = 0;
   for (const entry of Array.isArray(list) ? list : []) {
     const { folder } = normalizeFolder(entry);
-    if (!folder || (folders.length >= MAX_FOLDERS && !folders.includes(folder))) refused++;
-    else if (!folders.includes(folder)) folders.push(folder);
+    if (folder && byKey.has(folderKey(folder))) continue;
+    if (!folder || byKey.size >= MAX_FOLDERS) refused++;
+    else byKey.set(folderKey(folder), folder);
   }
-  return { folders, refused };
+  return { folders: [...byKey.values()], refused };
 }
 
 /** Whether a resolved path below `root` leads into a `.git` folder (a short name can hide it from the lexical check). */
 const inGitFolder = (root, real) => path.relative(root, real).split(path.sep).some((p) => p.toLowerCase() === '.git');
 
-module.exports = { SETTING_KEY, MAX_FOLDERS, normalizeFolder, normalizeFolders, inGitFolder };
+module.exports = { SETTING_KEY, MAX_FOLDERS, normalizeFolder, normalizeFolders, folderKey, inGitFolder };
