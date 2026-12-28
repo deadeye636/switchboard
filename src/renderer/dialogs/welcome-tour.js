@@ -367,7 +367,7 @@
         <p>Some CLIs let you choose between <b>Terminal</b> and <b>GUI</b>. GUI runs the same installed CLI
         with the same sessions, but Switchboard draws the conversation instead of showing a terminal.</p>
         <p>On most CLIs, agents can also be given extra tools (other sessions, reviews, tasks, a browser,
-        SSH). All of them are off by default.</p>`,
+        SSH, their own context). All of them are off by default.</p>`,
       controls: 'backends',   // built from the registry at open time
     },
     {

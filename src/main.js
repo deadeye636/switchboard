@@ -2517,12 +2517,40 @@ mcpReload.init({
   log,
 });
 
+// What a session's own agent may ask about its context (#963, spec 56): the figures, and a compaction after its turn. It hears the
+// same edges as the idle schedule. Before the module that reports to it.
+const sessionContext = require('./app/session-context');
+sessionContext.init({
+  effectiveSettings: (projectPath) => settings.effectiveSettings(projectPath),
+  canCompact: (handle) => {
+    const descriptor = backends.get(handle.backendId);
+    const answer = descriptor && typeof descriptor.idleMaintenance === 'function'
+      ? descriptor.idleMaintenance({ env: typeof handle.env === 'function' ? handle.env() : null }) : null;
+    return !!answer && answer.compact === true;
+  },
+  liveContextOf: (sessionId) => agentRpc.liveContextOf(sessionId),
+  storedContextOf: (sessionId) => {
+    const row = getCachedSession(sessionId);
+    const figures = row ? sessionCache.contextFiguresOf(row, { reportedWindowOf: getReportedWindow }) : null;
+    return figures ? { ...figures, at: Date.parse(row.lastInputAt) || null } : null;
+  },
+  consent: agentConsent,
+  titleOf: (sessionId) => {
+    const row = getCachedSession(sessionId) || {};
+    return String((getMeta(sessionId) || {}).name || row.aiTitle || row.summary || '').slice(0, 80);
+  },
+  recordLifecycle: (id, kind, label, detail) => timeline.recordLifecycle(id, kind, label, detail),
+  recordTurn: (turn) => recordMaintenanceTurn(turn),
+  log,
+});
+
 const agentRpc = require('./app/agent-rpc');
 agentRpc.init({
   // A model switched in a running session moves the window its badge is read against (#865).
   notifyProjectsChanged: () => notifyRendererProjectsChanged(),
-  // Each listener on its own: one that throws must not skip the other.
+  // Each listener on its own: one that throws must not skip the others.
   onMaintenanceEdge: (report) => {
+    try { sessionContext.track(report); } catch (err) { log.warn(`[session-context] an edge was not taken: ${err.message}`); }
     try { idleMaintenance.track(report); } catch (err) { log.warn(`[idle-maintenance] an edge was not taken: ${err.message}`); }
     try { mcpReload.track(report); } catch (err) { log.warn(`[mcp-reload] an edge was not taken: ${err.message}`); }
   },
@@ -2668,6 +2696,8 @@ spawn.init({
   createBrowser: (scope) => browserService.forSession(scope),
   // #954: and its SSH hosts.
   createSsh: (scope) => sshService.forSession(scope),
+  // #963: and what it may ask about its own context.
+  createSessionContext: (scope) => sessionContext.forSession(scope),
   // #223 live re-binding: where a backend may put its per-spawn binding file (userData — never the
   // user's own CLI config), the URL its hook posts to, and the way to forget a dead terminal's claim.
   bindingDir: path.join(app.getPath('userData'), 'clear-bindings'),
@@ -2853,6 +2883,7 @@ const lifecycleCtx = {
   stopPresencePoll: () => presence.stopSystemIdlePoll(),
   stopVcsPoll: () => vcsPoll.stop(),
   stopIdleMaintenance: () => idleMaintenance.stop(),
+  stopSessionContext: () => sessionContext.stop(),
   stopMcpReload: () => mcpReload.stop(),
   shutdownProjectAccess: () => projectAccessWiring.shutdown(),
   shutdownBrowser: () => browserService.shutdown(),

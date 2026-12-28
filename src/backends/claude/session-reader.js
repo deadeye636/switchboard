@@ -52,7 +52,8 @@ const messageOf = (entry, opts) => (_messageOf ||= require('./turn-digest').mess
 //   v16: the session's text goes to the search index turn by turn (`searchTurns`, #951). The line an interruption leaves and what a
 //        `!` command printed no longer count as the user's.
 //   v17: a `!` command is in `searchTurns` without its `<bash-input>` tags (#960).
-const PARSER_SCHEMA_VERSION = 17;
+//   v18: the row says when the usage record behind `lastInputTokens` was written (`lastInputAt`, #963).
+const PARSER_SCHEMA_VERSION = 18;
 
 // A `!` LINE THE APP RAN, CARRIED INTO THE NEXT PROMPT (#786). Claude's terminal interface writes a shell escape
 // as user lines of their own — a caveat (`isMeta`), `<bash-input>`, then `<bash-stdout>` + `<bash-stderr>`
@@ -455,6 +456,8 @@ function createParseState() {
     // `postTokens` is not the fill either: it counts only the kept conversation, 44k to 80k below the next
     // call's input (measured, spec 28). The next usage record clears it.
     compactedSinceLastTurn: false,
+    // When that record was written (#963).
+    lastInputAt: null,
     lastModel: null,
     // The argument of the last `/model <spec>` the user typed (#620). `message.model` never carries the
     // `[1m]` variant, and whether a model runs at 200k or 1M can depend on it; the argument does carry it.
@@ -571,6 +574,7 @@ function applyEntryLine(st, line, cursor) {
     const input = turnInputTokens(entry.message.usage);
     if (input > 0) {
       st.lastInputTokens = input;
+      st.lastInputAt = typeof entry.timestamp === 'string' && entry.timestamp ? entry.timestamp : null;
       // Cleared by whichever record `lastInputTokens` takes, a sidechain one included: the mark describes that
       // figure, so it follows the figure. Which records the figure should take is a question of its own.
       st.compactedSinceLastTurn = false;
@@ -737,6 +741,7 @@ function buildSessionRow(st, stat, filePath, folder, projectPath, opts, dailyMet
     // The last turn's context and the model it ran on (#620).
     lastInputTokens: st.lastInputTokens || 0,
     compactedSinceLastTurn: !!st.compactedSinceLastTurn,
+    lastInputAt: st.lastInputAt || null,
     lastModel: st.lastModel || null,
     lastModelSpec: st.lastModelSpec || null,
     // Fork lineage (#193): expose the RAW origin id. The Claude descriptor's resolveLineage turns it into

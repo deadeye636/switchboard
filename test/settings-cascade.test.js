@@ -71,6 +71,13 @@ test('idle maintenance cascades per field, and a worktree reads its project', ()
   assert.equal(again('/x/.claude/worktrees/agent-a').idleMaintenanceMode, 'compact');
 });
 
+// What an agent may do to its own context (#963, spec 56): off unless asked, and the project's word before the global one.
+test('agentCompaction is off by default, and a project overrides the global value', () => {
+  assert.equal(withSettings({})('/y').agentCompaction, 'off');
+  const eff = withSettings({ global: { agentCompaction: 'auto' }, 'project:/x': { agentCompaction: 'off' } });
+  assert.deepEqual([eff('/x').agentCompaction, eff('/x/.claude/worktrees/agent-a').agentCompaction, eff('/y').agentCompaction], ['off', 'off', 'auto']);
+});
+
 // A worktree is a sub-unit of its project and carries no settings of its own, so the cascade resolves
 // the owner and stays TWO levels. It used to look under the worktree's own path, find nothing and fall
 // back to global — an agent working two directories below the project ran under different rules, and

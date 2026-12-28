@@ -341,6 +341,12 @@ What reads the count, and what was decided for each:
   transcript entries instead of fewer than 50. Over 290 sessions of the same store it selects the same 15 as
   before; at 50 it would have been 23.
 
+## How old the fill is (#963)
+
+`session_cache.lastInputAt` is the time of the usage record behind `lastInputTokens`, written by the readers of Claude, Codex and Pi. The badge does
+not use it. The agent's `contextStatus` does (spec 56), through `contextFiguresOf` in `src/index/projects-view.js`, which is the badge's
+own calculation with each value `null` where it is not known.
+
 ## Cost
 
 The hook runs once per row of every sidebar payload. The first version spread `process.env` on every call

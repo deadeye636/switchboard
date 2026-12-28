@@ -98,6 +98,7 @@ module.exports = {
   buildProjectsFromCache: projectsView.buildProjectsFromCache,
   buildProjectsAdmin: projectsView.buildProjectsAdmin,
   shouldAutoHide: projectsView.shouldAutoHide,
+  contextFiguresOf: projectsView.contextFiguresOf,
   // --- worktrees on disk (worktree-dirs.js) ---
   refreshWorktreeDirs,
 };

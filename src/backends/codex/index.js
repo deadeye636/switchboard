@@ -147,6 +147,8 @@ const configFields = [
     ...appToolTexts.browserTools({ approval: 'Codex\' own approval prompt still runs' }) },
   { id: 'sshTools', label: 'Offer the SSH tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.sshTools({ approval: 'Codex\' own approval prompt still runs' }) },
+  { id: 'contextTools', label: 'Offer the context tools', type: 'toggle', default: false, appliesAt: 'spawn',
+    ...appToolTexts.contextTools({ approval: 'Codex\' own approval prompt still runs' }) },
 ];
 
 /**

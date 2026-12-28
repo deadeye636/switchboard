@@ -1,6 +1,6 @@
 'use strict';
 
-// The words of the toggles that offer the app's OWN MCP tool groups (diff, discovery, review, tasks, browser, ssh) to an
+// The words of the toggles that offer the app's OWN MCP tool groups (diff, discovery, review, tasks, browser, ssh, context) to an
 // agent. The text is the same for every backend but a few clauses (how the tools reach the CLI, whose
 // approval still applies), so it is written ONCE here and each backend folder passes its own clauses in.
 // This module branches on no backend id: a difference a backend needs is an argument (CLAUDE.md reflex 5).
@@ -64,6 +64,14 @@ function sshTools({ approval }) {
   };
 }
 
+/** contextTools (#963, spec 56). `approval`: the CLI's own approval step, as a clause. */
+function contextTools({ approval }) {
+  return {
+    description: 'Lets the agent see how full its own context is and ask for a compaction.',
+    more: `The tools are contextStatus and requestCompaction. The first answers the figures the session sidebar shows: used tokens, window, percent, where the CLI compacts by itself, and how old the figures are. The second asks Switchboard to compact this session after the running turn, and the agent can leave itself a prompt that is sent afterwards. It works only in a session driven over a pipe (GUI), and only when "Compaction requested by the agent" in the settings, under Session idle maintenance, is not off. The tools reach only the session that calls them. ${OFFER}, and ${approval}.`,
+  };
+}
+
 /**
  * The whole `runEndMessages` field (#941), for the backends driven over a pipe: only such a session has a queue the app's
  * message can wait in, so a terminal backend does not declare it. Its value is read by `src/app/terminal/spawn.js`.
@@ -94,4 +102,4 @@ function callerChoiceFields({ effortOption, effortWord, modelNote = '', effortNo
   return { fields, childChoices: { model: { option: 'model', releasedBy: 'callerModels' }, effort: { option: effortOption, releasedBy: 'callerEfforts' } } };
 }
 
-module.exports = { diffTool, discoveryTools, reviewTools, taskTools, browserTools, sshTools, runEndMessagesField, callerChoiceFields };
+module.exports = { diffTool, discoveryTools, reviewTools, taskTools, browserTools, sshTools, contextTools, runEndMessagesField, callerChoiceFields };

@@ -53,7 +53,7 @@
       paneCloseEmptyValue, paneBackgroundScrollbackValue,
       externalEditorValue, planInsertTemplateValue, planDirValue, planDirNamesValue, skillInsertTemplateValue, skillsDirValue, taskInsertTemplateValue, submitSkillOnPickValue,
       handoffDirValue, handoffDirNamesValue, handoffInsertTemplateValue, fileClickTargetValue, markdownDefaultViewValue, editorToolbarModeValue, editorToolbarHtmlTagsValue, editorToolbarPlacementValue, editorToolbarVisibilityValue,
-      favoritesOwnListValue, gpuAccelValue, handoffPromptValue, planPromptValue, idleMaintenanceFields,
+      favoritesOwnListValue, gpuAccelValue, handoffPromptValue, planPromptValue, idleMaintenanceFields, agentCompactionField,
       handoffReadPromptValue, help, isMacPlatform, isWinPlatform, logLevelValue, maxAgeValue,
       mouseModeValue, nextAttentionShortcutLabel, notifyEnabledValue, notifyOnReadyValue,
       pixelSessionIconValue, sidebarProjectSecondLineValue, contextFillHandoffPercentValue, showContextFillValue, showBackgroundTasksValue,
@@ -314,8 +314,8 @@
 
             <!-- ===== Session idle maintenance (spec 45) ===== -->
             <section class="settings-cat" data-cat="idle-maintenance">
-              <div class="settings-cat-head"><h2>Session idle maintenance</h2><p>What happens to pipe-driven sessions while they sit idle.</p></div>
-              <div class="settings-section">${idleMaintenanceFields}
+              <div class="settings-cat-head"><h2>Session idle maintenance</h2><p>What happens to pipe-driven sessions while they sit idle, and whether an agent may compact its own.</p></div>
+              <div class="settings-section">${idleMaintenanceFields}${agentCompactionField}
               </div>
             </section>
 

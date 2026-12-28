@@ -227,6 +227,23 @@
                   </div>
                 </div>`;
 
+    // Whether an agent may have its own session compacted (#963, spec 56), in the same category.
+    const agentCompactionValue = fieldValue('agentCompaction', 'off');
+    const agentCompactionOption = (value, label) => `<option value="${value}" ${agentCompactionValue === value ? 'selected' : ''}>${label}</option>`;
+    const agentCompactionField = `
+                <div class="settings-field">
+                  <div class="settings-field-info">
+                    <div class="settings-field-header"><span class="settings-label">Compaction requested by the agent</span>${help}${useGlobalCheckbox('agentCompaction')}</div>
+                    <div class="settings-description">Whether an agent may have its own pipe-driven session compacted.</div>
+                    <div class="settings-more">It needs the launch option "Offer the context tools". The compaction runs after the agent's turn, and a prompt you have queued goes first. The agent can leave itself a prompt that is sent afterwards, so the work goes on without you. Ask shows you each request, with that prompt; without an answer within 45 seconds it is refused. Compaction is a real model turn, can lose detail and cannot be undone. Switchboard refuses a request until the context is halfway to the point where the CLI compacts by itself (half of the window where that point is not known), and after 5 compactions without a prompt from you.</div>
+                  </div>
+                  <div class="settings-field-control">
+                    <select id="sv-agent-compaction" class="settings-select" ${fieldDisabled('agentCompaction')}>
+                      ${agentCompactionOption('off', 'Off')}${agentCompactionOption('ask', 'Ask each time')}${agentCompactionOption('auto', 'Automatic')}
+                    </select>
+                  </div>
+                </div>`;
+
     // What the fields above hold, each cut to its range; a field left empty takes its default.
     function idleMaintenanceReaders() {
       const number = (id, fallback, min, max) => () => {
@@ -240,6 +257,7 @@
         idleMaintenanceIdleMinutes: number('sv-idle-minutes', 10, 1, 1440),
         idleMaintenanceCeilingMinutes: number('sv-idle-ceiling-minutes', 180, 1, 1440),
         idleMaintenanceBestEffortCompact: () => !!settingsViewerBody.querySelector('#sv-idle-best-effort')?.checked,
+        agentCompaction: () => settingsViewerBody.querySelector('#sv-agent-compaction')?.value || 'off',
       };
     }
 
@@ -994,8 +1012,8 @@
         </section>
 
         <section class="settings-cat" data-cat="idle-maintenance">
-        <div class="settings-cat-head"><h2>Session idle maintenance</h2><p>What happens to this project's pipe-driven sessions while they sit idle.</p></div>
-        <div class="settings-section">${idleMaintenanceFields}
+        <div class="settings-cat-head"><h2>Session idle maintenance</h2><p>What happens to this project's pipe-driven sessions while they sit idle, and whether an agent may compact its own.</p></div>
+        <div class="settings-section">${idleMaintenanceFields}${agentCompactionField}
         </div>
         </section>
 
@@ -1094,7 +1112,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         handoffDirValue, handoffDirNamesValue, handoffInsertTemplateValue,
         submitSkillOnPickValue, fileClickTargetValue, markdownDefaultViewValue,
         editorToolbarModeValue, editorToolbarHtmlTagsValue, editorToolbarPlacementValue, editorToolbarVisibilityValue,
-        favoritesOwnListValue, gpuAccelValue, handoffPromptValue, planPromptValue, idleMaintenanceFields,
+        favoritesOwnListValue, gpuAccelValue, handoffPromptValue, planPromptValue, idleMaintenanceFields, agentCompactionField,
         handoffReadPromptValue, help, isMacPlatform, isWinPlatform, logLevelValue, maxAgeValue,
         mouseModeValue, nextAttentionShortcutLabel, notifyEnabledValue, notifyOnReadyValue,
         pixelSessionIconValue, sidebarProjectSecondLineValue, contextFillHandoffPercentValue, showContextFillValue, showBackgroundTasksValue,
@@ -1296,6 +1314,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
           idleMaintenanceIdleMinutes: 'sv-idle-minutes',
           idleMaintenanceCeilingMinutes: 'sv-idle-ceiling-minutes',
           idleMaintenanceBestEffortCompact: 'sv-idle-best-effort',
+          agentCompaction: 'sv-agent-compaction',
           planDir: 'sv-plan-dir',
           planDirNames: 'sv-plan-dir-names',
           skillsDir: 'sv-skills-dir',

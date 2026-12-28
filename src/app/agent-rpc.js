@@ -373,6 +373,11 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     documents: createDocumentRegistry(), // the document paths this session's backend reported — what `document-open` accepts (#755)
     suggestion: null,        // the next prompt the runtime proposed after the last turn (#693)
     context: null,           // the context fill and the model, as the backend last read them (#691)
+    contextAt: 0,            // when that fill was read...
+    contextStale: false,     // ...and whether a compaction took place since (#963)
+    compactedAt: 0,          // when the last one was seen
+    userTurns: 0,            // how many prompts the user sent from the composer (#963)
+    stops: 0,                // and how many times they pressed Stop
     startNotices: [],        // what the spawn path said through `notice`, handed to an attach until a turn runs (#754)
     stateModel: null,        // the model the runtime's state names, where the fill's answer names none (#692)
     modelValue: null,        // the model the view chose in this session (#865), by the value its backend listed it under...
@@ -389,9 +394,10 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     held: [],
     heldPaused: false,
     heldInFlight: false,     // a held prompt was written and its turn has not started yet — see flushHeld
-    // Turns the APP sends this session (#941: a review or task it started has ended), `{ text }`, oldest first. They go out
+    // Turns the APP sends this session (#941: a review or task it started has ended), `{ text, by }`, oldest first. They go out
     // through `deliverAppTurn`, after everything of the user's; `appTurnTexts` are the ones written whose prompt has not
-    // been played back yet, so that line is marked as the app's when it is (`appTurn: true`).
+    // been played back yet, so that line is marked as the app's when it is (`appTurn: true`). `by: 'agent'` is a prompt the
+    // session's own agent wrote for after its compaction (#963), marked `appTurnBy: 'agent'` beside it.
     appTurns: [],
     appTurnTexts: [],
     appTurnInFlight: false,  // an app turn was written and its turn has not started yet, as `heldInFlight`
@@ -584,6 +590,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // the window CHANGED (the first fill, a `/model` typed in the composer, a pick), never per fill.
     const moved = !state.context || state.context.window !== context.window || state.context.compactAtTokens !== context.compactAtTokens || fillKey(state.context) !== fillKey(context);
     state.context = context;
+    state.contextAt = Date.now();
+    state.contextStale = false;
     sendOp(state, { op: 'context', context });
     if (moved) notifyWindowMoved();
   }
@@ -819,14 +827,14 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     const item = state.appTurns.shift();
     state.appTurnInFlight = true;
     // Bounded: a backend that echoes the words differently never clears its entry, and only the newest few can still play back.
-    state.appTurnTexts.push(item.text);
+    state.appTurnTexts.push(item);
     if (state.appTurnTexts.length > APP_TURN_TEXTS_CAP) state.appTurnTexts.shift();
     // Kept beside the maintenance turns once the session took it, so the line is marked as the app's when the conversation
     // is read back. A refused one leaves no record (spec 45 E7), and its retry writes its own.
     const remember = () => {
       const found = findSession(tag);
       if (!found || typeof ctx.recordAppTurn !== 'function') return;
-      try { ctx.recordAppTurn({ sessionId: found.id, kind: 'app', key: null, text: item.text, at: Date.now() }); } catch (err) {
+      try { ctx.recordAppTurn({ sessionId: found.id, kind: item.by === 'agent' ? 'agent-prompt' : 'app', key: null, text: item.text, at: Date.now() }); } catch (err) {
         ctx.log.warn(`[agent-rpc] a message from the app was not recorded: ${err.message}`);
       }
     };
@@ -836,7 +844,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
       if ((res && res.success !== false) || (res && (res.error === 'not started' || res.error === 'no answer'))) { remember(); return; }
       if (state.exited) return;
       state.appTurnInFlight = false;
-      state.appTurnTexts = state.appTurnTexts.filter((t) => t !== item.text);
+      state.appTurnTexts = state.appTurnTexts.filter((t) => t !== item);
       state.appTurns.unshift(item);
       tellAppWait();
       ctx.log.info(`[agent-rpc] the session did not take a message from the app (${(res && res.error) || 'refused'}); it waits for the next idle edge`);
@@ -845,8 +853,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   function stillWanted(item) {
     try { return typeof item.wanted !== 'function' || item.wanted() !== false; } catch { return true; }
   }
-  state.queueAppTurn = (text, wanted) => {
-    state.appTurns.push({ text, wanted });
+  state.queueAppTurn = (text, wanted, by = null) => {
+    state.appTurns.push({ text, wanted, by });
     deliverAppTurn();
   };
   // What the view is told of the messages that wait (#944), as part of the held queue's answer: how many, and what they
@@ -962,6 +970,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         // The runtime's word that a compaction took place (spec 45). It confirms an idle compaction that names it as its
         // `confirmedBy`; the view has its notice already, so nothing goes on.
         if (state.maintenance && state.maintenance.confirmedBy === op.op) state.maintenance.confirmed = true;
+        state.contextStale = true;
+        state.compactedAt = Date.now();
         return;
       case 'partial':
         // Coalesced: only the newest partial matters, and the timer bounds how long it may wait.
@@ -1273,11 +1283,18 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         if (split) op = { ...op, entry: settleTaskOutput(state, split, statSizeSync(split.file)) };
         // A maintenance turn's prompt played back (spec 45, O5) and its reply text, while it runs. Nothing else: a compaction's
         // summary stays visible, and a line of the user's that enters the turn ends the maintenance first (`takeOverWarmTurn`).
-        if (state.maintenance && !state.maintenance.manual && maintenanceEntry(rpc, op.entry)) op = { ...op, entry: { ...op.entry, maintenance: true } };
+        // The line of a compaction the session's agent asked for (#963) is neither the user's nor the idle schedule's.
+        if (state.maintenance && state.maintenance.by === 'agent') {
+          if (op.entry && op.entry.prompt === true) op = { ...op, entry: { ...op.entry, appTurn: true, appTurnBy: 'agent-compact' } };
+        } else if (state.maintenance && !state.maintenance.manual && maintenanceEntry(rpc, op.entry)) op = { ...op, entry: { ...op.entry, maintenance: true } };
         // A message the app sent (#941), played back: its prompt line is the app's, by its exact words.
         else if (state.appTurnTexts.length && op.entry && op.entry.prompt === true && typeof rpc.promptTextOf === 'function') {
-          const at = state.appTurnTexts.indexOf(rpc.promptTextOf(op.entry));
-          if (at >= 0) { state.appTurnTexts.splice(at, 1); op = { ...op, entry: { ...op.entry, appTurn: true } }; }
+          const said = rpc.promptTextOf(op.entry);
+          const at = state.appTurnTexts.findIndex((t) => t.text === said);
+          if (at >= 0) {
+            const [{ by }] = state.appTurnTexts.splice(at, 1);
+            op = { ...op, entry: { ...op.entry, appTurn: true, ...(by ? { appTurnBy: by } : {}) } };
+          }
         }
         op = withRestorePoint(rpc, op);
         state.documents.note(op.entry);
@@ -1572,14 +1589,15 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     }
   }
 
-  function maintain({ action, instructions, manual = false } = {}) {
+  // `by: 'agent'` (#963): the session's own agent asked for it. As quiet as the idle schedule's, but a draft does not hold it.
+  function maintain({ action, instructions, manual = false, by = null } = {}) {
     if (typeof rpc.maintenanceCommand !== 'function') return Promise.resolve({ ok: false, reason: 'declined' });
-    if (!maintenanceOpen(manual)) return Promise.resolve({ ok: false, reason: 'blocked' });
+    if (!maintenanceOpen(manual || by === 'agent')) return Promise.resolve({ ok: false, reason: 'blocked' });
     const id = crypto.randomUUID();
     const built = rpc.maintenanceCommand({ id, action, instructions });
     if (!built || !built.line) return Promise.resolve({ ok: false, reason: 'declined' });
     const { line, endsBy, key = null, text = null, confirmedBy = null } = built;
-    state.maintenance = { action, endsBy, confirmedBy, confirmed: false, manual };
+    state.maintenance = { action, endsBy, confirmedBy, confirmed: false, manual, by };
     if (rpc.sendAcknowledged === false) {
       if (!write(line)) { endMaintenance(); return Promise.resolve({ ok: false, reason: 'not running' }); }
       handleOp({ op: 'busy', busy: true });
@@ -1630,6 +1648,13 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     linesSent: () => state.linesSent || 0,
     // Whether a maintenance action is still open: one its idle edge was to end can be over before `maintain` answers.
     maintaining: () => Boolean(state.maintenance),
+    // What a compaction the agent asked for needs to know (#963): how often the user pressed Stop and whether they have sent
+    // nothing since, how many prompts they sent, when a compaction was last seen, and the way its follow-up prompt goes out.
+    stops: () => state.stops,
+    stopped: () => state.appTurnsPaused,
+    compactedAt: () => state.compactedAt,
+    userTurns: () => state.userTurns,
+    queueAgentTurn: (text, wanted) => { if (!state.exited) state.queueAppTurn(text, wanted, 'agent'); },
   };
   maintenanceEdge('start');
 
@@ -2087,12 +2112,19 @@ function stampMaintenanceTurns(state, sessionId, entries) {
   return stampWithRecords(state.rpc, entries, records);
 }
 
+// The records of what a session's own agent asked for (#963), and what a view is told of the line: `appTurnBy`.
+const AGENT_KINDS = { 'agent-prompt': 'agent', 'agent-compact': 'agent-compact' };
+const AGENT_RECORD_SLACK_MS = 10000; // the record is written right after the line
+
 // The part of the above that needs no store: the records in, the stamped entries out.
 function stampWithRecords(rpc, entries, records) {
   if (!records.length) return entries;
   // A message from the app (#941, kind `app`) marks its prompt line only: what the session answered is its own work.
   const appTexts = records.filter((r) => r.kind === 'app' && r.text).map((r) => r.text);
-  const own = records.filter((r) => r.kind !== 'app');
+  // What the session's own agent asked for (#963): its follow-up prompt and the compaction before it. A `/compact` of the user's
+  // reads the same, so a line written before the record is not claimed.
+  const agents = records.filter((r) => AGENT_KINDS[r.kind] && r.text);
+  const own = records.filter((r) => r.kind !== 'app' && !AGENT_KINDS[r.kind]);
   const byKey = new Set(own.filter((r) => r.key).map((r) => r.key));
   const byText = own.filter((r) => !r.key && r.text).map((r) => r.text);
   // The assistant text right after a maintenance prompt is its reply, folded with it; the first entry that is not ends the
@@ -2120,6 +2152,9 @@ function stampWithRecords(rpc, entries, records) {
     const text = typeof rpc.promptTextOf === 'function' ? rpc.promptTextOf(e) : null;
     const app = text ? appTexts.indexOf(text) : -1;
     if (app >= 0) { appTexts.splice(app, 1); return { ...e, appTurn: true }; }
+    const written = Date.parse(e.timestamp);
+    const agent = text ? agents.findIndex((r) => r.text === text && !(written < r.at - AGENT_RECORD_SLACK_MS)) : -1;
+    if (agent >= 0) { const [r] = agents.splice(agent, 1); return { ...e, appTurn: true, appTurnBy: AGENT_KINDS[r.kind] }; }
     const at = text ? byText.indexOf(text) : -1;
     if (at < 0) return e;
     byText.splice(at, 1);
@@ -2216,6 +2251,7 @@ async function sendTurn(sessionId, payload) {
   const shellLine = /^\s*!/.test(text) && (typeof state.rpc.shellCommand === 'function' || typeof state.rpc.shellLineResult === 'function');
   // The user sent something: a Stop's hold on the app's messages is over, and they go after this turn (#941).
   if (mode === 'prompt' && !shellLine) { state.appTurnsPaused = false; state.tellAppWait(); }
+  if (!shellLine) state.userTurns += 1;
   if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || state.restoring || (state.held.length && !state.heldPaused))) {
     const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, skill, at: Date.now() };
     state.held.push(item);
@@ -2252,6 +2288,7 @@ async function abortTurn(sessionId) {
   // abort goes out — a runtime can settle the run before it answers the abort (Pi's does), and that idle edge
   // would otherwise send the first held prompt on the very Stop meant to hold it. Also while the queue is
   // still empty but a turn runs, so a prompt queued between the Stop and the turn's end waits too.
+  state.stops += 1;
   const pausedBefore = state.heldPaused;
   const appPausedBefore = state.appTurnsPaused;
   if (state.held.length || state.busy) { state.heldPaused = true; state.tellHeld(); }
@@ -2732,6 +2769,21 @@ function liveWindowOf(sessionId) {
   return { windowTokens: c.window, model: c.modelId || null, ...(c.compactAtTokens > 0 ? { compactAtTokens: c.compactAtTokens } : {}) };
 }
 
+// The fill the session line and the sidebar draw for a RUNNING session (#963), `at` when it was read; null where they fall back to
+// the stored figures (`sidebarContextFigures` in the renderer has the same rule: no percent, no live figure).
+function liveContextOf(sessionId) {
+  const state = stateFor(sessionId);
+  const c = state && state.context;
+  if (!c || !Number.isFinite(c.percent)) return null;
+  const known = (n) => (Number.isFinite(n) && n > 0 ? n : null);
+  const usedTokens = known(c.tokens);
+  return {
+    // A nought with no tokens behind it is a figure nobody measured.
+    usedTokens, windowTokens: known(c.window), percent: usedTokens ? c.percent : known(c.percent),
+    compactAtTokens: known(c.compactAtTokens), compacted: state.contextStale, at: state.contextAt || null,
+  };
+}
+
 // --- background tasks (#691) ---
 
 // Stop one background task and leave the turn and the other tasks alone. A backend that cannot stop a single
@@ -2980,7 +3032,7 @@ module.exports = {
   },
   // For the tests, which drive a fake child through the same functions the IPC calls.
   attach, sendTurn, noteDraft, abortTurn, stopShellLine, answerAsk, listCommands, listSkills, completeArguments, completeSessionPaths, navigateBranch,
-  stopTask, taskOutput, cycleMode, listModels, setModel, setTuning, liveWindowOf, heldAction, listServers, serverAction, reloadMcp,
+  stopTask, taskOutput, cycleMode, listModels, setModel, setTuning, liveWindowOf, liveContextOf, heldAction, listServers, serverAction, reloadMcp,
   PARTIAL_INTERVAL_MS, RESPONSE_TIMEOUT_MS, STARTUP_TIMEOUT_MS,
   // What of a maintenance turn is folded, live and read back (spec 45), pure.
   maintenanceEntry, stampWithRecords,

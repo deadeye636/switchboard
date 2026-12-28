@@ -719,6 +719,12 @@ const migrations = [
     try { db.exec('ALTER TABLE session_meta ADD COLUMN cliTitle TEXT'); } catch {}
     try { db.exec("UPDATE session_meta SET cliTitle = '' WHERE name IS NOT NULL AND cliTitle IS NULL"); } catch {}
   },
+  // When the usage record behind `lastInputTokens` was written (#963), an ISO time: how old the fill is. The session's last entry is
+  // often much younger. NULL = the reader could not tell. Nothing is backfilled: the three readers that write it bump their parser
+  // versions in the same change.
+  (db) => {
+    try { db.exec('ALTER TABLE session_cache ADD COLUMN lastInputAt TEXT'); } catch {}
+  },
 ];
 
 /**

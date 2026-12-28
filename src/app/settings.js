@@ -90,6 +90,9 @@ const SETTING_DEFAULTS = {
   idleMaintenanceRefreshLimit: 3,
   idleMaintenanceCeilingMinutes: 180,
   idleMaintenanceBestEffortCompact: false,
+  // May a session's own agent have it compacted (#963, spec 56): 'off' | 'ask' (the user confirms each request) | 'auto'. Any other
+  // stored value reads as 'off'.
+  agentCompaction: 'off',
   // A project's GitHub or GitLab issues in Tasks & notes (#816): off until someone asks for them, because it
   // starts a CLI that talks to a server. The binary paths are not here: they are global only, see forge-issues.js.
   forgeIssuesEnabled: false,
