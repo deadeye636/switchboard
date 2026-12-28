@@ -202,12 +202,15 @@ const APPROVAL_OPTIONAL = {
 };
 
 test('APPROVAL_ASK_KEYS is what the approval card reads', () => {
-  // Derived from `renderApproval`, so a field the card starts reading fails here until the list names it.
-  const reads = new Set([...bodyOf(VIEW, 'function renderApproval(').matchAll(/\brequest\.([A-Za-z]+)/g)].map(m => m[1]));
+  // Derived from the card and from `renderApproval`, which puts it up, so a field they start reading fails here until the list names it.
+  const card = readStripped(path.join(ROOT, 'src', 'renderer', 'session', 'approval-card.js'));
+  const reads = new Set([...(card + bodyOf(VIEW, 'function renderApproval(')).matchAll(/\brequest\.([A-Za-z]+)/g)].map(m => m[1]));
   reads.add('kind');   // read by `renderAsk`, which routes an approval to the card
+  const { ASK_FIELDS } = require('../src/app/check-run');
+  assert.deepEqual([...reads].filter((k) => !ASK_FIELDS.includes(k)), [], 'a project check hands its page every field the card reads');
   for (const k of Object.keys(APPROVAL_OPTIONAL)) reads.delete(k);
   assert.deepEqual([...reads].sort(), [...rpcShared.APPROVAL_ASK_KEYS].sort(),
-    'src/backends/rpc-shared.js APPROVAL_ASK_KEYS and the fields renderApproval reads differ');
+    'src/backends/rpc-shared.js APPROVAL_ASK_KEYS and the fields the approval card reads differ');
 });
 
 test('an approval carries every field the approval card reads, whichever runtime asked', () => {

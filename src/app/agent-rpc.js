@@ -2784,6 +2784,20 @@ function liveContextOf(sessionId) {
   };
 }
 
+// Whether a session works now, the questions that wait for the user (the oldest first), the entries of its turn so far, the newest last, and
+// the last text it wrote in it: for a page that shows no conversation (#964). The backend reads the entries; null for a session that is not running.
+function activityOf(sessionId) {
+  const state = stateFor(sessionId);
+  if (!state) return null;
+  const from = state.recentAppends.findLastIndex((e) => e && e.prompt === true) + 1;
+  const entries = state.recentAppends.slice(from);
+  let said = '';
+  for (let i = entries.length - 1; i >= 0 && !said && typeof state.rpc.assistantTextOf === 'function'; i--) {
+    try { said = state.rpc.assistantTextOf(entries[i]) || ''; } catch { /* an entry it cannot read says nothing */ }
+  }
+  return { busy: !!state.busy, asks: [...state.asks.values()], entries, said };
+}
+
 // --- background tasks (#691) ---
 
 // Stop one background task and leave the turn and the other tasks alone. A backend that cannot stop a single
@@ -2996,6 +3010,7 @@ module.exports = {
   init, registerIpc, start,
   // A core caller following a session without a view (the review runner, spec 39).
   observe,
+  activityOf,
   // The turn-hold's question about a session this module drives (main.js wires it in front of the descriptor).
   turnQueueOf,
   // The registry `app/documents.js` asks (#755).

@@ -17,16 +17,18 @@ const { CHECK_TOOL_NAMES, GAINS, HELPS } = require('../servers/check-tools');
 const changes = require('./check-changes');
 const { throughLink } = changes;
 const { createReader } = require('../backends/context-files');
+const { APPROVAL_ASK_KEYS } = require('../backends/rpc-shared');
 const { checkPrompt, applyPrompt, recordPrompt, MODES, AREAS, ISSUES, LEVELS, FORMS } = require('./check-prompts');
 
 let ctx = null;
 const prepared = new Map(); // owner -> { before, choice, loaders } of the run that is about to start
 const noting = new Map();   // owner -> the work of noting what applying changed
-const live = new Map();     // terminal tag -> { owner, projectPath, busy, skip, observer, applying, sessionId, own, copying, copied, named }
+const live = new Map();     // terminal tag -> { owner, projectPath, busy, skip, observer, applying, sessionId, own, copying, copied, named, busyAt, filing, filed, held, stopping }
 
 /**
  * @param {object} context `{ measure(projectPath), targets(), targetsOff(), getSetting, setSetting, agentRpc: { setMode, sendTurn }, isRunning(sessionId),
- *   notifyChanged(owner), log }`; `agentRpc` also carries `observe(sessionId, observer)`
+ *   notifyChanged(owner), log }`; `agentRpc` also carries `observe(sessionId, observer)`,
+ *   `activityOf(sessionId)`, `abortTurn(sessionId)` , `answerAsk(sessionId, id, answer)` and `dropHeld(sessionId, heldId)`
  */
 function init(context) {
   ctx = context;
@@ -105,14 +107,21 @@ function lastRun(owner) {
   const run = stored(owner);
   if (!run) return null;
   const up = ctx.isRunning(run.sessionId);
-  return { ...run, up, state: !up && UNDER_WAY.includes(run.state) ? 'stopped' : run.state };
+  const rec = recOf(run);
+  return { ...run, up, filing: !!(up && rec && rec.filing), state: !up && UNDER_WAY.includes(run.state) ? 'stopped' : run.state };
+}
+
+/** What the user chose last, also when that run was discarded; null before the first one. */
+function lastChoice(owner) {
+  const row = ctx.getSetting(keyOf(owner));
+  return row && typeof row === 'object' && row.choice ? choiceOf(row.choice) : null;
 }
 
 /** What the page shows: the last run, and what a new one would run on. */
 function stateOf(projectPath) {
   const [target] = ctx.targets();
-  const { plainEdit, ...shown } = target || {}; // a function does not cross to the page
-  return { ok: true, target: target ? shown : null, off: target ? [] : ctx.targetsOff(), run: lastRun(ownerOf(projectPath)) };
+  const { plainEdit, doing, ...shown } = target || {}; // a function does not cross to the page
+  return { ok: true, target: target ? shown : null, off: target ? [] : ctx.targetsOff(), run: lastRun(ownerOf(projectPath)), choice: lastChoice(ownerOf(projectPath)) };
 }
 
 const projectFilesOf = (clis) => clis.flatMap((c) => c.files.filter((f) => f.scope === 'project').map((f) => f.path));
@@ -147,7 +156,7 @@ function isCheck({ projectPath, sessionId, isNew, options }) {
 /** The object behind the check tools of one registration. `sessionId` is a getter, because a session can change its id. */
 function forSession({ tag, projectPath, sessionId, isNew }) {
   const owner = ownerOf(projectPath);
-  const rec = { owner, projectPath, busy: false, skip: false, observer: null, applying: false, sessionId, was: sessionId(), copied: null, named: [] };
+  const rec = { owner, projectPath, busy: false, skip: false, observer: null, applying: false, sessionId, was: sessionId(), copied: null, named: [], busyAt: 0, filing: 0, filed: [], held: null, stopping: false };
   if (isNew) {
     // The older check loses its row below, and with it everything that would end its applying.
     for (const old of live.values()) if (old.owner === owner) leave(old);
@@ -165,7 +174,7 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
     return run && live.has(tag) && (run.sessionId === sessionId() || run.sessionId === rec.was) ? { ...run, sessionId: sessionId() } : null;
   };
   rec.own = own;
-  const gone = { ok: false, text: 'A newer check of this project has replaced this one. Stop here.' };
+  const gone = { ok: false, text: 'This check was discarded, or a newer check of this project has replaced it. Stop here.' };
   const numbered = (list, from, prefix) => list.map((x, i) => ({ ...x, id: `${prefix}${from + i + 1}` }));
   // One the session names again is the same defect, not a second one.
   const defects = (run, list) => {
@@ -174,8 +183,16 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
     return numbered(list.filter((o) => !known.has(sameDefect(o)) && known.add(sameDefect(o))), run.other.length, 'D');
   };
 
+  // One call after the other, in the order they came: a session can send two at once, and an empty list must not overtake the full one.
+  let last = Promise.resolve();
+  const inOrder = (work) => (list) => {
+    const next = last.then(() => work(list));
+    last = next.catch(() => {});
+    return next;
+  };
+
   return {
-    async report({ findings, other }) {
+    report: inOrder(async ({ findings, other }) => {
       const placed = [];
       for (const f of numbered(sorted(findings), 0, 'F')) {
         placed.push({ ...f, outside: await isOutside(projectPath, f.file) });
@@ -185,15 +202,17 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
       if (!run) return gone;
       if (run.accepted) return { ok: false, text: 'The findings were handed over already. Use reportResult for what became of them.' };
       // A second list would replace the one the user is picking from, and forget which defects were recorded.
-      if (!['running', 'stopped'].includes(run.state)) return { ok: false, text: 'The findings were handed over already. The user decides now.' };
+      // An empty one takes nothing away: the user sees "nothing to do" until the real list comes.
+      const empty = run.state === 'reported' && !run.findings.length && !run.other.length && findings.length + other.length > 0;
+      if (!empty && !['running', 'stopped'].includes(run.state)) return { ok: false, text: 'The findings were handed over already. The user decides now.' };
       const loadedBy = (f) => (run.loaders || []).filter((c) => [f.file, ...f.files].some((name) => c.files.some((p) => sameSpelling(path.resolve(projectPath, name), path.resolve(projectPath, p))))).map((c) => c.key);
       save(owner, {
-        ...run, state: 'reported', loaders: undefined, findings: placed.map((f) => (run.loaders ? { ...f, loadedBy: loadedBy(f) } : f)),
+        ...run, state: 'reported', loaders: findings.length + other.length ? undefined : run.loaders, findings: placed.map((f) => (run.loaders ? { ...f, loadedBy: loadedBy(f) } : f)),
         other: defects({ ...run, other: [] }, other),
       });
       return { ok: true, text: `Taken: ${findings.length} finding(s). The user decides now. End your turn with one sentence.` };
-    },
-    async result({ results, files, other }) {
+    }),
+    result: inOrder(async ({ results, files, other }) => {
       const inside = [];
       for (const name of files) if (!await isOutside(projectPath, name)) inside.push(name);
       const run = own();
@@ -214,13 +233,13 @@ function forSession({ tag, projectPath, sessionId, isNew }) {
       if (now && now.state === 'done') save(owner, { ...now, after });
       const grown = after.filter((a) => run.before.some((b) => b.key === a.key && a.always > b.always));
       return { ok: true, text: grown.length ? 'Taken. The text that loads in every session is larger than before; say so to the user.' : 'Taken. End your turn with one sentence.' };
-    },
+    }),
     release() { live.delete(tag); },
   };
 }
 
 /** The turn edges of every driven session (agent-rpc). A check that ends its turn without its report has stopped. */
-function track({ edge, handle }) {
+function track({ edge, handle, quiet }) {
   const rec = live.get(handle.tag);
   if (!rec) return;
   const run = rec.own();
@@ -228,6 +247,8 @@ function track({ edge, handle }) {
   if (edge === 'start') { if (run) setImmediate(() => ctx.notifyChanged(rec.owner)); return; }
   if (edge === 'busy') {
     rec.busy = true;
+    if (!quiet) rec.busyAt = Date.now(); // it marks the question a reply belongs to, and a maintenance turn asks none
+    rec.held = null;
     // The user answered, and the session goes on with the accepted points.
     if (run && run.state === 'waiting') { ctx.agentRpc.observe(run.sessionId, rec.observer); save(rec.owner, { ...run, state: 'applying' }); }
     return;
@@ -235,10 +256,12 @@ function track({ edge, handle }) {
   if (edge !== 'exit' && !(edge === 'idle' && rec.busy)) return;
   rec.busy = false;
   if (edge === 'exit') wrapUp(rec);
+  if (rec.filing) { rec.filing = edge === 'exit' ? 0 : rec.filing - 1; if (!rec.filing) ctx.notifyChanged(rec.owner); }
   // The end of the turn that was still going on when the accepted findings were sent; theirs comes next.
   if (edge === 'idle' && rec.skip) { rec.skip = false; return; }
-  const waits = !!run && edge === 'idle' && run.state === 'applying' && run.mode === 'ask-each';
+  const waits = !!run && edge === 'idle' && run.state === 'applying' && run.mode === 'ask-each' && !rec.stopping;
   if (!waits) wrapUp(rec);
+  rec.stopping = false;
   if (!run) { leave(rec, edge === 'exit'); return; }
   if (UNDER_WAY.includes(run.state)) {
     if (waits) ctx.agentRpc.observe(run.sessionId, null);
@@ -334,7 +357,10 @@ async function hand(run, kind, text, rec = null) {
   if (!mode.ok) return { ok: false, reason: mode.error || 'The session could not be switched out of its read-only mode.' };
   if (rec) rec.applying = true; // from here on there is a mode to go back from (`leave`)
   const sent = await ctx.agentRpc.sendTurn(run.sessionId, { text });
-  return sent.ok ? { ok: true } : { ok: false, reason: sent.error || 'The session did not take the prompt.' };
+  if (!sent.ok) return { ok: false, reason: sent.error || 'The session did not take the prompt.' };
+  const to = recOf(run);
+  if (to) to.held = sent.held || null; // it waits behind a turn that is still going on
+  return { ok: true };
 }
 
 /** Apply what the user accepted: `{ ids, answers: { id: text }, mode }`. */
@@ -404,9 +430,13 @@ async function record(projectPath, ids) {
     if (now && now.at === run.at) save(owner, { ...now, other: now.other.map((o) => (picked.some((p) => p.id === o.id) ? { ...o, recorded } : o)) });
   };
   // Marked first: a second click, or the recording chosen before the start, must not send them again meanwhile.
+  const rec = recOf(run);
+  if (rec) { rec.filing = rec.busy ? 2 : 1; rec.filed = picked.map((o) => o.id); } // turns until it is over: one may still be ending
   mark(true);
   let res = null;
-  try { res = await hand(run, 'recordMode', recordPrompt(picked, run.choice.form)); } finally { if (!res || !res.ok) mark(false); }
+  try { res = await hand(run, 'recordMode', recordPrompt(picked, run.choice.form)); } finally {
+    if (!res || !res.ok) { if (rec) rec.filing = 0; mark(false); }
+  }
   return res;
 }
 
@@ -414,7 +444,7 @@ async function record(projectPath, ids) {
 function settled(projectPath) {
   const owner = ownerOf(projectPath);
   const run = lastRun(owner);
-  if (!run) return { reason: 'There is no check to take back.' };
+  if (!run) return { reason: 'There is no result any more.' };
   const busy = UNDER_WAY.includes(run.state) || noting.has(owner) || [...live.values()].some((rec) => rec.owner === owner && (rec.copying || (rec.copied && rec.copied.at === run.at)));
   return busy ? { reason: 'Wait until the session has finished, or end it.' } : { run, of: { owner, at: run.at } };
 }
@@ -453,6 +483,113 @@ async function takeBack(projectPath, choice) {
   return res;
 }
 
+/** The run the session works on right now and what the runtime says about it, or null. */
+function atWork(projectPath) {
+  const run = lastRun(ownerOf(projectPath));
+  const rec = run && (UNDER_WAY.includes(run.state) || run.filing) ? recOf(run) : null;
+  const now = rec && ctx.agentRpc.activityOf(run.sessionId);
+  return now ? { run, rec, now } : null;
+}
+
+// What the approval card on the page draws: what every approval carries, what some do, and the call's input, which the session's own view has from its log.
+const ASK_FIELDS = [...APPROVAL_ASK_KEYS, 'reason', 'sessionLabel', 'projectLabel', 'projectNote', 'input'];
+
+/**
+ * What the session does right now, for the page: `{ waits, ask, question, said, since, text }`, null when it does nothing for this check.
+ * `ask` is a permission the page can answer itself, by its id alone when it is `known` there already; `question` names any other one.
+ * `said` is the session's own text where its turn ended with a question to the user, `turn` which turn that was.
+ */
+function activity(projectPath, known) {
+  const at = atWork(projectPath);
+  if (!at) return { ok: true, activity: null };
+  const { run, rec, now } = at;
+  const [open] = now.asks;
+  const ask = !open || open.kind !== 'approval' ? null : open.id === known ? { id: open.id } : Object.fromEntries(ASK_FIELDS.map((key) => [key, open[key]]));
+  const [target] = ctx.targets();
+  let last = null;
+  for (let i = now.entries.length - 1; i >= 0 && !last && target; i--) last = target.doing(now.entries[i]);
+  const file = last && last.file ? shownFile(last.file, projectPath) : '';
+  return { ok: true, activity: { waits: !!open, ask, question: open && !ask ? 'It has a question for you.' : '', said: run.state === 'waiting' ? cut(String(now.said || '')) : '', turn: rec.busyAt, since: rec.busy ? rec.busyAt : 0, text: last ? [last.text, file].filter(Boolean).join(' ') : '' } };
+}
+
+const MAX_SAID = 8000;
+const cut = (text) => (text.length > MAX_SAID ? `${text.slice(0, MAX_SAID)}…\n\nThe rest stands in the session.` : text);
+
+/** A file as the page names it: from the project on, and one elsewhere by its name only. */
+function shownFile(file, projectPath) {
+  const rel = path.relative(projectPath, path.resolve(projectPath, file));
+  return rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel.replace(/\\/g, '/') : path.basename(file);
+}
+
+/**
+ * The user's answer from the page: `{ id, value }` to a permission the session asks for, one of those it offers, or `{ text, to }` where its turn `to`
+ * ended with a question.
+ */
+async function answer(projectPath, given) {
+  const at = atWork(projectPath);
+  const { id, value, text, to } = given && typeof given === 'object' ? given : {};
+  const gone = { ok: false, reason: 'The session does not wait for this any more.' };
+  if (!at) return gone;
+  if (typeof text === 'string') {
+    if (at.run.state !== 'waiting' || to !== at.rec.busyAt) return gone;
+    if (!text.trim()) return { ok: false, reason: 'Write an answer first.' };
+    // The session would take these for a command of the user's, not for an answer.
+    if (/^\s*[!/]/.test(text)) return { ok: false, reason: 'An answer cannot start with ! or /. Give a command in the session.' };
+    const sent = await ctx.agentRpc.sendTurn(at.run.sessionId, { text });
+    return sent.ok ? { ok: true } : { ok: false, reason: sent.error || 'The session did not take the answer.' };
+  }
+  const ask = at.now.asks.find((a) => a.id === id && a.kind === 'approval');
+  if (!ask || !Object.values(ask.answers || {}).includes(value)) return gone;
+  const res = await ctx.agentRpc.answerAsk(at.run.sessionId, id, { value });
+  return res.ok ? { ok: true } : { ok: false, reason: res.error || 'The answer did not reach the session.' };
+}
+
+/** End what the session does for this check. What it changed so far is noted like after any other end (`track`). */
+async function stop(projectPath) {
+  const owner = ownerOf(projectPath);
+  const run = lastRun(owner);
+  const rec = run && (UNDER_WAY.includes(run.state) || run.filing) ? recOf(run) : null;
+  if (!rec) return { ok: false, reason: 'The session is not working on this check.' };
+  if (run.state === 'waiting') {
+    // Its turn is over already: only the run waits.
+    wrapUp(rec);
+    leave(rec);
+    save(owner, { ...stored(owner), state: 'stopped' });
+    return { ok: true };
+  }
+  const filed = rec.filing ? rec.filed : [];
+  if (!rec.busy || rec.skip || rec.filing > 1) {
+    // The check's own turn has not begun. A prompt that still waits is taken back; the turn before it is not the check's to end.
+    const taken = rec.held ? ctx.agentRpc.dropHeld(run.sessionId, rec.held) : { ok: false };
+    if (!taken.ok) return { ok: false, reason: 'The session is between two turns. Try again in a moment.' };
+    Object.assign(rec, { held: null, skip: false, filing: 0 });
+    if (run.state === 'applying') {
+      wrapUp(rec, { unsent: true });
+      leave(rec);
+      save(owner, { ...stored(owner), state: 'stopped' });
+    }
+  } else {
+    rec.stopping = true; // the end of this turn is the end, not a pause between two points
+    let res = null;
+    try { res = await ctx.agentRpc.abortTurn(run.sessionId); } finally { if (!res || !res.ok || !rec.busy) rec.stopping = false; }
+    if (!res.ok) return { ok: false, reason: res.error || 'The session did not stop.' };
+  }
+  const now = stored(owner);
+  // Whether an issue was filed before the stop is not known: offered again, not filed again by itself. The prompt has it look for one first.
+  if (filed.length && now && now.at === run.at) save(owner, { ...now, other: now.other.map((o) => (filed.includes(o.id) ? { ...o, recorded: false, left: true } : o)) });
+  return { ok: true };
+}
+
+/** Forget the last run: its findings, its defects and the way to take its changes back. The files stay as they are, and so does the choice. */
+async function discard(projectPath) {
+  const { run, of, reason } = settled(projectPath);
+  if (!of) return { ok: false, reason };
+  if (run.filing) return { ok: false, reason: 'Wait until the session has filed the defects, or stop it.' };
+  save(of.owner, { choice: run.choice });
+  await changes.drop(of);
+  return { ok: true };
+}
+
 function registerIpc(ipcMain) {
   const on = (channel, fn, failure) => ipcMain.handle(channel, async (_e, projectPath, arg) => {
     try { return await fn(projectPath, arg); } catch (err) { return { ok: false, reason: readableError(err, failure, ctx && ctx.log) }; }
@@ -463,7 +600,11 @@ function registerIpc(ipcMain) {
   on('project-check-changes', changesOf, 'The changes could not be read.');
   on('project-check-diff', changeDiff, 'The change could not be shown.');
   on('project-check-take', takeBack, 'The files could not be put back.');
+  on('project-check-activity', activity, 'What the session does could not be read.');
+  on('project-check-answer', answer, 'The answer did not reach the session.');
+  on('project-check-stop', stop, 'The session could not be stopped.');
+  on('project-check-discard', discard, 'The result could not be discarded.');
   on('project-check-record', record, 'The defects could not be recorded.');
 }
 
-module.exports = { init, registerIpc, stateOf, prepare, isCheck, forSession, track, apply, record, changesOf, changeDiff, takeBack };
+module.exports = { init, registerIpc, stateOf, prepare, isCheck, forSession, track, apply, record, changesOf, changeDiff, takeBack, discard, activity, answer, stop, ASK_FIELDS };

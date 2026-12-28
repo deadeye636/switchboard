@@ -245,6 +245,9 @@ const list = (run) => inTurn(run, async (dir) => {
   return { finished: true, mark, files, lost: manifest.lost.map((f) => nameOf(f, manifest.projectPath)) };
 });
 
+/** The run is discarded, and with it the way back. */
+const drop = (run) => inTurn(run, remove);
+
 async function bytesOf(dir, state) {
   if (state === 'missing') return null;
   const bytes = await fs.promises.readFile(path.join(dir, `${state}.bin`));
@@ -302,4 +305,4 @@ const take = (run, { ids = null, back = true, token = null } = {}) => inTurn(run
   return { ok: true, files: files.length };
 });
 
-module.exports = { init, begin, finish, list, diff, take, throughLink, sweep, KEEP_MS, DIR_NAME };
+module.exports = { init, begin, finish, list, diff, take, drop, throughLink, sweep, KEEP_MS, DIR_NAME };

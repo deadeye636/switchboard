@@ -130,23 +130,35 @@ A defect is `severe` (a wrong figure, lost or leaked data, a security hole), `me
 shows its card. A run from before the switch keeps its old choice until the next start.
 
 **The choice is the measure for the project's own rules.** A project may have a rule that every defect becomes an issue, and its owner may want that. The first prompt recommended the opposite, and a run
-on this repository duly proposed to abolish such a rule. The prompt now names the user's choice as settled: a rule that agrees is no finding, one that says the opposite is.
+on this repository duly proposed to abolish such a rule. The prompt now names the user's choice as settled: a rule that has issues filed is no finding, in whatever number or form; one that forbids filing them is.
 
 Nothing is repaired in passing. Before it files one, the session checks it in the code again and leaves out what is no defect or is intended. The project's own tracker and its rules apply.
 
 **Findings arrive through a tool.** Only this session gets the group `check` (`src/servers/check-tools.js`): `reportFindings` and `reportResult`. It gets no other tool group of the app, whatever the switches say (#970): with browser, SSH or task tools on for every backend, a check would no longer only read. An older check that a newer one replaced is an ordinary session again when it is resumed. A finding
 without title, file, problem, proposal, `effort`, `gain` or `helps` is refused in a sentence. What would have to
 change outside the project (`byHand`) is shown for the user and kept out of the work. `files` names every other file the change edits; the page shows them, and one outside the project is refused.
-The list is taken once: a second one would replace what the user is picking from. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
+The list is taken once: a second one would replace what the user is picking from. Calls are taken in the order they came, and only a wholly empty list gives way to a later one: a session sent the full list and an empty one at once, and the empty one won. A question needs a recommendation. Both carry `readOnlyHint`, and in plan mode Claude calls them without asking.
 
 **Sorted by what it brings.** The session says for each finding how much (`gain`: high, medium, low) and by what (`helps`: prevents mistakes, faster work, less text), and whether the change is small or large
 (`effort`). The app sorts and groups by that before it gives out the numbers, so they follow the page: quick and worth it (ticked), worth it but larger (not ticked), can wait (low gain, folded, not ticked).
 There is no score: a number would claim a precision the judgement does not have.
 
 **The page** (`src/renderer/views/project-check-run.js`) has one line per finding: the title, the gain, the area, the file and what it saves. The rest opens below it, and a ticked finding with a question starts open.
-What lies outside the project stands apart. Above them is the size of the text in every session, with the part the ticked findings take off (the session's own estimates), for the CLI that loads the files the findings are about;
-the way to apply stays at the lower edge while the list scrolls. The page's head says where the check stands: measured, checked, picked, applied. While there is nothing to decide, this half stands
-below the totals, otherwise above them. After applying, the lines carry the results, and where the size changed the app's own figures stand above them, before and after. A run from before there were titles shows the first sentence of its problem.
+What lies outside the project stands apart; when every finding does, there is nothing to pick and the page says so. The way to apply stays at the lower edge while the list scrolls.
+The page's head says where the check stands. A step is named for what is still to do, what happens now or what is done (Pick, Your pick, Picked), because "Picked" on the step that waits for the user read as stuck.
+After applying, the lines carry the results. A run from before there were titles shows the first sentence of its problem.
+
+**The parts keep one order** in every state (owner, 2026-12-28; before that the token figures changed places with the findings): the token figures of each CLI, then the step the user is at (the start form, the findings, or the
+result), then what was measured, then the form for another run. The token cards say themselves what the ticked findings would take off, by the session's own estimates, and after applying the app's own figures before
+and after. Once there is a run to read they are flatter.
+
+**While the session works the page shows it**: a turning sign beside the sentence and at the step, how long the turn has run, and what the session is doing ("Reading docs/a.md"). The words come from the backend
+(`doing` in its `checkProfile`), which reads the entries of the running turn (`activityOf` in `src/app/agent-rpc.js`); a command shows by its description, never by its text. The page asks once a second and only while it is in view.
+A session that waits for the user says so instead, and nothing turns. The user answers on the page (owner, 2026-12-28: a question that showed only in the session's own tab was missed): a permission shows as the same card the
+session has (`src/renderer/session/approval-card.js`), with the command or the change and the same answers; where the session's turn ended with a question, its words stand there with a field for the answer. A form of questions or a plan
+is answered in the session, and the page leads there. The prompts tell the session to read and
+search with its file tools, because every command stops the work for an approval. Filing defects is shown like the rest. "Stop" ends the turn: what was changed until then is listed and can be taken back, and defects whose filing was cut off are
+offered again but not filed again by themselves, because the app does not know which issue already exists.
 
 **Without a backend that can run it** the page names the one that could (`checkTargetsOff`), says which switch is off or, in the backend's own words, why its CLI cannot be used, and opens the backend settings. It follows a settings change by itself.
 
@@ -183,6 +195,7 @@ known to be new because the folders around the copied files were listed. A file 
 - The copies lie in `check-changes/` in the data folder, those of the last applying per project. Older than 30 days they go at the next start or the next applying. A new check replaces the result, and with it the way back; the page says so.
 
 **What is kept** is the last run of a project, as the settings row `projectCheck:<owner>` (`src/app/check-run.js`). There is no history and no comparison of runs.
+The user can discard it, after a question that names what is lost: the findings, defects that were not filed and the way to take changes back. The files stay, and what was chosen for the check is kept for the next one.
 A session that ends its turn without its report, or whose app was closed, leaves a stopped run; a late report still counts. Asked before each point, the session ends its turn with
 a question: the run then waits, and nothing is answered for the user meanwhile.
 

@@ -259,6 +259,7 @@ const ALLOWED_BINDINGS = {
   'src/renderer/session/composer-completion.js': [],
   'src/renderer/session/composer-actions.js': [],
   'src/renderer/session/shell-line-status.js': [],
+  'src/renderer/session/approval-card.js': [],
   'src/renderer/session/branch-tree-dialog.js': [],
   'src/renderer/session/file-restore.js': [],
   'src/renderer/session/servers-dialog.js': [],
