@@ -140,7 +140,7 @@ const { isUsersPrompt, shellPreface, shellPrefaceBlocks, shellOutputText } = req
 // Claude's injected lines as neutral entries — one copy, shared with the history viewer (#705).
 const {
   plainUserText, subagentIdOf, kindOfTool, isTaskNotification, taskNoticeEntry, isPeerMessage, peerReportEntry, displayedLine,
-  localCommandEntry, taskOutputFileOf, questionAnswerEntry, noteReadCalls, stampDocuments,
+  localCommandEntry, taskOutputFileOf, questionAnswerEntry, noteReadCalls, stampDocuments, isNoResponseLine,
 } = require('../claude/transcript-view');
 
 // The answers an approval card offers. "For this session" only where the CLI suggested something for the
@@ -604,6 +604,7 @@ function createDecoder() {
     if (partial) { partial = partial.map(() => undefined); ops.push({ op: 'partial', entry: null }); }
     skillResults = [];
     summaryNext = false;
+    if (isNoResponseLine(msg)) return ops;   // as in `conversationEntries` (#987)
     noteReadCalls(msg, readCalls);
     const entry = entryOf(msg);
     // A failed model call is drawn like a reply but is not one: marked, so `assistantTextOf` does not hand its
@@ -1682,6 +1683,7 @@ function conversationEntries(lines) {
     }
     if (!line || (line.type !== 'user' && line.type !== 'assistant')) continue;
     if (line.isSidechain || line.isMeta || !line.message || typeof line.uuid !== 'string') continue;
+    if (isNoResponseLine(line)) continue;   // the CLI's own line on a resume, not a reply (#987)
     // A prompt carrying shell lines (point 14): each line as the entry the view drew when it ran, under a key of
     // its own, then the prompt under the line's uuid — the key its live replay was drawn under.
     const preface = line.type === 'user' ? shellPreface(line.message.content) : null;

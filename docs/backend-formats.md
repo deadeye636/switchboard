@@ -1617,7 +1617,13 @@ what a level the model does not list does (the last bullet but one); everything 
   `toolCallEnded: "end_unknown"` and `sourceToolAssistantUUID`; then an assistant line with `model: "<synthetic>"` and
   the text "No response requested.". The `-p` stream of the resume carries neither. The reader takes the first for
   what it is, a tool result: not the title, not the first prompt, not a user turn (`isToolResultOnly`); the GUI's
-  reopen draws it as the interrupted call's result. `test/claude-interrupted-resume.test.js` pins that shape.
+  reopen draws it as the interrupted call's result. The second is not a reply of the model's: the GUI's reopen leaves
+  it out (`isNoResponseLine`, #987; the live decoder would too), and the history viewer, which shows the whole file,
+  keeps it. It is told by the model name and the exact text together, because a local command's output and a failed call
+  are `<synthetic>` too. In stored transcripts (2.1.330 to 2.1.358) the same line also follows the
+  "[Request interrupted by user…]" line and an ordinary tool result, so a killed call is not a condition for it. What
+  the stream carries in those two cases is not measured.
+  `test/claude-interrupted-resume.test.js` pins both shapes.
 - **A level the model does not take is not refused, by either CLI.** Claude: `--model claude-haiku-4-5-20251001
   --effort high` started, `get_settings` answered `effortLevel: high`, and the turn ran on that model and succeeded.
   Codex: `-m gpt-5.6-luna -c model_reasoning_effort=ultra` (the catalog lists `max` as luna's highest) ran the turn

@@ -201,6 +201,17 @@ function displayedLine(line) {
   return { ...line, message: { ...line.message, content: output } };
 }
 
+// The line Claude writes into the transcript when it resumes a session whose last turn was stopped or killed (#987):
+// an assistant line no model wrote, so the conversation view leaves it out, live and reopened. The measured stream did
+// not carry it (2.1.352, a killed call). The model name alone does not tell it: a local command's output
+// (`localCommandEntry`) and a failed call carry it too.
+const NO_RESPONSE_TEXT = 'No response requested.';
+function isNoResponseLine(line) {
+  if (!line || line.type !== 'assistant' || !line.message || line.message.model !== '<synthetic>') return false;
+  const content = line.message.content;
+  return Array.isArray(content) && content.length === 1 && !!content[0] && content[0].type === 'text' && content[0].text === NO_RESPONSE_TEXT;
+}
+
 // A `Read` that names a file (#755): which file each call read, and whether it asked for pages. Claude's result
 // never names its path (measured), so the call is the only source. `noteReadCalls` is fed every assistant line
 // before the results are stamped, by the history viewer, the live decoder and the attach alike.
@@ -368,6 +379,7 @@ module.exports = {
   peerReportEntry,
   questionAnswerEntry,
   displayedLine,
+  isNoResponseLine,
   noteReadCalls,
   stampDocuments,
   localCommandEntry,

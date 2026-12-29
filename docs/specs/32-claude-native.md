@@ -248,7 +248,8 @@ this decoder into `src/backends/claude/transcript-view.js`, where Claude's forma
 claude-native imports them. Claude's descriptor answers `normalizeTranscriptEntries` with them, the hook
 Pi's `transcript-view.js` answers for Pi, and templates and claude-native inherit it. So a Claude session's
 history shows those lines as the conversation view does. Everything else in the file stays in the history
-viewer, bookkeeping included.
+viewer, bookkeeping included. That covers the "No response requested." line Claude writes on some resumes: the
+conversation view leaves it out, because it is not a reply, and the history viewer keeps it (#987).
 
 In the history viewer, a notice's Open goes to the subagent's row, or else to the call that started it. A
 notice read from history carries `historic` and offers no Output, because no running session is there to
