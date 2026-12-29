@@ -15,6 +15,7 @@ const fs = require('fs');
 const { resolveWorktreePath } = require('../session/derive-project-path');
 const { encodeProjectPath } = require('../session/encode-project-path');
 const { createFullReadGate } = require('./turn-text');
+const { sameFile } = require('./file-stamp');
 
 // The same retained-parse-state memo, for the Axis-B file backends (#194). Their generic scan/watcher
 // flush used to full-parse every CHANGED file. Keyed by file path → the backend's opaque `parseState`;
@@ -92,15 +93,19 @@ function parseBackendSessions(b, { handles, cachedByFile, cachedById, force = fa
     if (!isFile && !isDb) continue;
     reply.scanned++;
 
-    // The change gate. For a FILE store the mtime is the marker; for a DB store there is no file per
+    // The change gate. For a FILE store the mtime and the size are the marker; for a DB store there is no file per
     // session, so the backend supplies its own marker on the handle.
     let changeKey;
+    let fileSize = null;
     let hit;
     if (isFile) {
       seenFiles.add(h.path);
-      try { changeKey = fs.statSync(h.path).mtime.toISOString(); } catch { continue; }
+      let stat;
+      try { stat = fs.statSync(h.path); } catch { continue; }
+      changeKey = stat.mtime.toISOString();
+      fileSize = stat.size;
       hit = cachedByFile.get(h.path);
-      if (!force && hit && hit.modified === changeKey && parserCurrent(hit)) {
+      if (!force && hit && sameFile(hit, stat) && parserCurrent(hit)) {
         seenIds.add(hit.sessionId);
         // A SKIPPED session is a persisted one: its row is right there, carrying the authoritative
         // backendId. Only the upsert path used to say so (#155), so the overlay entry lived forever.
@@ -190,6 +195,7 @@ function parseBackendSessions(b, { handles, cachedByFile, cachedById, force = fa
     if (isFile) {
       row.filePath = h.path;                       // nothing to reconstruct it from — store it (v11)
       row.modified = changeKey;                    // keep the cache's change gate meaningful
+      row.fileSize = fileSize;
     } else {
       // A db-store session has no file. `filePath` stays null (resolveRowFilePath must tolerate that)
       // and the change gate rides on the backend's own marker instead.

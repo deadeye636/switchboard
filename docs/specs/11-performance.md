@@ -436,7 +436,7 @@ Three things on our side of that fence:
   `.jsonl` mtime with the stamp, and a running CLI moves that file every few seconds, so every cold start
   re-parsed the whole project folder around it. A cleared folder (stamped, at least one row, every Claude
   row at the current parser version) is now left out of the cold scan whatever its mtime and handed to the
-  incremental reconcile, which reuses a row whose file mtime and parser version match and reads only the
+  incremental reconcile, which reuses a row whose file mtime, file size (#969) and parser version match and reads only the
   changed files. The cold scan writes nothing for a skipped folder, its stamp included, so the reconcile's
   own gate still trips on a folder that moved and the stamp advances only by whoever really read the files.
   `app/lifecycle.js` queues the reconcile itself (`queueIndexSweep`) as soon as the cold scan has settled,

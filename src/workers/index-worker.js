@@ -112,7 +112,7 @@ function sweepClaude({ roots, folderMeta, removedSet, snapshot, force, recheck }
         isRemoved = removed.has(projectPath);
         if (!isRemoved) {
           for (const row of byFolder[folder] || []) {
-            const entry = { modified: row.modified, filePath: row.filePath, parserVersion: row.parserVersion };
+            const entry = { modified: row.modified, fileSize: row.fileSize, filePath: row.filePath, parserVersion: row.parserVersion };
             cachedMap.set(row.sessionId, entry);
             cachedByFilePath.set(entry.filePath, { dbId: row.sessionId, entry });
           }

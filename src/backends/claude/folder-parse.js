@@ -21,6 +21,7 @@ const { getFolderIndexMtimeMs } = require('../../index/folder-index-state');
 // session-reader module for the reconcile characterization tests — store-indexer used to route these
 // through the `claude` descriptor, which was the mock seam; the leaf goes direct-to-reader (F1), so the
 // seam is the reader module itself. PARSER_SCHEMA_VERSION is a constant, captured once.
+const { sameFile } = require('../file-stamp');
 const sessionReader = require('./session-reader');
 const { createFullReadGate } = require('../turn-text');
 const CLAUDE_PARSER_VERSION = sessionReader.PARSER_SCHEMA_VERSION;
@@ -156,8 +157,8 @@ function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, c
   for (const { filePath, parentSessionId } of sessionReader.enumerateSessionFiles(folderPath)) {
     // We need the DB sessionId to look up the cache, but we don't know it until after the read — for
     // subagents it's sub:<parent>:<agentId>. Use the file path to find a matching cached entry instead.
-    let fileMtime;
-    try { fileMtime = fs.statSync(filePath).mtime.toISOString(); } catch { continue; }
+    let stat;
+    try { stat = fs.statSync(filePath); } catch { continue; }
     reply.seenFiles.push(filePath);
 
     const cachedHit = cachedByFilePath.get(filePath) || null;
@@ -168,7 +169,7 @@ function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, c
 
     // The staleness gate. An unchanged file is skipped — UNLESS the parser that wrote the cached row is
     // not the parser that would read it now (#152). A parser change does not touch the file's mtime.
-    if (cachedEntry && cachedEntry.modified === fileMtime && cachedEntry.parserVersion === CLAUDE_PARSER_VERSION) {
+    if (cachedEntry && sameFile(cachedEntry, stat) && cachedEntry.parserVersion === CLAUDE_PARSER_VERSION) {
       continue; // unchanged, and read by the parser we still have
     }
 

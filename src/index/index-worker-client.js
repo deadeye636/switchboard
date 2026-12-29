@@ -248,7 +248,7 @@ function buildSnapshot(roster) {
   const wantClaude = roster.claudeEnabled !== false;
 
   // Claude scope: grouped by folder, filePath RESOLVED exactly as refreshFolder's snapshot does.
-  const claudeByFolder = {};              // folder -> [{sessionId, modified, filePath, parserVersion}]
+  const claudeByFolder = {};              // folder -> [{sessionId, modified, fileSize, filePath, parserVersion}]
   const retainedClaude = new Map();       // folder -> Map(sessionId -> {modified, filePath, parserVersion})
   // Axis-B: the per-backend cached rows, kept whole (applyBackendReply needs row.filePath/sessionId).
   const backendRows = {};                 // backendId -> [row]
@@ -263,7 +263,7 @@ function buildSnapshot(roster) {
     if (!wantClaude) continue;   // scoped reconcile: Claude is not swept, so its rows are neither gathered nor cloned
     // Claude-scope row.
     const filePath = storeIndexer.resolveRowFilePath(row);
-    const entry = { sessionId: row.sessionId, modified: row.modified, filePath, parserVersion: row.parserVersion };
+    const entry = { sessionId: row.sessionId, modified: row.modified, fileSize: row.fileSize, filePath, parserVersion: row.parserVersion };
     (claudeByFolder[row.folder] = claudeByFolder[row.folder] || []).push(entry);
     let m = retainedClaude.get(row.folder);
     if (!m) { m = new Map(); retainedClaude.set(row.folder, m); }

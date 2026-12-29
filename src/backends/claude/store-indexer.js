@@ -180,7 +180,7 @@ function refreshFolder(folder, opts = {}) {
   // #167 removed gate. Both are DB reads (getFolderMeta / getProjectMeta), so they run HERE, not in the
   // loop; the derived projectPath + removed flag are fed in.
   let projectPath = null, removed = false;
-  const cachedMap = new Map();          // DB sessionId -> { modified, filePath, parserVersion }
+  const cachedMap = new Map();          // DB sessionId -> { modified, fileSize, filePath, parserVersion }
   const cachedByFilePath = new Map();   // filePath -> { dbId, entry } (reverse map for the per-file loop)
   if (exists) {
     projectPath = folderProjectPath(folder, folderPath);
@@ -193,6 +193,7 @@ function refreshFolder(folder, opts = {}) {
         for (const row of getCachedByFolder(folder, scope)) {
           const entry = {
             modified: row.modified,
+            fileSize: row.fileSize,
             filePath: resolveRowFilePath(row),
             parserVersion: row.parserVersion,   // #152 — the skip gate needs it, not just the mtime
           };
@@ -441,7 +442,7 @@ function noteRemovedSighting(projectPath, filePath, folderPath) {
 // folder with the newest mtime incl. every file, while the one-file parse reads only the live file — so the
 // stamp would jump past the offline change and the reconcile's gate would skip the folder for good. While a
 // folder is handed over, the watcher lane therefore leaves its stamp alone (it still parses and applies its one
-// file; the reconcile reuses that row, its mtime matches). Cost of a folder staying pending: a few extra
+// file; the reconcile reuses that row, its mtime and size match). Cost of a folder staying pending: a few extra
 // cheap reconcile trips, never a lost change.
 //
 // Three more come in here since #951, for the same reason, a live append of a NEIGHBOUR would stamp over what is missing:
@@ -580,7 +581,7 @@ function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, remo
  * folder whose newest `.jsonl` had not moved past the stamp, and a live session moves exactly that file
  * every few seconds, so one running CLI made every cold start re-parse its whole project folder. A cleared
  * folder is now left out of the cold scan whatever its mtime and handed to the incremental reconcile
- * (index-worker `runClaudeReconcile` -> `parseClaudeFolder`), which reuses a row whose mtime and parser
+ * (index-worker `runClaudeReconcile` -> `parseClaudeFolder`), which reuses a row whose mtime, size and parser
  * version match and reads only the files that changed. Two things make that hand-over safe:
  *
  *   - the cold scan writes NOTHING for a skipped folder, the stamp included, so the reconcile's own gate

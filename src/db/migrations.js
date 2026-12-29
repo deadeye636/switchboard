@@ -725,6 +725,12 @@ const migrations = [
   (db) => {
     try { db.exec('ALTER TABLE session_cache ADD COLUMN lastInputAt TEXT'); } catch {}
   },
+  // The transcript's size when the row was read (#969), beside `modified`: two writes can carry the same time, and then only the size
+  // tells that the file has grown. NULL = not known (a row from before this column, a store without files), and the time alone decides.
+  // Nothing is backfilled and no parser is bumped: reading every session again would only fill in what the next change does anyway.
+  (db) => {
+    try { db.exec('ALTER TABLE session_cache ADD COLUMN fileSize INTEGER'); } catch {}
+  },
 ];
 
 /**

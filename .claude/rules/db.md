@@ -193,6 +193,9 @@ write left waiting is asked for by the store itself (`setLeftOverListener` -> `n
   worker's replies together. So **what was true in the last step may not be true in this one**: a deleted session or a removed project is
   asked for per row (`skip`), and a quit is asked for before every step. A caller that needs the result at once runs the same generator
   through `runNow` (`refreshFolder`).
+- **A file is unchanged only if its time AND its size are the row's** (`modified`, `fileSize`; `sameFile` in `src/backends/file-stamp.js`, #969).
+  Two writes can carry one time: within a millisecond, or on a file system with coarse times. A row without a size goes by the time alone.
+  The gate before it, a folder's stamp, knows the time only: it is the watcher's own read and `lookAgain` that cover a write it cannot see.
 - **A folder is stamped at the very end**, and while its rows are being written the watcher lane may not stamp it (`applying` in the Claude
   indexer, counted). A quit in between leaves a folder that looks unread.
 - **"Look at this folder again" is `lookAgain`, never a stamp of 0 alone**: a neighbour's append stamps over it. It hands the folder over (`handedOver`)

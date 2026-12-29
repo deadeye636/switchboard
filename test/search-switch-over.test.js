@@ -356,6 +356,61 @@ test('M4: a known file that gives no session, or whose read failed, has its fold
   }
 });
 
+// #969: the row keeps the file's time in milliseconds, and some file systems count in seconds. Two writes with one time differ in size.
+/** Adds a line and gives the file back the time it had. */
+function appendInTheSameTick(file, line) {
+  const { atime, mtime } = fs.statSync(file);
+  fs.appendFileSync(file, `${line}\n`);
+  fs.utimesSync(file, atime, mtime);
+}
+
+test('a file that grew without its time moving is read, after a restart too', async () => {
+  const { m, one } = await neighbours();
+  // The watcher's read brings nothing, so only the sweep can find the line.
+  const noFileLane = () => client._setTransport((msg) => setImmediate(() => client._deliverReply(
+    msg.type === 'file' ? { type: 'reply', reqId: msg.reqId, kind: 'file', session: null } : handleReconcile(msg, msg.type))));
+  // A whole number of milliseconds, so that the time can be put back exactly.
+  fs.utimesSync(one, new Date(1767225600000), new Date(1767225600000));
+  noFileLane();
+  await m.append(one);
+  await m.sweep();
+  for (const [word, restart] of [['walrus', false], ['heron', true]]) {
+    const before = rowOf(uuid(1));
+    appendInTheSameTick(one, said(m.cwd, 'user', word));
+    client.postFile(m.folder, path.relative(m.store, one));
+    await m.settle();
+    if (restart) { m.launch(); noFileLane(); }
+    await m.sweep();
+    const after = rowOf(uuid(1));
+    assert.deepEqual([find(word), after.modified, after.fileSize], [[uuid(1)], before.modified, fs.statSync(one).size], word);
+    assert.ok(after.fileSize > before.fileSize);
+  }
+  await healthy();
+});
+
+test('the same in a store without folders; a row without a size goes by the time alone', async () => {
+  const m = machine({ enabled: { codex: true } });
+  const day = path.join(m.root, 'codex', 'sessions', '2026', '01', '01');
+  fs.mkdirSync(day, { recursive: true });
+  const file = path.join(day, `rollout-2026-01-01T10-00-00-${uuid(2)}.jsonl`);
+  const line = (type, payload) => j({ timestamp: '2026-01-01T10:00:00.000Z', type, payload });
+  const asked = (text) => line('response_item', { type: 'message', role: 'user', content: [{ type: 'input_text', text }] });
+  fs.writeFileSync(file, `${line('session_meta', { id: uuid(2), cwd: m.cwd })}\n${asked('start')}\n`);
+  fs.utimesSync(file, new Date(1767225600000), new Date(1767225600000));
+  const sweep = () => m.sweep({ backendIds: ['codex'] });
+  await sweep();
+  appendInTheSameTick(file, asked('walrus'));
+  await sweep();
+  assert.deepEqual([find('walrus'), rowOf(uuid(2)).fileSize], [[uuid(2)], fs.statSync(file).size]);
+  db.prepare('UPDATE session_cache SET fileSize = NULL').run();
+  appendInTheSameTick(file, asked('heron'));
+  await sweep();
+  assert.deepEqual([find('heron'), rowOf(uuid(2)).fileSize], [[], null], 'not read again only because the size is not known');
+  fs.utimesSync(file, new Date(1767225601000), new Date(1767225601000));
+  await sweep();
+  assert.deepEqual([find('heron'), rowOf(uuid(2)).fileSize], [[uuid(2)], fs.statSync(file).size]);
+});
+
 // ── What a request of several messages means ─────────────────────────────────────────────────────────────────────────
 
 /** Requests are only noted; the test answers them. */

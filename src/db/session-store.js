@@ -47,9 +47,10 @@ const stmts = {
       lastInputTokens, lastModel, lastModelSpec, lastProvider, contextWindowReported,
       transport,
       compactedSinceLastTurn, lastInputAt,
+      fileSize,
       parserVersion
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sessionId) DO UPDATE SET
       folder = excluded.folder, projectPath = excluded.projectPath,
       summary = excluded.summary, firstPrompt = excluded.firstPrompt,
@@ -97,6 +98,8 @@ const stmts = {
       compactedSinceLastTurn = excluded.compactedSinceLastTurn,
       -- NOT coalesced (#963): it is the time of the figure above and goes with it.
       lastInputAt = excluded.lastInputAt,
+      -- NOT coalesced (#969): it belongs to 'modified' and is only true together with it.
+      fileSize = excluded.fileSize,
       parserVersion = excluded.parserVersion
   `),
   // Record a /clear child's lineage the moment the live re-key resolves it (#193). Inserts a sparse row if
@@ -111,7 +114,7 @@ const stmts = {
       lineageKind = COALESCE(session_cache.lineageKind, excluded.lineageKind)
   `),
   cacheGetByParent: db.prepare('SELECT * FROM session_cache WHERE parentSessionId = ? ORDER BY created ASC'),
-  cacheGetByFolder: db.prepare('SELECT sessionId, modified, parentSessionId, agentId, backendId, filePath, changeMarker, parserVersion FROM session_cache WHERE folder = ?'),
+  cacheGetByFolder: db.prepare('SELECT sessionId, modified, parentSessionId, agentId, backendId, filePath, changeMarker, parserVersion, fileSize FROM session_cache WHERE folder = ?'),
   // parentSessionId + agentId ride along because Claude's rows carry no `filePath`: their transcript is
   // reconstructed from folder + session id, and a SUBAGENT's file sits under the parent's directory.
   // Without these two columns every subagent transcript resolved to a path that does not exist, so the
@@ -282,6 +285,8 @@ const upsertCachedSessionsBatch = db.transaction((sessions) => {
       s.compactedSinceLastTurn ? 1 : 0,
       // #963 — when that usage record was written.
       s.lastInputAt || null,
+      // #969 — the file's size at that read; null for a store without files.
+      Number.isFinite(s.fileSize) ? s.fileSize : null,
       // v14 (#152) — which parser wrote this row. The scan compares it to the parser that would read
       // it now, so a bumped parser re-reads its own sessions instead of leaving stale metrics behind.
       s.parserVersion == null ? null : Number(s.parserVersion)
@@ -340,7 +345,7 @@ function setSessionLineage(sessionId, folder, parentId, kind = 'clear') {
 function getCachedByFolder(folder, scope) {
   if (!scope) return normalizeCacheRows(stmts.cacheGetByFolder.all(folder));
   const c = backendScopeClause(scope);
-  const sql = 'SELECT sessionId, modified, parentSessionId, agentId, backendId, filePath, changeMarker, parserVersion'
+  const sql = 'SELECT sessionId, modified, parentSessionId, agentId, backendId, filePath, changeMarker, parserVersion, fileSize'
     + ' FROM session_cache WHERE folder = ?' + c.sql;
   return normalizeCacheRows(prepScoped(sql).all(folder, ...c.params));
 }

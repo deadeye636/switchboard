@@ -29,7 +29,7 @@ const messageOf = (entry, opts) => (_messageOf ||= require('./turn-digest').mess
 //   v6: a session that OPENED with a slash command is no longer titled after it (#229) — the summary is
 //       the first real prompt, and a session that has run nothing else falls back to the command alone.
 //       Without the bump every already-indexed row keeps the raw `<command-name>` markup, because
-//       folder-parse skips a file whose mtime and parser version both match — and a stale row lends that
+//       folder-parse skips a file whose mtime, size and parser version all match — and a stale row lends that
 //       markup to the session that continues it.
 //   v7: the row carries the LAST turn's context — lastInputTokens, lastModel, lastModelSpec (#620). A
 //       finished session never moves its mtime again, so without the bump it would never get them.
@@ -712,6 +712,7 @@ function buildSessionRow(st, stat, filePath, folder, projectPath, opts, dailyMet
       firstPrompt: summary,
       created: stat.birthtime.toISOString(),
       modified: stat.mtime.toISOString(),
+      fileSize: stat.size,
       messageCount: st.messageCount,
       slug: st.slug, customTitle: st.customTitle, aiTitle: st.aiTitle,
       parentSessionId: opts.parentSessionId,
@@ -732,6 +733,7 @@ function buildSessionRow(st, stat, filePath, folder, projectPath, opts, dailyMet
     summary, firstPrompt: summary,
     created: stat.birthtime.toISOString(),
     modified: stat.mtime.toISOString(),
+    fileSize: stat.size,
     messageCount: st.messageCount,
     slug: st.slug, customTitle: st.customTitle, aiTitle: st.aiTitle,
     userMessageCount: st.userMessageCount,

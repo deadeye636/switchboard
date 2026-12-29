@@ -12,7 +12,7 @@
 // not opened at all — whether or not its newest `.jsonl` moved. The first version compared that mtime
 // against the stamp, and a live session moves it every few seconds, so one running CLI made every cold
 // start re-parse its whole folder (#881). The reconcile (index-worker.js `runClaudeReconcile` ->
-// `parseClaudeFolder`) makes that comparison itself, reuses a row whose file mtime and parser version
+// `parseClaudeFolder`) makes that comparison itself, reuses a row whose file mtime, size and parser version
 // match and reads only the changed files, so a changed folder is handed to it rather than re-read here.
 // The worker posts NOTHING for a skipped folder, so main does not advance its stamp: the reconcile's gate
 // still trips on it, and the stamp moves only when the files were really read. Main decides WHICH folders
