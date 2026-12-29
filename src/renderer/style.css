@@ -13103,6 +13103,8 @@ details.settings-adv.backend-env-adv #lc-env-add { margin: 4px 16px 14px; }
 /* A catalog entry's and a registry hit's page (#803 T8): one column, long commands wrap inside it. */
 .sv-addon, .sv-addon-detail, .sv-registry-result { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sv-addon-search .sv-mcp-row .settings-input { flex: 1; min-width: 0; }
+/* Show more belongs to the list; a server's open page has no next page. */
+.sv-registry-results:has(.plugins-detail-page:not([hidden])) + .sv-mcp-add { display: none; }
 /* #870: the session sidebar's Changes group. The select and the All / Split toggle reuse .ssb-sort and .ssb-issue-toggle;
    what is here is only what those cannot say: the control row, the dimmed folder, the pushed marks, a split block's edges. */
 .ssb-ctl { display: flex; align-items: center; gap: 4px; margin: 2px 0 4px; }

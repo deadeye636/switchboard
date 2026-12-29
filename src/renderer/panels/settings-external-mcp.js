@@ -792,7 +792,7 @@
   const COPY_FLASH_MS = 1200;
   const COPY_FAILED = 'Could not copy. Select the text and copy it by hand.';
   const CHECK_FAILED = 'The check could not run.';
-  const SEARCH_FAILED = 'The registry could not be searched.';
+  const SEARCH_FAILED = 'The server list could not be loaded.';
 
   // The check and the search of the CURRENT panel build: a reply for an older build or an older request is dropped.
   let addonCheckSeq = 0;
@@ -954,6 +954,20 @@
 
   const registryLabel = (r) => (r.title ? `${r.title} (${r.name})` : r.name);
 
+  const starWords = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'star' : 'stars'}`;
+
+  /** A registry row's one line: how it is had (a runtime main built a command for, else the package kind; remote), stars. */
+  function registryMeta(r) {
+    const packages = (Array.isArray(r.packages) ? r.packages : []).filter(p => p && typeof p.registry === 'string');
+    const kinds = packages.flatMap(p => {
+      const runtimes = (Array.isArray(p.commands) ? p.commands : []).map(c => (c && typeof c.runtime === 'string' ? c.runtime : '')).filter(Boolean);
+      return runtimes.length ? runtimes : [p.registry];
+    });
+    if (Array.isArray(r.remotes) && r.remotes.length) kinds.push('remote');
+    return [[...new Set(kinds)].join(', '), Number.isInteger(r.stars) ? starWords(r.stars) : '', r.deprecated ? 'Deprecated' : '', 'Unverified']
+      .filter(Boolean).join(' · ');
+  }
+
   /** One registry result's detail page, every string set as text. Marked Unverified; Copy at most. */
   function registryResult(r, msg, signal) {
     const card = node('div', 'sv-registry-result');
@@ -962,7 +976,13 @@
     head.appendChild(node('span', 'sv-mcp-chip sv-mcp-chip-unknown', 'Unverified'));
     info.appendChild(head);
     if (r.description) info.appendChild(node('div', 'settings-description', r.description));
+    if (r.deprecated) info.appendChild(node('div', 'settings-description', 'Its publisher marked it as deprecated.'));
+    if (r.licence) info.appendChild(node('div', 'settings-description', `Licence: ${r.licence}`));
+    if (Number.isInteger(r.stars)) info.appendChild(node('div', 'settings-description', `${starWords(r.stars)} on GitHub`));
     if (r.source) info.appendChild(copyLine('Source', r.source, msg, signal));
+    for (const url of Array.isArray(r.remotes) ? r.remotes : []) {
+      if (typeof url === 'string') info.appendChild(copyLine('Remote address', url, msg, signal));
+    }
     for (const p of Array.isArray(r.packages) ? r.packages : []) {
       if (!p || typeof p.registry !== 'string' || typeof p.identifier !== 'string') continue;
       info.appendChild(node('div', 'settings-description', `${p.registry}: ${p.identifier}`));
@@ -977,7 +997,7 @@
   /**
    * Fill the global category's host. With entries, the catalog rows draw at once (the search must see them) and the PATH
    * check runs on the category's first `settings-cat-shown` of this build, and again on Check again; without entries none
-   * of that is there. The registry is asked only on Search or Enter. Nothing here is stored (spec 38, D8). Loaded with the catalog module before this file.
+   * of that is there. The registry is asked for its first page on that first show, and else on Search, Enter or Show more. Nothing here is stored (spec 38, D8). Loaded with the catalog module before this file.
    */
   function bindAddons(body, signal, opts) {
     const host = body.querySelector('#' + ADDONS_HOST_ID);
@@ -1079,10 +1099,12 @@
     // The first sight of this panel build asks PATH and reads the project list once; a later show does not.
     let shown = false;
     const section = host.closest('.settings-cat');
-    if (section && hasCatalog) {
+    if (section) {
       section.addEventListener('settings-cat-shown', () => {
         if (shown) return;
         shown = true;
+        if (!asked) load('');   // the settings search reaches the box before this page was ever shown
+        if (!hasCatalog) return;
         runAddonsCheck();
         loadProjects();
       }, { signal });
@@ -1092,12 +1114,14 @@
     const field = node('div', 'settings-field settings-field-wide sv-addon-search');
     const rInfo = node('div', 'settings-field-info');
     const rHead = node('div', 'settings-field-header');
-    rHead.appendChild(node('span', 'settings-label', 'Search the MCP registry'));
+    rHead.appendChild(node('span', 'settings-label', 'MCP servers'));
     rHead.appendChild(helpButton());
     rInfo.appendChild(rHead);
-    rInfo.appendChild(node('div', 'settings-description', 'Results come from the official MCP Registry, are not reviewed, and nothing is installed or run from here.'));
+    rInfo.appendChild(node('div', 'settings-description', 'From GitHub\'s MCP registry, the most starred first, not reviewed by Switchboard.'));
     rInfo.appendChild(node('div', 'settings-more',
-      'Results are text to read and copy; nothing is added to a project from here.'));
+      'Showing this page asks GitHub\'s registry for its first servers. An empty search shows that list again. A search sends your text there, and to the official MCP Registry when GitHub does not answer. '
+      + 'Everything here is text to read and copy: nothing is installed, run or added to a project. '
+      + 'A remote server runs at its own address and needs no install.'));
     field.appendChild(rInfo);
     const rControl = node('div', 'settings-field-control');
     const bar = node('div', 'sv-mcp-row');
@@ -1107,59 +1131,81 @@
     input.setAttribute('aria-label', 'Search the MCP registry');
     input.autocomplete = 'off';
     input.spellcheck = false;
-    const searchBtn = cardButton('Search', () => search(), signal);
+    const searchBtn = cardButton('Search', () => load(input.value), signal);
     bar.appendChild(input);
     bar.appendChild(searchBtn);
     rControl.appendChild(bar);
     rControl.appendChild(node('div', 'settings-hint', 'Press Search to send this text to the registry.'));
     const rMsg = node('div', 'settings-hint sv-mcp-form-msg');
+    rMsg.setAttribute('aria-live', 'polite');
     rControl.appendChild(rMsg);
-    const results = node('div', 'sv-mcp-cards');
-    results.setAttribute('aria-live', 'polite');
+    const results = node('div', 'sv-mcp-cards sv-registry-results');
     rControl.appendChild(results);
+    // One button below the list, there only while it has something to do: the next page, or the first one once more.
+    const below = node('div', 'sv-mcp-add');
+    rControl.appendChild(below);
     field.appendChild(rControl);
     registry.appendChild(field);
     host.appendChild(registry);
 
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } }, { signal });
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); load(input.value); } }, { signal });
 
-    async function search() {
+    let list = null;   // what is shown: { term, rows: [{ r, key }], cursor, view }; no view while there is no row
+    let asked = false;
+
+    const listModel = () => ({
+      filterPlaceholder: 'Filter the servers shown',
+      sections: [{ title: list.term ? 'Results' : 'Most starred', rows: list.rows }],
+      rowKey: (h) => h.key,
+      rowLabel: (h) => registryLabel(h.r),
+      rowMeta: (h) => registryMeta(h.r),
+      renderDetail: (h, container) => {
+        const pageMsg = node('div', 'settings-hint sv-mcp-form-msg');
+        pageMsg.setAttribute('aria-live', 'polite');
+        container.appendChild(registryResult(h.r, pageMsg, signal));
+        container.appendChild(pageMsg);
+      },
+    });
+
+    /** Load the first page for `term` ('' = the whole list), or with `more` the next page of what is shown. */
+    async function load(term, more) {
       if (signal.aborted || !window.api || typeof window.api.searchMcpRegistry !== 'function') return;
       const mine = ++addonSearchSeq;
-      rMsg.textContent = 'Searching…';
+      asked = true;
+      // One request at a time from here: the button waits, or goes when what it belongs to is being replaced.
+      const button = below.querySelector('button');
+      if (more) button.disabled = true;
+      else below.replaceChildren();
+      rMsg.textContent = more || !String(term).trim() ? 'Loading…' : 'Searching…';
       let res = null;
-      try { res = await window.api.searchMcpRegistry(input.value); } catch { res = null; }
+      try { res = await window.api.searchMcpRegistry(term, more ? list.cursor : undefined); } catch { res = null; }
       if (signal.aborted || mine !== addonSearchSeq || !host.isConnected) return;
-      results.textContent = '';
+      if (more) button.disabled = false;
       if (!res || res.ok !== true || !Array.isArray(res.results)) {
         rMsg.textContent = res && typeof res.reason === 'string' ? res.reason : SEARCH_FAILED;
+        if (more) return;   // the rows and the button to try again stay
+        list = null;
+        results.textContent = '';
+        below.replaceChildren(cardButton('Try again', () => load(term), signal));
         return;
       }
-      rMsg.textContent = res.results.length ? '' : 'No servers found.';
       const hits = res.results.filter(r => r && typeof r.name === 'string');
-      if (!hits.length) return;
-      // Registry hits are rows too (#803 T8): the name and "Unverified"; the description and commands on the page.
+      const before = more ? list.rows : [];
       // Keyed by position as well as name: the registry is outside input and may list one name twice.
-      const keyed = hits.map((r, i) => ({ r, key: i + ':' + r.name }));
-      window.pluginsKit.mountView(results, {
-        filterPlaceholder: 'Filter the results',
-        sections: [{ title: 'Results', rows: keyed }],
-        rowKey: (h) => h.key,
-        rowLabel: (h) => registryLabel(h.r),
-        // The runtimes main built a command for, then "Unverified" — the same shape as a catalog row.
-        rowMeta: (h) => {
-          const runtimes = [...new Set((Array.isArray(h.r.packages) ? h.r.packages : [])
-            .flatMap(p => (p && Array.isArray(p.commands) ? p.commands : []))
-            .map(c => (c && typeof c.runtime === 'string' ? c.runtime : '')).filter(Boolean))];
-          return runtimes.length ? runtimes.join(', ') + ' · Unverified' : 'Unverified';
-        },
-        renderDetail: (h, container) => {
-          const pageMsg = node('div', 'settings-hint sv-mcp-form-msg');
-          pageMsg.setAttribute('aria-live', 'polite');
-          container.appendChild(registryResult(h.r, pageMsg, signal));
-          container.appendChild(pageMsg);
-        },
-      });
+      const rows = before.concat(hits.map((r, i) => ({ r, key: (before.length + i) + ':' + r.name })));
+      const cursor = typeof res.cursor === 'string' ? res.cursor : '';
+      rMsg.textContent = !rows.length ? 'No servers found.'
+        : res.from === 'official' ? 'GitHub\'s registry did not answer. These come from the official MCP Registry.' : '';
+      if (more) {
+        Object.assign(list, { rows, cursor });
+      } else {
+        list = { term: String(term).trim(), rows, cursor, view: null };
+        results.textContent = '';
+      }
+      if (list.view) list.view.refresh(listModel());
+      else if (rows.length) list.view = window.pluginsKit.mountView(results, listModel());
+      if (!cursor) below.replaceChildren();
+      else if (!more) below.replaceChildren(cardButton('Show more', () => load(list.term, true), signal));
     }
   }
 

@@ -445,7 +445,7 @@ noticing.
   - **A view can hold unsaved work, so anything that drops the screen asks `pluginsMayLeave` first** — Cancel, Save,
     Apply, Hide, Remove, the search, both hand-offs. A new action that rebuilds, closes or replaces the window joins
     that list. `leave()` reaches every kit view through `pluginsKit.viewsIn(body)`, never a list of names.
-- **The Marketplace's PATH check and project list run on the category's first `settings-cat-shown`** (#790, spec 38), when the catalog has entries (none since #977),
+- **The Marketplace's PATH check and project list run on the category's first `settings-cat-shown`** (#790, spec 38), when the catalog has entries (none since #977), and so does the registry's first page, always,
   so `bindAddons` is bound before anything can show the category (in the global window before `wireTwoPane()`, in a
   project window inside `settingsPlugins.bind`). Its "Add to project" in the global window hands a catalog id through
   the URL as `addon`; settings-window.js turns it into `window.__SETTINGS_SEED__`, and the project branch takes and

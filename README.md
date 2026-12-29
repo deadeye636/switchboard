@@ -247,9 +247,10 @@ chart rather than a row of zeroes.
   without starting anything, whether the command is found, which `${VAR}` references are unset, and which backends
   take it.
   → [`docs/specs/36-external-mcp-servers.md`](docs/specs/36-external-mcp-servers.md)
-- **MCP server search** — *Marketplace* in the settings searches the official MCP Registry for external MCP servers. It
-  asks only when you press Search; the results are marked Unverified, with the source and, for a Python
-  package, the install command as text to copy.
+- **MCP servers to choose from** — *Marketplace* in the settings lists the servers of GitHub's MCP registry, the most
+  starred first, and searches it. Opening the page asks GitHub for that list; your search text goes out only when you press
+  Search. Every server is marked Unverified, with its source, licence and, for a Python package,
+  the install command as text to copy.
   Switchboard never runs them.
   → [`docs/specs/38-mcp-addon-catalog.md`](docs/specs/38-mcp-addon-catalog.md)
 - **Plugins manager** — a *Plugins* group in both settings windows, also reached from the command palette, with

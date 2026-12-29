@@ -593,7 +593,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   one, in the conversation view; Hermes has no per-launch channel yet. The list lives in the app's settings, edited as a card per
   server with an on/off switch and an add/edit form, with an *Edit as JSON* view for the raw list; it is dropped on
   settings import, since a stdio entry is a command that runs. Entries hold `${VAR}` references, and no secret value
-  reaches a command line. There is no tabbed marketplace, and Switchboard installs no server; the search below finds one. The injection is confirmed
+  reaches a command line. There is no tabbed marketplace, and Switchboard installs no server; the list below finds one. The injection is confirmed
   on a real spawn for Codex, agy and Claude, and a Claude/Haiku turn chose and called an external server's tool.
   Slice A2 adds a per-project *prune* switch (off by default, dropped on settings import): Claude and claude-native
   then start with `--strict-mcp-config`, so only the servers Switchboard injected are present and the user's own,
@@ -601,10 +601,12 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   adds a facts line to every card, drawn without starting anything: whether the command is on PATH (an absence is
   claimed only with evidence), which `${VAR}` references are unset, and which backends take the entry and why not. Spec:
   [`specs/36-external-mcp-servers.md`](specs/36-external-mcp-servers.md).
-- **MCP server search (#790)** — *Marketplace* in the Plugins group of both settings windows searches the official MCP
-  Registry, only on Search or Enter. Results are marked *Unverified*, shown as text, and get an install command only
-  when main can build one from a valid PyPI name; Switchboard never runs one. The catalog kept in the repository, with a
-  PATH check and *Add to project* for each entry, is empty since #977 and is not shown while it is. Spec:
+- **MCP servers to choose from (#790, #977)** — *Marketplace* in the Plugins group of both settings windows lists the
+  servers of GitHub's MCP registry, the most starred first, page by page, and searches it on Search or Enter. When GitHub
+  does not answer, a search goes to the official MCP Registry and the page says so. Every server is marked *Unverified*
+  and shown as text: how it is had, stars, licence, source, the address of a remote one, and an install command when main
+  can build one from a valid PyPI name. Switchboard never runs one. The catalog kept in the repository is empty and not
+  shown. Spec:
   [`specs/38-mcp-addon-catalog.md`](specs/38-mcp-addon-catalog.md).
 - **Plugins manager (#803)** — a *Plugins* group in the nav of both settings windows (and *Open Plugins* in the
   command palette) with the views *Plugins*, *Apps*, *MCPs*, *Skills* and *Marketplace* (#823 added *Agents*, *Commands* and *Rules*, below). Every view is a compact
@@ -616,7 +618,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   skill from a CLI's own template in a skills folder that CLI declares, or deletes a CLI's skill after asking
   (#803, E15, E16). *MCPs* is the
   project's server list as one-line rows (the global window explains it is per project and opens a project's), and
-  *Marketplace* is the MCP server search above. The views read only when
+  *Marketplace* is the list of MCP servers above. The views read only when
   first shown, and leaving a skill page with unsaved text is refused. Spec:
   [`specs/40-plugins-manager.md`](specs/40-plugins-manager.md).
 - **Subagents for Pi (#634)** — Pi has no nested agents of its own. With the `subagentTool` setting on, a

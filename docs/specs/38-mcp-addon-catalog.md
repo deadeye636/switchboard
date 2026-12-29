@@ -6,11 +6,21 @@ Switchboard puts them in front of a launched CLI; here the user finds one, learn
 gets the exact command to install or remove it. Switchboard runs none of it. Spec 34 recorded the scope decision (D5,
 "Later phases" item 6); this file is the design behind it.
 
-**Changed since (#977).** The catalog is empty. Its three entries were an example, and the settings leave the list out while there is
-none: no rows, no PATH check, no project picker, only the registry search. What reads an entry (the token rule, the
-detection, the hand-off to a project) stays for the source that fills the list next. #977 also replaces D1: install,
-update and remove will run in a visible terminal tab after a question. That part is not built yet. The text below
-describes the catalog as it was with entries.
+**Changed since (#977).** The text below describes the catalog and the search as first built. Since then:
+
+- **The catalog is empty.** Its three entries were an example. The settings leave that list out while there is none: no
+  rows, no PATH check, no project picker. What reads an entry (the token rule, the detection, the hand-off to a project)
+  stays for the installed list #977 adds next.
+- **The Marketplace lists the servers of GitHub's MCP registry**, the most starred first, 30 at a time with *Show more*,
+  and the search asks the same registry. A row says how a server is had (`uv`, `pipx`, another package kind, `remote`)
+  and its stars; its page adds the licence and the address of a remote server. This changes D4: the first page is asked
+  for when the Marketplace is first shown, without a click. That request carries nothing of the user's. A term is still
+  sent only on Search or Enter.
+- **The official registry is the fallback of a search**, and the page says so when it answered. A list without a term
+  has no fallback, because that registry has no order by use and starts at "a"; it says it failed and offers *Try again*.
+- **D1 is to be replaced:** install, update and remove will run in a visible terminal tab after a question. Not built yet.
+
+What the two registries answer is under "Registry facts".
 
 Reflex 16 applies: a new settings category, an outbound request and a hand-off between two settings scopes are new
 user flows. The decisions below are the owner's unless a row says otherwise; the points under "Open" are all answered.
@@ -40,7 +50,7 @@ here and are never run.
 | D1 | *(To be replaced, see "Changed since".)* **Flow (b): show the command, never run it.** Install and uninstall are text with a Copy button. Switchboard starts no package manager. Flow (c), running it after a confirmation, is a separate later decision. | Owner (spec 34, D5). A package manager changes the machine outside the app's data directory. |
 | D2 | **A static catalog in the repository, maintained by pull request.** Each entry: name, upstream source URL, licence, runtime (`uv` or `pipx`), install and uninstall command, and the stdio line a project card needs (command and arguments). Started with the three servers the issue names, removed with #977. | Owner (E31 a). A reviewed list is the only part Switchboard can stand behind. |
 | D3 | **"Verified on <date>" lives in this spec, never in the UI.** The catalog verification table below records, per entry, the date the source, licence and commands were checked against upstream. | Owner (E31 a). A date on screen reads as a guarantee the app cannot keep. |
-| D4 | **A public-registry search, only on an explicit click, results marked "Unverified".** Results are text with Copy; never run, never added to a project from here. Every registry string is escaped (set as text, never as markup); the command shape is validated in main before it reaches the renderer. | Owner (E31 b). The registry is third-party data; the catalog is the reviewed path. |
+| D4 | *(Changed for the first page, see "Changed since".)* **A public-registry search, only on an explicit click, results marked "Unverified".** Results are text with Copy; never run, never added to a project from here. Every registry string is escaped (set as text, never as markup); the command shape is validated in main before it reaches the renderer. | Owner (E31 b). The registry is third-party data; the catalog is the reviewed path. |
 | D5 | **"Installed" is the PATH resolver's answer and nothing else.** Detection is `resolveCommand(s)` in `src/app/path-resolve.js`, no process started. "Not found" means "not found on PATH", with the evidence rules of spec 36 slice D (missing only with evidence, otherwise "not checked" and the reason). | Owner (E32 a). The resolver exists, starts nothing, and slice D already decided what counts as evidence of absence. |
 | D6 | **The list lives in the global app settings; installing is per machine.** "Add to project" hands off to that project's existing external-MCP cards; enabling stays per project. | Owner (E33 b). One place for the machine, one place for the project (D-A2). |
 | D7 | **Switchboard distributes nothing.** The catalog names upstream sources; an install pulls from the source the user pasted into their own terminal. Each row shows the licence as upstream states it, including a non-open one. | Owner (spec 36, D-A5; the issue). |
@@ -82,6 +92,8 @@ Two honest limits, both shown in the UI text:
 - **Found is not working.** The executable exists; nothing was started, no version was read.
 
 ## The registry search
+
+*(As first built. The source, the first page and the live region changed, see "Changed since" and "Registry facts".)*
 
 The request is made in main only (the renderer's CSP allows no outbound request) by a new `src/app/` module with one
 IPC, bound in `src/preload.js`. It is a plain `GET` to one fixed host over `https`, with a timeout, a response-size
@@ -138,6 +150,22 @@ are checked by `test/mcp-addon-catalog.test.js`, over the example in `test/fixtu
 
 ## Registry facts
 
+GitHub's registry, read on 2026-12-29, unauthenticated:
+
+- **Endpoint.** `GET https://api.mcp.github.com/v0.1/servers`, the same shape as the official one below, with `search`,
+  `version=latest`, `limit` and `cursor`. The reply's `metadata` carries `nextCursor` and `total` (1453).
+- **Order.** By stars, highest first, also in a search.
+- **GitHub's own fields** are in `server._meta["io.modelcontextprotocol.registry/publisher-provided"].github`: `license`,
+  `stargazerCount` and more, also the whole readme. One page of 30 is 1.3 MB for that reason, hence the size limit of
+  its own. In the official registry the publisher writes that part, so the app does not read it there.
+- **Limits.** `x-ratelimit-limit: 10` and `cache-control: max-age=300`. The app keeps an answer for those five minutes, in
+  memory only, and has a sentence of its own for a 429.
+- **Terms.** No page was found that names this address for other clients, or its terms. The addresses are in one place
+  (`SOURCES` in `src/app/mcp-registry.js`) so that they can be changed.
+
+The official one says of itself that it "is not intended to be directly consumed by host applications"
+(`modelcontextprotocol.io/registry/about.md`, read on 2026-12-29), which is why it is only the fallback.
+
 Read on 2026-10-27 (plan step T1) against the live service, unauthenticated.
 
 - **Endpoint.** `GET https://registry.modelcontextprotocol.io/v0.1/servers` answers JSON with no login. `v0` answered
@@ -169,7 +197,7 @@ Built on 2026-10-27, as planned, with the open points O1 to O10 answered as reco
 | Part | Where |
 |---|---|
 | The catalog, the D9 token rule, the probe entries and reading their answer | `src/shared/mcp-addon-catalog.js` (`MCP_ADDON_CATALOG`, `commandLine`, `findCatalogItem`, `entryFromCatalog`, `probeEntries`, `readProbe`, `catalogProblems`); `test/mcp-addon-catalog.test.js` |
-| The registry search | `src/app/mcp-registry.js`, IPC `mcp-registry-search`, `window.api.searchMcpRegistry(term)`; `test/mcp-registry.test.js` |
+| The registry search | `src/app/mcp-registry.js`, IPC `mcp-registry-search`, `window.api.searchMcpRegistry(term, cursor)`; `test/mcp-registry.test.js` |
 | The global category and Add to project | `bindAddons` and `openSeeded` in `src/renderer/panels/settings-external-mcp.js`; the host in `src/renderer/panels/settings-global-html.js` (`data-cat="mcp-addons"`); `test/settings-mcp-addons.test.js`. Since #803 the Marketplace of the Plugins group in both windows; in a project window Add to project opens that window's own Add form (spec 40, E9). |
 | The seed | `settingsQuery`/`shownQueryKey` in `src/app/windows.js`, `window.__SETTINGS_SEED__` in `src/renderer/panels/settings-window.js`, taken once in `src/renderer/panels/settings-panel.js`; `test/settings-window-scope.test.js`, `test/settings-mcp-addon-handoff.test.js` |
 

@@ -105,8 +105,8 @@ contextBridge.exposeInMainWorld('api', {
   },
   // #789 slice D: what a launch could make of a project's external MCP entries (unsaved), as facts — no values.
   checkExternalMcp: (projectPath, entries) => ipcRenderer.invoke('external-mcp-check', { projectPath, entries }),
-  // #790: search the official MCP Registry — the term is sent there; results are unreviewed text.
-  searchMcpRegistry: (term) => ipcRenderer.invoke('mcp-registry-search', term),
+  // #790, #977: MCP servers from GitHub's registry (else the official one). The term is sent there; results are unreviewed text.
+  searchMcpRegistry: (term, cursor) => ipcRenderer.invoke('mcp-registry-search', term, cursor),
   sessionBackends: {
     getAll: () => ipcRenderer.invoke('session-backends-get-all'),
   },

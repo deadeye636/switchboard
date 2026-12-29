@@ -36,9 +36,9 @@ function setup({ check, search, clipboard, projects, dialog, catalog = EXAMPLE }
       calls.check.push({ projectPath, entries });
       return check ? check(entries, calls.check.length) : { ok: true, results: [] };
     },
-    searchMcpRegistry: async (term) => {
-      calls.search.push(term);
-      return search ? search(term, calls.search.length) : { ok: true, results: [] };
+    searchMcpRegistry: async (term, cursor) => {
+      calls.search.push(cursor === undefined ? term : [term, cursor]);
+      return search ? search(term, calls.search.length, cursor) : { ok: true, results: [] };
     },
   };
   Object.defineProperty(window.navigator, 'clipboard', {
@@ -71,7 +71,7 @@ function openAddon(body, id) {
   body.querySelector(`.sv-addon-catalog .plugins-row[data-key="${id}"] .plugins-row-open`).click();
   return body.querySelector('.sv-addon-catalog .plugins-detail [data-addon]');
 }
-const resultRows = (body) => [...body.querySelectorAll('[aria-live="polite"].sv-mcp-cards .plugins-row')];
+const resultRows = (body) => [...body.querySelectorAll('.sv-registry-results .plugins-row')];
 
 test('one row per catalog entry, as a settings field; its page holds the licence, the source and both commands per runtime', () => {
   const { dom, window, body } = setup();
@@ -103,7 +103,7 @@ test('one row per catalog entry, as a settings field; its page holds the licence
   } finally { dom.window.close(); }
 });
 
-test('the catalog as shipped has no entry: no list, no check and no project list, only the search (#977)', async () => {
+test('the catalog as shipped has no entry: no catalog, no check and no project list, only the registry list (#977)', async () => {
   const { dom, body, calls, show } = setup({ catalog: null, projects: PROJECTS });
   try {
     show(); await tick(); await tick();
@@ -112,6 +112,7 @@ test('the catalog as shipped has no entry: no list, no check and no project list
     assert.equal(calls.check.length, 0);
     assert.equal(calls.projects, 0);
     assert.equal(buttonsNamed(body, 'Search').length, 1);
+    assert.deepEqual(calls.search, [''], 'the list is asked for once, on the first show');
   } finally { dom.window.close(); }
 });
 
@@ -191,7 +192,7 @@ test('Copy puts the exact command on the clipboard; a refused clipboard says so'
   } finally { refused.dom.window.close(); }
 });
 
-test('the registry is asked only on Search or Enter, never while typing', async () => {
+test('a search is sent only on Search or Enter, never while typing', async () => {
   const { dom, window, body, calls } = setup();
   try {
     const input = body.querySelector('.sv-addon-search input.settings-input');
@@ -221,11 +222,11 @@ test('registry text holding markup stays text, marked Unverified, with Copy for 
     }] }),
   });
   try {
-    const results = () => body.querySelector('[aria-live="polite"].sv-mcp-cards');
+    const results = () => body.querySelector('.sv-registry-results');
     assert.equal(results().textContent, '', 'nothing from the registry before a search');
     buttonsNamed(body, 'Search')[0].click(); await tick(); await tick();
     assert.equal(resultRows(body).length, 1);
-    assert.equal(resultRows(body)[0].querySelector('.plugins-row-meta').textContent, 'uv · Unverified', 'runtimes main built a command for, then Unverified');
+    assert.equal(resultRows(body)[0].querySelector('.plugins-row-meta').textContent, 'uv, npm · Unverified', 'the runtimes main built a command for, a package kind without one, then Unverified');
     assert.ok(resultRows(body)[0].textContent.includes(evil) && resultRows(body)[0].textContent.includes('<b>bold</b>'));
     resultRows(body)[0].querySelector('.plugins-row-open').click();
     const card = results().querySelector('.plugins-detail-page');
@@ -257,6 +258,108 @@ test('a later search wins over an earlier one still out; a refusal shows main\'s
     assert.deepEqual(names(), ['second']);
     search.click(); await tick(); await tick();
     assert.match(body.textContent, /Type a name to search for\./);
+  } finally { dom.window.close(); }
+});
+
+test('the first show lists servers with how they are had and their stars; Show more adds the next page and goes at the end', async () => {
+  const page = (names, cursor) => ({ ok: true, from: 'github', results: names.map(name => ({ name, packages: [] })), ...(cursor ? { cursor } : {}) });
+  const { dom, body, calls, show } = setup({ search: (_t, _n, cursor) => {
+    if (cursor === 'p2') return page(['c', 'a'], 'p3');
+    if (cursor === 'p3') return page(['d']);
+    return { ok: true, from: 'github', cursor: 'p2', results: [
+      { name: 'a', stars: 1234, licence: 'MIT License', packages: [{ registry: 'pypi', identifier: 'a', commands: [{ runtime: 'uv', install: 'uv tool install a' }] }, { registry: 'npm', identifier: 'a' }] },
+      { name: 'b', stars: 1, deprecated: true, packages: [], remotes: ['https://b.invalid/mcp'] },
+    ] };
+  } });
+  try {
+    await tick();
+    assert.deepEqual(calls.search, [], 'nothing is asked before the page is shown');
+    show(); await tick(); await tick();
+    show(); await tick();
+    assert.deepEqual(calls.search, ['']);
+    const metas = () => resultRows(body).map(r => r.querySelector('.plugins-row-meta').textContent);
+    assert.deepEqual(metas(), ['uv, npm · 1,234 stars · Unverified', 'remote · 1 star · Deprecated · Unverified']);
+    resultRows(body)[1].querySelector('.plugins-row-open').click();
+    const detail = body.querySelector('.sv-registry-results .plugins-detail');
+    assert.match(detail.textContent, /deprecated/);
+    assert.deepEqual([...detail.querySelectorAll('.sv-addon-command code')].map(c => c.textContent), ['https://b.invalid/mcp']);
+
+    buttonsNamed(body, 'Show more')[0].click(); await tick(); await tick();
+    assert.equal(body.querySelector('.sv-registry-results .plugins-detail-page').hidden, false, 'an open page stays open');
+    body.querySelector('.sv-registry-results .plugins-back').click();
+    assert.deepEqual(resultRows(body).map(r => r.querySelector('.plugins-row-name').textContent), ['a', 'b', 'c', 'a'], 'added below, a name may come twice');
+    buttonsNamed(body, 'Show more')[0].click(); await tick(); await tick();
+    assert.deepEqual(calls.search, ['', ['', 'p2'], ['', 'p3']]);
+    assert.equal(resultRows(body).length, 5);
+    assert.deepEqual(buttonsNamed(body, 'Show more'), [], 'gone on the last page');
+  } finally { dom.window.close(); }
+});
+
+test('a failed list offers Try again; a failed further page keeps the rows', async () => {
+  const { dom, body, show } = setup({ search: (_t, n) => {
+    if (n === 1 || n === 3) return { ok: false, reason: 'No answer.' };
+    return { ok: true, from: 'github', cursor: 'p2', results: [{ name: 'a', packages: [] }] };
+  } });
+  try {
+    show(); await tick(); await tick();
+    assert.match(body.textContent, /No answer\./);
+    buttonsNamed(body, 'Try again')[0].click(); await tick(); await tick();
+    assert.equal(resultRows(body).length, 1);
+    assert.deepEqual(buttonsNamed(body, 'Try again'), []);
+    assert.doesNotMatch(body.textContent, /No answer\./);
+    buttonsNamed(body, 'Show more')[0].click(); await tick(); await tick();
+    assert.match(body.textContent, /No answer\./);
+    assert.equal(resultRows(body).length, 1);
+    assert.equal(buttonsNamed(body, 'Show more').length, 1, 'and can be pressed again');
+  } finally { dom.window.close(); }
+});
+
+test('an empty first page with a next one can still be paged', async () => {
+  const { dom, body, show } = setup({ search: (_t, n) => ({ ok: true, from: 'github', ...(n === 1 ? { cursor: 'p2', results: [] } : { results: [{ name: 'a', packages: [] }] }) }) });
+  try {
+    show(); await tick(); await tick();
+    assert.match(body.textContent, /No servers found\./);
+    buttonsNamed(body, 'Show more')[0].click(); await tick(); await tick();
+    assert.equal(resultRows(body).length, 1);
+    assert.doesNotMatch(body.textContent, /No servers found\./);
+  } finally { dom.window.close(); }
+});
+
+test('Show more asks once however often it is pressed, and goes while a search is out', async () => {
+  const waiting = [];
+  const { dom, body, calls, show } = setup({ search: () => new Promise(r => { waiting.push(r); }) });
+  const answer = async (names, cursor) => { waiting.shift()({ ok: true, from: 'github', cursor, results: names.map(name => ({ name, packages: [] })) }); await tick(); await tick(); };
+  try {
+    show(); await tick(); await answer(['a'], 'p2');
+    const more = buttonsNamed(body, 'Show more')[0];
+    more.click(); more.click(); more.click();
+    assert.equal(calls.search.length, 2);
+    await answer(['b'], 'p3');
+    assert.equal(more.disabled, false);
+    body.querySelector('.sv-addon-search input.settings-input').value = 'q';
+    buttonsNamed(body, 'Search')[0].click(); await tick();
+    assert.deepEqual(buttonsNamed(body, 'Show more'), [], 'no way to drop the search that is out');
+    await answer(['c']);
+    assert.deepEqual(resultRows(body).map(r => r.querySelector('.plugins-row-name').textContent), ['c']);
+  } finally { dom.window.close(); }
+});
+
+test('a search made before the page was ever shown is not replaced by the list', async () => {
+  const { dom, body, calls, show } = setup({ search: (term) => ({ ok: true, from: 'github', results: [{ name: term || 'list', packages: [] }] }) });
+  try {
+    body.querySelector('.sv-addon-search input.settings-input').value = 'q';
+    buttonsNamed(body, 'Search')[0].click(); await tick(); await tick();
+    show(); await tick(); await tick();
+    assert.deepEqual(calls.search, ['q']);
+    assert.equal(resultRows(body).length, 1);
+  } finally { dom.window.close(); }
+});
+
+test('servers from the official registry say so', async () => {
+  const { dom, body } = setup({ search: () => ({ ok: true, from: 'official', results: [{ name: 'a', packages: [] }] }) });
+  try {
+    buttonsNamed(body, 'Search')[0].click(); await tick(); await tick();
+    assert.match(body.textContent, /GitHub's registry did not answer\. These come from the official MCP Registry\./);
   } finally { dom.window.close(); }
 });
 
@@ -395,7 +498,7 @@ test('two registry hits with one name are two rows, each opening its own page', 
     buttonsNamed(body, 'Search')[0].click(); await tick(); await tick();
     assert.equal(resultRows(body).length, 2);
     resultRows(body)[1].querySelector('.plugins-row-open').click();
-    assert.match(body.querySelector('[aria-live="polite"].sv-mcp-cards .plugins-detail').textContent, /second one/);
+    assert.match(body.querySelector('.sv-registry-results .plugins-detail').textContent, /second one/);
   } finally { dom.window.close(); }
 });
 

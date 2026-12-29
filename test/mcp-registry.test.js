@@ -1,9 +1,11 @@
-// The MCP Registry search in main (#790 T3, spec 38). A fake fetch throughout: no request leaves the machine.
+// The MCP server list in main (#790 T3, #977 T2, spec 38). A fake fetch throughout: no request leaves the machine.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  searchRegistry, requestUrl, registerIpc, init, ENDPOINT, FAILED, EMPTY_TERM, LONG_TERM, MAX_TERM, MAX_RESULTS,
+  searchRegistry: ask, searchKept, requestUrl, registerIpc, init, SOURCES, FAILED, BUSY, LONG_TERM, MAX_TERM, MAX_RESULTS, KEEP_MS,
 } = require('../src/app/mcp-registry');
+// Most tests are about one search without a page mark.
+const searchRegistry = (term, opts) => ask(term, undefined, opts);
 
 // A server row in the shape spec 38 "Registry facts" recorded.
 const row = (server) => ({ server, _meta: { 'io.modelcontextprotocol.registry/official': { status: 'active', isLatest: true } } });
@@ -31,24 +33,37 @@ function fakeFetch(answer) {
 }
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-test('an empty or over-long term is refused with a fixed sentence and no request', async () => {
-  for (const term of ['', '   ', null, undefined, 42, {}, '\u0000\u0007']) {
-    const f = fakeFetch(json(SAMPLE));
-    assert.deepEqual(await searchRegistry(term, { fetch: f }), { ok: false, reason: EMPTY_TERM }, JSON.stringify(term));
-    assert.equal(f.calls.length, 0);
-  }
+test('an over-long term or a bad page mark is refused with a fixed sentence and no request', async () => {
   const f = fakeFetch(json(SAMPLE));
   assert.deepEqual(await searchRegistry('x'.repeat(MAX_TERM + 1), { fetch: f }), { ok: false, reason: LONG_TERM });
+  for (const bad of ['a b', 'x\n', 'ä', 'x'.repeat(2001), 42, {}, ['x']]) {
+    assert.deepEqual(await ask('', bad, { fetch: f }), { ok: false, reason: FAILED }, JSON.stringify(bad));
+  }
   assert.equal(f.calls.length, 0);
 });
 
-test('the request is one GET to the fixed https endpoint, the term encoded as its only variable part', async () => {
+test('without a term the whole list is asked for, and the next page by the mark of the one before', async () => {
+  for (const term of ['', '   ', null, undefined, 42, {}, '\u0000\u0007']) {
+    const f = fakeFetch(json({ ...SAMPLE, metadata: { nextCursor: 'mark.1/x+y=' } }));
+    const res = await searchRegistry(term, { fetch: f });
+    assert.equal(res.cursor, 'mark.1/x+y=');
+    assert.deepEqual([...new URL(f.calls[0].url).searchParams.keys()].sort(), ['limit', 'version'], JSON.stringify(term));
+    await ask(term, res.cursor, { fetch: f });
+    assert.equal(new URL(f.calls[1].url).searchParams.get('cursor'), 'mark.1/x+y=');
+  }
+  for (const nextCursor of ['a b', 7, null, 'x'.repeat(2001)]) {
+    const res = await searchRegistry('', { fetch: fakeFetch(json({ ...SAMPLE, metadata: { nextCursor } })) });
+    assert.equal('cursor' in res, false, JSON.stringify(nextCursor));
+  }
+});
+
+test('the request is one GET to GitHub\'s fixed https endpoint, the term encoded as its only variable part', async () => {
   const f = fakeFetch(json(SAMPLE));
   await searchRegistry('a&b=c #d e?f', { fetch: f });
   assert.equal(f.calls.length, 1);
   const url = new URL(f.calls[0].url);
   assert.equal(url.protocol, 'https:');
-  assert.equal(url.origin + url.pathname, ENDPOINT);
+  assert.equal(url.origin + url.pathname, SOURCES.github.endpoint);
   assert.equal(url.hash, '');
   assert.deepEqual([...url.searchParams.keys()].sort(), ['limit', 'search', 'version']);
   assert.equal(url.searchParams.get('search'), 'a&b=c #d e?f');
@@ -59,13 +74,14 @@ test('the request is one GET to the fixed https endpoint, the term encoded as it
   assert.equal(opts.redirect, 'error');
   assert.match(opts.headers['user-agent'], /switchboard/);
   assert.ok(opts.signal);
-  assert.equal(requestUrl('a&b=c #d e?f'), f.calls[0].url);
+  assert.equal(requestUrl('github', 'a&b=c #d e?f'), f.calls[0].url);
 });
 
 test('a well-shaped reply becomes results with a source and built commands', async () => {
   const res = await searchRegistry('demo', { fetch: fakeFetch(json(SAMPLE)) });
   assert.deepEqual(res, {
     ok: true,
+    from: 'github',
     results: [{
       name: 'io.github.example/demo-mcp',
       title: 'Demo',
@@ -216,13 +232,99 @@ test('rows without a name are dropped and the count is capped', async () => {
 });
 
 test('nothing in the reply carries a header, the URL or an unknown field from the request or the registry', async () => {
-  const server = { ...SAMPLE.servers[0].server, extra: 'leak', _meta: { x: 1 }, remotes: [{ type: 'sse', url: 'https://r.invalid' }] };
+  const server = { ...SAMPLE.servers[0].server, extra: 'leak', _meta: { x: 1 }, remotes: [{ type: 'sse', url: 'http://r.invalid', headers: [{ value: 'leak' }] }] };
   const res = await searchRegistry('demo', { fetch: fakeFetch(json({ servers: [row(server)] })) });
   const text = JSON.stringify(res);
   for (const needle of ['switchboard-mcp-registry', 'leak', 'registry.modelcontextprotocol.io', 'r.invalid', 'isLatest']) {
     assert.ok(!text.includes(needle), needle);
   }
   assert.deepEqual(Object.keys(res.results[0]).sort(), ['description', 'name', 'packages', 'source', 'title']);
+  assert.deepEqual(Object.keys(res).sort(), ['from', 'ok', 'results']);
+});
+
+// GitHub's own figures sit in the publisher's part of a row.
+const PUBLISHER = 'io.modelcontextprotocol.registry/publisher-provided';
+const starred = (name, github) => ({ server: { name, _meta: { [PUBLISHER]: { github } } } });
+
+test('licence and stars come from GitHub\'s rows only, and only in the right shape', async () => {
+  const servers = [
+    starred('a', { license: 'MIT License', stargazerCount: 5, readme: 'leak' }),
+    starred('b', { license: 7, stargazerCount: '5' }), starred('c', { stargazerCount: -1 }), starred('d', 'x'),
+  ];
+  const res = await searchRegistry('demo', { fetch: fakeFetch(json({ servers })) });
+  assert.deepEqual(res.results, [
+    { name: 'a', licence: 'MIT License', stars: 5, packages: [] }, { name: 'b', packages: [] }, { name: 'c', packages: [] }, { name: 'd', packages: [] },
+  ]);
+  // In the official registry the publisher writes that field, so a made-up figure must not be shown.
+  const f = fakeFetch((url) => (url.startsWith(SOURCES.github.endpoint) ? json({}, 503) : json({ servers })));
+  const official = await searchRegistry('demo', { fetch: f });
+  assert.equal(official.from, 'official');
+  assert.ok(official.results.every(r => !('stars' in r) && !('licence' in r)));
+});
+
+test('a remote server keeps its https addresses, with the parts the user fills in', async () => {
+  const credentials = new URL('https://r.invalid/mcp');
+  credentials.username = 'user';
+  const urls = ['https://r.invalid/mcp', 'https://{region}.r.invalid/{id}', 'http://r.invalid', 'javascript:alert(1)', credentials.href, 'https://r.invalid/a b', 7, `https://r.invalid/{${'a'.repeat(600)}}`];
+  const one = (url) => row({ name: 'n', remotes: [{ type: 'streamable-http', url }] });
+  const res = await searchRegistry('demo', { fetch: fakeFetch(json({ servers: urls.map(one) })) });
+  assert.deepEqual(res.results.map(r => r.remotes), [[urls[0]], [urls[1]], undefined, undefined, undefined, undefined, undefined, undefined]);
+  const many = await searchRegistry('demo', { fetch: fakeFetch(json({ servers: [row({ name: 'n', remotes: Array(9).fill({ url: urls[0] }) })] })) });
+  assert.equal(many.results[0].remotes.length, 4);
+});
+
+test('a server that was taken down is dropped, a deprecated one says so', async () => {
+  const withStatus = (name, status) => ({ server: { name }, _meta: { 'io.modelcontextprotocol.registry/official': { status } } });
+  const res = await searchRegistry('demo', { fetch: fakeFetch(json({ servers: [withStatus('a', 'deleted'), withStatus('b', 'deprecated'), withStatus('c', 'active')] })) });
+  assert.deepEqual(res.results, [{ name: 'b', deprecated: true, packages: [] }, { name: 'c', packages: [] }]);
+});
+
+test('a search goes to the official registry when GitHub does not answer; a list or a further page does not', async () => {
+  const asked = [];
+  const f = fakeFetch((url) => { asked.push(new URL(url).host); return url.startsWith(SOURCES.github.endpoint) ? json({}, 500) : json({ ...SAMPLE, metadata: { nextCursor: 'x' } }); });
+  const [github, official] = [SOURCES.github, SOURCES.official].map(s => new URL(s.endpoint).host);
+  const res = await searchRegistry('demo', { fetch: f });
+  assert.deepEqual([res.ok, res.from, res.results.length, 'cursor' in res], [true, 'official', 1, false]);
+  assert.deepEqual(asked.splice(0), [github, official]);
+  assert.deepEqual(await searchRegistry('', { fetch: f }), { ok: false, reason: FAILED });
+  assert.deepEqual(await ask('demo', 'mark', { fetch: f }), { ok: false, reason: FAILED });
+  assert.deepEqual(asked.splice(0), [github, github]);
+  await searchRegistry('demo', { fetch: fakeFetch((url) => { asked.push(new URL(url).host); return json(SAMPLE); }) });
+  assert.deepEqual(asked, [github], 'the second host is not told a term the first one answered');
+});
+
+test('too many requests has its own sentence, also when the fallback fails', async () => {
+  assert.deepEqual(await searchRegistry('', { fetch: fakeFetch(() => json({}, 429)) }), { ok: false, reason: BUSY });
+  const f = fakeFetch((url) => (url.startsWith(SOURCES.github.endpoint) ? json({}, 429) : json({}, 500)));
+  assert.deepEqual(await searchRegistry('demo', { fetch: f }), { ok: false, reason: BUSY });
+});
+
+test('an answer of GitHub is kept for five minutes, a failure and a fallback are not', async () => {
+  let up = true;
+  const f = fakeFetch((url) => (url.startsWith(SOURCES.github.endpoint) && !up ? json({}, 500) : json(SAMPLE)));
+  init({ fetch: f, log: null });
+  await searchKept('demo', undefined, 0);
+  await searchKept(' demo ', '', KEEP_MS - 1);
+  assert.equal(f.calls.length, 1, 'kept, whatever space is around it');
+  await searchKept('demo', undefined, -1);
+  assert.equal(f.calls.length, 2, 'asked again when the clock went back');
+  await searchKept('demo', undefined, 0);
+  f.calls.length = 1;
+  await searchKept('demo', 'mark', 1);
+  assert.equal(f.calls.length, 2, 'another page is another answer');
+  await searchKept('demo', undefined, KEEP_MS);
+  assert.equal(f.calls.length, 3, 'asked again after that');
+  up = false;
+  await searchKept('other', undefined, 0);
+  await searchKept('other', undefined, 1);
+  assert.equal(f.calls.length, 7, 'GitHub is asked first again each time');
+  for (let i = 0; i < 25; i++) { up = true; await searchKept(`t${i}`, undefined, 0); }
+  const before = f.calls.length;
+  await searchKept('t0', undefined, 1);
+  assert.equal(f.calls.length, before + 1, 'the oldest answers go');
+  await searchKept('t24', undefined, 1);
+  assert.equal(f.calls.length, before + 1);
+  init({});
 });
 
 test('the IPC is one handler named after the module, and it uses the fetch init gave it', async () => {
@@ -233,6 +335,8 @@ test('the IPC is one handler named after the module, and it uses the fetch init 
   init({ fetch: f, log: null });
   const res = await handlers['mcp-registry-search']({}, 'demo');
   assert.equal(res.ok, true);
-  assert.equal(f.calls.length, 1);
+  await handlers['mcp-registry-search']({}, 'demo', 'mark');
+  assert.equal(new URL(f.calls[1].url).searchParams.get('cursor'), 'mark');
+  assert.equal(f.calls.length, 2);
   init({});
 });

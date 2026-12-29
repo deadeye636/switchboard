@@ -11,7 +11,7 @@
 //   - MCPs: in a project window the existing project MCP category (`mcp`, staged until Save); in the global window
 //     there is no machine-wide list (spec 36 D-B4), so the view explains that and offers a project picker that
 //     opens that project's Settings on its MCPs (E8).
-//   - Marketplace: the registry search and, when it has entries, the catalog (`mcp-addons`). In a project window "Add to this project" opens
+//   - Marketplace: the registry's servers and, when it has entries, the catalog (`mcp-addons`). In a project window "Add to this project" opens
 //     this window's own Add form prefilled, staged (E9); in the global window the picker hands it to a project.
 //
 // `leave()` asks every mounted view whether it may go back to its list (a skill page with unsaved text refuses), so
@@ -72,7 +72,7 @@
       + section(CATS.commands, 'Commands', `Every command file ${where}, with its editor.`, '<div class="sv-plugins-host" data-view="commands"></div>')
       + section(CATS.rules, 'Rules', `Every rule file ${where}, with its editor.`, '<div class="sv-plugins-host" data-view="rules"></div>');
     if (scope === 'project') {
-      html += section(CATS.marketplace, 'Marketplace', 'Find external MCP servers in the official MCP Registry. Add one to this project under MCPs.', '<div id="sv-mcp-addons"></div>');
+      html += section(CATS.marketplace, 'Marketplace', 'Find external MCP servers. Add one to this project under MCPs.', '<div id="sv-mcp-addons"></div>');
     } else {
       html += section(CATS.globalMcps, 'MCPs', 'MCP servers are set per project.', `
           <div class="settings-section">

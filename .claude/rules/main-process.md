@@ -71,7 +71,7 @@ moving them buys churn).
 - `live-sessions.js` — what main knows about a running session the index has never seen (#461)
 - `mcp-inject.js` — the per-spawn MCP injection; specs 34, 36
 - `mcp-prune.js` — the per-spawn MCP prune; spec 36
-- `mcp-registry.js` — the search in the official MCP Registry; spec 38
+- `mcp-registry.js` — the list of MCP servers from GitHub's registry, the official one as a search's fallback; spec 38
 - `mcp-reload.js` — which running sessions owe a live MCP reload, and when; spec 50
 - `network-path.js` — whether the app may touch a network path, answered before any stat (#780)
 - `notifications.js` — native notifications, the badge and the tray; spec 01

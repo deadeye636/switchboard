@@ -1287,7 +1287,7 @@
             <section class="settings-cat" data-cat="mcp-addons">
               <div class="settings-cat-head">
                 <h2>Marketplace</h2>
-                <p>Find external MCP servers in the official MCP Registry.</p>
+                <p>Find external MCP servers.</p>
               </div>
               <div id="sv-mcp-addons"></div>
             </section>

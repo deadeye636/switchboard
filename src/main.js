@@ -2417,7 +2417,7 @@ resourceSources.registerIpc(ipcMain);
 const externalMcpCheck = require('./app/external-mcp-check');
 externalMcpCheck.init({ backends, getSetting, isForeignNetworkFile, log });
 externalMcpCheck.registerIpc(ipcMain);
-// #790: the MCP Registry search behind the global "MCP servers" category — one GET, only on the user's click.
+// #790, #977: the MCP server list behind the Marketplace: a page when it is first shown, a search on the user's click.
 const mcpRegistry = require('./app/mcp-registry');
 mcpRegistry.init({ log });
 mcpRegistry.registerIpc(ipcMain);
