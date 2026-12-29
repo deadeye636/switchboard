@@ -554,6 +554,10 @@ So the app runs the line. `appCommandOp` answers `{ op: 'shell', command }` for 
 `!` (not `!!`, and not a bare `!`), and the core runs it in `src/app/agent-shell.js`. The shell is the project's
 terminal profile (a POSIX shell as a login shell, PowerShell without its profile) with the session's environment and no stdin. The line is drawn
 through the same `localCommand` ops pi-native's lines use, so the view, Stop and a late mount behave the same.
+Stop ends the line and what it started, also when the shell itself has ended and only a background child holds the output (`!server &`).
+On Windows `src/app/shell-line-tree.js` knows those children, because `taskkill /T` finds nothing without the shell (#983). It needs the
+optional process list module, and it misses a child whose own parent came and went unseen. A process that no longer holds the output
+is not the line's any more once that has ended.
 The backend words the ending (`shellLineResult`): stdout, then stderr, then `Exit code N`, `[cancelled]` or
 `[output truncated]`, each stream cut to 30 000 characters with both ends kept.
 

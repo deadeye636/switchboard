@@ -104,6 +104,7 @@ moving them buys churn).
 - `session-view.js` — taking back the view stored for a session (#670)
 - `settings-transfer.js` — export and import of the global settings and the project list; spec 10
 - `settings.js` — the settings blob, its scrub, the cascade; spec 26
+- `shell-line-tree.js` — what a `!` line has started and what its shell left behind, Windows; spec 32
 - `skill-delivery.js` — what one skill is to one target backend; spec 40
 - `skills.js` — what a session can be asked to run, and the skill editor's doors; specs 21, 40
 - `spell-check.js` — the spell check of a text field and its menu; spec 32
