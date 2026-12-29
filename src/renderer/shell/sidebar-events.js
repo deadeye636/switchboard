@@ -1123,6 +1123,9 @@ async function showDeleteWorktreeDialog(name, worktreePath) {
 
     const dialog = document.createElement('div');
     dialog.className = 'new-session-dialog delete-worktree-dialog';
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-label', `Delete worktree ${name}`);
 
     dialog.innerHTML = `
       <h3>Delete worktree "${escapeHtml(name)}"?</h3>

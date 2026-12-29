@@ -475,6 +475,9 @@
     overlay.className = 'bm-dialog-overlay';
     const box = document.createElement('div');
     box.className = 'bm-overlay popover';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-label', 'Bookmarks');
     const title = document.createElement('div');
     title.className = 'bm-dialog-title';
     box.appendChild(title);

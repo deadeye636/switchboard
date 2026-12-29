@@ -340,6 +340,10 @@ rules answered that with `!important`. Making the controls permanently visible l
 entirely, and the `!important`s with it: a specificity fight is a smell that two rules are trying to own
 one property.
 
+**A dialog carries `role="dialog"`, `aria-modal="true"` and a name** (#966). A sidebar render gives the focus back to the terminal unless a
+dialog is open, and `aria-modal` is how it knows one; without it the next Enter or Escape goes to the CLI.
+`test/dialog-modal-markup.test.js` finds every `overlay` hung on the page.
+
 **A dialog that holds work must not be dismissible by accident.** A stray backdrop click or a
 reflexive Escape closes a `showControlDialog` — fine for a question, wrong for anything holding
 something the user cannot get back (a handoff packet an agent spent tokens writing). Pass

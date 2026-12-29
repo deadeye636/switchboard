@@ -434,3 +434,42 @@ test('a re-render leaves an open menu the focus and its button its state; withou
     assert.equal(focused, 1);
   } finally { destroy(); }
 });
+
+// #966: with a REAL dialog of the app, so that a rule naming something no dialog carries fails here.
+test('a re-render leaves the focus alone while a dialog is open, wherever in it the focus is', async () => {
+  let focused = 0;
+  const { window, call, destroy } = setup({
+    activeSessionId: 's', openSessions: new Map([['s', { terminal: { focus: () => { focused += 1; } } }]]),
+    sessionRowEls: () => [], rebindSidebarEvents: () => {}, escapeHtml: String,
+  });
+  try {
+    window.eval(fs.readFileSync(require.resolve('morphdom/dist/morphdom-umd.js'), 'utf8'));
+    window.eval(fs.readFileSync(path.join(REN, 'dialogs', 'control-dialogs.js'), 'utf8'));
+    const { document } = window;
+    document.body.innerHTML = '<div id="sidebar"><div id="list"></div></div><main><button id="tool"></button></main>';
+    window.sidebarContent = document.getElementById('list');
+    const render = () => { call('finalizeSidebar', document.createElement('div'), [], []); return focused; };
+    const answer = window.showControlDialog({ title: 'Archive', confirmLabel: 'Archive' });
+    const confirm = document.querySelector('.control-dialog-confirm');
+    confirm.focus();
+    assert.deepEqual([render(), document.activeElement === confirm], [0, true], 'a button of the dialog');
+    confirm.blur();
+    assert.deepEqual([render(), document.activeElement === document.body], [0, true], 'a click on its text left the focus on the page');
+    confirm.click();
+    await answer;
+    assert.equal(render(), 1, 'closed: the terminal gets the focus back');
+
+    // The document viewer sits inside a view, which may be another tab's.
+    document.querySelector('main').insertAdjacentHTML('beforeend', '<div><div role="dialog" aria-modal="true"><button id="zoom"></button></div></div>');
+    document.getElementById('zoom').focus();
+    assert.equal(render(), 1, 'it has the focus');
+    document.getElementById('tool').focus();
+    assert.equal(render(), 2, 'it does not, and the terminal is not kept waiting for it');
+
+    document.body.insertAdjacentHTML('beforeend', '<div role="dialog"><button id="pick"></button></div>');
+    document.getElementById('pick').focus();
+    assert.equal(render(), 2, 'a popover that is not modal');
+    document.getElementById('tool').focus();
+    assert.equal(render(), 3, 'open, and the focus is elsewhere');
+  } finally { destroy(); }
+});

@@ -901,6 +901,15 @@ function appendProjectGroups(container, projects, resort, newSortedOrder, { sort
   }
 }
 
+// Does a dialog have the keyboard (#966)? `aria-modal` is what every dialog of this renderer carries (`test/dialog-modal-markup.test.js`).
+// One on the page itself counts wherever the focus is: a click on its text puts the focus on <body>. One inside a view (the document
+// viewer, or a popover, which is a dialog without being modal) counts only while it has the focus, or an open one in another tab would
+// keep the terminal from getting it back.
+function dialogHasKeyboard(focused) {
+  return !!(focused && focused.closest && focused.closest('[role="dialog"], [aria-modal="true"]'))
+    || !!document.querySelector('body > [aria-modal="true"], body > * > [aria-modal="true"]');
+}
+
 // Shared morphdom commit: re-apply active state, diff into the live sidebar
 // (preserving collapse/expand state), persist sort order, rebind, restore focus.
 function finalizeSidebar(newSidebar, projects, newSortedOrder) {
@@ -932,15 +941,15 @@ function finalizeSidebar(newSidebar, projects, newSortedOrder) {
   rebindSidebarEvents(projects);
 
   // Restore terminal focus after morphdom DOM updates, but not if the user is
-  // interacting with an input/textarea (search box, rename input, dialogs, etc.)
+  // interacting with an input/textarea (search box, rename input, etc.) or a dialog is open
   const ae = document.activeElement;
-  const isUserTyping = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable || ae.closest('.modal-overlay'));
+  const isUserTyping = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable);
   // Don't steal focus from a control the user tabbed to inside the sidebar
   // (buttons, headers via makeButtonLike) — re-focusing the terminal on every
   // status-tick re-render breaks keyboard navigation / a11y (issue #78).
   // Nor from an open menu (#964): it hangs on <body>, and its keys would go to the CLI, an Escape to a running turn.
   const sidebarFocused = ae && ae.closest && ae.closest('#sidebar, [role="menu"]');
-  if (activeSessionId && openSessions.has(activeSessionId) && !isUserTyping && !sidebarFocused) {
+  if (activeSessionId && openSessions.has(activeSessionId) && !isUserTyping && !sidebarFocused && !dialogHasKeyboard(ae)) {
     const focusEntry = openSessions.get(activeSessionId);
     if (focusEntry.terminal) focusEntry.terminal.focus();
   }

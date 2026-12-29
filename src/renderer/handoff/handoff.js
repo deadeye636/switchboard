@@ -207,6 +207,9 @@ async function showHandoffReviewDialog(session, _unused, packet) {
 
   const dialog = document.createElement('div');
   dialog.className = 'new-session-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Review handoff packet');
   const hint = 'Review and edit the packet. “Start fresh session” launches a new, lean session in this '
     + 'project seeded with it (spends tokens; the old session is untouched). “Save for later” stores it '
     + 'in this project’s handoff library. If the agent is still writing, use “Refresh from session”.';
@@ -363,6 +366,9 @@ function showHandoffSaveDialog(session) {
   overlay.className = 'new-session-overlay';
   const dialog = document.createElement('div');
   dialog.className = 'new-session-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Save handoff');
   // `summaryRaw` before `summary` (#229): a session that has only just been cleared SHOWS the name it
   // borrows from its parent, and this heading is written into a file under THIS session's name.
   const title = cleanDisplayName(session.name || session.aiTitle || session.summaryRaw || session.summary) || 'Handoff';
@@ -544,6 +550,9 @@ async function showHandoffResumePicker(project) {
   overlay.className = 'new-session-overlay';
   const dialog = document.createElement('div');
   dialog.className = 'new-session-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Resume from handoff');
   overlay.appendChild(dialog);
 
   function pad(n) { return String(n).padStart(2, '0'); }

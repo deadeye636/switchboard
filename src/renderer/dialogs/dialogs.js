@@ -501,6 +501,9 @@ function showCustomCommandDialog(project) {
   overlay.className = 'new-session-overlay';
   const dialog = document.createElement('div');
   dialog.className = 'new-session-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Custom command');
   dialog.innerHTML = `
     <h3>Custom command — ${escapeHtml(project.projectPath.split(/[\\/]/).filter(Boolean).slice(-2).join('/'))}</h3>
     <div class="settings-field settings-field-wide">
@@ -961,6 +964,9 @@ async function showGeneratedConfigDialog(project, backend, modes = null) {
   overlay.className = 'new-session-overlay';
   const dialog = document.createElement('div');
   dialog.className = 'new-session-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Configure session');
 
   // Every option carries the same per-option marker the settings pages have (#149/#163) — the fourth and
   // last place where "set" and "not set" could still be confused. Here it means something slightly
@@ -1528,6 +1534,9 @@ async function showGeneratedResumeDialog(session, initialBackend) {
   overlay.className = 'new-session-overlay';
   const dialog = document.createElement('div');
   dialog.className = 'new-session-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Resume session');
 
   function fieldsHtml(b, last) {
     const saved = storedDefaultsFor(effective, b);
@@ -1749,6 +1758,9 @@ function showAddProjectDialog() {
 
   const dialog = document.createElement('div');
   dialog.className = 'add-project-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', 'Add project');
 
   dialog.innerHTML = `
     <h3>Add Project</h3>

@@ -115,6 +115,9 @@
       overlay.className = 'bm-dialog-overlay';
       const box = document.createElement('div');
       box.className = 'bm-dialog tv-dialog popover';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      box.setAttribute('aria-label', heading || 'Task');
       box.innerHTML = `<div class="bm-dialog-title">${escapeHtml(heading || 'Task')}</div>`;
       if (quote) {
         const q = document.createElement('blockquote');

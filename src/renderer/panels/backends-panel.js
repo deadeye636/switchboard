@@ -1071,6 +1071,9 @@
       overlay.className = 'new-session-overlay';
       const dialog = document.createElement('div');
       dialog.className = 'new-session-dialog backend-editor';
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-label', isNew ? 'New template' : 'Edit template');
       overlay.appendChild(dialog);
       // The "?", the model list and the value notes of the base's fields (#925), asked as the base.
       window.modelChoices.bind(dialog);

@@ -296,7 +296,7 @@
     const overlay = document.createElement('div');
     overlay.className = 'new-session-overlay';
     overlay.innerHTML = `
-      <div class="va-dialog" role="dialog" aria-modal="true">
+      <div class="va-dialog" role="dialog" aria-modal="true" aria-label="${isEdit ? 'Edit variable' : 'New variable'}">
         <div class="va-dialog-header">
           <h3>${isEdit ? 'Edit Variable' : 'New Variable'}</h3>
           <button type="button" class="va-dialog-close" title="Close" aria-label="Close">&times;</button>

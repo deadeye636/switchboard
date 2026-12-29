@@ -46,6 +46,9 @@
       overlay.className = 'new-session-overlay';
       const dialog = document.createElement('div');
       dialog.className = 'new-session-dialog launcher-editor';
+      dialog.setAttribute('role', 'dialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-label', seed && seed.id ? 'Edit terminal tool' : 'New terminal tool');
       overlay.appendChild(dialog);
 
       dialog.innerHTML = `
