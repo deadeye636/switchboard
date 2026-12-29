@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { getFolderIndexMtimeMs } = require('../src/index/folder-index-state');
+const { getFolderIndexMtimeMs, getFolderIndexState, matchesStamp } = require('../src/index/folder-index-state');
 
 test('folder index timestamp advances when an existing session file is appended', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'switchboard-folder-index-'));
@@ -55,4 +55,30 @@ test('folder index timestamp advances on a SUBAGENT-only append (recurses into s
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('a folder matches its stamp by the time and the total size, and by the time alone where a size is missing (#984)', () => {
+  const stamp = { indexMtimeMs: 100, indexSize: 50 };
+  const state = (mtimeMs, size) => ({ mtimeMs, size, complete: size !== null });
+  assert.equal(matchesStamp(stamp, state(100, 50)), true);
+  assert.equal(matchesStamp(stamp, state(90, 50)), true);
+  assert.equal(matchesStamp(stamp, state(101, 50)), false, 'newer');
+  assert.equal(matchesStamp(stamp, state(100, 51)), false, 'grown within the tick');
+  assert.equal(matchesStamp(stamp, state(100, null)), true, 'a walk that was not complete knows no size');
+  for (const indexSize of [null, undefined]) assert.equal(matchesStamp({ indexMtimeMs: 100, indexSize }, state(100, 51)), true, 'a stamp from before the column');
+  assert.equal(matchesStamp({ indexMtimeMs: null, indexSize: null }, state(1, 0)), false, 'never stamped');
+});
+
+test('the size is the total of all transcripts, nested ones too, and null when one could not be read (#984)', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'switchboard-folder-size-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const nested = path.join(dir, 'parent', 'subagents');
+  fs.mkdirSync(nested, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'a.jsonl'), '12345');
+  fs.writeFileSync(path.join(nested, 'b.jsonl'), '123');
+  fs.writeFileSync(path.join(dir, 'notes.txt'), 'not counted');
+  assert.equal(getFolderIndexState(dir).size, 8);
+  const real = fs.statSync;
+  t.mock.method(fs, 'statSync', (file, ...rest) => { if (String(file).endsWith('b.jsonl')) throw new Error('EBUSY'); return real(file, ...rest); });
+  assert.deepEqual([getFolderIndexState(dir).size, getFolderIndexState(dir).complete], [null, false]);
 });

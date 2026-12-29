@@ -16,7 +16,7 @@
 const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
-const { getFolderIndexMtimeMs } = require('../../index/folder-index-state');
+const { getFolderIndexMtimeMs, getFolderIndexState } = require('../../index/folder-index-state');
 const { deriveProjectPath } = require('../../session/derive-project-path');
 // #199 step 5.2a (F1/F2): the PURE Claude parse-loops + their shared incremental memo live in the
 // Electron-free leaf folder-parse.js. store-indexer re-imports them so there is ONE implementation the
@@ -148,7 +148,7 @@ function folderProjectPath(folder, folderPath) {
 // 5.2a / F1) — see its doc comment there for the reply shape. store-indexer imports it above; the DB-
 // touching orchestration (snapshot gather + reply replay) stays HERE, on main.
 
-// opts.indexMtimeMs — pre-computed getFolderIndexMtimeMs result. The reconcile
+// opts.indexMtimeMs, opts.indexSize — pre-computed getFolderIndexState result. The reconcile
 // sweep already scans every folder once for its change gate; passing that value
 // in avoids a second readdir+stat pass per refreshed folder. Stamping the
 // pre-refresh value is the safe direction: a file that changes mid-refresh just
@@ -207,7 +207,7 @@ function refreshFolder(folder, opts = {}) {
   // --- pure parse-loop (this is what moves to the worker in step 5.2) ---
   const reply = parseClaudeFolder({
     folder, folderPath, exists, projectPath, removed, cachedMap, cachedByFilePath,
-    indexMtimeMs: opts.indexMtimeMs,
+    indexMtimeMs: opts.indexMtimeMs, indexSize: opts.indexSize,
   });
 
   // --- replay every side-effect from the reply (shared by the inline path here and, in 5.2b, the
@@ -288,7 +288,7 @@ function* claudeFolderSteps(folder, reply, { scope, cachedMap, stats, skip, budg
   for (const id of reply.skippedIds) markPersisted(id);
 
   // Stamp every visited folder (incl. removed / no-projectPath) or the gate re-trips every tick.
-  for (const st of reply.folderStamps) setFolderMeta(st.folder, st.projectPath, state.unsettled ? 0 : st.indexMtimeMs);
+  for (const st of reply.folderStamps) setFolderMeta(st.folder, st.projectPath, ...(state.unsettled ? [0] : [st.indexMtimeMs, st.indexSize]));
   if (state.unsettled) lookAgain(folder);
   endApplying(folder, state);
 
@@ -487,7 +487,8 @@ function endApplying(folder, state) {
 }
 function stampFolderUnlessHandedOver(folder, projectPath, folderPath) {
   if (handedOver.has(folder) || applying.has(folder)) return;
-  setFolderMeta(folder, projectPath, getFolderIndexMtimeMs(folderPath));
+  const now = getFolderIndexState(folderPath);
+  setFolderMeta(folder, projectPath, now.mtimeMs, now.size);
 }
 // A copy at post time: the reconcile worker examines every folder it is sent, the ones that tripped (a reply)
 // and the ones whose gate proved them current (no reply), so the whole posted set is released on apply.
@@ -524,7 +525,7 @@ function noteDeleted(sessionId) { if (populatePromise) deletedDuringScan.add(ses
 
 // Apply ONE scanned folder, in steps (#951). A large one comes in several messages: every one but the last carries `more` and only
 // rows, the last one the ids of all of them (`ids`). `state` is one object per folder. Returns the session count.
-function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, removed, storeProject, more, ids }, { scope, state }) {
+function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, indexSize, removed, storeProject, more, ids }, { scope, state }) {
   // A removed folder the worker read for its HEADS only (#879): no rows came with it, none are written.
   // `isRemovedProject` is asked again on main because the worker's removed set is a snapshot: a project
   // un-removed since then must not be stamped as read (its rows were never read), so it is left unstamped
@@ -533,7 +534,7 @@ function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, remo
     if (!isRemovedProject(projectPath)) return 0;
     handedOver.delete(folder);   // it holds no rows a reconcile could look at
     noteStoreProject(projectPath, storeProject.newestAt, storeProject.startedAt);
-    setFolderMeta(folder, projectPath, indexMtimeMs);
+    setFolderMeta(folder, projectPath, indexMtimeMs, indexSize);
     return 0;
   }
   // A REMOVED project is not indexed — and this is a WRITE path like any other (#167). Without this a
@@ -545,7 +546,7 @@ function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, remo
     // never stamped, so its path was not in the worker's removed set): the rows give a real START (#575).
     // A known one arrives as heads only, above.
     noteStoreProject(projectPath, newestSessionAt(sessions), newestStartedAt(sessions));
-    if (!more) { endApplying(folder, state); handedOver.delete(folder); setFolderMeta(folder, projectPath, indexMtimeMs); }
+    if (!more) { endApplying(folder, state); handedOver.delete(folder); setFolderMeta(folder, projectPath, indexMtimeMs, indexSize); }
     return 0;
   }
   // Stamped below, and still the reconcile's to confirm: the rows are of the moment the worker read them (#951).
@@ -565,7 +566,7 @@ function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, remo
   if (more) return written.length;
   endApplying(folder, state);
   if (state.unsettled) lookAgain(folder, projectPath);
-  else setFolderMeta(folder, projectPath, indexMtimeMs);
+  else setFolderMeta(folder, projectPath, indexMtimeMs, indexSize);
   return written.length;
 }
 
@@ -585,7 +586,7 @@ function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, remo
  * version match and reads only the files that changed. Two things make that hand-over safe:
  *
  *   - the cold scan writes NOTHING for a skipped folder, the stamp included, so the reconcile's own gate
- *     (`indexMtimeMs <= stamp`) still trips for a folder that moved, and the stamp is advanced only by
+ *     (`matchesStamp`) still trips for a folder that moved, and the stamp is advanced only by
  *     whoever actually read the files. Until a reconcile has looked at the folder it also sits in
  *     `handedOver`, which keeps the watcher lane (`refreshFilePrepare`) from stamping it past a file that
  *     changed offline;
@@ -613,8 +614,8 @@ function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, remo
  *
  * Two kinds of folder the rule above can never clear, because they hold no rows (#879): a stamped REMOVED
  * project's folder and a stamped PATHLESS one (the reconcile stamps those with a null projectPath, so the
- * cold scan need not). They go to the worker as `skipStamps` and keep the old mtime compare: nothing newer
- * than the stamp -> not opened. A newer transcript -> read, and a removed folder is then read for its HEADS
+ * cold scan need not). They go to the worker as `skipStamps` and keep the stamp compare: nothing newer
+ * than the stamp and the same total size -> not opened. A transcript that changed -> read, and a removed folder is then read for its HEADS
  * only (the worker posts the store-project sighting, `applyScannedFolder` stamps it, no row is written).
  * These are not handed over to the reconcile and not in `handedOver`: there is no row for it to reuse.
  */
@@ -634,11 +635,12 @@ function coldScanGate({ incremental }) {
     const stamp = meta && meta.indexMtimeMs;
     if (!stamp) continue;
     // #879: a stamped REMOVED folder and a stamped PATHLESS one hold no rows, so the rule below can never
-    // clear them. They keep the mtime compare, in the worker: unchanged since the stamp -> not opened; a
-    // transcript newer than the stamp -> read (heads only for a removed one), so a session started after the
+    // clear them. They keep the stamp compare, in the worker: unchanged since the stamp -> not opened; a
+    // transcript that changed since -> read (heads only for a removed one), so a session started after the
     // removal still reaches the #575 bring-back. A project that is no longer removed is neither kind and
     // falls through to the rows rule: stamped, no rows -> read in full.
-    if (removed) { gate.skipStamps[folder] = stamp; continue; }
+    const stamped = { indexMtimeMs: stamp, indexSize: meta.indexSize };
+    if (removed) { gate.skipStamps[folder] = stamped; continue; }
     if (typeof getCachedByFolder !== 'function') continue;
     let rows;
     try { rows = getCachedByFolder(folder, scope) || []; } catch { continue; }
@@ -646,7 +648,7 @@ function coldScanGate({ incremental }) {
       // Pathless: normally no rows, so the stamp compare. But rows that still carry an old parser version
       // would keep it for good behind a stamp compare — then the folder is read in full (#879).
       if (rows.some(r => r.parserVersion !== CLAUDE_PARSER_VERSION)) continue;
-      gate.skipStamps[folder] = stamp;
+      gate.skipStamps[folder] = stamped;
       continue;
     }
     if (!rows.length) continue;

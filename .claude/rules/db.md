@@ -195,7 +195,9 @@ write left waiting is asked for by the store itself (`setLeftOverListener` -> `n
   through `runNow` (`refreshFolder`).
 - **A file is unchanged only if its time AND its size are the row's** (`modified`, `fileSize`; `sameFile` in `src/backends/file-stamp.js`, #969).
   Two writes can carry one time: within a millisecond, or on a file system with coarse times. A row without a size goes by the time alone.
-  The gate before it, a folder's stamp, knows the time only: it is the watcher's own read and `lookAgain` that cover a write it cannot see.
+  The gate before it goes by both as well (#984): a folder's stamp keeps the total size of its transcripts (`matchesStamp` in
+  `src/index/folder-index-state.js`, `cache_meta.indexSize`). A stamp without a size, or a walk that was not complete, goes by the time alone.
+  A neighbour's live append stamps the folder as it is then, so growth nobody reported before it stays behind the stamp until the next launch.
 - **A folder is stamped at the very end**, and while its rows are being written the watcher lane may not stamp it (`applying` in the Claude
   indexer, counted). A quit in between leaves a folder that looks unread.
 - **"Look at this folder again" is `lookAgain`, never a stamp of 0 alone**: a neighbour's append stamps over it. It hands the folder over (`handedOver`)

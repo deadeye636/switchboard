@@ -731,6 +731,11 @@ const migrations = [
   (db) => {
     try { db.exec('ALTER TABLE session_cache ADD COLUMN fileSize INTEGER'); } catch {}
   },
+  // The total size of a folder's transcripts when it was stamped (#984), beside `indexMtimeMs` and for the reason above: the folder gate
+  // comes before the comparison per file. NULL = not known, and the time alone decides.
+  (db) => {
+    try { db.exec('ALTER TABLE cache_meta ADD COLUMN indexSize INTEGER'); } catch {}
+  },
 ];
 
 /**

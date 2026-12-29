@@ -27,7 +27,7 @@
 // rule above cannot clear them: a REMOVED project's folder (its rows are purged and never written back) and
 // a PATHLESS one (no project path can be derived). Main stamps both (the cold scan's removed branch, the
 // reconcile's `parseClaudeFolder` for a pathless folder) and sends them as `skipStamps` (folder -> stamp):
-//   (A) such a folder is skipped unless a transcript in it is newer than its stamp, so a session started
+//   (A) such a folder is skipped unless a transcript in it is newer than its stamp or their total size differs, so a session started
 //       after the removal still reaches the #575 bring-back, and a folder whose mtime walk was incomplete (a
 //       failed stat) counts as changed;
 //   (B) a removed folder that IS read is read for its transcript HEADS only (`newestSessionStart`,
@@ -39,13 +39,13 @@
 // Protocol (store-indexer.js populateCacheViaWorker is the other half):
 //   IN  workerData{projectsDir, skipFolders, skipStamps, removedPaths}
 //                                                      — the store root; the folders cleared for the reconcile;
-//                                                        folder -> stamp for removed/pathless folders; the
+//                                                        folder -> { indexMtimeMs, indexSize } for removed/pathless folders; the
 //                                                        removed project paths
 //   OUT progress{type:'progress', text}                — status-bar line, unchanged
 //       folder{type:'folder', result}                  — ONE scanned folder, posted as it finishes. `result` is
-//                                                        {folder, projectPath, sessions, indexMtimeMs}, or for a
+//                                                        {folder, projectPath, sessions, indexMtimeMs, indexSize}, or for a
 //                                                        removed project {folder, projectPath, sessions: [],
-//                                                        indexMtimeMs, removed: true, storeProject:
+//                                                        indexMtimeMs, indexSize, removed: true, storeProject:
 //                                                        {newestAt, startedAt}} — heads only, no rows. A large folder
 //                                                        comes in several (#951, reply-parts.js): `more: true` on all but
 //                                                        the last, which carries `ids`, every session id of the folder
@@ -83,7 +83,8 @@ function readFolderFromFilesystem(folder) {
   // write during the read still triggers the next refresh.
   const state = getFolderIndexState(folderPath);
   const indexMtimeMs = state.mtimeMs;
-  // The mtime gate (#879) — for a stamped removed or pathless folder only. `<=` and not `<`, matching
+  const indexSize = state.size;
+  // The stamp gate (#879) — for a stamped removed or pathless folder only, the same comparison as in
   // workers/index-worker.js. An incomplete walk may have under-counted: that is "changed", not "current".
   if (shouldSkipFolder({ stamp: SKIP_STAMPS[folder], state })) return SKIPPED;
 
@@ -94,7 +95,7 @@ function readFolderFromFilesystem(folder) {
     // reconcile's removed branch reports it; `startedAt` is the newest session START (#575) and is null
     // when no head can say — the recency is never substituted for it.
     return {
-      folder, projectPath, sessions: [], indexMtimeMs, removed: true,
+      folder, projectPath, sessions: [], indexMtimeMs, indexSize, removed: true,
       storeProject: {
         newestAt: indexMtimeMs ? new Date(indexMtimeMs).toISOString() : null,
         startedAt: newestSessionStart(folderPath),
@@ -102,7 +103,7 @@ function readFolderFromFilesystem(folder) {
     };
   }
   const { sessions } = readFolderSessions(PROJECTS_DIR, folder, { projectPath });
-  return { folder, projectPath, sessions, indexMtimeMs };
+  return { folder, projectPath, sessions, indexMtimeMs, indexSize };
 }
 
 // Scan all folders

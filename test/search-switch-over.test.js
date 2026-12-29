@@ -175,6 +175,37 @@ test('H1: a sweep that could not write a session is not forgotten when its neigh
   assert.ok(m.stamp() > 0);
 });
 
+/** Let a file grow without a newer time, as within one tick of the clock (#984). */
+function growUnseen(m, file, ...lines) {
+  fs.appendFileSync(file, lines.map((l) => `${l}\n`).join(''));
+  const at = new Date(Math.floor(m.stamp()) - 1);
+  fs.utimesSync(file, at, at);
+}
+
+test('a session that grew without a newer time is read by the next sweep, and an unchanged folder is left alone (#984)', async () => {
+  const { m, one } = await neighbours();
+  growUnseen(m, one, said(m.cwd, 'user', 'walrus'));
+  await m.sweep();
+  assert.deepEqual(find('walrus'), [uuid(1)]);
+  await m.sweep();
+  const opened = () => handleReconcile(m.posts.findLast((p) => p.type === 'reconcile'), 'reconcile').claude.map((c) => c.folder);
+  assert.deepEqual(opened(), [], 'nothing changed: the folder is not opened');
+  growUnseen(m, one, said(m.cwd, 'user', 'heron'));
+  assert.deepEqual(opened(), [m.folder], 'and opened again when it grew');
+});
+
+test('H1: the same where the write that failed was one without a newer time (#984)', async () => {
+  const { m, one, two } = await neighbours();
+  growUnseen(m, one, said(m.cwd, 'user', 'walrus'));
+  m.fail = true;
+  await m.sweep();
+  await m.append(two, said(m.cwd, 'user', 'heron'));
+  assert.deepEqual([find('walrus'), find('heron'), m.stamp()], [[], [uuid(2)], 0]);
+  m.fail = false;
+  await m.sweep();
+  assert.deepEqual(find('walrus'), [uuid(1)]);
+});
+
 test('H1: nor is a live append that could not be written', async () => {
   const { m, one, two } = await neighbours();
   m.fail = true;

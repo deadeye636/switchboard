@@ -146,7 +146,8 @@ takes over.
 
 ### What keeps a folder from looking read
 
-A folder's mark says "read up to this time". A live append writes the newest time of the whole folder there, also when the text of a neighbour
+A folder's mark says "read up to this time", and how large its transcripts were together: two writes can carry the same time, and then only the
+size tells that one has grown (#984). A live append writes the newest time of the whole folder there, also when the text of a neighbour
 is still missing. So a folder is **handed over** to the next sweep, and no append may mark it, while
 
 - the cold scan is at it or has read it: its rows are of the moment of reading, and a session may have grown since,

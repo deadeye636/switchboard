@@ -16,7 +16,7 @@
 // descriptor as store-indexer does) precisely so this leaf need not require the registry.
 
 const fs = require('fs');
-const { getFolderIndexMtimeMs } = require('../../index/folder-index-state');
+const { getFolderIndexMtimeMs, getFolderIndexState } = require('../../index/folder-index-state');
 // Reached via the NAMESPACE (not destructured) so the reader functions stay patchable at the
 // session-reader module for the reconcile characterization tests — store-indexer used to route these
 // through the `claude` descriptor, which was the mock seam; the leaf goes direct-to-reader (F1), so the
@@ -99,7 +99,7 @@ function newestSessionStart(folderPath) {
 //   reReadFiles     — files this pass actually re-read; main cancelReindex()es each (the debounce timers
 //                     live on main — dropping this reintroduces the #199 double-read)
 //   skippedIds      — the #155 skip-path markPersisted ids (empty for Claude's loop; carried for shape)
-//   folderStamps    — [{folder, projectPath, indexMtimeMs}] for EVERY visited folder incl. removed /
+//   folderStamps    — [{folder, projectPath, indexMtimeMs, indexSize}] for EVERY visited folder incl. removed /
 //                     no-projectPath / vanished-with-projectPath, or the sweep gate re-trips every tick
 //   vanishedFolders — folder gone at walk time; main deletes its cached rows, scoped, and leaves the search to the next launch (A-4)
 //   storeProjects   — [{projectPath, newestAt, startedAt}] for a REMOVED folder; main replays
@@ -108,13 +108,12 @@ function newestSessionStart(folderPath) {
 //   stats           — {filesFull, filesIncremental, bytes} the perf counters, RETURNED (F3) so main folds
 //                     them into the sweep accumulator; a by-reference mutation can't cross a thread
 //   changed         — whether any file was (re-)read (main ORs in the delete count it computes)
-function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, cachedMap, cachedByFilePath, indexMtimeMs }) {
+function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, cachedMap, cachedByFilePath, indexMtimeMs, indexSize = null }) {
   const reply = {
     sessions: [], seenIds: [], seenFiles: [], reReadFiles: [], skippedIds: [],
     folderStamps: [], vanishedFolders: [], storeProjects: [],
     stats: { filesFull: 0, filesIncremental: 0, bytes: 0 }, changed: false,
   };
-  const stampMtimeMs = () => (indexMtimeMs != null ? indexMtimeMs : getFolderIndexMtimeMs(folderPath));
 
   // VANISHED-FOLDER branch (#199 step-4 footnote A-4): report it, and main deletes the folder's cached rows (`deleteCachedFolder`) without
   // the search. The text of those sessions then has no cached row, and the check of the next launch takes it out
@@ -125,9 +124,13 @@ function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, c
     return reply;
   }
 
+  // Taken before a file is read, so one that grows meanwhile looks changed the next time.
+  let stamp = { indexMtimeMs, indexSize };
+  if (indexMtimeMs == null) { const state = getFolderIndexState(folderPath); stamp = { indexMtimeMs: state.mtimeMs, indexSize: state.size }; }
+
   // No projectPath (undeterminable cwd): stamp the folder so the gate does not re-trip, nothing else.
   if (!projectPath) {
-    reply.folderStamps.push({ folder, projectPath: null, indexMtimeMs: stampMtimeMs() });
+    reply.folderStamps.push({ folder, projectPath: null, ...stamp });
     return reply;
   }
 
@@ -148,7 +151,7 @@ function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, c
       newestAt: newestMs ? new Date(newestMs).toISOString() : null,
       startedAt: newestSessionStart(folderPath),
     });
-    reply.folderStamps.push({ folder, projectPath, indexMtimeMs: stampMtimeMs() });
+    reply.folderStamps.push({ folder, projectPath, ...stamp });
     return reply;
   }
 
@@ -203,7 +206,7 @@ function parseClaudeFolder({ folder, folderPath, exists, projectPath, removed, c
   }
 
   reply.seenIds = [...seen];
-  reply.folderStamps.push({ folder, projectPath, indexMtimeMs: stampMtimeMs() });
+  reply.folderStamps.push({ folder, projectPath, ...stamp });
   return reply;
 }
 

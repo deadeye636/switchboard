@@ -167,10 +167,10 @@ const stmts = {
   metaGet: db.prepare('SELECT * FROM cache_meta WHERE folder = ?'),
   metaGetAll: db.prepare('SELECT * FROM cache_meta'),
   metaUpsert: db.prepare(`
-    INSERT INTO cache_meta (folder, projectPath, indexMtimeMs)
-    VALUES (?, ?, ?)
+    INSERT INTO cache_meta (folder, projectPath, indexMtimeMs, indexSize)
+    VALUES (?, ?, ?, ?)
     ON CONFLICT(folder) DO UPDATE SET
-      projectPath = excluded.projectPath, indexMtimeMs = excluded.indexMtimeMs
+      projectPath = excluded.projectPath, indexMtimeMs = excluded.indexMtimeMs, indexSize = excluded.indexSize
   `),
   metaDelete: db.prepare('DELETE FROM cache_meta WHERE folder = ?'),
 };
@@ -499,8 +499,9 @@ function getAllFolderMeta() {
   return map;
 }
 
-function setFolderMeta(folder, projectPath, indexMtimeMs) {
-  runWithBusyRetry(() => stmts.metaUpsert.run(folder, projectPath, indexMtimeMs));
+// The size belongs to the time and is written with it: a caller that has none leaves null, never the size of an older stamp.
+function setFolderMeta(folder, projectPath, indexMtimeMs, indexSize = null) {
+  runWithBusyRetry(() => stmts.metaUpsert.run(folder, projectPath, indexMtimeMs, indexSize));
 }
 
 module.exports = {

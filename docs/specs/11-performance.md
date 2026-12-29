@@ -458,8 +458,8 @@ Three things on our side of that fence:
   **Removed and pathless folders (#879).** Neither holds rows, so the rows-and-version rule above can never
   clear them, and before this they were fully parsed on every cold start (a removed project's folder is
   parsed in the worker, then thrown away on main). Main sends each stamped one to the worker as `skipStamps`
-  and the worker keeps the old compare for exactly these two kinds: nothing in the folder newer than the
-  stamp -> not opened; a transcript newer than it -> read, so a session started after the removal still
+  and the worker keeps the stamp compare for exactly these two kinds: nothing in the folder newer than the
+  stamp and the same total size (#984) -> not opened; a transcript that changed -> read, so a session started after the removal still
   reaches the #575 bring-back. A removed folder that is read is read for its transcript HEADS only
   (`newestSessionStart`, memoised, a failed read not memoised): the worker posts `{removed, storeProject:
   {newestAt, startedAt}}` with no rows, `applyScannedFolder` calls `noteStoreProject` and stamps the folder,

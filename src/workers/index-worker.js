@@ -37,7 +37,7 @@ const fs = require('fs');
 const path = require('path');
 const { parentPort } = require('worker_threads');
 
-const { getFolderIndexState } = require('../index/folder-index-state');
+const { getFolderIndexState, matchesStamp } = require('../index/folder-index-state');
 const { deriveProjectPath, _resetRootCache } = require('../session/derive-project-path');
 const { parseClaudeFolder, parseClaudeFile } = require('../backends/claude/folder-parse');
 const { parseBackendSessions } = require('../backends/parse');
@@ -91,14 +91,14 @@ function sweepClaude({ roots, folderMeta, removedSet, snapshot, force, recheck }
   for (const folder of folders) {
     const folderPath = path.join(projectsDir, folder);
     // The gate — the RISK-4b recursive stat walk, now on THIS thread. Trip a folder that is new or whose
-    // newest .jsonl is newer than what main last indexed (or every folder under `force`).
+    // newest .jsonl is newer than what main last indexed, or whose transcripts have another size (or every folder under `force`).
     const state = getFolderIndexState(folderPath);
     const indexMtimeMs = state.mtimeMs;
     // `complete`: no stat or readdir under the folder failed. A failed stat on a nested transcript lowers the
     // number, so the folder may look current while it is not — then it was not looked at (#879).
     if (indexMtimeMs > 0 && state.complete) examined.push(folder);
     const meta = folderMeta && folderMeta[folder];
-    if (!force && !unproven.has(folder) && meta && indexMtimeMs <= (meta.indexMtimeMs || 0)) continue;
+    if (!force && !unproven.has(folder) && meta && matchesStamp(meta, state)) continue;
 
     // --- snapshot gather (fs + the posted cache, no DB) ---
     const exists = fs.existsSync(folderPath);
@@ -122,7 +122,7 @@ function sweepClaude({ roots, folderMeta, removedSet, snapshot, force, recheck }
 
     const reply = parseClaudeFolder({
       folder, folderPath, exists, projectPath, removed: isRemoved,
-      cachedMap, cachedByFilePath, indexMtimeMs,
+      cachedMap, cachedByFilePath, indexMtimeMs, indexSize: state.size,
     });
     if (emit) emit({ folder, reply });
     else out.push({ folder, reply });

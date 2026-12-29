@@ -447,7 +447,7 @@ test('a pathless folder is stamped by the reconcile and then skipped by the cold
     // From now on main sends it to the worker as a stamp-compare folder (the worker skips it while nothing in
     // it is newer than the stamp), and not as a hand-over to the reconcile: it has no rows to reuse.
     const gate = storeIndexer._coldScanGate({ incremental: true });
-    assert.equal(gate.skipStamps[folder], meta.indexMtimeMs);
+    assert.deepEqual(gate.skipStamps[folder], { indexMtimeMs: meta.indexMtimeMs, indexSize: meta.indexSize });
     assert.ok(!gate.skipFolders.includes(folder));
     assert.ok(!storeIndexer.handedOverSnapshot().includes(folder));
   } finally {
@@ -580,10 +580,12 @@ test('the cold-scan skip decision treats an incomplete mtime walk as changed (#8
   const { shouldSkipFolder } = require('../src/workers/scan-gate');
   const { getFolderIndexState } = require('../src/index/folder-index-state');
   assert.equal(shouldSkipFolder({ cleared: true }), true, 'a cleared folder needs no state');
-  assert.equal(shouldSkipFolder({ stamp: 0, state: { mtimeMs: 1, complete: true } }), false, 'no stamp: read');
-  assert.equal(shouldSkipFolder({ stamp: 100, state: { mtimeMs: 100, complete: true } }), true, 'equal is current');
-  assert.equal(shouldSkipFolder({ stamp: 100, state: { mtimeMs: 101, complete: true } }), false, 'newer: read');
-  assert.equal(shouldSkipFolder({ stamp: 100, state: { mtimeMs: 50, complete: false } }), false, 'incomplete: read');
+  assert.equal(shouldSkipFolder({ stamp: { indexMtimeMs: 0 }, state: { mtimeMs: 1, complete: true } }), false, 'no stamp: read');
+  assert.equal(shouldSkipFolder({ stamp: { indexMtimeMs: 100 }, state: { mtimeMs: 100, complete: true } }), true, 'equal is current');
+  assert.equal(shouldSkipFolder({ stamp: { indexMtimeMs: 100 }, state: { mtimeMs: 101, complete: true } }), false, 'newer: read');
+  assert.equal(shouldSkipFolder({ stamp: { indexMtimeMs: 100, indexSize: 5 }, state: { mtimeMs: 100, size: 6, complete: true } }), false, 'grown without a newer time: read (#984)');
+  assert.equal(shouldSkipFolder({ stamp: { indexMtimeMs: 100, indexSize: 5 }, state: { mtimeMs: 100, size: 5, complete: true } }), true, 'the same time and size: current');
+  assert.equal(shouldSkipFolder({ stamp: { indexMtimeMs: 100 }, state: { mtimeMs: 50, complete: false } }), false, 'incomplete: read');
 
   // End to end through the real walk with a failing stat, so it holds on every platform.
   const w = setup(1);
@@ -603,7 +605,7 @@ test('the cold-scan skip decision treats an incomplete mtime walk as changed (#8
     try {
       const state = getFolderIndexState(f.dir);
       assert.ok(state.mtimeMs <= full.mtimeMs);
-      assert.equal(shouldSkipFolder({ stamp: full.mtimeMs, state }), false, 'looks current by number, is not skipped');
+      assert.equal(shouldSkipFolder({ stamp: { indexMtimeMs: full.mtimeMs, indexSize: full.size }, state }), false, 'looks current by number, is not skipped');
     } finally {
       fs.statSync = realStat;
     }
@@ -624,10 +626,10 @@ test('a stamped pathless folder with rows below the current parser is read in fu
     const gate = storeIndexer._coldScanGate({ incremental: true });
     assert.equal(gate.skipStamps[a], undefined, 'stale rows: not behind a stamp compare');
     assert.ok(!gate.skipFolders.includes(a));
-    assert.equal(gate.skipStamps[b], 1000, 'current rows: still the stamp compare');
+    assert.equal(gate.skipStamps[b].indexMtimeMs, 1000, 'current rows: still the stamp compare');
     // And a pathless folder with no rows at all.
     w.db.setFolderMeta('-empty-pathless', null, 5);
-    assert.equal(storeIndexer._coldScanGate({ incremental: true }).skipStamps['-empty-pathless'], 5);
+    assert.equal(storeIndexer._coldScanGate({ incremental: true }).skipStamps['-empty-pathless'].indexMtimeMs, 5);
   } finally {
     fs.rmSync(w.root, { recursive: true, force: true });
   }

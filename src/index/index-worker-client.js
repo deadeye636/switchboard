@@ -280,14 +280,14 @@ function buildSnapshot(roster) {
   };
 }
 
-// folderMeta (indexMtimeMs + projectPath per folder) + the removed-projectPath set the worker short-
+// folderMeta (indexMtimeMs, indexSize + projectPath per folder) + the removed-projectPath set the worker short-
 // circuits Claude removed folders on. Both DB reads → done here, posted to the worker.
 function buildFolderContext() {
   const metaMap = (typeof getAllFolderMeta === 'function' && getAllFolderMeta()) || new Map();
   const folderMeta = {};
   const removedSet = [];
   for (const [folder, meta] of metaMap) {
-    folderMeta[folder] = { indexMtimeMs: meta.indexMtimeMs, projectPath: meta.projectPath };
+    folderMeta[folder] = { indexMtimeMs: meta.indexMtimeMs, indexSize: meta.indexSize, projectPath: meta.projectPath };
     if (meta.projectPath && storeIndexer.isRemovedProject(meta.projectPath)) removedSet.push(meta.projectPath);
   }
   return { folderMeta, removedSet };
