@@ -956,15 +956,16 @@
 
   const starWords = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'star' : 'stars'}`;
 
-  // PyPI takes `A.b`, `a-b` and `a_b` for one package.
-  const pypiKey = (name) => name.toLowerCase().replace(/[-_.]+/g, '-');
+  /** Whether two are one package: `{ registry, name }` each, in the spelling that registry goes by. */
+  const samePackage = (a, b) => a.registry === b.registry && window.packageKey(a.registry, a.name) === window.packageKey(b.registry, b.name);
+  const ofManager = (t) => ({ registry: window.MANAGER_REGISTRY[t.runtime], name: t.name });
 
   /** Every tool the managers hold, as [{ runtime, ...main's tool }]. `installed` is main's answer, or null before it. */
   const allHeld = (installed) => Object.entries(installed || {}).flatMap(([runtime, answer]) => (answer && Array.isArray(answer.tools) ? answer.tools : [])
     .filter(t => t && typeof t.name === 'string').map(t => ({ ...t, runtime })));
 
   /** The tools that are this package, one per manager holding it. */
-  const heldBy = (p, installed) => (!p || p.registry !== 'pypi' ? [] : allHeld(installed).filter(t => pypiKey(t.name) === pypiKey(p.identifier)));
+  const heldBy = (p, installed) => (!p ? [] : allHeld(installed).filter(t => samePackage(ofManager(t), { registry: p.registry, name: p.identifier })));
 
   const projectsOf = (t) => (Array.isArray(t.projects) ? t.projects : []).filter(p => p && typeof p.name === 'string');
   const sessionWords = (n) => `${n} running ${n === 1 ? 'session' : 'sessions'}`;
@@ -977,6 +978,7 @@
   /** What is said of one installed tool, with its commands: `onManage(action, tool)` is the Update and the Remove button. */
   function heldLines(t, msg, signal, onManage) {
     const lines = [node('div', 'settings-description', `Installed with ${t.runtime}${t.version ? `, version ${t.version}` : ''}.`)];
+    if (t.foreign) lines.push(node('div', 'settings-hint', 'Not known to be the registry\'s package of this name (a link or an alias), so it is not updated from here.'));
     lines.push(node('div', 'settings-description', projectsOf(t).length ? `Used by: ${projectWords(t)}` : 'No project names it as a server.'));
     for (const [action, label] of [['update', 'Update'], ['remove', 'Remove']]) {
       if (typeof t[action] !== 'string') continue;
@@ -1216,12 +1218,12 @@
         openPage(container, pageMsg, (page) => {
           const packages = (Array.isArray(h.r.packages) ? h.r.packages : []).filter(p => p && typeof p.identifier === 'string');
           page.replaceChildren(registryResult(h.r, pageMsg, signal, installed, (p, c) => install(h.r, p, c, pageMsg), (action, t) => manage(action, t, pageMsg)));
-          return packages.some(p => p.registry === 'pypi' && waiting.some(w => pypiKey(w.name) === pypiKey(p.identifier)));
+          return packages.some(p => waiting.some(w => samePackage(ofManager(w), { registry: p.registry, name: p.identifier })));
         });
       },
     });
 
-    // What uv and pipx hold. Read when the page is first shown, and after a command was handed over when the window comes
+    // What uv, pipx and npm hold. Read when the page is first shown, and after a command was handed over when the window comes
     // back (main says so) or gets the focus: it runs in a terminal of the main window, and nothing here hears it end.
     const HANDED_OVER = 'Handed to a terminal tab in the main window. What is installed is read again when you come back here.';
     const WATCH_MS = 10 * 60 * 1000;
@@ -1229,9 +1231,10 @@
     let waiting = [];   // the commands handed over whose result is not seen yet: { action, runtime, name, version, until }
     let openPages = [];
     let readSeq = 0;
+    const applied = {};   // manager -> the read its answer on the page is from
     let silent = [];   // managers the last read got no list from; nothing is concluded from what they do not say
     // An install is waited for by its package, an update and a removal by the one environment they are about.
-    const about = (w, t) => t.runtime === w.runtime && (w.action === 'install' ? pypiKey(t.name) === pypiKey(w.name) : toolId(t) === w.id);
+    const about = (w, t) => t.runtime === w.runtime && (w.action === 'install' ? samePackage(ofManager(t), ofManager(w)) : toolId(t) === w.id);
     // Seen: an install once a manager holds it, a removal once its own does not, an update once the version is another.
     // An update that finds nothing newer changes nothing, so every wait has an end as well.
     function seen(w) {
@@ -1255,28 +1258,35 @@
       openPages.push({ page, redraw });
     }
 
-    /** -> whether this read is what the page now shows: not when it failed or a later one has started. */
-    async function readInstalled() {
+    /**
+     * Read all managers, or the one named. Reads overlap, and npm answers late: per manager an answer counts unless one from
+     * a later read is already shown. -> whether there was an answer, so that the page shows this read or a later one.
+     */
+    async function readInstalled(only) {
       if (signal.aborted || !window.api || typeof window.api.getInstalledMcpPackages !== 'function') return false;
-      const mine = ++readSeq;   // coming back can start two reads; the later one is the answer
+      const mine = ++readSeq;
       let res = null;
-      try { res = await window.api.getInstalledMcpPackages(); } catch { res = null; }
-      if (signal.aborted || mine !== readSeq || !host.isConnected || !res || typeof res !== 'object') return false;
+      try { res = await window.api.getInstalledMcpPackages(only); } catch { res = null; }
+      if (signal.aborted || !host.isConnected || !res || typeof res !== 'object') return false;
+      res = Object.fromEntries(Object.entries(res).filter(([runtime]) => mine > (applied[runtime] || 0)));
+      if (!Object.keys(res).length) return true;
+      for (const runtime of Object.keys(res)) applied[runtime] = mine;
       const before = installed || {};
       const state = (from, runtime) => (from[runtime] ? from[runtime].state : '');
-      silent = Object.keys(res).filter(runtime => state(res, runtime) !== 'ok');
-      installed = { ...res };
+      const unanswered = Object.keys(res).filter(runtime => state(res, runtime) !== 'ok');
+      silent = [...silent.filter(runtime => !(runtime in res)), ...unanswered];
+      installed = { ...before, ...res };
       // One that could not be asked keeps what it held. One that is gone from PATH can manage nothing, so its tools go.
-      const kept = silent.filter(runtime => state(res, runtime) === 'unknown' && state(before, runtime) === 'ok');
+      const kept = unanswered.filter(runtime => state(res, runtime) === 'unknown' && state(before, runtime) === 'ok');
       for (const runtime of kept) installed[runtime] = before[runtime];
       const done = waiting.filter(seen);
       waiting = waiting.filter(w => !done.includes(w));
       const removed = done.filter(w => w.action === 'remove' && !silent.includes(w.runtime) && !allHeld(installed).some(t => about(w, t)));
-      const lost = silent.filter(runtime => state(res, runtime) === 'missing' && state(before, runtime) === 'ok');
+      const lost = unanswered.filter(runtime => state(res, runtime) === 'missing' && state(before, runtime) === 'ok');
       drawInstalled([
         ...removed.map(w => `${w.label} is not installed any more.`),
         ...lost.map(runtime => `${runtime} was not found on PATH.`),
-        ...silent.filter(runtime => kept.includes(runtime) || (res[runtime] && res[runtime].onPath)).map(runtime => `${runtime} could not be asked what is installed.`),
+        ...unanswered.filter(runtime => kept.includes(runtime) || (res[runtime] && res[runtime].onPath)).map(runtime => `${runtime} could not be asked what is installed.`),
       ]);
       if (list && list.view) list.view.refresh(listModel());
       openPages = openPages.filter(p => p.page.isConnected);
@@ -1287,7 +1297,15 @@
       }
       return true;
     }
-    const reread = () => { if (waiting.length) readInstalled(); };
+    // Coming back is told by main and by the focus. While a read is out the next one waits for it, and one is enough.
+    let rereading = false;
+    let onceMore = false;
+    const reread = async () => {
+      if (!waiting.length) return;
+      if (rereading) { onceMore = true; return; }
+      rereading = true;
+      try { do { onceMore = false; await readInstalled(); } while (onceMore && waiting.length); } finally { rereading = false; }
+    };
     window.addEventListener('focus', reread, { signal });
     if (window.api && typeof window.api.onSettingsBack === 'function') {
       const stop = window.api.onSettingsBack(reread);
@@ -1347,10 +1365,10 @@
     async function install(r, p, c, pageMsg) {
       const yes = await window.showControlDialog({
         title: `Install ${p.identifier}?`,
-        message: 'This is third-party code that Switchboard has not reviewed. It runs with your rights. ' + STEPS_ASIDE,
+        message: `This is third-party code that Switchboard has not reviewed. ${c.runtime === 'npm' ? 'Its install scripts run at once, with your rights.' : 'It runs with your rights.'} ${STEPS_ASIDE}`,
         details: [
           { label: 'Server', value: registryLabel(r) },
-          { label: 'Package', value: `${p.identifier} (PyPI)` },
+          { label: 'Package', value: `${p.identifier} (${p.registry === 'npm' ? 'npm' : 'PyPI'})` },
           { label: 'Source, as its publisher states it', value: r.source || 'not stated' },
           { label: 'Licence', value: r.licence || 'not stated' },
           { label: 'Command', value: c.install },
@@ -1372,7 +1390,7 @@
     }
     async function askAndHandOver(action, tool, pageMsg) {
       pageMsg.textContent = 'Reading who uses it…';
-      const fresh = await readInstalled();
+      const fresh = await readInstalled(tool.runtime);
       if (signal.aborted) return;
       if (fresh && !silent.includes(tool.runtime) && !allHeld(installed).some(x => toolKey(x) === toolKey(tool))) installedMsg.textContent = `${toolLabel(tool)} is not installed any more.`;
       if (!pageMsg.isConnected) return;   // left by the user, or closed with its server: nothing is asked any more

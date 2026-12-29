@@ -169,7 +169,7 @@ test('markup in a name stays text, capped, without control or bidi characters', 
   assert.equal(got.description, 'line break');
 });
 
-test('a command is built only for a pypi package with a safe identifier', async () => {
+test('a command is built only for a pypi or npm package with a safe identifier', async () => {
   const packages = [
     pypi('safe-name'),
     pypi('bad name'),
@@ -178,7 +178,7 @@ test('a command is built only for a pypi package with a safe identifier', async 
     pypi('@scope'),
     pypi('pkg[extra]'),
     pypi('-flag'),
-    { registryType: 'npm', identifier: 'left-pad', transport: { type: 'stdio' }, runtimeHint: 'npx' },
+    { registryType: 'npm', identifier: '@demo/left-pad', transport: { type: 'stdio' }, runtimeHint: 'npx', runtimeArguments: [{ value: '; rm -rf ~' }] },
     { registryType: 'pypi', identifier: 'hinted', runtimeHint: 'uvx', runtimeArguments: [{ value: '; rm -rf ~' }] },
     { registryType: 'oci', identifier: 'docker.io/x/y:1' },
     { registryType: 'pypi' },
@@ -191,7 +191,8 @@ test('a command is built only for a pypi package with a safe identifier', async 
   const byId = Object.fromEntries(pk.map(p => [p.identifier, p]));
   assert.deepEqual(byId['safe-name'].commands.map(c => c.install), ['uv tool install safe-name', 'pipx install safe-name']);
   assert.deepEqual(byId.hinted.commands.map(c => c.install), ['uv tool install hinted', 'pipx install hinted']);
-  for (const id of ['bad name', 'x;rm', '$(whoami)', '@scope', 'pkg[extra]', '-flag', 'left-pad', 'docker.io/x/y:1']) {
+  assert.deepEqual(byId['@demo/left-pad'].commands, [{ runtime: 'npm', install: 'npm install -g "@demo/left-pad"' }]);
+  for (const id of ['bad name', 'x;rm', '$(whoami)', '@scope', 'pkg[extra]', '-flag', 'docker.io/x/y:1']) {
     assert.ok(byId[id], `${id} is kept as text`);
     assert.equal(byId[id].commands, undefined, `${id} gets no command`);
   }
@@ -346,4 +347,16 @@ test('a package of another index keeps its name and gets no command: uv and pipx
   const f = fakeFetch(json({ servers: [row({ name: 'x', packages: [at('https://pypi.org'), at('https://pypi.org/simple'), at('https://index.example.invalid'), at('https://pypi.org.example.invalid'), at(7)] })] }));
   const { results } = await searchRegistry('x', { fetch: f });
   assert.deepEqual(results[0].packages.map(p => !!p.commands), [true, true, false, false, false]);
+});
+
+test('npm: only its own registry, and only a name npm takes as a name', async () => {
+  const npm = (identifier, registryBaseUrl) => ({ registryType: 'npm', identifier, ...(registryBaseUrl ? { registryBaseUrl } : {}) });
+  const commandOf = async (p) => {
+    const f = fakeFetch(json({ servers: [row({ name: 'x', packages: [p] })] }));
+    const { results } = await searchRegistry('x', { fetch: f });
+    return (results[0].packages[0].commands || []).map(c => c.install);
+  };
+  assert.deepEqual(await commandOf(npm('demo', 'https://registry.npmjs.org')), ['npm install -g demo']);
+  for (const p of [npm('demo', 'https://pypi.org'), npm('demo', 'https://npm.example.invalid'), npm('@demo'), npm('@a/b/c'), npm('a/b'), npm('@A/b'), npm('demo.tgz'), npm('@a/b.tar.gz'), npm('demo.tar-gz'), npm('demo.tar0gz'), npm('node_modules'), npm('favicon.ico'), npm('demo@1.0'),
+    npm('@a/$(x)'), npm('@a/"b'), npm('@-a/b'), npm('../x'), npm('.x'), { ...pypi('demo'), registryBaseUrl: 'https://registry.npmjs.org' }]) assert.deepEqual(await commandOf(p), [], JSON.stringify(p));
 });

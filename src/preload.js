@@ -107,8 +107,8 @@ contextBridge.exposeInMainWorld('api', {
   checkExternalMcp: (projectPath, entries) => ipcRenderer.invoke('external-mcp-check', { projectPath, entries }),
   // #790, #977: MCP servers from GitHub's registry (else the official one). The term is sent there; results are unreviewed text.
   searchMcpRegistry: (term, cursor) => ipcRenderer.invoke('mcp-registry-search', term, cursor),
-  // #977: what uv and pipx hold; and one install, update or removal, whose command main builds and types into a terminal tab.
-  getInstalledMcpPackages: () => ipcRenderer.invoke('mcp-packages-installed'),
+  // #977: what uv, pipx and npm hold, or the one named; and one install, update or removal, whose command main builds and types into a terminal tab.
+  getInstalledMcpPackages: (only) => ipcRenderer.invoke('mcp-packages-installed', only),
   runMcpPackage: (request) => ipcRenderer.invoke('mcp-package-run', request),
   // The settings window is shown again after it stepped aside for the main one. Returns the way to stop listening.
   onSettingsBack: (cb) => {

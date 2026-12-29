@@ -20,7 +20,7 @@ Selecting a row opens that item's own detail page (with a Back control); everyth
 | Apps | name, backend label, state | whatever the backend declares; nothing else is invented |
 | MCPs | name, transport, one concise state, **enable switch** | the facts lines (command found, variables, which backends take it), backends, Edit (the existing form), Remove, the "not used at launch" reason |
 | Skills | name, source label, scope | path, invocation per backend, backend compatibility and effective delivery, an editor on the page (E11) |
-| Marketplace | name, runtime, one state in words (registry hits: **Unverified**) | summary, source, licence, install and uninstall commands with Copy, Add to project. The catalog is empty since #977 ([spec 38](38-mcp-addon-catalog.md)): only registry hits are left, with Install for a Python package and without Add to project, below a list of what is installed with Update and Remove |
+| Marketplace | name, runtime, one state in words (registry hits: **Unverified**) | summary, source, licence, install and uninstall commands with Copy, Add to project. The catalog is empty since #977 ([spec 38](38-mcp-addon-catalog.md)): only registry hits are left, with Install for a PyPI or npm package and without Add to project, below a list of what is installed with Update and Remove |
 
 ## Decided (owner; binding)
 

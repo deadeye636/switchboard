@@ -605,8 +605,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   servers of GitHub's MCP registry, the most starred first, page by page, and searches it on Search or Enter. When GitHub
   does not answer, a search goes to the official MCP Registry and the page says so. Every server is marked *Unverified*
   and shown as text: how it is had, stars, licence, source, the address of a remote one, and an install command when main
-  can build one from a valid PyPI name. *Install* asks, then runs that command in a terminal tab, in the home folder, and
-  the list says *installed* once `uv` or `pipx` reports the package. An *Installed* list above it updates and removes the same
+  can build one from a valid PyPI or npm name. *Install* asks, then runs that command in a terminal tab, in the home folder, and
+  the list says *installed* once `uv`, `pipx` or `npm` reports the package. An *Installed* list above it updates and removes the same
   way, and names the projects and running sessions that use a server first. The catalog kept in the repository is empty and not
   shown. Spec:
   [`specs/38-mcp-addon-catalog.md`](specs/38-mcp-addon-catalog.md).

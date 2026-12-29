@@ -4,7 +4,7 @@ Issue #790. Status: **built** (see "As built"; the plan was `docs/plans/790-mcp-
 install-side companion to [spec 36](36-external-mcp-servers.md): there a project names the servers it wants and
 Switchboard puts them in front of a launched CLI; here the user finds one, learns whether it is on this machine, and
 gets the exact command to install or remove it. As first built, Switchboard ran none of it; since #977 it installs,
-updates and removes a Python server in a terminal tab, after a question. Spec 34 recorded the scope decision (D5,
+updates and removes a PyPI or npm server in a terminal tab, after a question. Spec 34 recorded the scope decision (D5,
 "Later phases" item 6); this file is the design behind it.
 
 **Changed since (#977).** The text below describes the catalog and the search as first built. Since then:
@@ -33,15 +33,15 @@ updates and removes a Python server in a terminal tab, after a question. Spec 34
     a value the main window changed meanwhile, unless that field was edited.
   - The question starts on Cancel, and names the source as its publisher's statement: a package can name any repository.
   - A package whose entry names an index other than `pypi.org` gets no command. uv and pipx would take that name from PyPI.
-- **Installed is asked of the managers** (`uv tool list`, `pipx list --json`), not of PATH (D5 still holds for a catalog
+- **Installed is asked of the managers** (`uv tool list`, `pipx list --json`, `npm root -g`), not of PATH (D5 still holds for a catalog
   entry). It is read when the page is first shown and, after a command was handed over, when the window comes back or on
   *Check again*. The end of the command is not taken as proof: an install counts once a manager holds the package, a removal
   once it does not, an update once the version is another. An update that finds nothing newer shows no change, so the page
   stops waiting after ten minutes. A manager that could not be asked says nothing about a server, and the page says so in
   place of the button.
-- **The *Installed* list** stands above the registry's and does not depend on it. uv and pipx also hold programs that are
+- **The *Installed* list** stands above the registry's and does not depend on it. The managers also hold programs that are
   no MCP servers, and cannot tell. The list shows what was installed from here (the settings row `mcp-packages`) and what a
-  project names as a server: by its program, or by its package through `uvx`, `uv tool run` or `pipx run`, also behind `cmd /c` and `env`. It is not there
+  project names as a server: by its program, or by its package through `uvx`, `uv tool run`, `pipx run`, `npx` or `npm exec`, also behind `cmd /c` and `env`. It is not there
   while it would be empty. Anything else a registry server's own page recognises has the same two buttons there.
 - **Update and Remove** run like Install. Before the question the managers and the projects are read once more, and the
   question names the projects that use the server and how many CLI sessions run in each. On Windows it says to stop them
@@ -50,7 +50,20 @@ updates and removes a Python server in a terminal tab, after a question. Spec 34
   - Not looked at: a CLI's own configuration, and a server running outside Switchboard.
   - pipx updates and removes by the name of its environment. One installed with a suffix pipx writes with characters
     outside the package-name rule gets no buttons.
-- **`npm` packages** are not built yet.
+- **`npm` packages** are installed with `npm install -g`, updated with `npm install -g <name>@latest`
+  (`npm update -g` stays within a version range) and removed with `npm uninstall -g`.
+  - The name has to pass npm's rule for new names. One that ends like an archive is refused, because npm would take it for a
+    file, and so is a package whose entry names a registry other than `registry.npmjs.org`.
+  - D9 refuses a leading `@`, because PowerShell reads it as splatting. A scoped name is therefore typed in double quotes,
+    tried in PowerShell 7, cmd.exe and Git Bash.
+  - npm runs a package's install scripts at once, and the question says so.
+  - A project uses one through `npx` or `npm exec`, by its program, or by a file in its global folder.
+  - npm is asked only where its global folder is (`npm root -g`), and the packages there are read from disk: `npm ls -g`
+    took 13 to 30 seconds on a busy machine. The read before a question asks only the manager concerned, and npm not at all
+    while the folder it named last is there.
+  - A link (`npm link`), an alias and a package that cannot be read get no Update: the registry's package of that name is another one. A package installed
+    from git looks like any other, and there an update does take the registry's.
+  - The command is `npm`, so in PowerShell it is `npm.ps1`, which a machine that forbids scripts refuses in the tab.
 
 What the two registries answer is under "Registry facts".
 

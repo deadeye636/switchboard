@@ -13,14 +13,14 @@
 // by use. GitHub's answers in the same format, sorted by stars, with the licence. It allows few requests in a row
 // (`x-ratelimit-limit: 10` when measured) and says its answers hold for five minutes, so a reply is kept that long.
 //
-// A result gets install commands only when main builds them itself (D10): a `pypi` package whose identifier passes
-// the PyPI name rule AND the catalog's token rule (`commandLine`, D9). No command text from the registry is ever
+// A result gets install commands only when main builds them itself (D10): a `pypi` or `npm` package whose identifier
+// passes that registry's name rule AND the catalog's token rule (`commandLine`, D9). No command text from the registry is ever
 // forwarded. Nothing is run.
 //
 // Electron-free and db-free: `fetch` and `log` arrive through `init` or the options of `searchRegistry`, so
 // `node --test` loads it with a fake fetch and no network.
 
-const { commandLine } = require('../shared/mcp-addon-catalog');
+const { MANAGER_REGISTRY, commandLine } = require('../shared/mcp-addon-catalog');
 const { readableError } = require('./readable-error');
 
 // GitHub's entries carry their readme, 1.3 MB for one page of 30 when measured (2026-12-29): more bytes, more time.
@@ -47,6 +47,13 @@ const LONG_TERM = `A search may be at most ${MAX_TERM} characters long.`;
 const CURSOR = /^[\x21-\x7e]{1,2000}$/;
 // The PyPI project-name rule (PEP 508 / packaging's canonical form before normalisation).
 const PYPI_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/;
+// npm's own rule for a new name. A name that ends like an archive is refused, because npm would take it for a file; its
+// test has an unescaped dot (`tar.gz`), and so has this one. Two names npm calls invalid.
+const NPM_NAME = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/;
+const NPM_FILE = /\.(?:tgz|tar.gz|tar)$/;
+const NPM_REFUSED = new Set(['node_modules', 'favicon.ico']);
+const NAME_OK = { pypi: (id) => PYPI_NAME.test(id), npm: (id) => NPM_NAME.test(id) && !NPM_FILE.test(id) && !NPM_REFUSED.has(id) };
+const HOSTS = { pypi: 'pypi.org', npm: 'registry.npmjs.org' };
 // Control (C0, DEL, C1), format (zero-width, bidi, soft hyphen, the tag characters used to smuggle ASCII) and the line
 // and paragraph separators: anything that is invisible or can make a name read as something else.
 const CONTROL = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
@@ -93,25 +100,34 @@ function remoteUrl(v) {
 const COMMANDS = {
   uv: { install: ['uv', 'tool', 'install'], update: ['uv', 'tool', 'upgrade'], remove: ['uv', 'tool', 'uninstall'] },
   pipx: { install: ['pipx', 'install'], update: ['pipx', 'upgrade'], remove: ['pipx', 'uninstall'] },
+  // `npm update -g` stays within a version range, so an update is an install of the latest one.
+  npm: { install: ['npm', 'install', '-g'], update: ['npm', 'install', '-g'], remove: ['npm', 'uninstall', '-g'] },
 };
 
-/** The line that does `action` (install, update, remove) to one PyPI package, or null when a part does not pass (D10). */
+/** The line that does `action` (install, update, remove) to one package, or null when a part does not pass (D10). */
 function packageCommand(action, runtime, identifier) {
   const argv = Object.hasOwn(COMMANDS, runtime) && Object.hasOwn(COMMANDS[runtime], action) ? COMMANDS[runtime][action] : null;
-  if (!argv || typeof identifier !== 'string' || identifier.length > CAPS.identifier || !PYPI_NAME.test(identifier)) return null;
-  try { return commandLine([...argv, identifier]); } catch { return null; }
+  if (!argv || typeof identifier !== 'string' || identifier.length > CAPS.identifier || !NAME_OK[MANAGER_REGISTRY[runtime]](identifier)) return null;
+  const name = runtime === 'npm' && action === 'update' ? `${identifier}@latest` : identifier;
+  try {
+    // PowerShell reads a bare `@scope` as splatting, which is why D9 refuses it. In double quotes the name is plain text
+    // to PowerShell, cmd.exe and the POSIX shells alike: it passed the rule above, so it holds nothing they expand.
+    return name.startsWith('@') ? `${commandLine(argv)} "${name}"` : commandLine([...argv, name]);
+  } catch {
+    return null;
+  }
 }
 
 /** The install commands main builds for one package, or none (D10). */
 function commandsFor(registry, identifier) {
-  if (registry !== 'pypi') return [];
-  return Object.keys(COMMANDS).map((runtime) => ({ runtime, install: packageCommand('install', runtime, identifier) })).filter((c) => c.install);
+  return Object.keys(COMMANDS).filter((runtime) => MANAGER_REGISTRY[runtime] === registry)
+    .map((runtime) => ({ runtime, install: packageCommand('install', runtime, identifier) })).filter((c) => c.install);
 }
 
-/** Whether a package comes from PyPI itself: uv and pipx would take the same name from there, whatever index it names. */
-function fromPypi(baseUrl) {
+/** Whether a package comes from the registry its manager asks: it would take the same name from there, whatever index it names. */
+function fromOwnRegistry(registry, baseUrl) {
   if (baseUrl === undefined || baseUrl === null || baseUrl === '') return true;
-  try { return new URL(baseUrl).hostname === 'pypi.org'; } catch { return false; }
+  try { return new URL(baseUrl).hostname === HOSTS[registry]; } catch { return false; }
 }
 
 function packageOf(raw) {
@@ -120,7 +136,7 @@ function packageOf(raw) {
   const identifier = typeof raw.identifier === 'string' ? raw.identifier.replace(CONTROL, '').trim() : '';
   if (!registry || !identifier || identifier.length > CAPS.identifier) return null;
   const pkg = { registry, identifier };
-  const commands = fromPypi(raw.registryBaseUrl) ? commandsFor(raw.registryType, identifier) : [];
+  const commands = fromOwnRegistry(raw.registryType, raw.registryBaseUrl) ? commandsFor(raw.registryType, identifier) : [];
   if (commands.length) pkg.commands = commands;
   return pkg;
 }

@@ -28,7 +28,7 @@ function setup({ check, search, clipboard, projects, dialog, catalog = EXAMPLE, 
   window.showControlDialog = async (o) => { calls.dialogs.push(o); return dialog === undefined ? true : dialog; };
   window.api = {
     onSettingsBack: (cb) => { calls.back = cb; return () => { calls.back = null; }; },
-    getInstalledMcpPackages: async () => { calls.reads += 1; return installed ? installed(calls.reads) : { uv: { state: 'missing' }, pipx: { state: 'missing' } }; },
+    getInstalledMcpPackages: async (only) => { calls.reads += 1; calls.asked = only; return installed ? installed(calls.reads) : { uv: { state: 'missing' }, pipx: { state: 'missing' } }; },
     runMcpPackage: async (request) => { calls.installs.push(request); return install || { ok: true }; },
     getProjectsAdmin: async () => {
       calls.projects += 1;
@@ -442,6 +442,8 @@ test('only the page of the package being installed waits for it, and a late olde
     const detail = await openFirst(env);
     buttonsNamed(detail, 'Install')[0].click(); await tick(); await tick();
     env.calls.back(); env.window.dispatchEvent(new env.window.Event('focus')); await tick();
+    assert.equal(late.length, 1, 'coming back is one read');
+    buttonsNamed(detail, 'Check again')[0].click(); await tick();
     assert.equal(late.length, 2);
     late[1]({ uv: okWith({ name: 'demo-mcp', version: '1', commands: [] }), pipx: { state: 'missing' } }); await tick();
     late[0]({ uv: okWith(), pipx: { state: 'missing' } }); await tick();
@@ -630,6 +632,95 @@ test('a server gone before the question is said, and a second click elsewhere is
     late[0](both(okWith(other))); await settle();
     assert.equal(line(), 'demo-mcp is not installed any more.');
     assert.equal(env.calls.dialogs.length, 0);
+  } finally { env.dom.window.close(); }
+});
+
+test('an npm server installs, is asked about alone, and is not mixed up with a PyPI package of its name', async () => {
+  const npmOne = { name: 'io.example/npm', packages: [
+    { registry: 'npm', identifier: '@demo/mcp', commands: [{ runtime: 'npm', install: 'npm install -g "@demo/mcp"' }] },
+    { registry: 'pypi', identifier: 'demo-mcp', commands: [{ runtime: 'uv', install: 'uv tool install demo-mcp' }] },
+    { registry: 'npm', identifier: 'demo-mcp', commands: [{ runtime: 'npm', install: 'npm install -g demo-mcp' }] }] };
+  const held = { uv: okWith(TOOL({ known: false })), pipx: { state: 'missing' }, npm: okWith() };
+  const tool = TOOL({ id: '@demo/mcp', name: '@demo/mcp', update: 'npm install -g "@demo/mcp@latest"', remove: 'npm uninstall -g "@demo/mcp"' });
+  const env = setup({ search: listOf(npmOne), installed: (n) => (n < 2 ? held : n === 2 ? { ...held, npm: okWith(tool) } : { npm: okWith(tool) }) });
+  try {
+    const detail = await openFirst(env);
+    assert.equal(buttonsNamed(detail, 'Install').length, 2, 'the npm packages; uv holds the PyPI one');
+    buttonsNamed(detail, 'Install')[0].click(); await settle();
+    const [asked] = plain(env.calls.dialogs);
+    assert.match(asked.message, /install scripts run at once/);
+    assert.equal(asked.details[1].value, '@demo/mcp (npm)');
+    env.calls.back(); await settle();
+    assert.match(detail.textContent, /Installed with npm, version 1\.2/);
+    assert.equal(buttonsNamed(detail, 'Install').length, 1);
+    buttonsNamed(detail, 'Remove')[0].click(); await settle();
+    assert.equal(env.calls.asked, 'npm');
+    assert.deepEqual(plain(env.calls.installs).at(-1), { action: 'remove', runtime: 'npm', identifier: '@demo/mcp', projectPath: null });
+    assert.match(detail.textContent, /Installed with uv/, 'what was not asked stays');
+  } finally { env.dom.window.close(); }
+});
+
+test('reads of one manager and of all may overlap: neither answer is lost, and a silent manager is not forgotten', async () => {
+  const late = [];
+  const npmTool = TOOL({ id: 'npm-mcp', name: 'npm-mcp', update: 'npm install -g npm-mcp@latest', remove: 'npm uninstall -g npm-mcp' });
+  const all = (npm) => ({ uv: okWith(TOOL()), pipx: { state: 'missing' }, npm });
+  const { env, box, line } = await openInstalled((n) => (n < 3 ? all(okWith(npmTool)) : new Promise(r => late.push(r))));
+  try {
+    box.querySelector('.plugins-back').click();
+    box.querySelectorAll('.plugins-row-open')[1].click();
+    buttonsNamed(box, 'Remove')[0].click(); await settle();   // of npm-mcp, handed over
+    env.calls.back(); await tick();                            // a full read is out
+    box.querySelector('.plugins-back').click();
+    box.querySelectorAll('.plugins-row-open')[0].click();
+    buttonsNamed(box, 'Update')[0].click(); await tick();      // and one of uv alone
+    late[1]({ uv: okWith(TOOL({ version: '1.9' })) }); await settle();
+    assert.equal(env.calls.dialogs.length, 2, 'the uv question comes');
+    late[0](all(okWith())); await settle();
+    assert.equal(line(), 'npm-mcp is not installed any more.', 'the full answer still counts for npm');
+    assert.match(box.textContent, /version 1\.9/, 'and does not bring back the older uv answer');
+  } finally { env.dom.window.close(); }
+
+  const silentEnv = await openInstalled((n) => (n < 3 ? all(okWith(npmTool)) : n === 3 ? all({ state: 'unknown', onPath: true }) : { uv: okWith(TOOL()) }));
+  try {
+    const b = silentEnv.box;
+    b.querySelector('.plugins-back').click();
+    b.querySelectorAll('.plugins-row-open')[1].click();
+    buttonsNamed(b, 'Remove')[0].click(); await settle();
+    silentEnv.env.calls.back(); await settle();
+    assert.match(silentEnv.line(), /npm could not be asked/);
+    b.querySelector('.plugins-back').click();
+    b.querySelectorAll('.plugins-row-open')[0].click();
+    buttonsNamed(b, 'Update')[0].click(); await settle();
+    assert.equal(silentEnv.line(), '', 'uv answered, and nothing is said of npm');
+    assert.equal(b.querySelectorAll('.plugins-row').length, 2, 'npm keeps what it held');
+  } finally { silentEnv.env.dom.window.close(); }
+});
+
+test('a manager gone from PATH stays in mind while another is read alone, and a second return reads once more', async () => {
+  const npmTool = TOOL({ id: 'npm-mcp', name: 'npm-mcp' });
+  const { env, box, line } = await openInstalled((n) => (n < 3 ? { uv: okWith(TOOL()), npm: okWith(npmTool) } : n === 3 ? { uv: okWith(TOOL()), npm: { state: 'missing' } } : { uv: okWith(TOOL()) }));
+  try {
+    box.querySelector('.plugins-back').click();
+    box.querySelectorAll('.plugins-row-open')[1].click();
+    buttonsNamed(box, 'Remove')[0].click(); await settle();
+    env.calls.back(); await settle();
+    assert.equal(line(), 'npm was not found on PATH.');
+    box.querySelector('.plugins-row-open').click();
+    buttonsNamed(box, 'Update')[0].click(); await settle();
+    assert.doesNotMatch(line(), /not installed any more/);
+    const { reads } = env.calls;
+    env.calls.back(); env.calls.back(); env.calls.back(); await settle();
+    assert.equal(env.calls.reads, reads + 2, 'the one that runs, and one after it');
+  } finally { env.dom.window.close(); }
+});
+
+test('a link or an alias has no Update and says why', async () => {
+  const { update, ...linked } = TOOL({ foreign: true });
+  assert.ok(update);
+  const { env, box } = await openInstalled(() => both(okWith(linked)));
+  try {
+    assert.deepEqual([buttonsNamed(box, 'Update').length, buttonsNamed(box, 'Remove').length], [0, 1]);
+    assert.match(box.textContent, /not updated from here/);
   } finally { env.dom.window.close(); }
 });
 

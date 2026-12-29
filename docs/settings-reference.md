@@ -302,7 +302,7 @@ The **order** of the saved variables (#676) is not a setting either: it is store
 | `detachedWindows` | (no UI) — what each window of its own held at quit: bounds, session ids, view tabs and its pane arrangement (#371, #372). Written on every change, read once at launch, and gated by `restoreSessionsOnLaunch` | — | `[]` | global; **never exported** — screen coordinates plus session ids from another machine's store |
 | `electronZoomLevel` | (no UI but the zoom keys and the status bar) — the zoom of the whole interface, applied again on every load of the main window (#34) | -3 to 3 | absent = `0` | global |
 
-`mcp-packages` is a settings row of its own, not a key of that blob: `{installed: ['<uv or pipx>:<package>']}`, the MCP servers whose install was
+`mcp-packages` is a settings row of its own, not a key of that blob: `{installed: ['<uv, pipx or npm>:<package>']}`, the MCP servers whose install was
 started from the Marketplace (#977, [spec 38](specs/38-mcp-addon-catalog.md)). Only the app writes it, and no setting shows it.
 
 `searchTitlesOnly` is not a key of that blob but a settings row of its own: whether the sidebar search looks at titles

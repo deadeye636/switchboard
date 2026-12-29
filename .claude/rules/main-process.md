@@ -70,7 +70,7 @@ moving them buys churn).
 - `live-owners.js` — whether something OUTSIDE Switchboard runs a session (#172; `.claude/rules/backends.md`)
 - `live-sessions.js` — what main knows about a running session the index has never seen (#461)
 - `mcp-inject.js` — the per-spawn MCP injection; specs 34, 36
-- `mcp-packages.js` — installing, updating and removing an MCP server in a terminal tab, what uv and pipx hold and who uses it; spec 38
+- `mcp-packages.js` — installing, updating and removing an MCP server in a terminal tab, what uv, pipx and npm hold and who uses it; spec 38
 - `mcp-prune.js` — the per-spawn MCP prune; spec 36
 - `mcp-registry.js` — the list of MCP servers from GitHub's registry, the official one as a search's fallback; spec 38
 - `mcp-reload.js` — which running sessions owe a live MCP reload, and when; spec 50

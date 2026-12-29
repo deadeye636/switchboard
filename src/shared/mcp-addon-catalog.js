@@ -27,6 +27,14 @@
 
   const MCP_ADDON_CATALOG = Object.freeze([]);
 
+  // Which package registry each manager installs from (#977), as the MCP registries name it.
+  const MANAGER_REGISTRY = Object.freeze({ uv: 'pypi', pipx: 'pypi', npm: 'npm' });
+
+  /** One spelling for a package name: PyPI takes `A.b`, `a-b` and `a_b` for one package, npm takes a name as it stands. */
+  function packageKey(registry, name) {
+    return registry === 'pypi' ? name.toLowerCase().replace(/[-_.]+/g, '-') : name;
+  }
+
   /** What is wrong with an argument list under D9, worded, or null when every token is safe. */
   function commandProblem(argv) {
     if (!Array.isArray(argv) || argv.length === 0) return 'a command needs at least one token';
@@ -131,5 +139,5 @@
     return problems;
   }
 
-  return { MCP_ADDON_CATALOG, commandLine, findCatalogItem, entryFromCatalog, probeEntries, readProbe, catalogProblems };
+  return { MCP_ADDON_CATALOG, MANAGER_REGISTRY, packageKey, commandLine, findCatalogItem, entryFromCatalog, probeEntries, readProbe, catalogProblems };
 });
