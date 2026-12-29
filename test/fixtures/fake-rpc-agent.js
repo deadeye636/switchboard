@@ -13,14 +13,31 @@ let runningBash = null;   // { id, printed } of a shell line waiting to be stopp
 function out(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
 
 let waitingForStop = false;
+let openTurn = null; // { text, begun } of a `hold …` turn that has not ended
 let compacting = false;
 
 function turn(text) {
-  const user = { role: 'user', content: [{ type: 'text', text }], timestamp: 1 };
-  const assistant = { role: 'assistant', content: [{ type: 'text', text: 'pong' }], stopReason: 'stop', timestamp: 2, usage: { input: 10, cacheRead: 0, cacheWrite: 100 } };
+  beginTurn(text);
+  endTurn(text);
+}
+
+function finishOpenTurn() {
+  if (!openTurn) return;
+  const { text, begun } = openTurn;
+  openTurn = null;
+  if (!begun) beginTurn(text);
+  endTurn(text);
+}
+
+const userSaid = (text) => ({ role: 'user', content: [{ type: 'text', text }], timestamp: 1 });
+function beginTurn(text) {
   out({ type: 'agent_start' });
-  out({ type: 'message_start', message: user });
-  out({ type: 'message_end', message: user });
+  out({ type: 'message_start', message: userSaid(text) });
+  out({ type: 'message_end', message: userSaid(text) });
+}
+function endTurn(text) {
+  const user = userSaid(text);
+  const assistant = { role: 'assistant', content: [{ type: 'text', text: 'pong' }], stopReason: 'stop', timestamp: 2, usage: { input: 10, cacheRead: 0, cacheWrite: 100 } };
   out({ type: 'message_start', message: { role: 'assistant', content: [], timestamp: 2 } });
   out({ type: 'message_update', assistantMessageEvent: { type: 'text_start', contentIndex: 0 } });
   out({ type: 'message_update', assistantMessageEvent: { type: 'text_delta', contentIndex: 0, delta: 'po' } });
@@ -102,6 +119,12 @@ process.stdin.on('data', (chunk) => {
         out({ id: cmd.id, type: 'response', command: 'prompt', success: true, data: { disposition: cmd.message === 'handled line' || cmd.message === 'command ask' || cmd.message.startsWith('/') ? 'handled' : 'started' } });
         if (cmd.message === 'handled line' || cmd.message === 'no turn') {
           // A command took the line, or a turn was promised and never begins.
+        } else if (cmd.message.startsWith('hold ')) {
+          // A turn that runs until the test ends it (`finish_turn`, no command of Pi's) or stops it (#980). An ordinary one
+          // is written whole with the answer to its prompt, so it can be over before the test does the next thing.
+          // `hold the start` is the gap before a turn begins: the answer is out, and nothing else until then.
+          openTurn = { text: cmd.message, begun: cmd.message !== 'hold the start' };
+          if (openTurn.begun) beginTurn(openTurn.text);
         } else if (cmd.message === 'slow start') {
           // The gap the core has to hold a prompt across: the answer is out, and the turn has not begun.
           setTimeout(() => turn(cmd.message), 150);
@@ -136,6 +159,9 @@ process.stdin.on('data', (chunk) => {
         } else {
           turn(cmd.message);
         }
+        break;
+      case 'finish_turn':
+        finishOpenTurn();
         break;
       case 'extension_ui_response':
         out({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: `answered ${cmd.value}` }], stopReason: 'stop', timestamp: 3 } });
@@ -188,6 +214,7 @@ process.stdin.on('data', (chunk) => {
       case 'abort':
         // As measured on Pi 0.85.1: an abort answers success and leaves a running shell line alone.
         out({ id: cmd.id, type: 'response', command: 'abort', success: true });
+        finishOpenTurn();
         if (waitingForStop) {
           waitingForStop = false;
           out({ type: 'message_end', message: { role: 'assistant', content: [], stopReason: 'aborted', timestamp: 3 } });

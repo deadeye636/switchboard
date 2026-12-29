@@ -5,6 +5,7 @@
 //   hello           the handshake's first half, `open` its second: answers `{ thread }`
 //   send            answers, then plays the turn: the user's entry, the reply, `turn/ended`
 //   page            one page of the conversation, `{ items, next }`
+//   silence         never answered
 //   log             every line received so far, in order, the answers to its own requests included
 //
 // Environment:
@@ -38,6 +39,7 @@ function handle(msg) {
     setTimeout(() => answer({}), Number(process.env.FAKE_HELLO_MS) || 0);
     return;
   }
+  if (msg.method === 'silence') return;
   if (msg.method === 'open') { opened = true; answer({ thread: 'thread-1' }); return; }
   if (!opened) { refuse('not initialised'); return; }
   if (msg.method === 'log') { answer({ received }); return; }

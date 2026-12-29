@@ -360,6 +360,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     seq: 0,                  // the number of the last op sent — see sendOp
     startedAt: Date.now(),
     answered: false,         // has the runtime answered any request yet — see STARTUP_TIMEOUT_MS
+    ranToBound: false,       // a request that waited for that bound ran out — see `startBootstrap` (#980)
     // The last finished entries sent, for an attach from the transcript file — kept only when the backend
     // can name an entry (`entryKey`), because a merge without a key could only guess what is a repeat.
     recentAppends: [],
@@ -497,11 +498,13 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   function requestNow(build, { id: fixedId, timeoutMs = responseMs } = {}) {
     const id = fixedId || crypto.randomUUID();
     return new Promise((resolve) => {
-      const wait = timeoutMs > 0 && !state.answered
+      const waitsOutStart = timeoutMs > 0 && !state.answered;
+      const wait = waitsOutStart
         ? Math.max(timeoutMs, startupMs - (Date.now() - state.startedAt))
         : timeoutMs;
       const timer = wait > 0 ? setTimeout(() => {
         state.pending.delete(id);
+        if (waitsOutStart) state.ranToBound = true;
         resolve({ success: false, error: state.answered ? 'no answer' : 'not started' });
       }, wait) : null;
       if (timer && typeof timer.unref === 'function') timer.unref();
@@ -1813,8 +1816,9 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
       if (over) return;
       const answer = res && typeof res === 'object' ? res : {};
       // A request of the handshake runs out at the same bound as the timer above, whichever fires first, and the half
-      // would word it from the core's own "not started".
-      if (answer.error) { failBootstrap(Date.now() - state.startedAt >= startupMs ? tooLong : String(answer.error)); return; }
+      // would word it from the core's own "not started". The request says so itself: a timer can fire while the clock
+      // still reads a millisecond short of the bound (#980).
+      if (answer.error) { failBootstrap(state.ranToBound ? tooLong : String(answer.error)); return; }
       // The id first, so what was waiting runs under the session the runtime is on.
       adoptIdentity(answer.sessionId);
       if (answer.context) drawContext(answer.context);

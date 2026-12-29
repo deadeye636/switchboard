@@ -131,6 +131,33 @@ test('a silent runtime ends at the startup bound', async (t) => {
   assert.deepEqual(ops(h).filter((o) => o.op === 'notice').map((o) => o.text), ['Fake did not finish starting.']);
 });
 
+// A request that is told only "left" ms of the 5 s startup bound remain, so it runs out well before the startup timer does.
+function askLate(link, method, left) {
+  const now = Date.now;
+  const late = now() + 5000 - left;
+  try { Date.now = () => late; return link.request((id) => ({ id, method })); } finally { Date.now = now; }
+}
+const saidBy = (res) => (res.success === false ? { error: `It said: ${res.error}.` } : {});
+
+test('the startup bound says the same when a request of the handshake runs out first (#980)', async (t) => {
+  const h = start(t, { bootstrap: async (link) => saidBy(await askLate(link, 'hello', 300)) },
+    { env: { FAKE_SILENT: '1' }, timeouts: { startupMs: 5000, responseMs: 50 } });
+  await until(() => h.exits.length === 1);
+  assert.deepEqual(ops(h).filter((o) => o.op === 'notice').map((o) => o.text), ['Fake did not finish starting.']);
+});
+
+test('and when another request of the handshake was answered meanwhile (#980)', async (t) => {
+  const h = start(t, {
+    bootstrap: async (link) => {
+      const silent = askLate(link, 'silence', 1000);
+      await link.request((id) => ({ id, method: 'hello' }));
+      return saidBy(await silent);
+    },
+  }, { timeouts: { startupMs: 5000, responseMs: 50 } });
+  await until(() => h.exits.length === 1);
+  assert.deepEqual(ops(h).filter((o) => o.op === 'notice').map((o) => o.text), ['Fake did not finish starting.']);
+});
+
 test('a runtime that dies in the handshake releases what waited, and the exit speaks for itself', async (t) => {
   const h = start(t, {}, { env: { FAKE_DIE: '1' } });
   assert.deepEqual(await agentRpc.sendTurn('launch-id', { text: 'early', mode: 'prompt' }), { ok: false, error: 'not running' });

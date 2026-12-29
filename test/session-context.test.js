@@ -15,7 +15,7 @@ const sidebar = require('../src/renderer/session/session-sidebar');
 const claude = require('../src/backends/claude/session-reader');
 const codex = require('../src/backends/codex/parser');
 const pi = require('../src/backends/pi/parser');
-const { harness, stopped, until, agentRpc, piNative } = require('./helpers/agent-rpc-harness');
+const { harness, stopped, until, finishTurn, agentRpc, piNative } = require('./helpers/agent-rpc-harness');
 const codexHarness = require('./helpers/codex-native-harness');
 
 const FULL = { usedTokens: 150000, windowTokens: 200000, percent: 75, compactAtTokens: 167000, compacted: false, at: 1000 };
@@ -400,10 +400,11 @@ test('A7 to A9, A11 on Pi: the user\'s queued prompt runs first, then the compac
   t.after(() => stopped(h));
   await until(() => h.rekeys.length > 0);
   const id = [...h.activeSessions.keys()][0];
-  await agentRpc.sendTurn(id, { text: 'slow start' });
+  await agentRpc.sendTurn(id, { text: 'hold the user\'s turn' });
   const own = sessionContext.forSession({ tag: h.tag, projectPath: '/p', sessionId: () => id, getWindow: () => null });
   assert.equal((await own.requestCompaction({ followUp: 'go on with T3' })).ok, true);
   assert.ok((await agentRpc.sendTurn(id, { text: 'mine' })).held);
+  finishTurn(h);
   await until(() => prompts(h).length === 3 && h.signals.filter((s) => s.kind === 'idle').length >= 3);
   const lines = prompts(h);
   assert.match(said(lines[1]), /mine/);

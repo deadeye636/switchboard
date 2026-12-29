@@ -5,7 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { harness, stopped, until, agentRpc, piNative } = require('./helpers/agent-rpc-harness');
+const { harness, stopped, until, finishTurn, agentRpc, piNative } = require('./helpers/agent-rpc-harness');
 
 const sid = (h) => [...h.activeSessions.keys()][0];
 const idleCount = (h) => h.signals.filter((s) => s.kind === 'idle').length;
@@ -37,8 +37,9 @@ test('an idle session takes the message as a turn; its prompt is the app\'s, its
 
 test('a busy session gets the message after its running turn, which is not interrupted', async (t) => {
   const h = await started(t);
-  await agentRpc.sendTurn(sid(h), { text: 'the user\'s turn' });
+  await agentRpc.sendTurn(sid(h), { text: 'hold the user\'s turn' });
   agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the task t1 you started has ended (failed).' });
+  finishTurn(h);
   await until(() => idleCount(h) === 2);
   const lines = prompts(h);
   assert.equal(lines.length, 2);
@@ -49,10 +50,11 @@ test('a busy session gets the message after its running turn, which is not inter
 
 test('a message its sender no longer wants is dropped unsent; an empty one or a gone session is refused', async (t) => {
   const h = await started(t);
-  await agentRpc.sendTurn(sid(h), { text: 'busy for a moment' });
+  await agentRpc.sendTurn(sid(h), { text: 'hold it for a moment' });
   let wanted = true;
   agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the review r2 you started has ended (done).', wanted: () => wanted });
   wanted = false;
+  finishTurn(h);
   await until(() => idleCount(h) === 1);
   await new Promise((r) => setTimeout(r, 200));
   assert.equal(prompts(h).length, 1, 'only the user\'s turn ran');
@@ -80,7 +82,7 @@ test('read back, a recorded message marks its prompt only, and leaves a maintena
 
 test('a Stop holds the message, even with no prompt of the user\'s held, until the user sends again (#941 E1)', async (t) => {
   const h = await started(t);
-  await agentRpc.sendTurn(sid(h), { text: 'a turn the user stops' });
+  await agentRpc.sendTurn(sid(h), { text: 'hold a turn the user stops' });
   agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the review r3 you started has ended (done).' });
   await agentRpc.abortTurn(sid(h));
   await until(() => idleCount(h) === 1);
@@ -111,7 +113,7 @@ const lastApp = (h) => { const last = heldOps(h).pop(); return last ? last.app :
 
 test('a message a Stop holds back is told to the view as stopped, and the hint ends when it goes out (#944)', async (t) => {
   const h = await started(t);
-  await agentRpc.sendTurn(sid(h), { text: 'a turn the user stops' });
+  await agentRpc.sendTurn(sid(h), { text: 'hold a turn the user stops' });
   agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the review r4 you started has ended (done).' });
   assert.deepEqual(lastApp(h), { count: 1, reason: 'free' }, 'behind the running turn');
   await agentRpc.abortTurn(sid(h));
@@ -158,7 +160,7 @@ test('a message sent at once is never announced; one no longer wanted takes its 
 
 test('behind the user\'s own queued prompts the hint says so, through send now and withdraw (#944)', async (t) => {
   const h = await started(t);
-  await agentRpc.sendTurn(sid(h), { text: 'a turn the user stops' });
+  await agentRpc.sendTurn(sid(h), { text: 'hold a turn the user stops' });
   const first = await agentRpc.sendTurn(sid(h), { text: 'queued one' });
   const second = await agentRpc.sendTurn(sid(h), { text: 'queued two' });
   agentRpc.queueAppTurn(sid(h), { text: 'Switchboard: the review r7 you started has ended (done).' });

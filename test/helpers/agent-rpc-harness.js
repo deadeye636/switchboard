@@ -121,4 +121,7 @@ const until = async (cond, ms = 20000) => {
   }
 };
 
-module.exports = { harness, stopped, tempDataDir, until, agentRpc, piNative, FIXTURE, SESSION_CWD };
+/** Ends the stand-in's `hold …` turn, which otherwise runs until a Stop (#980). */
+const finishTurn = (h) => h.proc._agent.write({ type: 'finish_turn' });
+
+module.exports = { harness, stopped, tempDataDir, until, finishTurn, agentRpc, piNative, FIXTURE, SESSION_CWD };

@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 
 const path = require('node:path');
 
-const { harness, stopped, until, agentRpc, piNative } = require('./helpers/agent-rpc-harness');
+const { harness, stopped, until, finishTurn, agentRpc, piNative } = require('./helpers/agent-rpc-harness');
 const claudeProtocol = require('../src/backends/claude-native/rpc-protocol');
 const piProtocol = require('../src/backends/pi-native/rpc-protocol');
 
@@ -85,9 +85,10 @@ test('a refused compaction ends the action, says so to its caller, and draws no 
 
 test('a user\'s prompt in the gap before a turn begins is held, not refused', async (t) => {
   const h = await started(t);
-  await agentRpc.sendTurn(sid(h), { text: 'slow start' });
+  await agentRpc.sendTurn(sid(h), { text: 'hold the start' });
   const second = await agentRpc.sendTurn(sid(h), { text: 'second' });
   assert.ok(second.held);
+  finishTurn(h);
   await until(() => idleCount(h) === 2);
   assert.deepEqual(heldOps(h).at(-1).items, []);
 });
@@ -103,9 +104,10 @@ test('an answer saying a command took the line releases the gap at once', async 
 
 test('the gate refuses while a turn runs, in the gap, and for an action the backend does not know', async (t) => {
   const h = await started(t);
-  await agentRpc.sendTurn(sid(h), { text: 'slow start' });
+  await agentRpc.sendTurn(sid(h), { text: 'hold the start' });
   assert.equal(agentRpc.maintenanceOpen(sid(h)), false);
   assert.deepEqual(await agentRpc.maintain(sid(h), { action: 'warm' }), { ok: false, reason: 'blocked' });
+  finishTurn(h);
   await until(() => isIdle(h));
   assert.equal(agentRpc.maintenanceOpen(sid(h)), true);
   assert.deepEqual(await agentRpc.maintain(sid(h), { action: 'nonsense' }), { ok: false, reason: 'declined' });
