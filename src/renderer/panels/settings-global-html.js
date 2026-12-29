@@ -1287,7 +1287,7 @@
             <section class="settings-cat" data-cat="mcp-addons">
               <div class="settings-cat-head">
                 <h2>Marketplace</h2>
-                <p>Installed on this machine. A short, reviewed list of external MCP servers, whether they are on PATH, and the commands to install or remove them.</p>
+                <p>Find external MCP servers in the official MCP Registry.</p>
               </div>
               <div id="sv-mcp-addons"></div>
             </section>

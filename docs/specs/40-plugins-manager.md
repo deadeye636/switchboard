@@ -20,7 +20,7 @@ Selecting a row opens that item's own detail page (with a Back control); everyth
 | Apps | name, backend label, state | whatever the backend declares; nothing else is invented |
 | MCPs | name, transport, one concise state, **enable switch** | the facts lines (command found, variables, which backends take it), backends, Edit (the existing form), Remove, the "not used at launch" reason |
 | Skills | name, source label, scope | path, invocation per backend, backend compatibility and effective delivery, an editor on the page (E11) |
-| Marketplace | name, runtime, one state in words (registry hits: **Unverified**) | summary, source, licence, install and uninstall commands with Copy, Add to project |
+| Marketplace | name, runtime, one state in words (registry hits: **Unverified**) | summary, source, licence, install and uninstall commands with Copy, Add to project. The catalog is empty since #977 ([spec 38](38-mcp-addon-catalog.md)): only registry hits are left, without Add to project |
 
 ## Decided (owner; binding)
 
@@ -197,7 +197,7 @@ What differs from the design above, and why:
   offers "Save mine over it" or "Load the version on disk"; one save runs at a time.
 - **Views read lazily.** Plugins, Apps and Skills read on their category's first `settings-cat-shown`, never when the
   window opens; a nav badge stays empty until its view has read. The Marketplace badge counts catalog rows, never
-  registry hits.
+  registry hits, so it is hidden while the catalog is empty (#977).
 - **Leaving asks first.** Cancel, Save, Apply, Hide Project, Remove Project, the settings search and both hand-offs to a
   project's window call `leave()`. It asks every view before it moves any (`canLeave` on the kit's handle), so a skill
   page with unsaved text refuses with every other page left as it was, and the screen switches to it. The settings

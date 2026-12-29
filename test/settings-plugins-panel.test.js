@@ -17,6 +17,7 @@ const { pageScripts } = require('./helpers/page-scripts');
 
 const REN = path.join(__dirname, '..', 'src', 'renderer');
 const PROJECT_PATH = '/projects/example/alpha';
+const EXAMPLE = require('./fixtures/mcp-addon-catalog');
 const tick = () => new Promise(r => setTimeout(r, 0));
 
 const DOM_FIXTURE = `<!DOCTYPE html><html><body>
@@ -71,6 +72,7 @@ async function openSettings(scope, seed, beforeOpen) {
   for (const rel of pageScripts('settings.html').filter(s => !s.endsWith('settings-window.js'))) {
     vm.runInContext(fs.readFileSync(path.join(REN, rel), 'utf8'), ctx, { filename: rel });
   }
+  window.MCP_ADDON_CATALOG = EXAMPLE;
   window.showControlDialog = async () => true;
   window.showControlMessage = async (o) => { record.messages.push(o); return true; };
   // The editor: CodeMirror cannot load in jsdom, so a stand-in with the same surface the adapter reads.

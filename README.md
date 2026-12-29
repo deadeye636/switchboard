@@ -247,11 +247,10 @@ chart rather than a row of zeroes.
   without starting anything, whether the command is found, which `${VAR}` references are unset, and which backends
   take it.
   → [`docs/specs/36-external-mcp-servers.md`](docs/specs/36-external-mcp-servers.md)
-- **MCP server catalog** — global settings list a few reviewed MCP servers (jcodemunch, jdocmunch, jdatamunch) with
-  their source and licence, say whether `uv`, `pipx` and the server are on PATH, and show the install and uninstall
-  commands with a Copy button. Switchboard never runs them. *Add to project* opens a project's MCP servers with the
-  server filled in. A search of the official MCP Registry runs only when you press Search; its results are marked
-  Unverified and are text to copy.
+- **MCP server search** — *Marketplace* in the settings searches the official MCP Registry for external MCP servers. It
+  asks only when you press Search; the results are marked Unverified, with the source and, for a Python
+  package, the install command as text to copy.
+  Switchboard never runs them.
   → [`docs/specs/38-mcp-addon-catalog.md`](docs/specs/38-mcp-addon-catalog.md)
 - **Plugins manager** — a *Plugins* group in both settings windows, also reached from the command palette, with
   the views Plugins, Apps, MCPs, Skills, Agents, Commands, Rules and Marketplace. Each is a short list with a filter and a count, and chips

@@ -1,4 +1,7 @@
-// mcp-addon-catalog.js — the reviewed catalog of external MCP servers the global settings offer (#790, spec 38).
+// mcp-addon-catalog.js — the shape and the rules of a catalog of external MCP servers (#790, spec 38).
+//
+// The catalog itself is empty: its first three entries were an example and are gone (#977), and the settings then leave
+// the list out. What reads an entry stays, for the source that fills the list next.
 //
 // A classic <script> in settings.html (its exports land on `window`) AND require()d by main (a seed id is checked
 // against it) and the node tests, like external-mcp-form.js. Pure value work: no fs, no DOM, no settings read. It names
@@ -11,7 +14,6 @@
 //   install, uninstall  argument lists; every token is in SAFE_TOKEN, so the joined line reads the same in every
 //              shell (D9). `install[0]` is the runtime's executable, which detection looks up on PATH.
 //   stdio      what the project card gets; `command` is the executable the install puts on PATH
-// When an entry is added or changed, the "Catalog verification" table in spec 38 gets its row and date.
 (function (root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -23,45 +25,7 @@
   const SAFE_TOKEN = /^(?!@)[A-Za-z0-9._\-@:+=/]+$/;
   const RUNTIMES = ['uv', 'pipx'];   // installed forms only; the zero-install `uvx` form is not catalogued (O7)
 
-  // The terms the three upstream LICENSE files share, worded as they read them (D7).
-  const DUAL_USE_TERMS = 'free for non-commercial use; commercial use, including any use within a for-profit company or organization, needs a paid license';
-
-  function pyTool(pkg) {
-    return [
-      { runtime: 'uv', install: ['uv', 'tool', 'install', pkg], uninstall: ['uv', 'tool', 'uninstall', pkg] },
-      { runtime: 'pipx', install: ['pipx', 'install', pkg], uninstall: ['pipx', 'uninstall', pkg] },
-    ];
-  }
-
-  const MCP_ADDON_CATALOG = Object.freeze([
-    {
-      id: 'jcodemunch',
-      name: 'jCodeMunch',
-      summary: 'Indexes the symbols of a codebase so an agent can look code up by name instead of reading whole files.',
-      source: 'https://github.com/jgravelle/jcodemunch-mcp',
-      licence: 'jCodeMunch-MCP Dual-Use License: ' + DUAL_USE_TERMS,
-      runtimes: pyTool('jcodemunch-mcp'),
-      stdio: { command: 'jcodemunch-mcp', args: [] },
-    },
-    {
-      id: 'jdocmunch',
-      name: 'jDocMunch',
-      summary: 'Indexes documentation by section so an agent can search and read one section instead of a whole file.',
-      source: 'https://github.com/jgravelle/jdocmunch-mcp',
-      licence: 'jDocMunch-MCP Dual-Use License: ' + DUAL_USE_TERMS,
-      runtimes: pyTool('jdocmunch-mcp'),
-      stdio: { command: 'jdocmunch-mcp', args: [] },
-    },
-    {
-      id: 'jdatamunch',
-      name: 'jDataMunch',
-      summary: 'Indexes tabular data files so an agent can query columns and rows without loading the file.',
-      source: 'https://github.com/jgravelle/jdatamunch-mcp',
-      licence: 'jDataMunch-MCP Dual-Use License: ' + DUAL_USE_TERMS,
-      runtimes: pyTool('jdatamunch-mcp'),
-      stdio: { command: 'jdatamunch-mcp', args: [] },
-    },
-  ]);
+  const MCP_ADDON_CATALOG = Object.freeze([]);
 
   /** What is wrong with an argument list under D9, worded, or null when every token is safe. */
   function commandProblem(argv) {

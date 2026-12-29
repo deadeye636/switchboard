@@ -632,7 +632,7 @@
    * catalog knows opens anything; the entry comes from the catalog itself, never from the seed. -> opened or not.
    */
   function openSeeded(body, signal, id) {
-    const item = typeof window.findCatalogItem === 'function' ? window.findCatalogItem(id) : null;
+    const item = typeof window.findCatalogItem === 'function' ? window.findCatalogItem(id, window.MCP_ADDON_CATALOG) : null;
     if (!item || !openForm(body, signal, null, window.entryFromCatalog(item))) return false;
     const host = body.querySelector('#' + FORM_ID);
     if (host && typeof host.scrollIntoView === 'function') host.scrollIntoView({ block: 'nearest' });
@@ -786,7 +786,7 @@
     return { list: res.list, problem: res.problems.length ? res.problems.join('\n') : '', prune };
   }
 
-  // ---- The global "MCP servers" category (#790, spec 38): the reviewed catalog, whether it is on PATH, the commands.
+  // ---- The global "MCP servers" category (#790, spec 38): the catalog when it has entries, whether they are on PATH, the commands.
 
   const ADDONS_HOST_ID = 'sv-mcp-addons';
   const COPY_FLASH_MS = 1200;
@@ -975,9 +975,9 @@
   }
 
   /**
-   * Fill the global category's host. The catalog rows draw at once (the search must see them); the PATH check runs on
-   * the category's first `settings-cat-shown` of this build, and again on Check again; the registry is asked only on
-   * Search or Enter. Nothing here is stored (spec 38, D8). Loaded with the catalog module before this file.
+   * Fill the global category's host. With entries, the catalog rows draw at once (the search must see them) and the PATH
+   * check runs on the category's first `settings-cat-shown` of this build, and again on Check again; without entries none
+   * of that is there. The registry is asked only on Search or Enter. Nothing here is stored (spec 38, D8). Loaded with the catalog module before this file.
    */
   function bindAddons(body, signal, opts) {
     const host = body.querySelector('#' + ADDONS_HOST_ID);
@@ -991,6 +991,8 @@
     // Asked before the global hand-off replaces this window (the settings screen's own "may the pages be left").
     addonsMayLeave = opts && typeof opts.mayLeave === 'function' ? opts.mayLeave : null;
 
+    // Without entries (#977) the list, its check and the project picker have nothing to say: only the search is shown.
+    const hasCatalog = window.MCP_ADDON_CATALOG.length > 0;
     const catalog = node('div', 'settings-section');
     const msg = node('div', 'settings-hint sv-mcp-form-msg');
     msg.setAttribute('aria-live', 'polite');
@@ -1046,11 +1048,11 @@
     actions.appendChild(node('span', 'settings-hint', 'Checked against the PATH this app started with.'));
     catalog.appendChild(actions);
     catalog.appendChild(msg);
-    host.appendChild(catalog);
+    if (hasCatalog) host.appendChild(catalog);
 
     async function runAddonsCheck() {
       if (signal.aborted || !window.api || typeof window.api.checkExternalMcp !== 'function') return;
-      const probes = window.probeEntries();
+      const probes = window.probeEntries(window.MCP_ADDON_CATALOG);
       const mine = ++addonCheckSeq;
       let res = null;
       try { res = await window.api.checkExternalMcp(null, probes); } catch { res = null; }
@@ -1077,7 +1079,7 @@
     // The first sight of this panel build asks PATH and reads the project list once; a later show does not.
     let shown = false;
     const section = host.closest('.settings-cat');
-    if (section) {
+    if (section && hasCatalog) {
       section.addEventListener('settings-cat-shown', () => {
         if (shown) return;
         shown = true;

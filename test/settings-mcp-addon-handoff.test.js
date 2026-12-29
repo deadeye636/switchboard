@@ -13,6 +13,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 const { pageScripts } = require('./helpers/page-scripts');
+const EXAMPLE = require('./fixtures/mcp-addon-catalog');
 
 const REN = path.join(__dirname, '..', 'src', 'renderer');
 const PROJECT_PATH = '/projects/example/alpha';
@@ -57,6 +58,7 @@ async function openProject({ seed, stored = [] } = {}) {
   window.bookmarksTags = { pickColor: () => '#61afef', palette: ['#e06c75', '#98c379'] };
   const ctx = dom.getInternalVMContext();
   for (const rel of settingsScripts()) vm.runInContext(fs.readFileSync(path.join(REN, rel), 'utf8'), ctx, { filename: rel });
+  window.MCP_ADDON_CATALOG = EXAMPLE;
   window.showControlDialog = async () => true;
   window.__SETTINGS_SEED__ = seed === undefined ? null : seed;
   await window.openSettingsViewer('project', PROJECT_PATH);
@@ -75,12 +77,12 @@ const inputOf = (form, label) => {
 const textArea = (window) => body(window).querySelector('#sv-external-mcp');
 
 test('a catalog seed opens MCP servers with the Add form prefilled, and leaves the list alone', async () => {
-  const window = await openProject({ seed: { addon: 'jcodemunch' } });
+  const window = await openProject({ seed: { addon: 'demo-code' } });
   try {
     const form = formOf(window);
     assert.ok(form, 'the Add form is open');
-    assert.equal(inputOf(form, 'Name').value, 'jcodemunch');
-    assert.equal(inputOf(form, 'Command').value, 'jcodemunch-mcp');
+    assert.equal(inputOf(form, 'Name').value, 'demo-code');
+    assert.equal(inputOf(form, 'Command').value, 'demo-code-mcp');
     assert.equal(inputOf(form, 'Arguments').value, '');
     assert.equal(textArea(window).value, '', 'nothing is written before Add');
     assert.equal(body(window).querySelector('.settings-nav-item.active').dataset.cat, 'mcp');
@@ -89,19 +91,19 @@ test('a catalog seed opens MCP servers with the Add form prefilled, and leaves t
 });
 
 test('pressing Add puts the catalog entry in the list through the validator', async () => {
-  const window = await openProject({ seed: { addon: 'jdocmunch' } });
+  const window = await openProject({ seed: { addon: 'demo-docs' } });
   try {
     const add = [...formOf(window).querySelectorAll('button')].find(b => b.textContent === 'Add');
     add.click();
     const list = JSON.parse(textArea(window).value);
-    assert.deepEqual(list, [{ name: 'jdocmunch', transport: 'stdio', command: 'jdocmunch-mcp' }]);
+    assert.deepEqual(list, [{ name: 'demo-docs', transport: 'stdio', command: 'demo-docs-mcp' }]);
     assert.equal(formOf(window), null, 'the form closes');
   } finally { await done(window); }
 });
 
 test('a duplicate name is refused inline, as for any entry', async () => {
-  const stored = [{ name: 'jdatamunch', transport: 'stdio', command: 'something-else' }];
-  const window = await openProject({ seed: { addon: 'jdatamunch' }, stored });
+  const stored = [{ name: 'demo-data', transport: 'stdio', command: 'something-else' }];
+  const window = await openProject({ seed: { addon: 'demo-data' }, stored });
   try {
     const form = formOf(window);
     [...form.querySelectorAll('button')].find(b => b.textContent === 'Add').click();
@@ -111,7 +113,7 @@ test('a duplicate name is refused inline, as for any entry', async () => {
 });
 
 test('Apply\'s rebuild does not open the form again, and an unknown id opens nothing', async () => {
-  const window = await openProject({ seed: { addon: 'jcodemunch' } });
+  const window = await openProject({ seed: { addon: 'demo-code' } });
   try {
     assert.ok(formOf(window));
     await window.openSettingsViewer('project', PROJECT_PATH);

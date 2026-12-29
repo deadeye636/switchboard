@@ -35,7 +35,7 @@ those two edits and nothing else.
 Tags, Custom launchers — counts nothing and shows nothing, which is honest: the panel cannot count what it
 has not been given yet. The Plugins group (#803, [spec 40](40-plugins-manager.md)) counts its own: each entry carries
 `data-count-own="1"`, and its badge is the number of rows the view drew, empty until the view has read. The Marketplace
-(#790, [spec 38](38-mcp-addon-catalog.md)) counts its catalog rows, never registry hits.
+(#790, [spec 38](38-mcp-addon-catalog.md)) counts its catalog rows, never registry hits; the catalog is empty since #977, so it has no badge.
 
 The rule that comes with it, and the reason the grouping is worth writing down: **a field goes where its
 subject is.** Terminal is what a terminal does, not what happens to be reachable from one.

@@ -12,6 +12,7 @@ const { JSDOM } = require('jsdom');
 const REN = path.join(__dirname, '..', 'src', 'renderer');
 const tick = () => new Promise(r => setTimeout(r, 0));
 const { settingsQuery, shownQueryKey, SETTINGS_SEED_CATS } = require('../src/app/windows');
+const EXAMPLE = require('./fixtures/mcp-addon-catalog');
 
 function load(api = {}) {
   const dom = new JSDOM('<!DOCTYPE html><html><body><div id="body"></div></body></html>', { url: 'http://localhost/', runScripts: 'outside-only' });
@@ -20,6 +21,7 @@ function load(api = {}) {
     'panels/plugins-kit.js', 'panels/plugins-views.js', 'panels/plugins-resources.js', 'panels/settings-external-mcp.js', 'panels/settings-plugins.js']) {
     vm.runInContext(fs.readFileSync(path.join(REN, rel), 'utf8'), ctx, { filename: rel });
   }
+  dom.window.MCP_ADDON_CATALOG = EXAMPLE;
   dom.window.api = api;
   return dom;
 }

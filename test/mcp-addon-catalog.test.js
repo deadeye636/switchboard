@@ -4,39 +4,17 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  MCP_ADDON_CATALOG, commandLine, findCatalogItem, entryFromCatalog, probeEntries, readProbe, catalogProblems,
+  MCP_ADDON_CATALOG: SHIPPED, commandLine, findCatalogItem, entryFromCatalog, probeEntries, readProbe, catalogProblems,
 } = require('../src/shared/mcp-addon-catalog');
+const MCP_ADDON_CATALOG = require('./fixtures/mcp-addon-catalog');
 const { entryToForm, formToEntry } = require('../src/shared/external-mcp-form');
 const { validateExternalMcpServers } = require('../src/shared/external-mcp-validate');
 
-// What each upstream `pyproject.toml` names: the package and its `[project.scripts]` executable. Spec 38's
-// "Catalog verification" table records when this was read.
-const UPSTREAM = {
-  jcodemunch: { pkg: 'jcodemunch-mcp', exe: 'jcodemunch-mcp' },
-  jdocmunch: { pkg: 'jdocmunch-mcp', exe: 'jdocmunch-mcp' },
-  jdatamunch: { pkg: 'jdatamunch-mcp', exe: 'jdatamunch-mcp' },
-};
-
 const clone = v => JSON.parse(JSON.stringify(v));
 
-test('the real catalog keeps every rule', () => {
+test('the shipped catalog keeps every rule, and the example the tests use does too', () => {
+  assert.deepEqual(catalogProblems(SHIPPED), []);
   assert.deepEqual(catalogProblems(MCP_ADDON_CATALOG), []);
-});
-
-test('the catalog holds exactly the entries spec 38 verified', () => {
-  assert.deepEqual(MCP_ADDON_CATALOG.map(i => i.id).sort(), Object.keys(UPSTREAM).sort());
-});
-
-test('each entry installs the upstream package and runs the executable that install puts on PATH', () => {
-  for (const item of MCP_ADDON_CATALOG) {
-    const up = UPSTREAM[item.id];
-    assert.equal(item.stdio.command, up.exe, item.id);
-    assert.deepEqual(item.runtimes.map(r => r.runtime).sort(), ['pipx', 'uv'], item.id);
-    for (const r of item.runtimes) {
-      assert.equal(r.install[r.install.length - 1], up.pkg, `${item.id} ${r.runtime} install`);
-      assert.equal(r.uninstall[r.uninstall.length - 1], up.pkg, `${item.id} ${r.runtime} uninstall`);
-    }
-  }
 });
 
 test('ids are valid card names and unique; sources are https', () => {
@@ -63,7 +41,7 @@ test('entryFromCatalog carries args when an entry has them', () => {
 });
 
 test('commandLine joins safe tokens with single spaces', () => {
-  assert.equal(commandLine(['uv', 'tool', 'install', 'jcodemunch-mcp']), 'uv tool install jcodemunch-mcp');
+  assert.equal(commandLine(['uv', 'tool', 'install', 'demo-code-mcp']), 'uv tool install demo-code-mcp');
   assert.equal(commandLine(['pipx', 'install', 'pkg==1.2.3', 'a/b:c@d+e_f.g']), 'pipx install pkg==1.2.3 a/b:c@d+e_f.g');
   for (const item of MCP_ADDON_CATALOG) {
     for (const r of item.runtimes) {
@@ -91,7 +69,7 @@ test('a catalog with a duplicate id fails', () => {
 test('a catalog whose command holds a shell character fails', () => {
   for (const ch of [' ', ';', '&', '|', '$', '"', "'", '`']) {
     const install = clone(MCP_ADDON_CATALOG);
-    install[0].runtimes[0].install[3] = `jcodemunch${ch}mcp`;
+    install[0].runtimes[0].install[3] = `demo-code${ch}mcp`;
     assert.ok(catalogProblems(install).some(p => /unsafe command token/.test(p)), `install ${JSON.stringify(ch)}`);
     const uninstall = clone(MCP_ADDON_CATALOG);
     uninstall[1].runtimes[1].uninstall[2] = `x${ch}`;
@@ -104,7 +82,7 @@ test('a catalog whose command holds a shell character fails', () => {
 
 test('a catalog fails on a runtime other than uv or pipx, a mismatched runtime, a path command or a non-https source', () => {
   const uvx = clone(MCP_ADDON_CATALOG);
-  uvx[0].runtimes.push({ runtime: 'uvx', install: ['uvx', 'jcodemunch-mcp'], uninstall: ['uvx', 'jcodemunch-mcp'] });
+  uvx[0].runtimes.push({ runtime: 'uvx', install: ['uvx', 'demo-code-mcp'], uninstall: ['uvx', 'demo-code-mcp'] });
   assert.ok(catalogProblems(uvx).some(p => /runtime uvx is not one of/.test(p)));
 
   const mismatch = clone(MCP_ADDON_CATALOG);
@@ -112,7 +90,7 @@ test('a catalog fails on a runtime other than uv or pipx, a mismatched runtime, 
   assert.ok(catalogProblems(mismatch).some(p => /does not start with uv/.test(p)));
 
   const pathCmd = clone(MCP_ADDON_CATALOG);
-  pathCmd[0].stdio.command = '/usr/bin/jcodemunch-mcp';
+  pathCmd[0].stdio.command = '/usr/bin/demo-code-mcp';
   assert.ok(catalogProblems(pathCmd).some(p => /is a path/.test(p)));
 
   const varCmd = clone(MCP_ADDON_CATALOG);
@@ -129,14 +107,14 @@ test('a catalog fails on a runtime other than uv or pipx, a mismatched runtime, 
 });
 
 test('findCatalogItem finds an id and nothing else', () => {
-  assert.equal(findCatalogItem('jdocmunch').id, 'jdocmunch');
-  for (const miss of ['nope', '', 'JDOCMUNCH', null, undefined, 42, {}, ['jdocmunch']]) {
-    assert.equal(findCatalogItem(miss), null, JSON.stringify(miss));
+  assert.equal(findCatalogItem('demo-docs', MCP_ADDON_CATALOG).id, 'demo-docs');
+  for (const miss of ['nope', '', 'DEMO-DOCS', null, undefined, 42, {}, ['demo-docs']]) {
+    assert.equal(findCatalogItem(miss, MCP_ADDON_CATALOG), null, JSON.stringify(miss));
   }
 });
 
 test('probeEntries asks once per distinct executable, as valid stdio entries', () => {
-  const probes = probeEntries();
+  const probes = probeEntries(MCP_ADDON_CATALOG);
   const commands = probes.map(p => p.command);
   assert.equal(new Set(commands).size, commands.length);
   const want = new Set(['uv', 'pipx', ...MCP_ADDON_CATALOG.map(i => i.stdio.command)]);
@@ -154,7 +132,7 @@ const reply = (probes, commandFor) => probes.map((p, index) => {
 }).filter(Boolean);
 
 test('readProbe maps found, missing and unknown with each reason code, keyed by command', () => {
-  const probes = probeEntries();
+  const probes = probeEntries(MCP_ADDON_CATALOG);
   // Main's own list, so a reason code added there is covered here without an edit.
   const { REASONS } = require('../src/app/external-mcp-check');
   const facts = [{ state: 'found', resolved: '/bin/x' }, { state: 'missing' }, ...REASONS.command.map(reason => ({ state: 'unknown', reason }))];
@@ -168,7 +146,7 @@ test('readProbe maps found, missing and unknown with each reason code, keyed by 
 });
 
 test('readProbe answers unknown, never missing, for a rejected, absent, short, mismatched or odd reply', () => {
-  const probes = probeEntries();
+  const probes = probeEntries(MCP_ADDON_CATALOG);
   const unknown = { state: 'unknown', reason: 'no-answer' };
   for (const results of [undefined, null, 'nope', {}, []]) {
     for (const c of commandsOf(probes)) assert.deepEqual(readProbe(results, probes)[c], unknown, JSON.stringify(results));
@@ -204,22 +182,22 @@ test('the real check, with no project, reads present, absent and unreadable PATH
       async stat() { return { isDirectory: () => false, mode: 0o755 }; },
     },
   });
-  const probes = probeEntries();
+  const probes = probeEntries(MCP_ADDON_CATALOG);
   const run = async (PATH, dirs) => {
     forgetListing();
     const results = await checkEntries(probes, { projectPath: null, env: { PATH }, backendEnv: {}, backends: [], platform: 'linux', fs: fakeFs(dirs) });
     return readProbe(results, probes);
   };
 
-  const readable = await run('/bin1', { '/bin1': ['uv', 'jcodemunch-mcp'] });
+  const readable = await run('/bin1', { '/bin1': ['uv', 'demo-code-mcp'] });
   assert.deepEqual(readable.uv, { state: 'found' });
-  assert.deepEqual(readable['jcodemunch-mcp'], { state: 'found' });
+  assert.deepEqual(readable['demo-code-mcp'], { state: 'found' });
   assert.deepEqual(readable.pipx, { state: 'missing' });
-  assert.deepEqual(readable['jdocmunch-mcp'], { state: 'missing' });
+  assert.deepEqual(readable['demo-docs-mcp'], { state: 'missing' });
 
   const unreadable = await run('/bin1:/bin2', { '/bin1': ['uv'], '/bin2': errno('EACCES') });
   assert.deepEqual(unreadable.uv, { state: 'found' });
   assert.deepEqual(unreadable.pipx, { state: 'unknown', reason: 'unreadable' });
-  assert.deepEqual(unreadable['jdatamunch-mcp'], { state: 'unknown', reason: 'unreadable' });
+  assert.deepEqual(unreadable['demo-data-mcp'], { state: 'unknown', reason: 'unreadable' });
   forgetListing();
 });

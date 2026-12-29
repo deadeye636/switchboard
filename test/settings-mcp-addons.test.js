@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
+const EXAMPLE = require('./fixtures/mcp-addon-catalog');
 
 const REN = path.join(__dirname, '..', 'src', 'renderer');
 const SCRIPTS = ['lib/utils.js', '../shared/external-mcp-validate.js', '../shared/external-mcp-form.js',
@@ -17,11 +18,12 @@ const PAGE = '<!DOCTYPE html><html><body><div id="body">'
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 
-function setup({ check, search, clipboard, projects, dialog } = {}) {
+function setup({ check, search, clipboard, projects, dialog, catalog = EXAMPLE } = {}) {
   const dom = new JSDOM(PAGE, { url: 'http://localhost/', runScripts: 'outside-only' });
   const ctx = dom.getInternalVMContext();
   for (const rel of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(REN, rel), 'utf8'), ctx, { filename: rel });
   const { window } = dom;
+  if (catalog) window.MCP_ADDON_CATALOG = catalog;
   const calls = { check: [], search: [], copied: [], projects: 0, opened: [], dialogs: [] };
   window.showControlDialog = async (o) => { calls.dialogs.push(o); return dialog === undefined ? true : dialog; };
   window.api = {
@@ -101,6 +103,18 @@ test('one row per catalog entry, as a settings field; its page holds the licence
   } finally { dom.window.close(); }
 });
 
+test('the catalog as shipped has no entry: no list, no check and no project list, only the search (#977)', async () => {
+  const { dom, body, calls, show } = setup({ catalog: null, projects: PROJECTS });
+  try {
+    show(); await tick(); await tick();
+    assert.equal(body.querySelector('.sv-addon-catalog'), null);
+    assert.deepEqual(buttonsNamed(body, 'Check again'), []);
+    assert.equal(calls.check.length, 0);
+    assert.equal(calls.projects, 0);
+    assert.equal(buttonsNamed(body, 'Search').length, 1);
+  } finally { dom.window.close(); }
+});
+
 test('no PATH check at bind; one on the first show, none on a second, one more on Check again', async () => {
   const { dom, body, calls, show } = setup({ check: answering(() => ({ state: 'found' })) });
   try {
@@ -117,20 +131,20 @@ test('no PATH check at bind; one on the first show, none on a second, one more o
 });
 
 test('found, not found on PATH and not checked render as words, never as "missing"', async () => {
-  const states = { uv: { state: 'found' }, pipx: { state: 'missing' }, 'jcodemunch-mcp': { state: 'unknown', reason: 'unreadable' } };
+  const states = { uv: { state: 'found' }, pipx: { state: 'missing' }, 'demo-code-mcp': { state: 'unknown', reason: 'unreadable' } };
   const { dom, body, show } = setup({ check: answering(cmd => states[cmd] || { state: 'unknown', reason: 'some-new-code' }) });
   try {
     show(); await tick(); await tick();
-    const chips = [...openAddon(body, 'jcodemunch').querySelectorAll('.sv-mcp-chip')].map(c => [c.textContent, c.classList.contains('sv-mcp-chip-unknown')]);
+    const chips = [...openAddon(body, 'demo-code').querySelectorAll('.sv-mcp-chip')].map(c => [c.textContent, c.classList.contains('sv-mcp-chip-unknown')]);
     assert.deepEqual(chips, [
       ['uv: found', false],
       ['pipx: not found on PATH', false],
-      ['jcodemunch-mcp: not checked: a folder on PATH could not be read', true],
+      ['demo-code-mcp: not checked: a folder on PATH could not be read', true],
     ]);
-    assert.match(catalogRows(body).find(r => r.dataset.key === 'jcodemunch').querySelector('.plugins-row-meta').textContent,
+    assert.match(catalogRows(body).find(r => r.dataset.key === 'demo-code').querySelector('.plugins-row-meta').textContent,
       /not checked: a folder on PATH could not be read$/, 'the row says the state of the server command');
-    const other = openAddon(body, 'jdocmunch').textContent;
-    assert.match(other, /jdocmunch-mcp: not checked: the reason is not known to this version/);
+    const other = openAddon(body, 'demo-docs').textContent;
+    assert.match(other, /demo-docs-mcp: not checked: the reason is not known to this version/);
     assert.doesNotMatch(body.textContent, /missing/);
   } finally { dom.window.close(); }
 });
@@ -149,8 +163,8 @@ test('a stale check reply is dropped, and a failed one keeps the shown states an
     show();
     buttonsNamed(body, 'Check again')[0].click(); await tick(); await tick();
     release(); await tick(); await tick();
-    openAddon(body, 'jcodemunch');
-    const chip = () => body.querySelector('[data-addon="jcodemunch"] .sv-mcp-chip').textContent;
+    openAddon(body, 'demo-code');
+    const chip = () => body.querySelector('[data-addon="demo-code"] .sv-mcp-chip').textContent;
     assert.equal(chip(), 'uv: found', 'the later answer stands');
     buttonsNamed(body, 'Check again')[0].click(); await tick(); await tick();
     assert.equal(chip(), 'uv: found');
@@ -254,7 +268,7 @@ test('a settings search keeps a matching row and hides the others (rows are .set
       .filter(f => f.textContent.toLowerCase().includes(q.toLowerCase()))
       .map(f => f.dataset.key).filter(Boolean);
     // A row holds the name and its one state; the summary and the licence are on its page (spec 40 D1).
-    assert.deepEqual(visible('jDocMunch'), ['jdocmunch']);
+    assert.deepEqual(visible('Demo Docs'), ['demo-docs']);
     assert.deepEqual(visible('not checked yet'), ids(window));
     assert.deepEqual(visible('no such thing'), []);
   } finally { dom.window.close(); }
@@ -277,7 +291,7 @@ const PROJECTS = { ok: true, projects: [
 test('the project list is read on the first show only, and lists only projects on the list, present and not worktrees, as text', async () => {
   const { dom, window, body, calls, show } = setup({ projects: PROJECTS });
   try {
-    let picker = openAddon(body, 'jcodemunch').querySelector('select');
+    let picker = openAddon(body, 'demo-code').querySelector('select');
     assert.equal(picker.disabled, true, 'nothing to pick before the list is read');
     await tick();
     assert.equal(calls.projects, 0, 'not read at bind');
@@ -285,7 +299,7 @@ test('the project list is read on the first show only, and lists only projects o
     show(); await tick();
     assert.equal(calls.projects, 1);
     assert.equal(picker.disabled, false, 'an open page is filled in place');
-    picker = openAddon(body, 'jdocmunch').querySelector('select');
+    picker = openAddon(body, 'demo-docs').querySelector('select');
     const options = [...picker.options].slice(1).map(o => [o.value, o.textContent]);
     assert.deepEqual(JSON.parse(JSON.stringify(options)), [
       ['/work/<b>odd</b>', '<img src=x onerror="window.__pwned=1">'],
@@ -304,7 +318,7 @@ test('a failed or empty project list says so and offers nothing to press', async
     const { dom, body, show } = setup({ projects });
     try {
       show(); await tick(); await tick();
-      const row = openAddon(body, 'jdocmunch');
+      const row = openAddon(body, 'demo-docs');
       assert.match(row.querySelector('select').options[0].textContent, words);
       assert.equal([...row.querySelectorAll('button')].find(b => b.textContent === 'Add to project').disabled, true);
     } finally { dom.window.close(); }
@@ -315,7 +329,7 @@ test('Add to project warns, then opens the project with the catalog id as the se
   const run = async (dialog) => {
     const env = setup({ projects: PROJECTS, dialog });
     env.show(); await tick(); await tick();
-    const row = openAddon(env.body, 'jdatamunch');
+    const row = openAddon(env.body, 'demo-data');
     row.querySelector('select').value = '/work/zeta';
     [...row.querySelectorAll('button')].find(b => b.textContent === 'Add to project').click();
     await tick(); await tick();
@@ -325,7 +339,7 @@ test('Add to project warns, then opens the project with the catalog id as the se
   try {
     assert.equal(yes.calls.dialogs.length, 1);
     assert.match(yes.calls.dialogs[0].message, /not saved are lost/);
-    assert.deepEqual(JSON.parse(JSON.stringify(yes.calls.opened)), [{ scope: 'project', projectPath: '/work/zeta', seed: { addon: 'jdatamunch' } }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(yes.calls.opened)), [{ scope: 'project', projectPath: '/work/zeta', seed: { addon: 'demo-data' } }]);
   } finally { yes.dom.window.close(); }
   const no = await run(false);
   try {
@@ -338,7 +352,7 @@ test('Add to project without a chosen project asks for one and opens nothing', a
   const { dom, body, calls, show } = setup({ projects: PROJECTS });
   try {
     show(); await tick(); await tick();
-    const row = openAddon(body, 'jcodemunch');
+    const row = openAddon(body, 'demo-code');
     [...row.querySelectorAll('button')].find(b => b.textContent === 'Add to project').click();
     await tick();
     assert.match(body.textContent, /Choose a project first\./);
@@ -353,6 +367,7 @@ test('in a project window the page offers "Add to this project" and no picker, a
     const ctx = dom.getInternalVMContext();
     for (const rel of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(REN, rel), 'utf8'), ctx, { filename: rel });
     const { window } = dom;
+    window.MCP_ADDON_CATALOG = EXAMPLE;
     let projectsRead = 0;
     window.api = { getProjectsAdmin: async () => { projectsRead++; return { ok: true, projects: [] }; }, checkExternalMcp: async () => ({ ok: true, results: [] }) };
     const added = [];
@@ -361,10 +376,10 @@ test('in a project window the page offers "Add to this project" and no picker, a
     const showIt = () => body.querySelector('section[data-cat="mcp-addons"]').dispatchEvent(new window.CustomEvent('settings-cat-shown', { bubbles: true }));
     showIt(); await tick();
     showIt(); await tick();
-    const page = openAddon(body, 'jcodemunch');
+    const page = openAddon(body, 'demo-code');
     assert.equal(page.querySelector('select'), null);
     buttonsNamed(page, 'Add to this project')[0].click();
-    assert.deepEqual(added, ['jcodemunch']);
+    assert.deepEqual(added, ['demo-code']);
     assert.equal(projectsRead, 0);
   } finally { dom.window.close(); }
 });
@@ -389,7 +404,7 @@ test('Check again updates an open catalog page in place', async () => {
   const { dom, body, show } = setup({ check: answering(() => ({ state })) });
   try {
     show(); await tick(); await tick();
-    const page = openAddon(body, 'jcodemunch');
+    const page = openAddon(body, 'demo-code');
     assert.match(page.textContent, /uv: not found on PATH/);
     state = 'found';
     buttonsNamed(body, 'Check again')[0].click(); await tick(); await tick();

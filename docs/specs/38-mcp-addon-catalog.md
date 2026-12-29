@@ -6,6 +6,12 @@ Switchboard puts them in front of a launched CLI; here the user finds one, learn
 gets the exact command to install or remove it. Switchboard runs none of it. Spec 34 recorded the scope decision (D5,
 "Later phases" item 6); this file is the design behind it.
 
+**Changed since (#977).** The catalog is empty. Its three entries were an example, and the settings leave the list out while there is
+none: no rows, no PATH check, no project picker, only the registry search. What reads an entry (the token rule, the
+detection, the hand-off to a project) stays for the source that fills the list next. #977 also replaces D1: install,
+update and remove will run in a visible terminal tab after a question. That part is not built yet. The text below
+describes the catalog as it was with entries.
+
 Reflex 16 applies: a new settings category, an outbound request and a hand-off between two settings scopes are new
 user flows. The decisions below are the owner's unless a row says otherwise; the points under "Open" are all answered.
 
@@ -31,8 +37,8 @@ here and are never run.
 
 | | Decision | Why |
 |---|---|---|
-| D1 | **Flow (b): show the command, never run it.** Install and uninstall are text with a Copy button. Switchboard starts no package manager. Flow (c), running it after a confirmation, is a separate later decision. | Owner (spec 34, D5). A package manager changes the machine outside the app's data directory. |
-| D2 | **A static catalog in the repository, maintained by pull request.** Each entry: name, upstream source URL, licence, runtime (`uv` or `pipx`), install and uninstall command, and the stdio line a project card needs (command and arguments). Starts with the three servers the issue names: jcodemunch, jdocmunch, jdatamunch. | Owner (E31 a). A reviewed list is the only part Switchboard can stand behind. |
+| D1 | *(To be replaced, see "Changed since".)* **Flow (b): show the command, never run it.** Install and uninstall are text with a Copy button. Switchboard starts no package manager. Flow (c), running it after a confirmation, is a separate later decision. | Owner (spec 34, D5). A package manager changes the machine outside the app's data directory. |
+| D2 | **A static catalog in the repository, maintained by pull request.** Each entry: name, upstream source URL, licence, runtime (`uv` or `pipx`), install and uninstall command, and the stdio line a project card needs (command and arguments). Started with the three servers the issue names, removed with #977. | Owner (E31 a). A reviewed list is the only part Switchboard can stand behind. |
 | D3 | **"Verified on <date>" lives in this spec, never in the UI.** The catalog verification table below records, per entry, the date the source, licence and commands were checked against upstream. | Owner (E31 a). A date on screen reads as a guarantee the app cannot keep. |
 | D4 | **A public-registry search, only on an explicit click, results marked "Unverified".** Results are text with Copy; never run, never added to a project from here. Every registry string is escaped (set as text, never as markup); the command shape is validated in main before it reaches the renderer. | Owner (E31 b). The registry is third-party data; the catalog is the reviewed path. |
 | D5 | **"Installed" is the PATH resolver's answer and nothing else.** Detection is `resolveCommand(s)` in `src/app/path-resolve.js`, no process started. "Not found" means "not found on PATH", with the evidence rules of spec 36 slice D (missing only with evidence, otherwise "not checked" and the reason). | Owner (E32 a). The resolver exists, starts nothing, and slice D already decided what counts as evidence of absence. |
@@ -122,21 +128,13 @@ during the build (see "As built").
 
 ## Catalog verification
 
-Filled in when the catalog is built (plan step T2): one row per entry with the date the source, licence, executable
-name and both commands were checked against the upstream project, and what was checked them against.
+One row per entry with the date the source, licence, executable name and both commands were checked against the
+upstream project, and what was checked them against. The catalog has no entry since #977, so there is no row.
 
-| Entry | Verified on | Checked against |
-|---|---|---|
-| jcodemunch | 2026-10-27 | Package page `pypi.org/project/jcodemunch-mcp` (installs with `uv tool install` and `pipx install`); upstream `pyproject.toml` (`name`, `license = "LicenseRef-jCodeMunch-Dual-Use-1"`, `[project.scripts]` names `jcodemunch-mcp`); upstream `LICENSE` ("jCodeMunch-MCP — Dual-Use License", version 1.2: non-commercial use free, commercial use needs a paid license). Licence read again on 2026-12-29: version 1.3, effective 2026-11-23. It restricts redistribution and the use of the name; the terms the catalog shows still hold. |
-| jdocmunch | 2026-10-27 | Package page `pypi.org/project/jdocmunch-mcp` (`uv tool install`, `pipx install`); upstream `pyproject.toml` (`license = "LicenseRef-jDocMunch-Dual-Use"`, `[project.scripts]` names `jdocmunch-mcp`); upstream `LICENSE` ("jDocMunch-MCP — Dual-Use License", same terms). |
-| jdatamunch | 2026-10-27 | Package page `pypi.org/project/jdatamunch-mcp` (`uv tool install`, `pipx install`); upstream `pyproject.toml` (`license = "LicenseRef-jDataMunch-Dual-Use"`, `[project.scripts]` names `jdatamunch-mcp`); upstream `LICENSE` ("jDataMunch-MCP — Dual-Use License", same terms). |
-
-None of the three upstream READMEs names an uninstall command. The uninstall lines come from the runtimes themselves:
-`uv tool uninstall <NAME>` (`uv tool uninstall --help`, the argument is the tool name) and `pipx uninstall ENVIRONMENT`
-(the pipx CLI reference, `pipx.pypa.io/stable/reference/cli.html`; the environment is named after the package). The
-optional extras jdatamunch documents (`jdatamunch-mcp[excel,parquet]`) are not catalogued: the brackets break D9, and
-the base package is what every README installs first. The data is `src/shared/mcp-addon-catalog.js`; the rules are
-checked by `test/mcp-addon-catalog.test.js`.
+The uninstall lines come from the runtimes themselves: `uv tool uninstall <NAME>` (`uv tool uninstall --help`, the
+argument is the tool name) and `pipx uninstall ENVIRONMENT` (the pipx CLI reference,
+`pipx.pypa.io/stable/reference/cli.html`; the environment is named after the package). The rules an entry has to keep
+are checked by `test/mcp-addon-catalog.test.js`, over the example in `test/fixtures/mcp-addon-catalog.js`.
 
 ## Registry facts
 
@@ -222,7 +220,7 @@ Not done in the click test:
 
 ## Known limits
 
-- The catalog is three entries long and grows by pull request; it is not a store (the issue: not a general plugin or
+- The catalog is empty since #977; it is not a store (the issue: not a general plugin or
   extension store).
 - A found executable is not a working server, and an installed server on a PATH the app has not seen reads as missing.
 - Registry results are unreviewed. The label says so; nothing here makes one safer than it is.

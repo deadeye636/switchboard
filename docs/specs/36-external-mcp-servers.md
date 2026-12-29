@@ -9,7 +9,8 @@ built" and "Slice B"; plans: `docs/plans/789-external-mcp-injection/`, `docs/pla
 names servers that exist elsewhere (an `uvx <server>` stdio launch, an HTTP endpoint) and Switchboard puts them in
 front of one launched CLI. The tabbed management screen of the issue's design note (tabs, cards, toggles, the
 "custom MCP" form) is **slice B**, a separate proposal (CLAUDE.md reflex 16). Install and uninstall of a server is #790
-([spec 38](38-mcp-addon-catalog.md)): a global catalog that shows the commands and hands an entry to these cards.
+([spec 38](38-mcp-addon-catalog.md)): a global catalog that shows the commands and hands an entry to these cards
+(empty since #977, so only its registry search is shown).
 
 Why a new spec and not an extension of 34: spec 34 is the record of the shared core and the agy/Codex diff tool,
 and its "Later phases" item 3 already earmarked this work. The second consumer (35) got its own file; this is the
