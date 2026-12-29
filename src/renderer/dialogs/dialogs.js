@@ -879,7 +879,7 @@ async function showNewSessionPopover(project, anchorEl) {
 // spawns the SAME monitored PTY tab as a plain terminal — main just types the command into the
 // shell once it is up. The session stays a terminal session: no transcript, so nothing downstream
 // (scanner, cache, badge) has anything to trip over.
-async function launchTerminalSession(project, launcher = null) {
+async function launchTerminalSession(project, launcher = null, { hostShellOnly = false } = {}) {
   const sessionId = crypto.randomUUID();
   const projectPath = project.projectPath;
   const session = {
@@ -909,6 +909,7 @@ async function launchTerminalSession(project, launcher = null) {
 
   const sessionOptions = { type: 'terminal' };
   if (launcher) sessionOptions.launcher = launcher;
+  if (hostShellOnly) sessionOptions.hostShellOnly = true;
   const result = await window.api.openTerminal(sessionId, projectPath, true, sessionOptions);
   if (!result.ok) {
     writeEntryError(entry, result.error);
@@ -923,6 +924,23 @@ async function launchTerminalSession(project, launcher = null) {
   showSession(sessionId);
   pollActiveSessions();
 }
+
+/**
+ * A command main built, in a terminal tab (#977: installing an MCP server). It runs in `cwd`; the project only says
+ * where the tab is listed: the one asked for, else the one the user is in, else the first whose folder is there.
+ * Never in a WSL shell: the command is for this machine.
+ */
+async function runCommandTab({ projectPath, name, command, cwd }) {
+  const active = focusedActionSession();
+  const usable = [...cachedProjects, ...cachedAllProjects].filter(p => p && p.projectPath && !p.missing).map(p => p.projectPath);
+  const at = projectPath || usable.find(p => active && p === active.projectPath) || usable[0];
+  if (!at) {
+    showControlMessage({ title: 'No project for the terminal tab', message: 'Add a project first, or copy the command and run it in your own terminal.' });
+    return;
+  }
+  await launchTerminalSession({ projectPath: at }, { id: 'run-command-tab', name, command, cwd }, { hostShellOnly: true });
+}
+if (window.api && typeof window.api.onRunCommandTab === 'function') window.api.onRunCommandTab(runCommandTab);
 
 // Shared permission-mode picker for the New-session and Resume dialogs (#79).
 // Owns the mode list, grid HTML, selection state, and click handling; callers

@@ -148,9 +148,14 @@ function openSettingsWindow(scope, projectPath, seed) {
     // the whole of the answer, and reloading would throw away edits in progress.
     // A category to land on (`cat`, #803) does not make it a different thing: the window is raised as it is, edits
     // kept, rather than reloaded onto that category. A catalog hand-off (`addon`) still reloads — it has a form to fill.
-    const sameThing = win.isVisible() && !query.addon && win.__settingsQuery === shownQueryKey(query);
+    // One that stepped aside for the main window (`runInMainWindow`) still holds what it held, so it comes back as it was.
+    const sameThing = (win.isVisible() || win.__steppedAside) && !query.addon && win.__settingsQuery === shownQueryKey(query);
+    const cameBack = sameThing && win.__steppedAside;
+    win.__steppedAside = false;
     if (sameThing) {
+      win.show();
       win.focus();
+      if (cameBack) win.webContents.send('settings-back');
       // #823 T7 (spec 40's recorded gap): a deep link used to only raise the window. It now also tells the window
       // to go to the category (and item). The window asks its pages before it moves, so unsaved work stays.
       if (query.cat) sendSettingsGoto(win, { cat: query.cat, item: query.item || null });
@@ -195,6 +200,24 @@ function openSettingsWindow(scope, projectPath, seed) {
     settingsWindow.hide();
   });
   settingsWindow.on('closed', () => { settingsWindow = null; });
+}
+
+/**
+ * Hand something to the main window that the user has to see there (#977: a command in a terminal tab). The settings
+ * window is its child and would cover it, so it steps aside, unsaved edits kept: the next open of the same settings
+ * shows it as it was. -> false when there is no main window.
+ */
+function runInMainWindow(channel, payload) {
+  const mainWindow = ctx.getMainWindow();
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.isVisible()) {
+    settingsWindow.__steppedAside = true;
+    settingsWindow.hide();
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+  mainWindow.webContents.send(channel, payload);
+  return true;
 }
 
 /**
@@ -593,6 +616,7 @@ module.exports = {
   createWindow,
   buildMenu,
   openSettingsWindow,
+  runInMainWindow,
   broadcastSettingsChanged,
   applyMainZoom,
   clampZoomLevel,

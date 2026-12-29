@@ -340,3 +340,10 @@ test('the IPC is one handler named after the module, and it uses the fetch init 
   assert.equal(f.calls.length, 2);
   init({});
 });
+
+test('a package of another index keeps its name and gets no command: uv and pipx would take that name from PyPI', async () => {
+  const at = (registryBaseUrl) => ({ ...pypi('demo-mcp'), registryBaseUrl });
+  const f = fakeFetch(json({ servers: [row({ name: 'x', packages: [at('https://pypi.org'), at('https://pypi.org/simple'), at('https://index.example.invalid'), at('https://pypi.org.example.invalid'), at(7)] })] }));
+  const { results } = await searchRegistry('x', { fetch: f });
+  assert.deepEqual(results[0].packages.map(p => !!p.commands), [true, true, false, false, false]);
+});

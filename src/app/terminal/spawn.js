@@ -468,6 +468,11 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
   const shell = shellProfile.path;
   const shellExtraArgs = [...(shellProfile.args || [])];
   const isWsl = isWslShell(shell);
+  // #977: a command for this machine (a package install) would land in the Linux one. Asked here, where the shell of
+  // the project the tab really opened under is known.
+  if (isWsl && sessionOptions?.hostShellOnly) {
+    return { ok: false, error: 'your terminal shell here is WSL, where this would install for Linux. Choose another terminal shell in the settings, or copy the command and run it yourself.' };
+  }
   // For WSL, convert Windows path to /mnt/ path and pass via --cd;
   // the spawn cwd must remain a valid Windows path for wsl.exe itself.
   if (isWsl) {

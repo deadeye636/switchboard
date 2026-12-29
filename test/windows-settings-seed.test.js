@@ -114,3 +114,42 @@ test('a link to the open window of the same scope sends a goto; a plain re-open 
   assert.deepEqual(out.plain, [['focus']], 'a plain re-open only raises');
   assert.deepEqual(out.linked, [['focus'], ['send', 'settings-goto', { cat: 'plugins-rules', item: null }]], 'raised and told to go; the bad id is dropped');
 });
+
+// #977: a terminal tab in the main window needs the settings window out of the way, and what it held must survive that.
+test('a window that stepped aside for the main one comes back as it was; one the user hid is loaded afresh', () => {
+  const { execFileSync } = require('node:child_process');
+  const script = `
+    const Module = require('module');
+    const log = [];
+    class FakeWindow {
+      constructor(name) { this.name = typeof name === 'string' ? name : 'settings'; this.visible = false; this.webContents = { isLoading: () => false, once() {}, send: (ch, m) => log.push([this.name, 'send', ch, m]) }; }
+      isDestroyed() { return false; } isVisible() { return this.visible; } isMinimized() { return false; }
+      show() { this.visible = true; log.push([this.name, 'show']); } hide() { this.visible = false; log.push([this.name, 'hide']); }
+      focus() { log.push([this.name, 'focus']); } setMenu() {} loadFile() { log.push([this.name, 'load']); this.visible = true; } once() {} on() {}
+    }
+    const fake = { BrowserWindow: FakeWindow, dialog: {}, ipcMain: { on() {}, handle() {} }, Menu: {}, screen: {}, shell: {} };
+    const orig = Module._load;
+    Module._load = function (req, ...rest) { return req === 'electron' ? fake : orig.call(this, req, ...rest); };
+    const w = require(${JSON.stringify(path.join(__dirname, '..', 'src', 'app', 'windows.js'))});
+    let main = new FakeWindow('main');
+    let last = null;
+    const Orig = fake.BrowserWindow;
+    w.init({ getMainWindow: () => main, getAppQuitting: () => false, getSetting: () => ({}), setSetting() {} });
+    const take = () => log.splice(0);
+    w.openSettingsWindow('global'); take();
+    const out = {};
+    out.ok = w.runInMainWindow('x', { a: 1 }); out.aside = take();
+    w.openSettingsWindow('global'); out.back = take();
+    w.runInMainWindow('x', 1); take();
+    w.openSettingsWindow('project', '/p'); out.other = take();
+    main = null; out.none = w.runInMainWindow('x', 1); out.noneLog = take();
+    console.log(JSON.stringify(out));
+  `;
+  const out = JSON.parse(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }).trim().split('\n').pop());
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.aside, [['settings', 'hide'], ['main', 'focus'], ['main', 'send', 'x', { a: 1 }]]);
+  assert.deepEqual(out.back, [['settings', 'show'], ['settings', 'focus'], ['settings', 'send', 'settings-back', null]], 'shown, not loaded: the edits are still there');
+  assert.deepEqual(out.other, [['settings', 'load']], 'other settings load as always');
+  assert.equal(out.none, false);
+  assert.deepEqual(out.noneLog, []);
+});

@@ -249,9 +249,8 @@ chart rather than a row of zeroes.
   → [`docs/specs/36-external-mcp-servers.md`](docs/specs/36-external-mcp-servers.md)
 - **MCP servers to choose from** — *Marketplace* in the settings lists the servers of GitHub's MCP registry, the most
   starred first, and searches it. Opening the page asks GitHub for that list; your search text goes out only when you press
-  Search. Every server is marked Unverified, with its source, licence and, for a Python package,
-  the install command as text to copy.
-  Switchboard never runs them.
+  Search. Every server is marked Unverified, with its source and licence. A Python package installs from here: Switchboard
+  shows what will run, asks, and runs `uv` or `pipx` in a terminal tab.
   → [`docs/specs/38-mcp-addon-catalog.md`](docs/specs/38-mcp-addon-catalog.md)
 - **Plugins manager** — a *Plugins* group in both settings windows, also reached from the command palette, with
   the views Plugins, Apps, MCPs, Skills, Agents, Commands, Rules and Marketplace. Each is a short list with a filter and a count, and chips

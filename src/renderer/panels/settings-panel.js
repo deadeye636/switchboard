@@ -207,11 +207,13 @@
       return `<label class="settings-use-global"><input type="checkbox" data-field="${fieldName}" class="use-global-cb" ${useGlobal ? 'checked' : ''}> Use global default</label>`;
     }
 
+    // What each global field was filled with: what the save compares with, to tell an edited field from an old one.
+    const filledWith = {};
     function fieldValue(fieldName, fallback) {
       if (isProject && (current[fieldName] === undefined || current[fieldName] === null)) {
         return globalSettings[fieldName] !== undefined ? globalSettings[fieldName] : fallback;
       }
-      return current[fieldName] !== undefined ? current[fieldName] : fallback;
+      return (filledWith[fieldName] = current[fieldName] !== undefined ? current[fieldName] : fallback);
     }
 
     function fieldDisabled(fieldName) {
@@ -1569,6 +1571,20 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         });
     }
 
+    // This window is a snapshot (#146): a field nobody touched here, and another writer has changed since, keeps the newer
+    // value. It can stay open behind the main window for as long as an install takes (#977). `savedAs` is the blob the
+    // form stands on: what it was filled from, then what the last Save wrote (Apply rebuilds the form a moment later).
+    let savedAs = current;
+    function keepNewer(settings, stored) {
+      const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+      // A project's blob is written whole, so a key added or taken away meanwhile counts there as well.
+      for (const key of isProject ? new Set([...Object.keys(savedAs), ...Object.keys(stored)]) : Object.keys(settings)) {
+        const was = savedAs[key] !== undefined || isProject ? savedAs[key] : filledWith[key];
+        if (same(stored[key], was) || !same(settings[key], was)) continue;
+        if (stored[key] !== undefined) settings[key] = stored[key];
+        else if (isProject) delete settings[key];
+      }
+    }
     async function persistSettings() {
       let settings = {};
 
@@ -1946,6 +1962,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
       // Merge form values into existing settings to preserve keys not managed by the form
       if (!isProject) {
         const existing = (await window.api.getSetting('global')) || {};
+        keepNewer(settings, existing);
         // Re-base the hand-merged sub-objects on the freshly-read global so keys another
         // settings window changed since this dialog opened aren't clobbered — a rebind of
         // the non-managed nextAttention shortcut, or any future notifications key. The
@@ -1957,9 +1974,12 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         // active session shows when this save reaches it (`sessionSidebarSharedChanged`).
         if (settings.sessionSidebarScope !== sessionSidebarScopeOf(existing)) settings.sessionSidebarSharedState = null;
         delete settings.sessionSidebarShared; // the switch the scope replaced
+      } else {
+        keepNewer(settings, (await window.api.getSetting(settingsKey)) || {});
       }
 
       await window.api.setSetting(settingsKey, settings);
+      savedAs = settings;
 
       // Keep the profiles store's own default in step with the single default marker: if the
       // default launch target is a user profile, it is also the default profile; otherwise no

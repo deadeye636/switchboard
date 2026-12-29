@@ -103,13 +103,19 @@ function commandsFor(registry, identifier) {
   }
 }
 
+/** Whether a package comes from PyPI itself: uv and pipx would take the same name from there, whatever index it names. */
+function fromPypi(baseUrl) {
+  if (baseUrl === undefined || baseUrl === null || baseUrl === '') return true;
+  try { return new URL(baseUrl).hostname === 'pypi.org'; } catch { return false; }
+}
+
 function packageOf(raw) {
   if (!isPlainObject(raw)) return null;
   const registry = cleanText(raw.registryType, CAPS.registry);
   const identifier = typeof raw.identifier === 'string' ? raw.identifier.replace(CONTROL, '').trim() : '';
   if (!registry || !identifier || identifier.length > CAPS.identifier) return null;
   const pkg = { registry, identifier };
-  const commands = commandsFor(raw.registryType, identifier);
+  const commands = fromPypi(raw.registryBaseUrl) ? commandsFor(raw.registryType, identifier) : [];
   if (commands.length) pkg.commands = commands;
   return pkg;
 }
@@ -254,4 +260,4 @@ function registerIpc(ipc) {
   ipc.handle('mcp-registry-search', (_event, term, cursor) => searchKept(term, cursor));
 }
 
-module.exports = { init, registerIpc, searchRegistry, searchKept, requestUrl, SOURCES, FAILED, BUSY, LONG_TERM, MAX_TERM, MAX_RESULTS, KEEP_MS };
+module.exports = { init, registerIpc, commandsFor, searchRegistry, searchKept, requestUrl, SOURCES, FAILED, BUSY, LONG_TERM, MAX_TERM, MAX_RESULTS, KEEP_MS };

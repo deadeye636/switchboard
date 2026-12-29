@@ -2421,6 +2421,15 @@ externalMcpCheck.registerIpc(ipcMain);
 const mcpRegistry = require('./app/mcp-registry');
 mcpRegistry.init({ log });
 mcpRegistry.registerIpc(ipcMain);
+// #977: installing one of them in a terminal tab, and what uv and pipx hold.
+const mcpPackages = require('./app/mcp-packages');
+mcpPackages.init({
+  log,
+  isForeignNetworkPath: (p) => isForeignNetworkFile(p),
+  terminalShellIsWsl: (projectPath) => isWslShell(resolveShell(resolveTerminalShellProfileId(projectPath)).path),
+  openTab: (tab) => windows.runInMainWindow('run-command-tab', tab),
+});
+mcpPackages.registerIpc(ipcMain);
 const { detectSessionTransitions } = sessionTransitions;
 
 // Set once quit begins so a still-pending debounced flush (or a late worker

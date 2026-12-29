@@ -3,7 +3,8 @@
 Issue #790. Status: **built** (see "As built"; the plan was `docs/plans/790-mcp-addons/`, local). This is the
 install-side companion to [spec 36](36-external-mcp-servers.md): there a project names the servers it wants and
 Switchboard puts them in front of a launched CLI; here the user finds one, learns whether it is on this machine, and
-gets the exact command to install or remove it. Switchboard runs none of it. Spec 34 recorded the scope decision (D5,
+gets the exact command to install or remove it. As first built, Switchboard ran none of it; since #977 it installs a
+Python server in a terminal tab, after a question. Spec 34 recorded the scope decision (D5,
 "Later phases" item 6); this file is the design behind it.
 
 **Changed since (#977).** The text below describes the catalog and the search as first built. Since then:
@@ -18,7 +19,25 @@ gets the exact command to install or remove it. Switchboard runs none of it. Spe
   sent only on Search or Enter.
 - **The official registry is the fallback of a search**, and the page says so when it answered. A list without a term
   has no fallback, because that registry has no order by use and starts at "a"; it says it failed and offers *Try again*.
-- **D1 is to be replaced:** install, update and remove will run in a visible terminal tab after a question. Not built yet.
+- **Install runs from here**, which replaces D1 for the servers of the list. A server's page has an *Install* button beside
+  each command main built, for a manager that is on PATH and answered. It asks first (server, package, source, licence,
+  command, and that nobody here has reviewed the code), then types the command into a terminal tab of the main window.
+  - Main builds the command again from the runtime and the package name; the page hands over no command text (D9, D10).
+  - The tab is listed under the project the window is about, else the one in use, but the command runs in the **home
+    folder**: cmd.exe looks a bare name up in the working directory first, so a repository's own `uv.exe` would run.
+    A home folder that cannot be reached is refused, because a launch would fall back to the project.
+  - A WSL terminal shell is refused with a reason, because the server would be installed for Linux. The shell goes by
+    project: a project window is told at once, the global one in the tab, where the project is known (`hostShellOnly`).
+  - The settings window is a child of the main one and would cover the tab, so it steps aside. The next open of the same
+    settings shows it as it was, unsaved edits included; other settings load afresh, as they always did. Its Save keeps
+    a value the main window changed meanwhile, unless that field was edited.
+  - The question starts on Cancel, and names the source as its publisher's statement: a package can name any repository.
+  - A package whose entry names an index other than `pypi.org` gets no command. uv and pipx would take that name from PyPI.
+- **Installed is asked of the managers** (`uv tool list`, `pipx list --json`), not of PATH (D5 still holds for a catalog
+  entry). It is read when the page is first shown and, after an install, when the window comes back or on *Check again*.
+  The end of the command is not taken as proof. A manager that could not be asked says nothing about a server, and the
+  page says so in place of the button.
+- **Update, remove and a list of what is installed** are not built yet, and neither are `npm` packages.
 
 What the two registries answer is under "Registry facts".
 
@@ -47,7 +66,7 @@ here and are never run.
 
 | | Decision | Why |
 |---|---|---|
-| D1 | *(To be replaced, see "Changed since".)* **Flow (b): show the command, never run it.** Install and uninstall are text with a Copy button. Switchboard starts no package manager. Flow (c), running it after a confirmation, is a separate later decision. | Owner (spec 34, D5). A package manager changes the machine outside the app's data directory. |
+| D1 | *(Replaced for installing, see "Changed since".)* **Flow (b): show the command, never run it.** Install and uninstall are text with a Copy button. Switchboard starts no package manager. Flow (c), running it after a confirmation, is a separate later decision. | Owner (spec 34, D5). A package manager changes the machine outside the app's data directory. |
 | D2 | **A static catalog in the repository, maintained by pull request.** Each entry: name, upstream source URL, licence, runtime (`uv` or `pipx`), install and uninstall command, and the stdio line a project card needs (command and arguments). Started with the three servers the issue names, removed with #977. | Owner (E31 a). A reviewed list is the only part Switchboard can stand behind. |
 | D3 | **"Verified on <date>" lives in this spec, never in the UI.** The catalog verification table below records, per entry, the date the source, licence and commands were checked against upstream. | Owner (E31 a). A date on screen reads as a guarantee the app cannot keep. |
 | D4 | *(Changed for the first page, see "Changed since".)* **A public-registry search, only on an explicit click, results marked "Unverified".** Results are text with Copy; never run, never added to a project from here. Every registry string is escaped (set as text, never as markup); the command shape is validated in main before it reaches the renderer. | Owner (E31 b). The registry is third-party data; the catalog is the reviewed path. |
@@ -197,6 +216,7 @@ Built on 2026-10-27, as planned, with the open points O1 to O10 answered as reco
 | Part | Where |
 |---|---|
 | The catalog, the D9 token rule, the probe entries and reading their answer | `src/shared/mcp-addon-catalog.js` (`MCP_ADDON_CATALOG`, `commandLine`, `findCatalogItem`, `entryFromCatalog`, `probeEntries`, `readProbe`, `catalogProblems`); `test/mcp-addon-catalog.test.js` |
+| Install, and what is installed (#977) | `src/app/mcp-packages.js`, IPCs `mcp-packages-installed` and `mcp-package-install`; `runInMainWindow` in `src/app/windows.js`; `runCommandTab` in `src/renderer/dialogs/dialogs.js`; `test/mcp-packages.test.js`, `test/windows-settings-seed.test.js` |
 | The registry search | `src/app/mcp-registry.js`, IPC `mcp-registry-search`, `window.api.searchMcpRegistry(term, cursor)`; `test/mcp-registry.test.js` |
 | The global category and Add to project | `bindAddons` and `openSeeded` in `src/renderer/panels/settings-external-mcp.js`; the host in `src/renderer/panels/settings-global-html.js` (`data-cat="mcp-addons"`); `test/settings-mcp-addons.test.js`. Since #803 the Marketplace of the Plugins group in both windows; in a project window Add to project opens that window's own Add form (spec 40, E9). |
 | The seed | `settingsQuery`/`shownQueryKey` in `src/app/windows.js`, `window.__SETTINGS_SEED__` in `src/renderer/panels/settings-window.js`, taken once in `src/renderer/panels/settings-panel.js`; `test/settings-window-scope.test.js`, `test/settings-mcp-addon-handoff.test.js` |

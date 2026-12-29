@@ -191,6 +191,7 @@
     const ext = window.settingsExternalMcp;
     if (ext && scope === 'project') {
       ext.bindAddons(body, signal, {
+        projectPath,
         projectAdd: (item) => {
           if (restoreCat) restoreCat(CATS.projectMcps);
           ext.openSeeded(body, signal, item.id);

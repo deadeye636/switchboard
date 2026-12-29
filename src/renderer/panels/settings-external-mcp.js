@@ -956,20 +956,34 @@
 
   const starWords = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'star' : 'stars'}`;
 
+  // PyPI takes `A.b`, `a-b` and `a_b` for one package.
+  const pypiKey = (name) => name.toLowerCase().replace(/[-_.]+/g, '-');
+
+  /** Which managers hold this package: [{ runtime, version }]. `installed` is main's answer, or null before it. */
+  function heldBy(p, installed) {
+    if (!installed || !p || p.registry !== 'pypi') return [];
+    return Object.entries(installed).flatMap(([runtime, answer]) => (answer && Array.isArray(answer.tools) ? answer.tools : [])
+      .filter(t => t && typeof t.name === 'string' && pypiKey(t.name) === pypiKey(p.identifier))
+      .map(t => ({ runtime, version: typeof t.version === 'string' ? t.version : '' })));
+  }
+
   /** A registry row's one line: how it is had (a runtime main built a command for, else the package kind; remote), stars. */
-  function registryMeta(r) {
+  function registryMeta(r, installed) {
     const packages = (Array.isArray(r.packages) ? r.packages : []).filter(p => p && typeof p.registry === 'string');
     const kinds = packages.flatMap(p => {
       const runtimes = (Array.isArray(p.commands) ? p.commands : []).map(c => (c && typeof c.runtime === 'string' ? c.runtime : '')).filter(Boolean);
       return runtimes.length ? runtimes : [p.registry];
     });
     if (Array.isArray(r.remotes) && r.remotes.length) kinds.push('remote');
-    return [[...new Set(kinds)].join(', '), Number.isInteger(r.stars) ? starWords(r.stars) : '', r.deprecated ? 'Deprecated' : '', 'Unverified']
+    return [packages.some(p => heldBy(p, installed).length) ? 'installed' : '', [...new Set(kinds)].join(', '), Number.isInteger(r.stars) ? starWords(r.stars) : '', r.deprecated ? 'Deprecated' : '', 'Unverified']
       .filter(Boolean).join(' · ');
   }
 
-  /** One registry result's detail page, every string set as text. Marked Unverified; Copy at most. */
-  function registryResult(r, msg, signal) {
+  /**
+   * One registry result's detail page, every string set as text. Marked Unverified. `installed` is what the managers
+   * hold (null = not read yet), `onInstall(package, command)` the Install button, there only for a manager that answered.
+   */
+  function registryResult(r, msg, signal, installed, onInstall) {
     const card = node('div', 'sv-registry-result');
     const info = node('div', 'sv-mcp-card-info');
     const head = node('div', 'sv-mcp-card-head');
@@ -986,8 +1000,16 @@
     for (const p of Array.isArray(r.packages) ? r.packages : []) {
       if (!p || typeof p.registry !== 'string' || typeof p.identifier !== 'string') continue;
       info.appendChild(node('div', 'settings-description', `${p.registry}: ${p.identifier}`));
+      const held = heldBy(p, installed);
+      for (const h of held) info.appendChild(node('div', 'settings-description', `Installed with ${h.runtime}${h.version ? `, version ${h.version}` : ''}.`));
+      if (held.length) continue;
       for (const c of Array.isArray(p.commands) ? p.commands : []) {
-        info.appendChild(copyLine(`Install with ${c.runtime}`, c.install, msg, signal));
+        const line = copyLine(`Install with ${c.runtime}`, c.install, msg, signal);
+        const answer = installed && installed[c.runtime];
+        if (answer && answer.state === 'ok') line.appendChild(cardButton('Install', () => onInstall(p, c), signal));
+        info.appendChild(line);
+        if (answer && answer.state === 'missing') info.appendChild(node('div', 'settings-hint', `${c.runtime} was not found on PATH.`));
+        if (answer && answer.state === 'unknown') info.appendChild(node('div', 'settings-hint', `${c.runtime} could not be asked, so it is not offered here. The command can be copied.`));
       }
     }
     card.appendChild(info);
@@ -1103,6 +1125,7 @@
       section.addEventListener('settings-cat-shown', () => {
         if (shown) return;
         shown = true;
+        readInstalled();
         if (!asked) load('');   // the settings search reaches the box before this page was ever shown
         if (!hasCatalog) return;
         runAddonsCheck();
@@ -1120,7 +1143,7 @@
     rInfo.appendChild(node('div', 'settings-description', 'From GitHub\'s MCP registry, the most starred first, not reviewed by Switchboard.'));
     rInfo.appendChild(node('div', 'settings-more',
       'Showing this page asks GitHub\'s registry for its first servers. An empty search shows that list again. A search sends your text there, and to the official MCP Registry when GitHub does not answer. '
-      + 'Everything here is text to read and copy: nothing is installed, run or added to a project. '
+      + 'Install asks first, then runs the command in a terminal tab of the main window, in your home folder. '
       + 'A remote server runs at its own address and needs no install.'));
     field.appendChild(rInfo);
     const rControl = node('div', 'settings-field-control');
@@ -1158,14 +1181,82 @@
       sections: [{ title: list.term ? 'Results' : 'Most starred', rows: list.rows }],
       rowKey: (h) => h.key,
       rowLabel: (h) => registryLabel(h.r),
-      rowMeta: (h) => registryMeta(h.r),
+      rowMeta: (h) => registryMeta(h.r, installed),
       renderDetail: (h, container) => {
         const pageMsg = node('div', 'settings-hint sv-mcp-form-msg');
         pageMsg.setAttribute('aria-live', 'polite');
-        container.appendChild(registryResult(h.r, pageMsg, signal));
+        const page = node('div');
+        const draw = () => {
+          page.replaceChildren(registryResult(h.r, pageMsg, signal, installed, (p, c) => install(h.r, p, c, pageMsg)));
+          // Whoever comes back while the command still runs asks once more; nothing here hears it end.
+          if ((Array.isArray(h.r.packages) ? h.r.packages : []).some(waitsFor)) page.appendChild(cardButton('Check again', () => readInstalled(), signal));
+          else if (pageMsg.textContent === HANDED_OVER) pageMsg.textContent = '';
+        };
+        draw();
+        openPage = { page, draw };
+        container.appendChild(page);
         container.appendChild(pageMsg);
       },
     });
+
+    // What uv and pipx hold. Read when the page is first shown, and after an install when the window comes back (main
+    // says so) or gets the focus: the command runs in a terminal of the main window, and nothing here hears it end.
+    let installed = null;
+    let openPage = null;
+    const HANDED_OVER = 'Handed to a terminal tab in the main window. What is installed is read again when you come back here.';
+    let waiting = [];   // the packages an install was started for and no manager holds yet
+    const waitsFor = (p) => !!p && p.registry === 'pypi' && typeof p.identifier === 'string' && waiting.some(w => pypiKey(w.identifier) === pypiKey(p.identifier));
+    let readSeq = 0;
+    async function readInstalled() {
+      if (signal.aborted || !window.api || typeof window.api.getInstalledMcpPackages !== 'function') return;
+      const mine = ++readSeq;   // coming back can start two reads; the later one is the answer
+      let res = null;
+      try { res = await window.api.getInstalledMcpPackages(); } catch { res = null; }
+      if (signal.aborted || mine !== readSeq || !host.isConnected || !res || typeof res !== 'object') return;
+      installed = res;
+      waiting = waiting.filter(p => !heldBy(p, installed).length);
+      if (list && list.view) list.view.refresh(listModel());
+      if (openPage && openPage.page.isConnected) {
+        const hadFocus = openPage.page.contains(document.activeElement);
+        openPage.draw();
+        if (hadFocus) openPage.page.querySelector('button')?.focus();
+      }
+    }
+    const reread = () => { if (waiting.length) readInstalled(); };
+    window.addEventListener('focus', reread, { signal });
+    if (window.api && typeof window.api.onSettingsBack === 'function') {
+      const stop = window.api.onSettingsBack(reread);
+      if (typeof stop === 'function') signal.addEventListener('abort', stop, { once: true });
+    }
+
+    /** Ask, then have main type the command into a terminal tab. The words name what the user is about to run. */
+    async function install(r, p, c, pageMsg) {
+      const yes = await window.showControlDialog({
+        title: `Install ${p.identifier}?`,
+        message: 'This is third-party code that Switchboard has not reviewed. It runs with your rights. This window steps aside for the terminal tab. Open the same settings again to go on where you were.',
+        details: [
+          { label: 'Server', value: registryLabel(r) },
+          { label: 'Package', value: `${p.identifier} (PyPI)` },
+          { label: 'Source, as its publisher states it', value: r.source || 'not stated' },
+          { label: 'Licence', value: r.licence || 'not stated' },
+          { label: 'Command', value: c.install },
+        ],
+        confirmLabel: 'Install',
+        initialFocus: 'cancel',
+        tone: 'warning',
+      });
+      if (yes !== true || signal.aborted) return;
+      let res = null;
+      try { res = await window.api.installMcpPackage({ runtime: c.runtime, identifier: p.identifier, projectPath: (opts && opts.projectPath) || null }); } catch { res = null; }
+      if (signal.aborted) return;
+      if (res && res.ok === true) {
+        if (!waitsFor(p)) waiting.push(p);
+        pageMsg.textContent = HANDED_OVER;
+        if (openPage && openPage.page.isConnected) openPage.draw();
+      } else {
+        pageMsg.textContent = res && typeof res.reason === 'string' ? res.reason : 'The terminal tab could not be opened.';
+      }
+    }
 
     /** Load the first page for `term` ('' = the whole list), or with `more` the next page of what is shown. */
     async function load(term, more) {

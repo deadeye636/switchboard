@@ -10,7 +10,7 @@ names servers that exist elsewhere (an `uvx <server>` stdio launch, an HTTP endp
 front of one launched CLI. The tabbed management screen of the issue's design note (tabs, cards, toggles, the
 "custom MCP" form) is **slice B**, a separate proposal (CLAUDE.md reflex 16). Install and uninstall of a server is #790
 ([spec 38](38-mcp-addon-catalog.md)): a global catalog that shows the commands and hands an entry to these cards
-(empty since #977; the page lists the servers of a public registry instead).
+(empty since #977; the page lists the servers of a public registry instead and installs a Python one).
 
 Why a new spec and not an extension of 34: spec 34 is the record of the shared core and the agy/Codex diff tool,
 and its "Later phases" item 3 already earmarked this work. The second consumer (35) got its own file; this is the

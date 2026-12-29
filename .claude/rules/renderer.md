@@ -391,9 +391,15 @@ in a session sidebar included — and a step in it that is expensive must run on
 
 **The settings window never re-reads.** It is seeded from the blob when it opens, and the renderer's
 `onSettingsChanged` registrations are in `app.js` and the welcome tour, neither of which `settings.html` loads. So it holds a
-snapshot for as long as it is open, and its Save writes that snapshot back over anything another writer
+snapshot for as long as it is open, and its Save wrote that snapshot back over anything another writer
 changed in the meantime. That is why the tour closes when Settings opens rather than sitting beside it —
 and why a third writer has to answer the same question before it exists.
+
+**Both Saves compare since #977** (`keepNewer`), because an install sends the user into the main window with the settings
+hidden behind it: a key that still holds what it was filled with, and that the stored blob has changed since, keeps the
+stored value (`test/settings-save-snapshot.test.js`). An edited field wins. Two limits: an object value
+(`runningInbox`, `backendDefaults`) is compared as a whole, and a global default is known only for a field filled through
+`fieldValue`.
 
 ## The settings screen: grouped by subject, counted, and closed by default (#471, #472)
 

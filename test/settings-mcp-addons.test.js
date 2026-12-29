@@ -18,15 +18,18 @@ const PAGE = '<!DOCTYPE html><html><body><div id="body">'
 
 const tick = () => new Promise(r => setTimeout(r, 0));
 
-function setup({ check, search, clipboard, projects, dialog, catalog = EXAMPLE } = {}) {
+function setup({ check, search, clipboard, projects, dialog, catalog = EXAMPLE, installed, install, projectPath } = {}) {
   const dom = new JSDOM(PAGE, { url: 'http://localhost/', runScripts: 'outside-only' });
   const ctx = dom.getInternalVMContext();
   for (const rel of SCRIPTS) vm.runInContext(fs.readFileSync(path.join(REN, rel), 'utf8'), ctx, { filename: rel });
   const { window } = dom;
   if (catalog) window.MCP_ADDON_CATALOG = catalog;
-  const calls = { check: [], search: [], copied: [], projects: 0, opened: [], dialogs: [] };
+  const calls = { check: [], search: [], copied: [], projects: 0, opened: [], dialogs: [], installs: [], reads: 0 };
   window.showControlDialog = async (o) => { calls.dialogs.push(o); return dialog === undefined ? true : dialog; };
   window.api = {
+    onSettingsBack: (cb) => { calls.back = cb; return () => { calls.back = null; }; },
+    getInstalledMcpPackages: async () => { calls.reads += 1; return installed ? installed(calls.reads) : { uv: { state: 'missing' }, pipx: { state: 'missing' } }; },
+    installMcpPackage: async (request) => { calls.installs.push(request); return install || { ok: true }; },
     getProjectsAdmin: async () => {
       calls.projects += 1;
       return projects === undefined ? { ok: true, projects: [] } : projects;
@@ -47,7 +50,7 @@ function setup({ check, search, clipboard, projects, dialog, catalog = EXAMPLE }
   });
   const body = window.document.getElementById('body');
   const ctl = new window.AbortController();
-  window.settingsExternalMcp.bindAddons(body, ctl.signal);
+  window.settingsExternalMcp.bindAddons(body, ctl.signal, projectPath ? { projectPath } : undefined);
   const show = () => body.querySelector('section[data-cat="mcp-addons"]').dispatchEvent(new window.CustomEvent('settings-cat-shown', { bubbles: true }));
   return { dom, window, body, calls, show, ctl };
 }
@@ -353,6 +356,106 @@ test('a search made before the page was ever shown is not replaced by the list',
     assert.deepEqual(calls.search, ['q']);
     assert.equal(resultRows(body).length, 1);
   } finally { dom.window.close(); }
+});
+
+// --- Install (#977 T3) ---
+
+const ONE = { name: 'io.example/demo', title: 'Demo', source: 'https://example.invalid/demo', licence: 'MIT License',
+  packages: [{ registry: 'pypi', identifier: 'Demo_mcp', commands: [{ runtime: 'uv', install: 'uv tool install Demo_mcp' }, { runtime: 'pipx', install: 'pipx install Demo_mcp' }] }, { registry: 'npm', identifier: 'demo' }] };
+const listOf = (...results) => () => ({ ok: true, from: 'github', results });
+const okWith = (...tools) => ({ state: 'ok', tools });
+const openFirst = async (env) => { env.show(); await tick(); await tick(); resultRows(env.body)[0].querySelector('.plugins-row-open').click(); return env.body.querySelector('.sv-registry-results .plugins-detail'); };
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+test('Install is offered for a manager that answered, and only for a command main built', async () => {
+  const env = setup({ search: listOf(ONE), installed: () => ({ uv: okWith(), pipx: { state: 'missing' } }) });
+  try {
+    const detail = await openFirst(env);
+    assert.equal(buttonsNamed(detail, 'Install').length, 1);
+    assert.match(detail.textContent, /pipx was not found on PATH\./);
+    assert.doesNotMatch(detail.textContent, /Installed with/);
+  } finally { env.dom.window.close(); }
+  const unsure = setup({ search: listOf(ONE), installed: () => ({ uv: { state: 'unknown' }, pipx: { state: 'unknown' } }) });
+  try {
+    const detail = await openFirst(unsure);
+    assert.deepEqual(buttonsNamed(detail, 'Install'), []);
+    assert.doesNotMatch(detail.textContent, /not found/, 'not sure is not missing');
+    assert.match(detail.textContent, /pipx could not be asked/, 'and why there is no button is said');
+  } finally { unsure.dom.window.close(); }
+});
+
+test('Install asks with everything that is about to run; no runs nothing, yes hands main the names and no command', async () => {
+  for (const yes of [false, true]) {
+    const env = setup({ search: listOf(ONE), installed: () => ({ uv: okWith(), pipx: { state: 'missing' } }), dialog: yes, projectPath: '/work/p' });
+    try {
+      const detail = await openFirst(env);
+      buttonsNamed(detail, 'Install')[0].click(); await tick(); await tick();
+      const [asked] = plain(env.calls.dialogs);
+      assert.match(asked.message, /not reviewed/);
+      assert.deepEqual(asked.details.map(d => d.value), ['Demo (io.example/demo)', 'Demo_mcp (PyPI)', 'https://example.invalid/demo', 'MIT License', 'uv tool install Demo_mcp']);
+      assert.deepEqual(plain(env.calls.installs), yes ? [{ runtime: 'uv', identifier: 'Demo_mcp', projectPath: '/work/p' }] : []);
+      assert.equal(asked.initialFocus, 'cancel');
+      assert.equal(/Handed to a terminal tab/.test(detail.textContent), yes);
+    } finally { env.dom.window.close(); }
+  }
+});
+
+test('a refused install shows main\'s sentence', async () => {
+  const env = setup({ search: listOf(ONE), installed: () => ({ uv: okWith(), pipx: { state: 'missing' } }), install: { ok: false, reason: 'Not here.' } });
+  try {
+    const detail = await openFirst(env);
+    buttonsNamed(detail, 'Install')[0].click(); await tick(); await tick();
+    assert.match(detail.textContent, /Not here\./);
+  } finally { env.dom.window.close(); }
+});
+
+test('after an install the state is read again when the window comes back, and the row and the open page say installed', async () => {
+  const env = setup({ search: listOf(ONE), installed: (n) => ({ uv: n < 3 ? okWith() : okWith({ name: 'demo-mcp', version: '1.2', commands: [] }), pipx: { state: 'missing' } }) });
+  try {
+    const detail = await openFirst(env);
+    env.window.dispatchEvent(new env.window.Event('focus')); await tick();
+    assert.equal(env.calls.reads, 1, 'not on every focus');
+    buttonsNamed(detail, 'Install')[0].click(); await tick(); await tick();
+    env.calls.back(); await tick(); await tick();
+    assert.equal(env.calls.reads, 2);
+    assert.doesNotMatch(detail.textContent, /Installed with/, 'the command still runs');
+    buttonsNamed(detail, 'Check again')[0].click(); await tick(); await tick();
+    assert.equal(env.calls.reads, 3);
+    assert.deepEqual(buttonsNamed(detail, 'Check again'), []);
+    assert.doesNotMatch(detail.textContent, /Handed to a terminal tab/);
+    env.window.dispatchEvent(new env.window.Event('focus')); await tick();
+    assert.equal(env.calls.reads, 3, 'held now, so nothing is read any more');
+    assert.match(detail.textContent, /Installed with uv, version 1\.2\./, 'Demo_mcp and demo-mcp are one package');
+    assert.deepEqual(buttonsNamed(detail, 'Install'), []);
+    env.body.querySelector('.sv-registry-results .plugins-back').click();
+    assert.equal(resultRows(env.body)[0].querySelector('.plugins-row-meta').textContent, 'installed · uv, pipx, npm · Unverified');
+    env.ctl.abort();
+    assert.equal(env.calls.back, null, 'a page that is gone does not listen');
+  } finally { env.dom.window.close(); }
+});
+
+test('only the page of the package being installed waits for it, and a late older answer does not win', async () => {
+  const other = { name: 'io.example/other', packages: [{ registry: 'npm', identifier: 'demo-mcp' }] };
+  const late = [];
+  const env = setup({ search: listOf(ONE, other), installed: (n) => (n === 1 ? { uv: okWith(), pipx: { state: 'missing' } } : new Promise(r => late.push(r))) });
+  try {
+    const detail = await openFirst(env);
+    buttonsNamed(detail, 'Install')[0].click(); await tick(); await tick();
+    env.calls.back(); env.window.dispatchEvent(new env.window.Event('focus')); await tick();
+    assert.equal(late.length, 2);
+    late[1]({ uv: okWith({ name: 'demo-mcp', version: '1', commands: [] }), pipx: { state: 'missing' } }); await tick();
+    late[0]({ uv: okWith(), pipx: { state: 'missing' } }); await tick();
+    assert.match(detail.textContent, /Installed with uv/);
+  } finally { env.dom.window.close(); }
+  const waiting = setup({ search: listOf(ONE, other), installed: () => ({ uv: okWith(), pipx: { state: 'missing' } }) });
+  try {
+    const detail = await openFirst(waiting);
+    buttonsNamed(detail, 'Install')[0].click(); await tick(); await tick();
+    assert.equal(buttonsNamed(detail, 'Check again').length, 1);
+    waiting.body.querySelector('.sv-registry-results .plugins-back').click();
+    resultRows(waiting.body)[1].querySelector('.plugins-row-open').click();
+    assert.deepEqual(buttonsNamed(waiting.body.querySelector('.sv-registry-results .plugins-detail'), 'Check again'), []);
+  } finally { waiting.dom.window.close(); }
 });
 
 test('servers from the official registry say so', async () => {
