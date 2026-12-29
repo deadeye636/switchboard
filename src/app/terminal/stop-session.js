@@ -4,6 +4,8 @@
 //
 // Electron-free and db-free: the session and the timeline arrive as arguments.
 
+const { endPrograms } = require('../session-job');
+
 /**
  * -> { ok: true } | { ok: false, error: 'not running' }
  * `reason` is the sentence the timeline records ("Stopped by the user.", "Stopped: the review ended.").
@@ -24,6 +26,7 @@ function stopSession(session, sessionId, { timeline, reason, byApp } = {}) {
   // says why.
   // Required, as it always was here: a stop without its line in the timeline is a stop nobody can explain later.
   timeline.recordLifecycle(session.realSessionId || sessionId, 'stopped', 'Session stopped', reason);
+  endPrograms(session); // what it started ends too (#986); asked for before the terminal closes
   try { session.pty.kill(); } catch { /* already gone — the flag is what matters */ }
   return { ok: true };
 }

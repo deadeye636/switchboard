@@ -214,9 +214,12 @@
   }
 
   /** The sentence the Stop question adds when something runs beside the conversation (#937; a foreground agent counts too, #768); '' when it does not. */
-  function stopEndsBackground(counts) {
+  function stopEndsBackground(counts, platform) {
     const words = backgroundTaskWords(counts);
-    return words.length ? `What still runs beside the conversation ends as well: ${words.join(', ')}.` : '';
+    if (!words.length) return '';
+    // Windows only (#986, spec 60).
+    const stays = platform === 'win32' ? ' A program with a window of its own stays open.' : '';
+    return `What still runs beside the conversation ends as well: ${words.join(', ')}.${stays}`;
   }
 
   return {

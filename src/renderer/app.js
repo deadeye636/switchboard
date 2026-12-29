@@ -948,7 +948,7 @@ async function confirmAndStopSession(sessionId) {
     title: 'Stop Session',
     // Said whether or not the sidebar shows the count (`showBackgroundTasks`): this is a loss, not a decoration.
     // The counts go to the main window only; a session's own window asks the conversation it draws.
-    message: ['This will terminate the running process. The session history stays available in the sidebar.', stopEndsBackground(backgroundTaskCounts.get(sessionId) || countBackgroundTasks(openSessions.get(sessionId)?.conversation?.tasks?.()))].filter(Boolean).join(' '),
+    message: ['This will terminate the running process. The session history stays available in the sidebar.', stopEndsBackground(backgroundTaskCounts.get(sessionId) || countBackgroundTasks(openSessions.get(sessionId)?.conversation?.tasks?.()), window.api.platform)].filter(Boolean).join(' '),
     confirmLabel: 'Stop Session',
     tone: 'danger',
     details: {

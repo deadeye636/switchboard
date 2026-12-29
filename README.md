@@ -286,6 +286,8 @@ chart rather than a row of zeroes.
 - **Session lineage** — a session that continued another's work reads as one, with the earlier ones
   folded behind a caret. Backend-neutral, and a Claude `/clear` is inferred.
   → [spec 13](docs/specs/13-session-lineage.md)
+- **Nothing left running** (Windows) — a dev server or a build an agent has started ends with its session when you stop
+  it, close it or quit the app. A program with a window of its own stays open
 - **Subagent-aware status** — running subagents get a live indicator, an "N running" badge on the
   parent, and a two-color status dot while one works
 - **Fork & resume** — branch off from any point in a session's history

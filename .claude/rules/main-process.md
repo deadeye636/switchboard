@@ -106,6 +106,7 @@ moving them buys churn).
 - `session-changes.js` — what a session changed since the last review; spec 47
 - `session-context.js` — a session's context figures for its own agent, and its scheduled compaction; spec 56
 - `session-flow.js` — the Flow tab's read, one short-lived worker per request; spec 46
+- `session-job.js` — what a session has started ends with it, Windows; spec 60
 - `session-notice.js` — the app's own message to a running session; spec 34
 - `session-shutdown.js` — stopping every CLI process and CHECKING that it stopped (#424)
 - `session-view.js` — taking back the view stored for a session (#670)
@@ -172,6 +173,11 @@ to reach it from. A single kill works; what was missing was the second half.
 is still alive at the deadline. The remembering is load-bearing: the main window's `closed` handler
 empties `activeSessions` immediately, so by the time `before-quit` runs there is no session list left to
 check — but there is still a list of pids.
+
+**What a session started ends with it, on Windows (#986, spec 60).** Every CLI but Hermes runs in a job object of its own (`session-job.js`).
+A new place that ends a session goes through `pty.kill()` of a pipe process, `stopSession` or `killSession`, which take the job along; a bare
+`pty.kill()` of a terminal leaves the CLI's programs running. `leave()` stays the late step of `will-quit` that it is: it ends whatever else the app
+itself has started.
 
 Three things in `lifecycle.js` that look like paranoia and are not, each a failure someone can trigger
 from the keyboard:

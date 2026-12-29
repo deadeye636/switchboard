@@ -228,6 +228,8 @@ module.exports = {
   id: 'agy',
   // #936: declined, nothing measured.
   programStatus: null,
+  // `agy server start` leaves one server for every session of the user (#986, measured on 1.6.5). A plain TUI starts none.
+  isSharedHelper: (commandLine) => /^(?:"[^"]*agy(?:\.exe)?"|\S*agy(?:\.exe)?)\s+(?:(?:"--[^"]*"|--[\w-]+=(?:"[^"]*"|\S*))\s+)*server\s+run\s*$/i.test(commandLine),
   // Where this CLI publishes what changed (#528). The core knows none of these pages; it asks each
   // backend, and a backend without a public changelog simply declares nothing.
   changelogSource,

@@ -735,7 +735,8 @@ the input as a thumbnail with a × to take it back, and an image alone is a turn
 ## Background tasks and session figures (#691)
 
 **Stop ends them (#937).** A shell command started in the background ended with the session (measured on Windows with a running `ping`).
-The Stop question therefore names what still runs: "What still runs beside the conversation ends as well: 1 shell." Closing a tab that
+The Stop question therefore names what still runs: "What still runs beside the conversation ends as well: 1 shell." On Windows it adds that a program
+with a window of its own stays open; there a program whose shell has ended goes too (#986, [spec 60](60-session-programs.md)). Closing a tab that
 stops its session, a relaunch and the bulk actions ask no question of this kind and say nothing. The `keep_alive` lines and the heartbeat of
 long hooks are still dropped: nothing in the app would show them.
 

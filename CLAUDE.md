@@ -62,7 +62,7 @@ Task board is GitHub Issues on `deadeye636/switchboard`:
 
 ## Architecture map
 
-All app code lives under `src/`:
+All app code lives under `src/`, but for one native module:
 
 | Area | What lives there |
 |---|---|
@@ -75,6 +75,7 @@ All app code lives under `src/`:
 | `src/index/**` | Cache layer (`session-cache.js`), `projects-view.js`, `worktree-dirs.js`, index writes and folder state, the step runner for scan writes (`steps.js`), the clients of the two worker threads. |
 | `src/workers/**` | Scan, search and session-flow worker threads (`index-worker.js`, `scan-projects.js`, `search-query.js`, `flow-worker.js`) and their pure helpers (`reply-parts.js`, `scan-gate.js`). |
 | `src/perf.js` | Timing primitive (`startTimer`). |
+| `native/session-job/` | The app's own native module, Windows only (spec 60). The one piece of app code outside `src/`; `npm install` builds it. |
 | `src/watch/**` | Store and project filesystem watchers, adoption, trigger watchers. |
 | `src/backends/**` | CLI backend descriptors, registry (`index.js`), file-store, probe utilities, the session-flow readers and their shared primitives (`flow-*.js`). |
 | `src/session/**` | Session transitions, lineage, clear-claims, project-path derivation, subagent tail and transcript, the launch-time backend overlay, turn view. List the directory. App lifecycle is `src/app/lifecycle.js`. |

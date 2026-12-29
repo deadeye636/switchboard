@@ -33,7 +33,7 @@
     "build:win": "node scripts/build-and-verify.js --win",
     "build:linux": "node scripts/build-and-verify.js --linux",
     "release": "node scripts/build-and-verify.js --publish always",
-    "postinstall": "patch-package && node scripts/postinstall.js && node scripts/ensure-conpty-dll.js"
+    "postinstall": "patch-package && node scripts/postinstall.js && node scripts/ensure-conpty-dll.js && node scripts/build-session-job.js"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",
@@ -88,6 +88,7 @@
     "beforePack": "scripts/ensure-conpty-dll.js",
     "files": [
       "src/**/*",
+      "native/session-job/build/Release/session_job.node",
       "build-info.json",
       "build/icon.*",
       "node_modules/**/*",
@@ -98,7 +99,8 @@
     "asarUnpack": [
       "node_modules/better-sqlite3/**",
       "node_modules/node-pty/**",
-      "node_modules/@vscode/windows-process-tree/**"
+      "node_modules/@vscode/windows-process-tree/**",
+      "native/**"
     ],
     "publish": {
       "provider": "github",

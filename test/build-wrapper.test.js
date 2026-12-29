@@ -189,17 +189,18 @@ test('CI runs the same wrapper as a local build', () => {
   assert.ok(!/npx electron-builder/.test(ci), 'CI must not bypass the wrapper');
 });
 
-// #834: a Windows build stops when the optional native module it is meant to carry did not build (npm drops a failed
-// optional package without a word); every other target does not ask.
-test('a Windows build names the native module that is not built; other targets do not ask', () => {
+// #834, #986: a Windows build stops when an optional native module it is meant to carry did not build (npm drops a failed
+// optional package without a word, and the build of the app's own one may fail); every other target does not ask.
+test('a Windows build names the native modules that are not built; other targets do not ask', () => {
   const { missingWindowsNative } = require('../scripts/build-and-verify');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-build-native-'));
   try {
     assert.deepEqual(missingWindowsNative(['--mac'], dir), []);
-    assert.deepEqual(missingWindowsNative(['--win'], dir), ['node_modules/@vscode/windows-process-tree/build/Release/windows_process_tree.node']);
-    const file = path.join(dir, 'node_modules', '@vscode', 'windows-process-tree', 'build', 'Release', 'windows_process_tree.node');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, '');
+    assert.deepEqual(missingWindowsNative(['--win'], dir), ['node_modules/@vscode/windows-process-tree/build/Release/windows_process_tree.node', 'native/session-job/build/Release/session_job.node']);
+    for (const rel of missingWindowsNative(['--win'], dir)) {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), '');
+    }
     assert.deepEqual(missingWindowsNative(['--win', '--publish', 'always'], dir), []);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

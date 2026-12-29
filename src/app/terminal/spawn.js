@@ -27,6 +27,7 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const pty = require('node-pty');
+const { followTerminal } = require('../session-job');
 const { resolveShell, isWindows, isWslShell, windowsToWslPath, ptyShellArgs, quoteArgvForShell } = require('./shell-profiles');
 const { settingsOwnerPath } = require('../../shared/worktree-path');
 const backendModes = require('../../shared/backend-modes');
@@ -1736,6 +1737,9 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           mcpLaunchRows,
           // What `buildLaunch` left for the backend's per-session protocol (#734): passed through, never read here.
           init: launch.init,
+          // A helper that every client of the machine shares must not end with this session (#864, #986).
+          sharedDescendants: !!backend.sharedDescendants,
+          isSharedHelper: ctx.backends.isSharedHelper,
         });
       } else if (useArgvSpawn) {
         // ARGV mode: spawn the binary directly, no shell in between, so nothing re-interprets the
@@ -1842,6 +1846,8 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
     // its `supportsLiveRebinding` capability; this answers the other half — one that can, and did not.
     _liveBound: liveBound,
   };
+  // What this CLI starts ends with it (#986). One on a pipe has its job in `agent-rpc.js`; a plain terminal gets none.
+  if (launchBackend && !launchBackend.transport && !launchBackend.sharedDescendants) session._job = followTerminal(ptyProcess, { log: ctx.log, isSharedHelper: ctx.backends.isSharedHelper });
   ctx.activeSessions.set(sessionId, session);
 
   // The CLI will stop at a question before anything else (#935): no hook reports it, so the session is reported as
@@ -2135,6 +2141,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
     session.exited = true;
     clearTimeout(session._silenceTimer);
     session._silenceTimer = null;
+    if (session._job) session._job.release(); // it ended by itself: its programs run on (#986)
     clearTimeout(session._noticeTimer);
     session._noticeTimer = null;
     if (session._programStatus) session._programStatus.stop();

@@ -590,6 +590,14 @@ function storeIsRead(id) {
   return storesRead().has(id);
 }
 
+/**
+ * Is a program with this command line a server that all sessions of a CLI share (#986)? Every built-in backend is asked, whichever one's session
+ * has started it: an agent of one CLI may well run another. A template is its base's CLI.
+ */
+function isSharedHelper(commandLine) {
+  return [...registry.values()].some((b) => typeof b.isSharedHelper === 'function' && b.isSharedHelper(commandLine));
+}
+
 function has(id) {
   return get(id) != null;
 }
@@ -903,7 +911,7 @@ function integrationsOf(b) {
 }
 
 module.exports = {
-  init, register, get, has, list, backendCoreEnv, integrationsOf,
+  init, register, get, has, list, isSharedHelper, backendCoreEnv, integrationsOf,
   getDefaultLaunchTarget, forgetPathListing, isEnabled, isLaunchable, launchable, launchableIds, isOpenerFor, oneAskerPerCli, openerFor, recordOwnerOf, rowOwnerOf, cliOwnerOf, storesRead, usageReaders, storeIsRead, profileToDescriptor,
   _resetForTests, _seedDefaults, plannedDummy,
 };

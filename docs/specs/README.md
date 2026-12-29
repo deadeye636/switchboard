@@ -74,6 +74,7 @@ below). Every one of them is built unless its row says **planned** or **in progr
 | 57 | [Project check](57-project-check.md) — **stage 1 and the small version of stage 2 built**: what a project's instruction files, rules, skills and agents cost and where they are broken, measured without a model and shown on a page of its own (#964); one session judges the rest, reports findings to pick from and applies the accepted ones | #964 | Yes |
 | 58 | [Messages between sessions](58-session-messages.md) — **planned**, nothing built (#962); who may write to whom, when a message is held for the user, and the ways into a running session per backend | #962 | No |
 | 59 | [Code and documentation lookup for agents](59-code-and-doc-lookup.md) — **measured and decided** (#971), the documentation tools **built**, off by default (#973); three external servers, plain search and a small own reader on the same questions, what each costs an agent to read, and the recommended way to offer it | #971, #973 | No |
+| 60 | [What a session started ends with it](60-session-programs.md) — **built**, Windows (#986); every CLI runs in a Windows job object, so Stop, closing the tab, a relaunch and the quit end its programs too; a visible window and a server shared between sessions stay | #986 | No — touches the start and the stop of every session |
 
 ## Shared architecture (read once, applies to all specs)
 

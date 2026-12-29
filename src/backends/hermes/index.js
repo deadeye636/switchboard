@@ -365,6 +365,8 @@ module.exports = {
   // process is its launcher; ending it also ended its python children, measured); a plain pty close leaves the
   // daemon alone (measured), which is what the user's Stop does (#864).
   sharedDescendants: true,
+  // The same daemon when another CLI's session has started it: a Hermes run by an agent (#986).
+  isSharedHelper: (commandLine) => /^(?:"[^"]*pythonw?[\d.]*(?:\.exe)?"|\S*pythonw?[\d.]*(?:\.exe)?)\s+(?:-\w+\s+)*-m\s+hermes_cli\.main\s+(?:--?[\w-]+(?:[\s=][\w./\\:-]+)?\s+)*gateway\s+run\b/i.test(commandLine),
   // ...and until it HAS appeared it cannot take input. A handoff packet pasted into a Python process
   // that has not built its input loop yet is simply lost, so the seeding path waits this long before it
   // even starts looking for the terminal to settle (#148). Our own startup hint counts as output, so

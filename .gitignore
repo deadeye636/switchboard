@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-fix/
+native/*/build/
 build-info.json
 *.db
 *.db-wal

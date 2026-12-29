@@ -47,6 +47,8 @@ const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+const { build: buildSessionJob } = require('./build-session-job');
+
 const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const PREVIOUS = path.join(DIST, 'previous');
@@ -131,7 +133,11 @@ function newestArtifact(startedAt, dist = DIST) {
 // An optional native module the Windows installer is meant to carry (#834). npm drops an optional package whose build
 // failed without a word, so without this check a machine missing the Spectre-mitigated MSVC libraries builds an
 // installer whose Processes group always says "not installed" — and the build says OK. A Windows build stops instead.
-const WINDOWS_NATIVE = ['node_modules/@vscode/windows-process-tree/build/Release/windows_process_tree.node'];
+// The same for the app's own module (#986), whose build at `npm install` is allowed to fail.
+const WINDOWS_NATIVE = [
+  'node_modules/@vscode/windows-process-tree/build/Release/windows_process_tree.node',
+  'native/session-job/build/Release/session_job.node',
+];
 
 function missingWindowsNative(args, root = ROOT) {
   if (!args.includes('--win')) return [];
@@ -175,7 +181,9 @@ function buildInfo() {
 function main() {
   const startedAt = Date.now();
 
+  // A module older than its source must not ship, and a failed build may leave the old one behind.
   const missing = missingWindowsNative(builderArgs);
+  if (!missing.length && builderArgs.includes('--win') && !buildSessionJob()) missing.push('native/session-job (stale)');
   let problem = missing.length
     ? `a native module the Windows build carries is not built: ${missing.join(', ')} — see docs/build-windows.md (Spectre-mitigated libraries), then npm install`
     : null;

@@ -14,6 +14,7 @@
 
 const path = require('path');
 const sessionShutdown = require('./session-shutdown');
+const sessionJob = require('./session-job');
 const { markTurnSubmitted } = require('./terminal/live-record-notice');
 const { startLoopLagMonitor } = require('../perf');
 
@@ -385,6 +386,9 @@ function registerQuitHandlers(ctx) {
     try { ctx.stopDocsReader?.(); } catch {}
     // A hidden PDF print window still alive at quit (#826): destroyed here, or it holds the app open.
     try { ctx.destroyFlowPdf?.(); } catch {}
+    // What a session has left running, a window for one, runs on without the app (#986). As late as this, because it ends the other programs
+    // the app has started, as the exit itself would.
+    if (sessionJob.leave()) step('programs that sessions left running stay');
     // Terminate the search worker gracefully before closing the DB, so the
     // worker's read-only connection is released before the WAL checkpoint.
     // shutdown() suppresses the restart logic before calling terminate().

@@ -29,6 +29,10 @@ any more.
   `node_modules/@vscode/windows-process-tree/build/Release/windows_process_tree.node` exists and stops with
   `[build] FAILED` when it does not (`missingWindowsNative` in `scripts/build-and-verify.js`). On macOS and Linux the
   package's build is attempted and dropped by npm, which is expected: those platforms measure through `ps`.
+- **The app's own native module** `native/session-job` (#986, [spec 60](specs/60-session-programs.md)) needs the same C++ workload and
+  nothing else. `npm install` builds it through `scripts/build-session-job.js`, in about half a minute, and only when a source is newer than the
+  module. A failed build is a warning there, because the app runs without it. `npm run build:win` stops when it is missing, through the same check
+  as above. It uses Node-API, so one build serves Node and every Electron version, and electron-builder's rebuild does not touch it.
 - **Python**, which node-gyp needs.
 - Target architecture: **x64**. No arm64 toolchain is set up.
 
@@ -76,7 +80,7 @@ working build as evidence that the patch name matches the pin.
 
 The `postinstall` hook re-applies it:
 ```json
-"scripts": { "postinstall": "patch-package && node scripts/postinstall.js && node scripts/ensure-conpty-dll.js" }
+"scripts": { "postinstall": "patch-package && node scripts/postinstall.js && node scripts/ensure-conpty-dll.js && node scripts/build-session-job.js" }
 ```
 (`ensure-conpty-dll.js` copies node-pty's bundled `conpty.dll` into place; it also runs as an
 electron-builder `beforePack` hook — see below.) So it survives every `npm install`. **Do not remove
@@ -157,6 +161,7 @@ chaining them with `&&` — a chain cannot report on the step that killed it (#4
 | `MSB8040`, Spectre libs | the node-pty patch is not applied | `npx patch-package`, or `npm install` for the postinstall |
 | the gyp `.bat` step fails with a path error | `NoDefaultCurrentDirectoryInExePath` is set | `unset …` before the build |
 | node-gyp does not find VS, or a toolset error | node-gyp older than 13 | check the `overrides` entry, then `npm install` |
+| `[build] FAILED` names `session_job.node` | the module was not built at `npm install` | `node scripts/build-session-job.js --force`, and read node-gyp's error |
 | the patch does not apply (version mismatch) | node-pty's version no longer matches the patch file name | regenerate the patch, above |
 
 ## Open / not done

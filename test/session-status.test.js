@@ -329,4 +329,6 @@ test('the Stop question names what ends with the session, and says nothing when 
   for (const none of [undefined, null, {}, { shells: 0, agents: 0, other: 0 }]) assert.equal(stopEndsBackground(none), '');
   assert.equal(stopEndsBackground({ shells: 2, agents: 1, other: 0 }), 'What still runs beside the conversation ends as well: 2 shells, 1 agent.');
   assert.equal(stopEndsBackground({ shells: 0, agents: 0, other: 1 }), 'What still runs beside the conversation ends as well: 1 other task.');
+  assert.equal(stopEndsBackground({ shells: 1 }, 'win32'), 'What still runs beside the conversation ends as well: 1 shell. A program with a window of its own stays open.');
+  assert.equal(stopEndsBackground({}, 'win32'), '');
 });

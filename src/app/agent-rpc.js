@@ -32,6 +32,7 @@ const path = require('path');
 const { completePaths } = require('./path-completion');
 const { createRegistry: createDocumentRegistry } = require('./documents');
 const { runShellLine } = require('./agent-shell');
+const { openJob } = require('./session-job');
 const { measured } = require('../perf');
 
 let ctx = null;
@@ -279,7 +280,7 @@ function instanceOf(rpc, spawn) {
  * backend's transcript read, see `attachFromTranscript`). Answers the PTY-shaped process spawn.js stores as
  * `session.pty`. Throws if the child cannot be started, so spawn.js's own catch releases what it allocated.
  */
-function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, forkFrom, forkAt, options, appliedOptions, backendId, init: launchInit, mcpLaunchRows = null }) {
+function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, forkFrom, forkAt, options, appliedOptions, backendId, init: launchInit, mcpLaunchRows = null, sharedDescendants = false, isSharedHelper = null }) {
   if (!ctx) throw new Error('agent-rpc is not initialised');
   // The link is the instance's way back into this session (#734): the same `write` and `request` the core uses. Both are
   // declared further down and read `state`, so until the session runs (`linked`, set once `state` exists) the link
@@ -313,6 +314,9 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     try { child && child.kill(); } catch { /* nothing to stop */ }
     throw new Error(`${label || 'The agent'} could not be started.`);
   }
+
+  // What the runtime starts ends with it (#986). At once, before it can have started anything.
+  const job = sharedDescendants ? null : openJob(child.pid, { log: ctx.log, isSharedHelper });
 
   const exitHandlers = [];
   const state = {
@@ -1737,9 +1741,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   //
   // A child that DOES leave by itself during the wait may leave a tool it started still running. Off
   // Windows the process group it was started in is signalled after it went, so that tool goes with it. On
-  // Windows there is no such group: `taskkill /T` walks the tree from a pid that no longer exists, so a
-  // runtime that orphans its own tools on the way out keeps them. The quit path's own deadline
-  // (`session-shutdown.js`) is no help there either, for the same reason.
+  // Windows the session's job does the same (`session-job.js`, #986); without the native module for it `taskkill /T`
+  // walks the tree from a pid that no longer exists, and a tool the runtime orphaned on the way out stays.
   function kill() {
     if (state.exited) return;
     const graceMs = Number(rpc.gracefulStopMs) > 0 ? Number(rpc.gracefulStopMs) : 0;
@@ -1754,6 +1757,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
           try { process.kill(-child.pid, 'SIGTERM'); } catch { /* the group is already gone */ }
         }
       });
+      if (job) job.endWithCli();
       return;
     }
     treeKill();
@@ -1762,7 +1766,9 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   function treeKill() {
     if (state.exited) return;
     const pid = child.pid;
-    if (process.platform === 'win32' && pid) {
+    if (job) {
+      job.endNow();
+    } else if (process.platform === 'win32' && pid) {
       const tk = execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
       if (tk && tk.stdin) tk.stdin.end();
     } else {

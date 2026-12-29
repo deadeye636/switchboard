@@ -260,7 +260,7 @@ is a factor of three, so re-calibrate rather than nudge the number if a split la
 
 - **Thousands of small real writes.** A test that grows a transcript byte by byte took 8 to 11 s alone and ran past the cap on a busy machine.
   `withMemoryFile` (`test/helpers/memory-file.js`) reads the same steps from memory.
-- **`kill()` of the process `src/app/agent-rpc.js` hands out** runs `taskkill` on Windows, close to 1 s per test. End a stand-in by its pid, as `test/helpers/agent-rpc-harness.js` does.
+- **`kill()` of the process `src/app/agent-rpc.js` hands out** runs `taskkill` on Windows where `native/session-job` is not built, close to 1 s per test. End a stand-in by its pid, as `test/helpers/agent-rpc-harness.js` does.
 
 A file that hits the time limit in the full run and passes alone is this section's case. A failed assertion is not: that can be a real race.
 

@@ -41,6 +41,7 @@ const NOT_INHERITED = {
   usage: 'quota belongs to the account the base authenticates; a template would double the bar',
   changelogSource: 'the base\'s CLI publishes the changelog; scripts/check-backend-changelogs.js filters isProfile out for that reason',
   projectMeta: '#211 — the base\'s ~/.claude.json projects table is keyed by PROJECT PATH, so forwarding it made a template a second meta backend and doubled Claude\'s Info column',
+  isSharedHelper: '#986 — the registry\'s function of that name asks the built-in descriptors only, and a template runs its base\'s CLI',
   handoffDirs: '#468 — src/app/handoffs.js filters !b.isProfile and reads the base\'s directories, which is where a template\'s packets already are',
   planRef: 'app/plans-memory.js memoryBackends() filters !b.isProfile, so a template never reaches the plan loop; the base lists and attributes those files',
   planDirSetup: 'same consumer, same filter — the offer to point a project at a plans directory is made once, for the base',

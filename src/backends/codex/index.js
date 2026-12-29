@@ -256,6 +256,9 @@ module.exports = {
   id: 'codex',
   // #936: declined, nothing measured.
   programStatus: null,
+  // One app-server per CODEX_HOME serves every resumed TUI, and a second process keeps it up to date (#759). The first TUI starts both, so they are
+  // in that session's job, and its Stop must not take them from the others (#986, both command lines measured on 0.179.0).
+  isSharedHelper: (commandLine) => /^(?:"[^"]*codex(?:\.exe)?"|\S*codex(?:\.exe)?)\s+(?:(?:-c|--config)[\s=](?:"[^"]*"|\S+)\s+)*app-server\s+(?:daemon\s+pid-update-loop\b|[^"]*--managed-daemon\b)/i.test(commandLine),
   // #878: the account's model catalog with the reasoning levels per model (`./models.js`).
   // The home variable comes along, so an isolated instance neither asks nor writes the real one.
   listModels: () => require('./models').listModels({ env: { ...process.env, ...(cliHomeEnv() || {}) } }),

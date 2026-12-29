@@ -265,6 +265,9 @@ never had.
 - `programStatus: { app } | null` — REQUIRED answer (#936). The CLI states idle, working and blocked itself through OSC 7501, unasked, under this
   program name; the core then takes its state from there instead of `liveState` (spec 05). `null` for a CLI that sends nothing, waits
   for an answer to its query, or has no terminal. Only Hermes (1.0 and later) declares one.
+- `isSharedHelper(commandLine) → bool` — OPTIONAL (#986). Is a program with this command line a server that all sessions of this CLI share?
+  The end of a session spares it with what it started (spec 60). The registry's function of the same name asks every built-in backend, because an
+  agent of one CLI may run another. Codex, agy and Hermes declare one; Claude's daemon is never among a session's programs (measured).
 - `sharedDescendants: true` — OPTIONAL declaration (#864). The CLI starts a helper process that every client of
   its home shares (Hermes' gateway daemon). The quit's escalation (`app/session-shutdown.js`) then ends the CLI's
   process alone instead of its tree — only for a session spawned in argv mode, where `pty.pid` IS the CLI's

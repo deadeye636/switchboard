@@ -19,6 +19,7 @@
 'use strict';
 
 const { execFile } = require('child_process');
+const sessionJob = require('./session-job');
 
 // How long a CLI gets to exit on its own after being asked. Long enough for a busy Claude to finish
 // its signal handling, short enough that quitting never feels hung — and quitting is the one moment a
@@ -86,6 +87,7 @@ const soloPids = new Set();
 function killSession(session) {
   if (!session || session.exited || !session.pty) return false;
   const pid = session.pty.pid;
+  sessionJob.endPrograms(session); // what it started ends with it (#986), asked for before the terminal closes; the wait below covers it
   try {
     session.pty.kill();
   } catch {
@@ -169,8 +171,18 @@ function report(log, { waited, escalated, leftover, how }) {
  * and it is the only outcome worth a warning: a user who quits and finds a CLI still running has no way
  * to find out why, which is the whole failure this module exists to end. `how` is how the wait ended
  * (`gone` / `escalated` / `deadline`), and every one of them is logged (#397).
+ *
+ * The programs the sessions started (`session-job.js`, #986) are waited for beside the pids and within the same deadline, also when no
+ * pid is left to wait for: a session stopped a moment before the quit is still ending its own.
  */
-function awaitAllStopped({
+async function awaitAllStopped(options = {}) {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, log = null, programsSettled = sessionJob.settled } = options;
+  const [result, unfinished] = await Promise.all([awaitPids(options), programsSettled(timeoutMs * 2)]);
+  if (unfinished && log && typeof log.warn === 'function') log.warn(`[shutdown] the programs of ${unfinished} session(s) were still being ended at the hard deadline`);
+  return result;
+}
+
+function awaitPids({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   isAlive = defaultIsAlive,
   killTree = defaultKillTree,

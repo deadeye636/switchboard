@@ -293,6 +293,9 @@ Smaller but important changes (mostly in main/Node-side files).
   AppImage doesn't orphan PTYs.
 - **Exit banner**: when a session's process dies, the terminal stays mounted with
   a banner instead of silently closing.
+- **What a session started ends with it** (Windows, #986): Stop, closing the tab, a relaunch and quitting end the programs a CLI
+  has started, also those whose own shell has ended. A program with a visible window stays, and so does a server that all sessions of
+  a CLI share. Not for plain terminals and Hermes. How it works and its limits: [`specs/60-session-programs.md`](specs/60-session-programs.md).
 - **Restore open sessions** across a normal quit/relaunch, with a one-shot restore
   on app restart (`src/renderer/shell/update-restart.js`; originally built for auto-update
   relaunches — the auto-updater itself has since been removed from this fork).
