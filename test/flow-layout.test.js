@@ -475,7 +475,8 @@ test('layout of 20 000 steps stays far inside a generous ceiling', () => {
   runs.sort((a, b) => a - b);
   console.log(`flow-layout: ${steps.length} steps -> ${lay.rows.length} rows; layout min ${runs[0].toFixed(2)} ms, median ${runs[3].toFixed(2)} ms, max ${runs[6].toFixed(2)} ms; connectorsForRows ${conn.toFixed(3)} ms`);
   assert.ok(lay.rows.length < steps.length, 'runs collapsed');
-  assert.ok(runs[3] < 80, `median layout ${runs[3]} ms`); // measured about 12 ms; the ceiling catches a real regression, not load noise
+  // The fastest run, not the median: a busy machine makes some runs slow, a regression makes all of them slow (#981). Measured about 12 ms.
+  assert.ok(runs[0] < 80, `fastest layout ${runs[0]} ms`);
 });
 
 test('layout of 200 overlapping lanes (20 000 steps) stays inside the ceiling', () => {
@@ -499,7 +500,7 @@ test('layout of 200 overlapping lanes (20 000 steps) stays inside the ceiling', 
   runs.sort((a, b) => a - b);
   console.log(`flow-layout: ${steps.length} steps, 200 parallel lanes -> ${lay.rows.length} rows, ${lay.stats.cols} columns; layout min ${runs[0].toFixed(2)} ms, median ${runs[2].toFixed(2)} ms`);
   assert.equal(lay.order.length, steps.length);
-  assert.ok(runs[2] < 250, `median layout ${runs[2]} ms`); // measured about 50 ms with 200 lanes active at once
+  assert.ok(runs[0] < 250, `fastest layout ${runs[0]} ms`); // measured about 50 ms with 200 lanes active at once
 });
 
 test('two adjacent spawn calls stay two rows, each with its own connector (never a run)', () => {

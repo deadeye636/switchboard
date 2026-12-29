@@ -10,6 +10,8 @@ const path = require('node:path');
 const { completePaths } = require('../src/app/path-completion');
 
 function tree(t) {
+  // A walk that takes longer than WALK_MAX_MS answers with what it has. No test here is about that, so its clock stands still (#981).
+  t.mock.method(Date, 'now', () => 0);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'path-completion-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const file = (rel) => { fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true }); fs.writeFileSync(path.join(root, rel), ''); };

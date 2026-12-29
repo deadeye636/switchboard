@@ -232,15 +232,17 @@ test('Stage B: flushTerminalBuffer uses background interval for non-visible sess
 
 // Records what scheduleFlush asks setTimeout for. The delay IS the contract here, and nothing else
 // in these isolated tests touches a timer.
+// The page's clock stands still meanwhile: a stall between two chunks would otherwise use up the wait they are asked about (#981).
 function captureFlushDelays(inCtx) {
   inCtx(`globalThis.__delays = []; globalThis.__cleared = 0;
+         globalThis.__realNow = performance.now; globalThis.__at = performance.now(); performance.now = () => __at;
          globalThis.__realSetTimeout = setTimeout; globalThis.__realClearTimeout = clearTimeout;
          globalThis.setTimeout = (fn, ms) => { __delays.push(ms); return __realSetTimeout(fn, 100000); };
          globalThis.clearTimeout = (id) => { if (id) __cleared++; return __realClearTimeout(id); };`);
   return {
     delays: () => inCtx('__delays'),
     cleared: () => inCtx('__cleared'),
-    restore: () => inCtx('globalThis.setTimeout = __realSetTimeout; globalThis.clearTimeout = __realClearTimeout;'),
+    restore: () => inCtx('globalThis.setTimeout = __realSetTimeout; globalThis.clearTimeout = __realClearTimeout; performance.now = __realNow;'),
   };
 }
 

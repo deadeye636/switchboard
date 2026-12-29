@@ -4,14 +4,12 @@
 // No mocks — ctx provides a concrete in-memory PTY stand-in.
 'use strict';
 
-// Keep the discrete-Enter submit delay tiny so the suite stays fast and the
-// turn-completion timing in makeChainCtx is not perturbed by a 50ms wait.
+// Keep the discrete-Enter submit delay tiny so the suite stays fast.
 process.env.SWITCHBOARD_SUBMIT_ENTER_DELAY_MS = '1';
 
-// Submission-verify window: must exceed makeChainCtx's simulated busy-rise
-// (50ms after the '\r' write) plus one IDLE_POLL_INTERVAL (100ms) so the poll
-// reliably catches the rising edge, yet stay short enough to keep the suite
-// fast and deterministic when no rise ever arrives (retry path).
+// Submission-verify window: longer than one IDLE_POLL_INTERVAL (100ms), so there
+// is more than one look for the rising edge, yet short enough to keep the suite
+// fast when no rise ever arrives (retry path).
 process.env.SWITCHBOARD_SUBMIT_VERIFY_MS = '400';
 
 const test   = require('node:test');
@@ -19,6 +17,37 @@ const assert = require('node:assert/strict');
 const fs     = require('fs');
 const os     = require('os');
 const path   = require('path');
+
+// Closed however the test ends (#981): an open watcher keeps the process alive, and a failed assertion before `watcher.close()` turned one
+// failure into a file that ran into the time limit.
+const triggerWatcher = require('../src/watch/trigger-watcher');
+const watchers = [];
+function start(ctx) {
+  const watcher = triggerWatcher.start(ctx);
+  watchers.push(watcher);
+  return watcher;
+}
+test.afterEach(() => { for (const watcher of watchers.splice(0)) watcher.close(); });
+
+/**
+ * The busy state of a turn, told by how often it was looked at and not by the clock (#981). The watcher looks every 100 ms; a turn that was
+ * busy from 50 to 200 ms could begin and end between two looks on a busy machine, and was then taken for an Enter that got lost.
+ * `begin()` starts a turn that two looks find busy, one for the rise and one while waiting for its end, and the next one finds idle.
+ */
+function turnByLooks() {
+  let left = 0;
+  return { begin() { left = 2; }, look: () => left > 0 && left-- > 0 };
+}
+
+/** Busy until `ms` after the first look: a wait measured from the test's own start would be shorter than `ms` when the watcher is late. */
+function busyFor(ms, onEnd = () => {}) {
+  let busy = true;
+  let timer = null;
+  return () => {
+    timer = timer || setTimeout(() => { busy = false; onEnd(); }, ms);
+    return busy;
+  };
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -95,9 +124,11 @@ function writeTrigger(dir, uuid, payload) {
 }
 
 /**
- * Wait up to `maxMs` for a file to appear, polling every `pollMs`.
+ * Wait up to `maxMs` for a file to appear, polling every `pollMs`. The limit is only there to end a test whose file never comes: how
+ * long the watcher takes depends on the machine (#981). So a test about ONE timeout sets the others past this limit, or the wrong one would
+ * do as well.
  */
-function waitForFile(filePath, maxMs = 2000, pollMs = 20) {
+function waitForFile(filePath, maxMs = 20000, pollMs = 20) {
   return new Promise((resolve, reject) => {
     const deadline = Date.now() + maxMs;
     function poll() {
@@ -122,7 +153,6 @@ test('happy path: trigger → pty.write called, result ok:true, trigger deleted'
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-happy-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -168,7 +198,6 @@ test('unknown sessionId: result ok:false with session not found, no PTY write', 
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const ctx        = makeCtx('real-session');
     const watcher    = start(ctx);
 
@@ -202,7 +231,6 @@ test('malformed JSON: result ok:false with error, trigger deleted, no PTY write'
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const ctx        = makeCtx('any-session');
     const watcher    = start(ctx);
 
@@ -234,7 +262,6 @@ test('missing required field (no command): result ok:false, no PTY write', async
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-nocommand-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -267,10 +294,8 @@ test('wait:idle while busy → flips to idle after 150ms → write happens, wait
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '2000'; // generous timeout
 
-    const { start } = require('../src/watch/trigger-watcher');
-    let busy = true;
     const SESSION_ID = 'sess-idle-' + Date.now();
-    const ctx = makeCtx(SESSION_ID, () => busy);
+    const ctx = makeCtx(SESSION_ID, busyFor(150));
     const watcher = start(ctx);
 
     const uuid    = 'eee-' + Date.now();
@@ -280,11 +305,8 @@ test('wait:idle while busy → flips to idle after 150ms → write happens, wait
       wait:      'idle',
     });
 
-    // Flip to idle after 150ms
-    setTimeout(() => { busy = false; }, 150);
-
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000); // plenty of time
+    await waitForFile(resultPath); // plenty of time
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true, 'result should be ok');
@@ -309,7 +331,6 @@ test('wait:idle timeout: busy stays true → ok:false, error contains "timeout",
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200'; // short timeout for test
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-timeout-' + Date.now();
     const ctx = makeCtx(SESSION_ID, () => true); // always busy
     const watcher = start(ctx);
@@ -322,7 +343,7 @@ test('wait:idle timeout: busy stays true → ok:false, error contains "timeout",
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -347,7 +368,6 @@ test('C1 size cap: trigger > 64 KB rejected before read, result ok:false', async
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-c1-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -358,7 +378,7 @@ test('C1 size cap: trigger > 64 KB rejected before read, result ok:false', async
     fs.writeFileSync(bigPath, Buffer.alloc(65 * 1024, 'x'), 'utf8');
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -381,7 +401,6 @@ test('C2 symlink: symlinked trigger rejected, result ok:false', async () => {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-c2-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -392,7 +411,7 @@ test('C2 symlink: symlinked trigger rejected, result ok:false', async () => {
     fs.symlinkSync('/etc/hostname', linkPath);
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -417,7 +436,6 @@ test('W1 partial-write retry: truncated JSON on both attempts → ok:false after
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const ctx    = makeCtx('any-session');
     const watcher = start(ctx);
 
@@ -427,8 +445,7 @@ test('W1 partial-write retry: truncated JSON on both attempts → ok:false after
     fs.writeFileSync(trigPath, '{"sessionId":"x","command":', 'utf8');
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    // Allow 500 ms — the retry adds 50 ms, but we still expect a result
-    await waitForFile(resultPath, 1000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -449,7 +466,6 @@ test('W2 command length cap: command > 4 KB rejected, result ok:false', async ()
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-w2-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -461,7 +477,7 @@ test('W2 command length cap: command > 4 KB rejected, result ok:false', async ()
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -484,7 +500,6 @@ test('W3 forbidden control chars: \\r in command rejected, result ok:false', asy
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-w3-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -495,7 +510,7 @@ test('W3 forbidden control chars: \\r in command rejected, result ok:false', asy
     fs.writeFileSync(path.join(tmp, uuid + '.json'), payload, 'utf8');
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -518,7 +533,6 @@ test('W4 concurrency cap: 12 simultaneous triggers all get processed', async () 
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-w4-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -533,7 +547,7 @@ test('W4 concurrency cap: 12 simultaneous triggers all get processed', async () 
 
     // Wait for all 12 result files
     await Promise.all(uuids.map(uuid =>
-      waitForFile(path.join(tmp, 'processed', uuid + '.result.json'), 5000),
+      waitForFile(path.join(tmp, 'processed', uuid + '.result.json')),
     ));
 
     // All 12 should be ok:true
@@ -562,9 +576,8 @@ test('W5 session exits during wait:idle → ok:false, error contains "session ex
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '2000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-w5-' + Date.now();
-    const ctx = makeCtx(SESSION_ID, () => true); // stays busy
+    const ctx = makeCtx(SESSION_ID, busyFor(150, () => ctx._removeSession())); // the PTY exits during the wait
     const watcher = start(ctx);
 
     const uuid = 'w5-' + Date.now();
@@ -574,11 +587,8 @@ test('W5 session exits during wait:idle → ok:false, error contains "session ex
       wait:      'idle',
     });
 
-    // Remove the session after 150 ms (simulating PTY exit during wait)
-    setTimeout(() => ctx._removeSession(), 150);
-
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -601,7 +611,6 @@ test('PTY write throws: result ok:false with pty write failed error', async () =
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-ptythrow-' + Date.now();
     const ctx        = makeCtx(SESSION_ID, () => false, { ptyThrows: true });
     const watcher    = start(ctx);
@@ -610,7 +619,7 @@ test('PTY write throws: result ok:false with pty write failed error', async () =
     writeTrigger(tmp, uuid, { sessionId: SESSION_ID, command: '/compact' });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -631,7 +640,6 @@ test('inFlight dedup: same filename event fired twice → processed at most once
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-dedup-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -641,7 +649,7 @@ test('inFlight dedup: same filename event fired twice → processed at most once
     writeTrigger(tmp, uuid, { sessionId: SESSION_ID, command: '/compact' });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true);
@@ -665,7 +673,6 @@ test('I4 NaN timeout: invalid SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS uses default (
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = 'not-a-number'; // I4: triggers NaN guard
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-i4-' + Date.now();
     // Always busy — with a valid timeout this resolves to timedOut; without NaN guard it never resolves
     const ctx = makeCtx(SESSION_ID, () => true);
@@ -696,7 +703,7 @@ test('I4 NaN timeout: invalid SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS uses default (
 // ── timeout_ms field tests ─────────────────────────────────────────────────────
 
 // W6-1: per-trigger timeout_ms honored end-to-end
-// The trigger carries timeout_ms=500; session is busy for 150ms then idle.
+// The trigger carries timeout_ms=10000; session is busy for 150ms then idle.
 // The per-trigger timeout should govern (not the env var), and injection succeeds.
 test('W6 timeout_ms: per-trigger timeout_ms honored, overrides env-var fallback', async () => {
   const tmp = mkTmp();
@@ -705,10 +712,8 @@ test('W6 timeout_ms: per-trigger timeout_ms honored, overrides env-var fallback'
     // env var set to 50 ms — without per-trigger override this would time out
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '50';
 
-    const { start } = require('../src/watch/trigger-watcher');
-    let busy = true;
     const SESSION_ID = 'sess-tmout-override-' + Date.now();
-    const ctx = makeCtx(SESSION_ID, () => busy);
+    const ctx = makeCtx(SESSION_ID, busyFor(150)); // the env var (50 ms) would have timed out by then
     const watcher = start(ctx);
 
     const uuid = 'tmout-override-' + Date.now();
@@ -716,14 +721,11 @@ test('W6 timeout_ms: per-trigger timeout_ms honored, overrides env-var fallback'
       sessionId:  SESSION_ID,
       command:    '/compact',
       wait:       'idle',
-      timeout_ms: 1000, // per-trigger override: 1 s (50 ms env var would time out first)
+      timeout_ms: 10000, // per-trigger override: 10 s (50 ms env var would time out first)
     });
 
-    // Flip idle after 150 ms — env var (50 ms) would have timed out, but timeout_ms=1000 still waits
-    setTimeout(() => { busy = false; }, 150);
-
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true, 'result should be ok when timeout_ms overrides short env var');
@@ -746,7 +748,6 @@ test('W6 timeout_ms invalid: negative → ok:false, error "invalid timeout_ms", 
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-neg-tmout-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -759,7 +760,7 @@ test('W6 timeout_ms invalid: negative → ok:false, error "invalid timeout_ms", 
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -781,7 +782,6 @@ test('W6 timeout_ms invalid: non-integer float (1.5) → ok:false, no PTY write'
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-float-tmout-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -794,7 +794,7 @@ test('W6 timeout_ms invalid: non-integer float (1.5) → ok:false, no PTY write'
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -816,7 +816,6 @@ test('W6 timeout_ms invalid: value > 600000 → ok:false, no PTY write', async (
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-cap-tmout-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -829,7 +828,7 @@ test('W6 timeout_ms invalid: value > 600000 → ok:false, no PTY write', async (
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -851,7 +850,6 @@ test('W6 timeout_ms invalid: string type ("500") → ok:false, no PTY write', as
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-str-tmout-' + Date.now();
     const ctx        = makeCtx(SESSION_ID);
     const watcher    = start(ctx);
@@ -866,7 +864,7 @@ test('W6 timeout_ms invalid: string type ("500") → ok:false, no PTY write', as
     );
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -888,7 +886,6 @@ test('W6 timeout_ms absent: falls back to env-var; env-var absent → falls back
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '300'; // env var: 300 ms
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-fallback-' + Date.now();
     // Always busy — with the env-var 300 ms timeout this should time out
     const ctx = makeCtx(SESSION_ID, () => true);
@@ -903,7 +900,7 @@ test('W6 timeout_ms absent: falls back to env-var; env-var absent → falls back
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     // Env-var timeout (300 ms) should have fired → ok:false
@@ -928,7 +925,6 @@ test('W7 dead on arrival: liveness false at lookup → ok:false, no wait, no wri
     process.env.SWITCHBOARD_TRIGGERS_DIR             = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS  = '5000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-dead-' + Date.now();
     const ctx = makeCtx(SESSION_ID, () => false, { alive: false });
     const watcher = start(ctx);
@@ -938,14 +934,14 @@ test('W7 dead on arrival: liveness false at lookup → ok:false, no wait, no wri
     writeTrigger(tmp, uuid, { sessionId: SESSION_ID, command: '/compact', wait: 'idle' });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const elapsed = Date.now() - startedAt;
     const result  = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
     assert.equal(result.error, 'target process not running');
     assert.deepEqual(ctx._written, [], 'no PTY write when child is dead');
-    assert.ok(elapsed < 1500, `should fail fast, not wait idle timeout; got ${elapsed}ms`);
+    assert.ok(elapsed < 5000, `should fail at once, not wait for the idle timeout of 5 s; got ${elapsed}ms`);
 
     watcher.close();
   } finally {
@@ -962,18 +958,15 @@ test('W7 dies during wait: alive at lookup, dead before write → ok:false with 
     process.env.SWITCHBOARD_TRIGGERS_DIR             = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS  = '5000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-dies-' + Date.now();
-    let busy = true;
-    const ctx = makeCtx(SESSION_ID, () => busy);
-    setTimeout(() => { busy = false; ctx._killPty(); }, 300);
+    const ctx = makeCtx(SESSION_ID, busyFor(300, () => ctx._killPty()));
 
     const watcher = start(ctx);
     const uuid = 'dies-' + Date.now();
     writeTrigger(tmp, uuid, { sessionId: SESSION_ID, command: '/compact', wait: 'idle' });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -997,7 +990,6 @@ test('W7 default helper: real-pid mock passes default signal-0 probe → happy p
     process.env.SWITCHBOARD_TRIGGERS_DIR             = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS  = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-default-alive-' + Date.now();
     const ctx = makeCtx(SESSION_ID);
     delete ctx.isPtyAlive; // force the default signal-0 path
@@ -1007,7 +999,7 @@ test('W7 default helper: real-pid mock passes default signal-0 probe → happy p
     writeTrigger(tmp, uuid, { sessionId: SESSION_ID, command: '/help', wait: 'idle' });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true, 'live pid → default helper returns true → ok');
@@ -1029,11 +1021,12 @@ test('W7 default helper: real-pid mock passes default signal-0 probe → happy p
  *
  * When opts.noAutoTurn is true, no busy/idle simulation happens automatically
  * on write — the test controls state manually via ctx._setBusy().
- * Otherwise, each write schedules: busy after 50ms, idle after 200ms.
+ * Otherwise each Enter begins a turn of its own (`turnByLooks`).
  */
 function makeChainCtx(sessionId, opts = {}) {
   const written = [];
   let busy = opts.initiallyBusy || false;
+  const turn = turnByLooks();
   let sessionPresent = true;
 
   const ptyProcess = {
@@ -1042,11 +1035,8 @@ function makeChainCtx(sessionId, opts = {}) {
       if (opts.ptyThrows) throw new Error('PTY closed');
       written.push(data);
       // A turn only starts on submit (the discrete Enter), not when the command
-      // text lands. Auto-simulate: busy after 50ms, then idle after 200ms.
-      if (!opts.noAutoTurn && data === '\r') {
-        setTimeout(() => { busy = true; }, 50);
-        setTimeout(() => { busy = false; }, 200);
-      }
+      // text lands.
+      if (!opts.noAutoTurn && data === '\r') turn.begin();
     },
   };
 
@@ -1059,7 +1049,7 @@ function makeChainCtx(sessionId, opts = {}) {
       return id === sessionId ? { ptyProcess } : null;
     },
     isSessionBusy(id) {
-      return id === sessionId ? busy : false;
+      return id === sessionId ? busy || turn.look() : false;
     },
     isPtyAlive() { return alive; },
     _written: written,
@@ -1077,7 +1067,6 @@ test('chain happy path: 3-step chain → 3 PTY writes, result ok:true with steps
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '2000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-happy-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -1091,11 +1080,11 @@ test('chain happy path: 3-step chain → 3 PTY writes, result ok:true with steps
         { command: 'verify result file and commit' },
         { command: 'open the PR' },
       ],
-      timeout_ms: 5000,
+      timeout_ms: 15000,
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 6000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true, 'result.ok should be true');
@@ -1131,7 +1120,6 @@ test('chain+command mutually exclusive: both present → ok:false, error mention
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-both-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -1144,7 +1132,7 @@ test('chain+command mutually exclusive: both present → ok:false, error mention
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1166,7 +1154,6 @@ test('chain validation: empty array → ok:false, error mentions chain', async (
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-empty-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -1175,7 +1162,7 @@ test('chain validation: empty array → ok:false, error mentions chain', async (
     writeTrigger(tmp, uuid, { sessionId: SESSION_ID, chain: [] });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1196,7 +1183,6 @@ test('chain validation: length > 20 → ok:false, error mentions chain', async (
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-long-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -1208,7 +1194,7 @@ test('chain validation: length > 20 → ok:false, error mentions chain', async (
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1229,7 +1215,6 @@ test('chain validation: step without command string → ok:false', async () => {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-badstep-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -1241,7 +1226,7 @@ test('chain validation: step without command string → ok:false', async () => {
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1263,7 +1248,6 @@ test('chain validation: step command too long → ok:false, no PTY write', async
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-longcmd-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -1275,7 +1259,7 @@ test('chain validation: step command too long → ok:false, no PTY write', async
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1297,7 +1281,6 @@ test('chain validation: step command with forbidden chars → ok:false, no PTY w
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-ctrlcmd-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -1310,7 +1293,7 @@ test('chain validation: step command with forbidden chars → ok:false, no PTY w
     fs.writeFileSync(path.join(tmp, uuid + '.json'), payload, 'utf8');
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1328,17 +1311,15 @@ test('chain validation: step command with forbidden chars → ok:false, no PTY w
 // CHAIN-8: global timeout fires mid-chain → ok:false, partial:true, steps_completed=1
 // Uses a 3-step chain where step 1 (middle) stays busy, blocking step 2 from firing.
 // The global timeout fires while waiting for step 1's turn to complete.
-// Step 0's busy window (50ms→350ms) is intentionally wider than the 100ms poll interval
-// to ensure the poll catches busy=true and enters Phase 2 reliably.
 test('chain timeout mid-chain: global timeout fires → ok:false, partial:true, steps_completed=1', async () => {
   const tmp = mkTmp();
   try {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
-    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '5000';
+    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '60000'; // past the limit of waitForFile: the short timeout below is the one that must fire
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-timeout-' + Date.now();
     let busy = false;
+    const turn = turnByLooks();
     const ctx = makeChainCtx(SESSION_ID, { noAutoTurn: true });
     let writeCount = 0;
     const origWrite = ctx._ptyProcess.write.bind(ctx._ptyProcess);
@@ -1346,17 +1327,15 @@ test('chain timeout mid-chain: global timeout fires → ok:false, partial:true, 
       origWrite(data);
       writeCount++;
       if (writeCount === 1) {
-        // Step 0: busy window 50ms→350ms (wider than poll interval so phase 2 is reliably entered)
-        setTimeout(() => { busy = true; }, 50);
-        setTimeout(() => { busy = false; }, 350);
+        turn.begin(); // step 0 runs and ends
       }
-      // Step 1 (middle step): immediately busy, never goes idle → global timeout fires
-      if (writeCount === 2) {
+      // Step 1 (the third write: text and Enter of step 0 come first): busy at once, never goes idle → global timeout fires
+      if (writeCount === 3) {
         busy = true; // set immediately so phase 1 catches it on first poll
         // Never goes idle → global deadline fires
       }
     };
-    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy : false;
+    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy || turn.look() : false;
 
     const watcher = start(ctx);
 
@@ -1369,11 +1348,11 @@ test('chain timeout mid-chain: global timeout fires → ok:false, partial:true, 
         { command: 'step-two' },   // stuck — never goes idle
         { command: 'step-three' }, // never reached
       ],
-      timeout_ms: 1200, // global timeout: step 0 takes ~350ms, step 1 eats the rest
+      timeout_ms: 2500, // global timeout: step 0 takes a few looks, step 1 eats the rest
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 4000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false, 'result.ok should be false on timeout');
@@ -1401,9 +1380,9 @@ test('chain session exit mid-chain: session exits during step 1 turn wait → ok
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '5000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-exit-' + Date.now();
     let busy = false;
+    const turn = turnByLooks();
     const ctx = makeChainCtx(SESSION_ID, { noAutoTurn: true });
     let writeCount = 0;
     const origWrite = ctx._ptyProcess.write.bind(ctx._ptyProcess);
@@ -1411,17 +1390,16 @@ test('chain session exit mid-chain: session exits during step 1 turn wait → ok
       origWrite(data);
       writeCount++;
       if (writeCount === 1) {
-        // Step 0: completes quickly
-        setTimeout(() => { busy = true; }, 20);
-        setTimeout(() => { busy = false; }, 100);
+        turn.begin(); // step 0 runs and ends
       }
-      if (writeCount === 2) {
-        // Step 1: session exits during turn wait
-        setTimeout(() => { busy = true; }, 20);
-        setTimeout(() => { ctx._removeSession(); }, 100);
-      }
+      if (writeCount === 3) busy = true; // step 1 runs
     };
-    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy : false;
+    // Step 1: the session exits once its turn was seen running
+    ctx.isSessionBusy = (id) => {
+      if (id !== SESSION_ID) return false;
+      if (busy) ctx._removeSession();
+      return busy || turn.look();
+    };
 
     const watcher = start(ctx);
 
@@ -1434,17 +1412,17 @@ test('chain session exit mid-chain: session exits during step 1 turn wait → ok
         { command: 'step-two' },
         { command: 'step-three' },
       ],
-      timeout_ms: 5000,
+      timeout_ms: 15000,
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false, 'result.ok should be false on session exit');
     assert.equal(result.partial, true, 'partial should be true');
     assert.match(result.error, /session exited/i);
-    assert.equal(typeof result.steps_completed, 'number');
+    assert.equal(result.steps_completed, 1, 'step 0 was done');
 
     watcher.close();
   } finally {
@@ -1460,11 +1438,11 @@ test('chain per-step timeout_ms: step with short per-step timeout fires before g
   const tmp = mkTmp();
   try {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
-    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '5000';
+    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '60000'; // past the limit of waitForFile: the short timeout below is the one that must fire
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-steptmout-' + Date.now();
     let busy = false;
+    const turn = turnByLooks();
     const ctx = makeChainCtx(SESSION_ID, { noAutoTurn: true });
     let writeCount = 0;
     const origWrite = ctx._ptyProcess.write.bind(ctx._ptyProcess);
@@ -1472,17 +1450,12 @@ test('chain per-step timeout_ms: step with short per-step timeout fires before g
       origWrite(data);
       writeCount++;
       if (writeCount === 1) {
-        // Step 0 completes quickly
-        setTimeout(() => { busy = true; }, 20);
-        setTimeout(() => { busy = false; }, 100);
+        turn.begin(); // step 0 runs and ends
       }
-      // Step 1 (middle step): goes busy but never idle → per-step timeout_ms=300 fires
-      if (writeCount === 2) {
-        setTimeout(() => { busy = true; }, 20);
-        // Never goes idle
-      }
+      // Step 1 (the third write): goes busy but never idle → per-step timeout_ms=300 fires
+      if (writeCount === 3) busy = true;
     };
-    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy : false;
+    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy || turn.look() : false;
 
     const watcher = start(ctx);
 
@@ -1495,11 +1468,11 @@ test('chain per-step timeout_ms: step with short per-step timeout fires before g
         { command: 'step-two', timeout_ms: 300 }, // short per-step timeout
         { command: 'step-three' },                // never reached
       ],
-      timeout_ms: 5000, // generous global timeout — per-step fires first
+      timeout_ms: 60000, // global timeout, as far off as the env var — per-step fires first
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false, 'result.ok should be false (step timeout)');
@@ -1522,7 +1495,6 @@ test('chain validation: invalid per-step timeout_ms → ok:false, no PTY write',
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-badtmout-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -1537,7 +1509,7 @@ test('chain validation: invalid per-step timeout_ms → ok:false, no PTY write',
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1561,9 +1533,9 @@ test('chain instant-reply mid-chain: step 1 never sets busy → verify-retries t
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '10000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-chain-instant-' + Date.now();
     let busy = false;
+    const turn = turnByLooks();
     const ctx = makeChainCtx(SESSION_ID, { noAutoTurn: true });
     let writeCount = 0;
     const origWrite = ctx._ptyProcess.write.bind(ctx._ptyProcess);
@@ -1571,15 +1543,13 @@ test('chain instant-reply mid-chain: step 1 never sets busy → verify-retries t
       origWrite(data);
       writeCount++;
       if (writeCount === 1) {
-        // Step 0: busy window wider than IDLE_POLL_INTERVAL (100ms) so polling
-        // definitely observes both rising and falling edges
-        setTimeout(() => { busy = true; }, 20);
-        setTimeout(() => { busy = false; }, 350);
+        turn.begin(); // step 0 runs and ends
       }
-      // writeCount === 2 (step 1): NEVER sets busy → instant-reply path must trigger
+      // The third write (step 1): NEVER sets busy → instant-reply path must trigger
       // (step 2 has no turn wait — it's the last step)
     };
-    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy : false;
+    let looks = 0;
+    ctx.isSessionBusy = (id) => { looks++; return id === SESSION_ID ? busy || turn.look() : false; };
 
     const watcher = start(ctx);
 
@@ -1597,7 +1567,7 @@ test('chain instant-reply mid-chain: step 1 never sets busy → verify-retries t
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 6000);
+    await waitForFile(resultPath);
     const elapsed = Date.now() - startedAt;
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
@@ -1605,15 +1575,17 @@ test('chain instant-reply mid-chain: step 1 never sets busy → verify-retries t
     assert.equal(result.steps.length, 3, 'all 3 steps must have run');
     // Steps 1 and 2 never observe a busy-rise → each gets a single verify-retry '\r'.
     assert.deepEqual(ctx._written, ['/first', '\r', '/second', '\r', '\r', '/third', '\r', '\r']);
-    assert.equal(result.steps[0].submit_retries, 0, 'step 0 rose (busy@20ms) → no retry');
+    assert.equal(result.steps[0].submit_retries, 0, 'step 0 rose → no retry');
     assert.equal(result.steps[1].submit_retries, 1, 'step 1 never rose → one verify-retry');
     assert.equal(result.steps[2].submit_retries, 1, 'step 2 (final) never rose → one verify-retry');
     // Step 1 spent two verify windows (~2 × SWITCHBOARD_SUBMIT_VERIFY_MS=400ms) probing
     // for the rising edge across the initial submit and the retry.
-    assert.ok(result.steps[1].waited_ms >= 700 && result.steps[1].waited_ms <= 1400,
+    assert.ok(result.steps[1].waited_ms >= 700,
       `step 1 should have waited ~2 verify windows for the rising edge; got ${result.steps[1].waited_ms}ms`);
+    // The upper bound counts looks: they are 100 ms apart, so a slow machine makes them fewer and never more (#981).
+    assert.ok(looks < 45, `four windows of 400 ms, not of the default 2000 ms; got ${looks} looks`);
     // Total elapsed dominated by steps 1 & 2's verify+retry windows.
-    assert.ok(elapsed >= 1500 && elapsed <= 3500,
+    assert.ok(elapsed >= 1500,
       `total elapsed should reflect the verify+retry windows; got ${elapsed}ms`);
 
     watcher.close();
@@ -1634,16 +1606,16 @@ test('submit-verify single: busy never rises → retry Enter, submit_retries:1',
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '2000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-verify-noRise-' + Date.now();
-    const ctx = makeCtx(SESSION_ID, () => false); // busy never rises
+    let looks = 0;
+    const ctx = makeCtx(SESSION_ID, () => { looks++; return false; }); // busy never rises
     const watcher = start(ctx);
 
     const uuid = 'verify-norise-' + Date.now();
     writeTrigger(tmp, uuid, { sessionId: SESSION_ID, command: 'resume the task' });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true, 'result should still be ok (instant-reply semantics preserved)');
@@ -1651,6 +1623,7 @@ test('submit-verify single: busy never rises → retry Enter, submit_retries:1',
     // command text, discrete Enter, then the single retry Enter.
     assert.deepEqual(ctx._written, ['resume the task', '\r', '\r'],
       'should write text, Enter, then exactly one retry Enter');
+    assert.ok(looks < 20, `two windows of 400 ms hold some ten looks, two of the default 2000 ms some forty; got ${looks}`);
 
     watcher.close();
   } finally {
@@ -1668,7 +1641,6 @@ test('submit-verify single: busy rises fast → no retry, submit_retries:0', asy
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '2000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-verify-rise-' + Date.now();
     // Busy rises the moment the discrete Enter ('\r') is written — the verify
     // poll observes the rising edge on its first tick → no retry.
@@ -1685,7 +1657,7 @@ test('submit-verify single: busy rises fast → no retry, submit_retries:0', asy
     writeTrigger(tmp, uuid, { sessionId: SESSION_ID, command: 'do the thing' });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true);
@@ -1710,9 +1682,9 @@ test('submit-verify chain final step silent: retry traced on steps[last].submit_
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '10000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-verify-finalsilent-' + Date.now();
     let busy = false;
+    const turn = turnByLooks();
     const ctx = makeChainCtx(SESSION_ID, { noAutoTurn: true });
     let writeCount = 0;
     const origWrite = ctx._ptyProcess.write.bind(ctx._ptyProcess);
@@ -1721,12 +1693,11 @@ test('submit-verify chain final step silent: retry traced on steps[last].submit_
       writeCount++;
       // Step 0 submit ('\r' is the 2nd write): normal turn rises then falls.
       if (writeCount === 2) {
-        setTimeout(() => { busy = true; }, 20);
-        setTimeout(() => { busy = false; }, 200);
+        turn.begin();
       }
       // Final step (step 1) never raises busy → must verify-retry the Enter.
     };
-    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy : false;
+    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy || turn.look() : false;
 
     const watcher = start(ctx);
 
@@ -1742,7 +1713,7 @@ test('submit-verify chain final step silent: retry traced on steps[last].submit_
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 6000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true, 'chain should complete');
@@ -1771,9 +1742,8 @@ test('submit-verify chain happy: auto-turn rises every step → submit_retries:0
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '5000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-verify-happy-' + Date.now();
-    const ctx = makeChainCtx(SESSION_ID); // auto-turn: busy@50, idle@200 per '\r'
+    const ctx = makeChainCtx(SESSION_ID); // auto-turn: a turn per '\r'
     const watcher = start(ctx);
 
     const uuid = 'verify-happy-' + Date.now();
@@ -1789,7 +1759,7 @@ test('submit-verify chain happy: auto-turn rises every step → submit_retries:0
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 8000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true);
@@ -1818,27 +1788,26 @@ test('W9 requeue: chain timeout with unsent steps → requeued:true + new trigge
   const tmp = mkTmp();
   try {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
-    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '5000';
+    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '60000'; // past the limit of waitForFile: the short timeout below is the one that must fire
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-requeue-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID, { noAutoTurn: true });
     // step 0 completes; step 1 stays busy forever → global timeout fires with step 2 unsent.
     let busy = false;
+    const turn = turnByLooks();
     let writeCount = 0;
     const origWrite = ctx._ptyProcess.write.bind(ctx._ptyProcess);
     ctx._ptyProcess.write = function(data) {
       origWrite(data);
       writeCount++;
       if (writeCount === 1) {
-        setTimeout(() => { busy = true; }, 20);
-        setTimeout(() => { busy = false; }, 150);
+        turn.begin(); // step 0 runs and ends
       }
-      if (writeCount === 2) {
+      if (writeCount === 3) {
         busy = true; // step 1 never goes idle → global deadline fires
       }
     };
-    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy : false;
+    ctx.isSessionBusy = (id) => id === SESSION_ID ? busy || turn.look() : false;
 
     const watcher = start(ctx);
 
@@ -1851,11 +1820,11 @@ test('W9 requeue: chain timeout with unsent steps → requeued:true + new trigge
         { command: 'step-two' },   // gets sent but stays busy
         { command: 'step-three' }, // never sent → re-queued
       ],
-      timeout_ms: 800,
+      timeout_ms: 2500, // step 0 must be done by then
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 4000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false, 'result.ok should be false');
@@ -1876,7 +1845,7 @@ test('W9 requeue: chain timeout with unsent steps → requeued:true + new trigge
     assert.equal(requeuedPayload.chain[0].command, 'step-three', 'requeued step is step-three');
     assert.equal(requeuedPayload.wait, 'idle', 'requeued trigger waits for idle');
     assert.equal(requeuedPayload.requeue_count, 1, 'requeue_count is 1');
-    assert.equal(requeuedPayload.timeout_ms, 800, 'original timeout_ms preserved');
+    assert.equal(requeuedPayload.timeout_ms, 2500, 'original timeout_ms preserved');
 
     watcher.close();
   } finally {
@@ -1891,9 +1860,8 @@ test('W9 requeue initial-wait: all steps unsent when idle wait times out → all
   const tmp = mkTmp();
   try {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
-    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '5000';
+    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '60000'; // past the limit of waitForFile: the short timeout below is the one that must fire
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-requeue-init-' + Date.now();
     // Always busy → initial idle wait times out
     const ctx = makeChainCtx(SESSION_ID, { initiallyBusy: true });
@@ -1912,7 +1880,7 @@ test('W9 requeue initial-wait: all steps unsent when idle wait times out → all
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1938,9 +1906,8 @@ test('W9 requeue cap: requeue_count >= MAX_REQUEUE → requeue_exhausted:true, n
   const tmp = mkTmp();
   try {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
-    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '5000';
+    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '60000'; // past the limit of waitForFile: the short timeout below is the one that must fire
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-requeue-cap-' + Date.now();
     // Always busy → initial idle wait times out
     const ctx = makeChainCtx(SESSION_ID, { initiallyBusy: true });
@@ -1961,7 +1928,7 @@ test('W9 requeue cap: requeue_count >= MAX_REQUEUE → requeue_exhausted:true, n
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 3000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -1987,7 +1954,6 @@ test('W9 validation: negative requeue_count → ok:false, no PTY write', async (
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-badrequeue-neg-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -2000,7 +1966,7 @@ test('W9 validation: negative requeue_count → ok:false, no PTY write', async (
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -2022,7 +1988,6 @@ test('W9 validation: float requeue_count (1.5) → ok:false', async () => {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-badrequeue-float-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -2035,7 +2000,7 @@ test('W9 validation: float requeue_count (1.5) → ok:false', async () => {
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -2056,7 +2021,6 @@ test('W9 validation: string requeue_count → ok:false', async () => {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-badrequeue-str-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -2069,7 +2033,7 @@ test('W9 validation: string requeue_count → ok:false', async () => {
     );
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, false);
@@ -2088,9 +2052,8 @@ test('W9 validation: absent requeue_count → treated as 0, no validation error'
   const tmp = mkTmp();
   try {
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
-    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '200';
+    process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '10000'; // the whole chain has to be done by then
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-requeue-absent-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID);
     const watcher = start(ctx);
@@ -2103,7 +2066,7 @@ test('W9 validation: absent requeue_count → treated as 0, no validation error'
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 2000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true, 'absent requeue_count should not cause a validation error');
@@ -2123,7 +2086,6 @@ test('W9 no requeue on success: completed chain → no new trigger file written'
     process.env.SWITCHBOARD_TRIGGERS_DIR        = tmp;
     process.env.SWITCHBOARD_TRIGGER_IDLE_TIMEOUT_MS = '5000';
 
-    const { start } = require('../src/watch/trigger-watcher');
     const SESSION_ID = 'sess-requeue-success-' + Date.now();
     const ctx = makeChainCtx(SESSION_ID); // auto-turn: completes cleanly
     const watcher = start(ctx);
@@ -2136,11 +2098,11 @@ test('W9 no requeue on success: completed chain → no new trigger file written'
         { command: '/compact' },
         { command: 'verify result and commit' },
       ],
-      timeout_ms: 5000,
+      timeout_ms: 15000,
     });
 
     const resultPath = path.join(tmp, 'processed', uuid + '.result.json');
-    await waitForFile(resultPath, 6000);
+    await waitForFile(resultPath);
 
     const result = readResult(path.join(tmp, 'processed'), uuid);
     assert.equal(result.ok, true, 'result should be ok on success');

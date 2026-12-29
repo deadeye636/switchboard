@@ -227,7 +227,7 @@ test('a server that never settles still gets the fill asked once, when the tries
   const { looks, rpc } = settleRpc([false]);
   const h = streamHarness(t, { rpc, timeouts: { contextSettleMs: 1 } });
   t.after(() => stopped(h));
-  await until(() => fillAsks(h) >= 2, 2000);
+  await until(() => fillAsks(h) >= 2);
   assert.equal(looks.count, 6);
 });
 
@@ -251,7 +251,7 @@ test('a turn that ended before the servers settled does not end the wait', async
   await agentRpc.sendTurn('launch-id', { text: 'hello', mode: 'prompt' });
   await until(() => h.signals.some((s) => s.kind === 'idle'));
   const afterTurn = fillAsks(h);
-  await until(() => looks.count >= 2 && fillAsks(h) > afterTurn, 4000);
+  await until(() => looks.count >= 2 && fillAsks(h) > afterTurn);
 });
 
 test('a runtime that cannot stop a single task says so, and one that reads no context is not asked', async (t) => {

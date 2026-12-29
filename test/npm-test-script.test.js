@@ -10,6 +10,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const { stripComments } = require('./helpers/strip-comments');
@@ -270,7 +271,7 @@ test('a test file that starts a watch hands it back before the process is expect
         ? owner.teardowns.map((t) => `${t}()`).join(' or ')
         : 'close() on the handle its starter returned';
       offenders.push(`${path.relative(root, f).replace(/\\/g, '/')} starts ${owner.file} `
-        + `and never calls ${how} — put it in a test.after(), and do not rely on what the last test in `
+        + `and never calls ${how} — put it in a test.after() or a test.afterEach(), and do not rely on what the last test in `
         + 'the file happens to leave behind');
     });
   }
@@ -322,7 +323,7 @@ test('…and the scan catches the shapes a real violation would take (#630)', ()
   assert.equal(ownerShape(stripComments('fs./* the node one */watch(dir, cb);\nmodule.exports = { init };')).watches,
     true, 'a comment inside the call must not hide an owner from the scan');
 
-  // The destructured entry point, which is how `trigger-watcher` is reached, with its returned closer.
+  // The destructured entry point, with its returned closer. `trigger-watcher` is reached through the module object and closed the same way.
   const closerSrc = `
     const fs = require('node:fs');
     function start(ctx) {
@@ -475,7 +476,9 @@ function testsRegisteredBy(file) {
     require(file);
   } finally {
     Module._load = load;
-    for (const key of Object.keys(require.cache)) if (!before.has(key)) delete require.cache[key];
+    // The packages stay loaded: every file asks for the same jsdom, and loading it anew for each took this test 9 s alone and past the
+    // limit on a busy machine (#981). None of them registers a test.
+    for (const key of Object.keys(require.cache)) if (!before.has(key) && !key.includes(`${path.sep}node_modules${path.sep}`)) delete require.cache[key];
   }
   return count;
 }
@@ -572,14 +575,9 @@ test('…and the counting the projection rests on sees a test written inside a l
   // the covered files generates its tests in two `for` loops — 45 spellings, 65 registrations. That is a
   // property of `panes-view-views.test.js` today, and a guard resting on a property of one file is a guard
   // that goes quiet when that file changes. So the recorder is driven over a written-down module instead.
-  const probe = path.join(root, '.claude', 'scratchpad', `recorder-probe-${process.pid}.js`);
-  fs.mkdirSync(path.dirname(probe), { recursive: true });
-  // The `finally` below runs on a failed assertion but not on a kill, and killing a slow run is something
-  // CLAUDE.md actively recommends. So the sweep is here rather than only there — gitignored either way,
-  // but a scratchpad that fills up with one file per killed run is a thing somebody has to explain later.
-  for (const left of fs.readdirSync(path.dirname(probe))) {
-    if (/^recorder-probe-\d+\.js$/.test(left)) fs.rmSync(path.join(path.dirname(probe), left), { force: true });
-  }
+  // It lies in the temp folder of the run, which nobody else writes to: in a folder of the checkout, a second suite that swept up what a
+  // killed run had left took the probe of this one with it (#981).
+  const probe = path.join(os.tmpdir(), `recorder-probe-${process.pid}.js`);
   fs.writeFileSync(probe, [
     "const test = require('node:test');",
     "test('a plain one', () => {});",

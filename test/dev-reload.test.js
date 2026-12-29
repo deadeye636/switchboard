@@ -33,6 +33,13 @@ function fakeElectron() {
 }
 
 const settle = () => new Promise((r) => setTimeout(r, 30));
+// For what comes after some polls: how many fit into a time is the machine's (#981). The limit only ends a test whose event never comes.
+const until = async (cond) => {
+  for (const end = Date.now() + 20000; !cond();) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+};
 
 test('a renderer file reloads, everything else under src/ restarts', () => {
   assert.equal(classifyChange('renderer/app.js'), 'reload');
@@ -134,7 +141,8 @@ test('a restart waits while a session works, says so once, and comes when the wo
   assert.deepEqual([e.calls, e.reloaded, h.sent], [[], [], ['dev-restart-held']], 'a new page would talk to an old main process');
   assert.match(h.log.join(), /app\/build-dirs\.js changed — the restart waits/);
   h.state.working = false;
-  await new Promise((r) => setTimeout(r, 200));
+  await until(() => e.calls.length >= 2);
+  await settle();
   assert.deepEqual(e.calls, ['relaunch', 'quit'], 'once');
   h.handle.close();
 });
@@ -144,8 +152,7 @@ test('a gap between two turns is not the end of the work', async () => {
   let asked = 0;
   const h = holding(e, { working: () => ++asked % devReload.QUIET_POLLS === 1 }); // never quiet long enough
   e.emit('main.js');
-  await new Promise((r) => setTimeout(r, 200));
-  assert.ok(asked > devReload.QUIET_POLLS * 2);
+  await until(() => asked > devReload.QUIET_POLLS * 2);
   assert.deepEqual(e.calls, []);
   h.handle.close();
 });
@@ -193,7 +200,7 @@ test('a watch that fails while a restart waits does not take the restart with it
   await settle();
   watcher.emit('error', new Error('gone'));
   h.state.working = false;
-  await new Promise((r) => setTimeout(r, 200));
+  await until(() => e.calls.length >= 2);
   assert.deepEqual(e.calls, ['relaunch', 'quit']);
   h.handle.close();
 });

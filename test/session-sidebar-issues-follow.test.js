@@ -13,6 +13,14 @@ const { setupSessionSidebar, closeSessionSidebarWindows } = require('./helpers/s
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 6; i++) await flush(); };
 after(closeSessionSidebarWindows);
+// For what comes after a pause of the page (#981). The limit only ends a test whose event never comes.
+const until = async (cond) => {
+  for (const end = Date.now() + 20000; !cond();) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  await settle();
+};
 
 const QUERY = { state: 'open', assignee: false, author: false };
 const OLD = 3 * 60 * 1000;
@@ -247,11 +255,11 @@ test('a capped list asks the forge to search the text after a pause, and shows w
   const h = await open({ issues: { list: capped } });
   const base = h.calls.issueLists.length;
   typeIssueText(h, 'cr');
+  const typed = Date.now();
   typeIssueText(h, 'crash');
-  await settle();
-  assert.equal(h.calls.issueLists.length, base, 'nothing while typing');
-  await new Promise((r) => setTimeout(r, 500));
-  await settle();
+  assert.equal(h.calls.issueLists.length, base, 'nothing while typing'); // looked at before any timer can run
+  await until(() => h.calls.issueLists.length > base);
+  assert.ok(Date.now() - typed >= 350, 'the pause of 400 ms, less what a timer may be early');
   const searches = h.calls.issueLists.slice(base);
   assert.deepEqual(searches.map((c) => c.query.search), ['crash'], 'one search, for the last text');
   assert.equal(searches[0].query.state, 'open', 'with the list\'s own query');

@@ -172,7 +172,15 @@ test('every script of a line is looked at, and a sentence is not a script', asyn
     [['script', 'gone', 1], ['script', 'gone2', 2]]);
 });
 
-test('more references than are looked for: the rest is left out and the answer says so', async () => {
+test('more references than are looked for: the rest is left out and the answer says so', async (t) => {
+  // The missing files are answered from here: thousands of looks at the disk, one after the other, took over a minute on a busy machine (#981).
+  for (const name of ['lstat', 'stat']) {
+    const real = fs.promises[name];
+    t.mock.method(fs.promises, name, async (p, ...rest) => {
+      if (/[\\/]gone(?:[\\/]|$)/.test(p)) throw Object.assign(new Error('not there'), { code: 'ENOENT' });
+      return real.call(fs.promises, p, ...rest);
+    });
+  }
   const text = Array.from({ length: 3001 }, (_, i) => `\`src/gone/${i}.js\``).join('\n');
   const r = await check._deadReferences([file('CLAUDE.md', text)], project);
   assert.deepEqual([r.rows.length, r.cut], [3000, true]);

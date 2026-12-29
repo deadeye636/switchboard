@@ -198,6 +198,8 @@ test('a sweep that was lost with its worker is asked for again, and a worker tha
   client._setTransport((msg) => { posts.push(msg.type); setImmediate(() => client.ensureWorker().emit('error', new Error('died'))); });
   try {
     client.postReconcile();
+    // Until the second one is lost too, however long the machine takes for it (#981); then a moment in which a loop would show.
+    for (const end = Date.now() + 20000; !(posts.length >= 2 && client._pendingSize() === 0 && indexSweep._floorArmed()) && Date.now() < end;) await new Promise((done) => setTimeout(done, 5));
     await new Promise((done) => setTimeout(done, 60));
     assert.deepEqual([posts, indexSweep._floorArmed(), client._pendingSize()], [['reconcile', 'reconcile'], true, 0], 'one more at once, the next when the floor is over');
   } finally {

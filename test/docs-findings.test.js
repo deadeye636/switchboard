@@ -366,12 +366,15 @@ function manyRepos(t, n) {
 
 test('G2: nested lists run a few at a time, and what does not fit the time is counted', async (t) => {
   const dir = manyRepos(t, 6);
-  const pause = 300;
-  t.mock.method(git, 'listFilesArgs', () => ['-c', `alias.x=!sleep ${pause / 1000}`, 'x']);
-  const from = Date.now();
+  // Each list says it runs and ends only once all six do, so one after the other none of them would get there. A duration would say how
+  // fast the machine is (#981). After some 8 s a list gives up, fails, and is counted as left out.
+  const seen = folder(t).replace(/\\/g, '/');
+  const all = `set -- '${seen}'/*; [ $# -ge 6 ]`;
+  const lists = t.mock.method(git, 'listFilesArgs', () => ['-c',
+    `alias.x=!: > '${seen}'/$$; i=0; until ${all}; do i=$((i+1)); [ $i -lt 80 ] || exit 1; sleep 0.1; done`, 'x']);
   const res = await search(index(t, dir, { nestedParallel: 6, nestedBudgetMs: 20000 }), 'yak');
-  assert.ok(Date.now() - from < 6 * pause, `${Date.now() - from} ms`);
-  assert.equal(res.notes.reposLeftOut, 0);
+  assert.equal(res.notes.reposLeftOut, 0, 'all six ran at the same time');
+  lists.mock.mockImplementation(() => ['-c', 'alias.x=!sleep 1', 'x']); // no list can be done within the 1 ms
   const late = await search(index(t, dir, { nestedParallel: 1, nestedBudgetMs: 1 }), 'yak');
   assert.equal(late.notes.reposLeftOut, 6);
   assert.ok(LIMITS.nestedParallel > 1 && LIMITS.nestedBudgetMs > 0);
@@ -390,7 +393,8 @@ test('G2: requests that wait together share one update', async (t) => {
 });
 
 test('G2: a waiting call gets its time from the last answer of the worker', async (t) => {
-  setup(t, { timeoutMs: 600 }, "const { parentPort } = require('worker_threads'); let q = Promise.resolve(); parentPort.on('message', (m) => { if (m.end) return parentPort.close(); q = q.then(() => new Promise((r) => setTimeout(r, 250))).then(() => parentPort.postMessage({ id: m.id, result: { ok: true, hits: [] } })); })");
+  // Six answers take 3 s, more than the limit of one call. The space between two answers and that limit is for a slow machine (#981).
+  setup(t, { timeoutMs: 2000 }, "const { parentPort } = require('worker_threads'); let q = Promise.resolve(); parentPort.on('message', (m) => { if (m.end) return parentPort.close(); q = q.then(() => new Promise((r) => setTimeout(r, 500))).then(() => parentPort.postMessage({ id: m.id, result: { ok: true, hits: [] } })); })");
   const docs = reader.createDocsReader({ projectPath: folder(t) });
   const all = await Promise.all(Array.from({ length: 6 }, () => docs.search({ query: 'x' })));
   assert.deepEqual(all.map((r) => r.ok), [true, true, true, true, true, true]);
@@ -477,16 +481,17 @@ test('H3: an untracked name is taken as it is, and a stage line needs a full has
 // --- the longest a call waits ---
 
 test('a call that gets no answer ends although the worker keeps answering others', async (t) => {
-  const workers = setup(t, { timeoutMs: 300 }, "const { parentPort } = require('worker_threads'); parentPort.on('message', (m) => { if (m.end) return parentPort.close(); if (m.args.query !== 'stuck') parentPort.postMessage({ id: m.id, result: { ok: true, hits: [] } }); })");
+  // Every answer to the others has to come within the limit, or the worker counts as hung: 300 ms were too few on a busy machine (#981).
+  // The call ends after three times the limit; without that bound it would still wait when the loop gives up.
+  const workers = setup(t, { timeoutMs: 1500 }, "const { parentPort } = require('worker_threads'); parentPort.on('message', (m) => { if (m.end) return parentPort.close(); if (m.args.query !== 'stuck') parentPort.postMessage({ id: m.id, result: { ok: true, hits: [] } }); })");
   const docs = reader.createDocsReader({ projectPath: folder(t) });
   let stuck = null;
   const from = Date.now();
   docs.search({ query: 'stuck' }).then((r) => { stuck = r; });
-  while (!stuck && Date.now() - from < 5000) {
+  while (!stuck && Date.now() - from < 20000) {
     assert.equal((await docs.search({ query: 'x' })).ok, true);
     await new Promise((r) => setTimeout(r, 50));
   }
   assert.deepEqual(stuck, { ok: false, text: reader.MSG.timeout });
-  assert.ok(Date.now() - from < 2500, `${Date.now() - from} ms`);
   assert.equal(workers.length, 1);
 });

@@ -211,6 +211,9 @@ So: **a test that calls an `init` hands back what it started**, through the modu
 what the last test in the file happens to leave behind — that is a property nobody can see and the next test
 appended to the file silently changes it.
 
+**The teardown sits in a `test.after`, a `test.afterEach` or a `t.after`, not at the end of the test body.** After a failed assertion the body does not
+get there, and one red test becomes a file that runs into the cap and hides which test it was (`test/trigger-watcher.test.js`, #981).
+
 Diagnosing one: run the file alone with a hard `timeout`. Every test prints `ok`, the file then prints
 `not ok` with a duration equal to your timeout, and `process._getActiveHandles()` after the last test names
 what is holding it open. `--test-name-pattern` is no use for bisecting — filtering keeps the process alive
@@ -260,6 +263,23 @@ is a factor of three, so re-calibrate rather than nudge the number if a split la
 - **`kill()` of the process `src/app/agent-rpc.js` hands out** runs `taskkill` on Windows, close to 1 s per test. End a stand-in by its pid, as `test/helpers/agent-rpc-harness.js` does.
 
 A file that hits the time limit in the full run and passes alone is this section's case. A failed assertion is not: that can be a real race.
+
+## A test waits for an event, not for a time (#981)
+
+A fixed wait says how fast the machine was, and under the suite's own load that is somebody else's number. The shapes to avoid, and
+what replaces them:
+
+- **"Wait 200 ms, then look."** Wait until the event is there, with a limit of some 20 s that only ends a test whose event never comes. To show
+  that something does NOT happen, wait for the event before it first, then a short moment.
+- **A state that is on from 50 to 200 ms, polled every 100 ms.** Two polls can miss it. Let the stand-in count how often it was asked
+  (`turnByLooks` in `test/trigger-watcher.test.js`).
+- **An upper bound on a duration.** Show the property itself: "at the same time" is every child waiting until all of them run
+  (`test/docs-findings.test.js`), "a short window" is the number of polls in it, which a slow machine only lowers. Otherwise compare with the
+  timeout the code would have waited for, not with what it took here. Where the speed itself is the subject, take the fastest of several runs. A lower bound holds only when what ends the wait is
+  not started before the measured wait begins (`busyFor` in `test/trigger-watcher.test.js`).
+- **A generous limit that lets the wrong timeout pass.** A test about one timeout sets every other one past the limit of its own wait.
+- **A file with a fixed place in the checkout.** Two suites run at the same time here. A probe belongs in `os.tmpdir()`, which `npm test` makes
+  the run's own.
 
 ## Testing the scan and the search without the app
 
