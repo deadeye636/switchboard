@@ -3,15 +3,15 @@
 Issue #790. Status: **built** (see "As built"; the plan was `docs/plans/790-mcp-addons/`, local). This is the
 install-side companion to [spec 36](36-external-mcp-servers.md): there a project names the servers it wants and
 Switchboard puts them in front of a launched CLI; here the user finds one, learns whether it is on this machine, and
-gets the exact command to install or remove it. As first built, Switchboard ran none of it; since #977 it installs a
-Python server in a terminal tab, after a question. Spec 34 recorded the scope decision (D5,
+gets the exact command to install or remove it. As first built, Switchboard ran none of it; since #977 it installs,
+updates and removes a Python server in a terminal tab, after a question. Spec 34 recorded the scope decision (D5,
 "Later phases" item 6); this file is the design behind it.
 
 **Changed since (#977).** The text below describes the catalog and the search as first built. Since then:
 
 - **The catalog is empty.** Its three entries were an example. The settings leave that list out while there is none: no
   rows, no PATH check, no project picker. What reads an entry (the token rule, the detection, the hand-off to a project)
-  stays for the installed list #977 adds next.
+  stays, for a reviewed list to come back to.
 - **The Marketplace lists the servers of GitHub's MCP registry**, the most starred first, 30 at a time with *Show more*,
   and the search asks the same registry. A row says how a server is had (`uv`, `pipx`, another package kind, `remote`)
   and its stars; its page adds the licence and the address of a remote server. This changes D4: the first page is asked
@@ -34,10 +34,23 @@ Python server in a terminal tab, after a question. Spec 34 recorded the scope de
   - The question starts on Cancel, and names the source as its publisher's statement: a package can name any repository.
   - A package whose entry names an index other than `pypi.org` gets no command. uv and pipx would take that name from PyPI.
 - **Installed is asked of the managers** (`uv tool list`, `pipx list --json`), not of PATH (D5 still holds for a catalog
-  entry). It is read when the page is first shown and, after an install, when the window comes back or on *Check again*.
-  The end of the command is not taken as proof. A manager that could not be asked says nothing about a server, and the
-  page says so in place of the button.
-- **Update, remove and a list of what is installed** are not built yet, and neither are `npm` packages.
+  entry). It is read when the page is first shown and, after a command was handed over, when the window comes back or on
+  *Check again*. The end of the command is not taken as proof: an install counts once a manager holds the package, a removal
+  once it does not, an update once the version is another. An update that finds nothing newer shows no change, so the page
+  stops waiting after ten minutes. A manager that could not be asked says nothing about a server, and the page says so in
+  place of the button.
+- **The *Installed* list** stands above the registry's and does not depend on it. uv and pipx also hold programs that are
+  no MCP servers, and cannot tell. The list shows what was installed from here (the settings row `mcp-packages`) and what a
+  project names as a server: by its program, or by its package through `uvx`, `uv tool run` or `pipx run`, also behind `cmd /c` and `env`. It is not there
+  while it would be empty. Anything else a registry server's own page recognises has the same two buttons there.
+- **Update and Remove** run like Install. Before the question the managers and the projects are read once more, and the
+  question names the projects that use the server and how many CLI sessions run in each. On Windows it says to stop them
+  first, because files in use are neither replaced nor deleted. Remove leaves the projects' entries as they are.
+  - A session counts by its project, not by what it really started, so the count is "may still use it".
+  - Not looked at: a CLI's own configuration, and a server running outside Switchboard.
+  - pipx updates and removes by the name of its environment. One installed with a suffix pipx writes with characters
+    outside the package-name rule gets no buttons.
+- **`npm` packages** are not built yet.
 
 What the two registries answer is under "Registry facts".
 
@@ -66,14 +79,14 @@ here and are never run.
 
 | | Decision | Why |
 |---|---|---|
-| D1 | *(Replaced for installing, see "Changed since".)* **Flow (b): show the command, never run it.** Install and uninstall are text with a Copy button. Switchboard starts no package manager. Flow (c), running it after a confirmation, is a separate later decision. | Owner (spec 34, D5). A package manager changes the machine outside the app's data directory. |
+| D1 | *(Replaced for the servers of the list, see "Changed since".)* **Flow (b): show the command, never run it.** Install and uninstall are text with a Copy button. Switchboard starts no package manager. Flow (c), running it after a confirmation, is a separate later decision. | Owner (spec 34, D5). A package manager changes the machine outside the app's data directory. |
 | D2 | **A static catalog in the repository, maintained by pull request.** Each entry: name, upstream source URL, licence, runtime (`uv` or `pipx`), install and uninstall command, and the stdio line a project card needs (command and arguments). Started with the three servers the issue names, removed with #977. | Owner (E31 a). A reviewed list is the only part Switchboard can stand behind. |
 | D3 | **"Verified on <date>" lives in this spec, never in the UI.** The catalog verification table below records, per entry, the date the source, licence and commands were checked against upstream. | Owner (E31 a). A date on screen reads as a guarantee the app cannot keep. |
 | D4 | *(Changed for the first page, see "Changed since".)* **A public-registry search, only on an explicit click, results marked "Unverified".** Results are text with Copy; never run, never added to a project from here. Every registry string is escaped (set as text, never as markup); the command shape is validated in main before it reaches the renderer. | Owner (E31 b). The registry is third-party data; the catalog is the reviewed path. |
 | D5 | **"Installed" is the PATH resolver's answer and nothing else.** Detection is `resolveCommand(s)` in `src/app/path-resolve.js`, no process started. "Not found" means "not found on PATH", with the evidence rules of spec 36 slice D (missing only with evidence, otherwise "not checked" and the reason). | Owner (E32 a). The resolver exists, starts nothing, and slice D already decided what counts as evidence of absence. |
 | D6 | **The list lives in the global app settings; installing is per machine.** "Add to project" hands off to that project's existing external-MCP cards; enabling stays per project. | Owner (E33 b). One place for the machine, one place for the project (D-A2). |
 | D7 | **Switchboard distributes nothing.** The catalog names upstream sources; an install pulls from the source the user pasted into their own terminal. Each row shows the licence as upstream states it, including a non-open one. | Owner (spec 36, D-A5; the issue). |
-| D8 | **No stored state in v1.** No new setting, no new `SWITCHBOARD_*` variable, so `docs/settings-reference.md` is unchanged. Detection runs when the category is first shown and on **Check again**. | Planner, from E31 to E33: nothing in them needs to persist. Revisit if a stored choice is added. |
+| D8 | *(Changed, see "Changed since": the servers installed from here are remembered.)* **No stored state in v1.** No new setting, no new `SWITCHBOARD_*` variable, so `docs/settings-reference.md` is unchanged. Detection runs when the category is first shown and on **Check again**. | Planner, from E31 to E33: nothing in them needs to persist. Revisit if a stored choice is added. |
 | D9 | **A catalog command is data, and one string for every shell.** The catalog stores a command as an argument list. A token may hold letters, digits and `. _ - @ : + = /` only, and may not start with `@` (PowerShell reads `@name` as an argument as splatting), so the joined string means the same in PowerShell, cmd and POSIX shells. A test rejects any entry that breaks the rule. | Planner; the leading `@` from the T2 verifier (O10, owner 2026-10-27). Command text that quotes differently per shell is the worst failure mode of this feature: a user pastes it. |
 | D10 | **A registry result carries a command only when main can build it from a validated field.** Main never forwards a command string taken from the registry as it came. A package whose registry or identifier main cannot build safely shows its identifier and source as text and no command. | Planner, from D4. The same rule as D9, for text nobody reviewed. |
 | D11 | **Hand-off carries a catalog id, never text.** The seed that opens the project's Add form is the id of a catalog entry; the project window looks the entry up itself. A registry result has no hand-off (D4). | Planner. An id cannot smuggle a command into a form through a URL. |
@@ -216,7 +229,7 @@ Built on 2026-10-27, as planned, with the open points O1 to O10 answered as reco
 | Part | Where |
 |---|---|
 | The catalog, the D9 token rule, the probe entries and reading their answer | `src/shared/mcp-addon-catalog.js` (`MCP_ADDON_CATALOG`, `commandLine`, `findCatalogItem`, `entryFromCatalog`, `probeEntries`, `readProbe`, `catalogProblems`); `test/mcp-addon-catalog.test.js` |
-| Install, and what is installed (#977) | `src/app/mcp-packages.js`, IPCs `mcp-packages-installed` and `mcp-package-install`; `runInMainWindow` in `src/app/windows.js`; `runCommandTab` in `src/renderer/dialogs/dialogs.js`; `test/mcp-packages.test.js`, `test/windows-settings-seed.test.js` |
+| Install, update, remove, and what is installed (#977) | `src/app/mcp-packages.js`, IPCs `mcp-packages-installed` and `mcp-package-run`; `runInMainWindow` in `src/app/windows.js`; `runCommandTab` in `src/renderer/dialogs/dialogs.js`; `test/mcp-packages.test.js`, `test/windows-settings-seed.test.js` |
 | The registry search | `src/app/mcp-registry.js`, IPC `mcp-registry-search`, `window.api.searchMcpRegistry(term, cursor)`; `test/mcp-registry.test.js` |
 | The global category and Add to project | `bindAddons` and `openSeeded` in `src/renderer/panels/settings-external-mcp.js`; the host in `src/renderer/panels/settings-global-html.js` (`data-cat="mcp-addons"`); `test/settings-mcp-addons.test.js`. Since #803 the Marketplace of the Plugins group in both windows; in a project window Add to project opens that window's own Add form (spec 40, E9). |
 | The seed | `settingsQuery`/`shownQueryKey` in `src/app/windows.js`, `window.__SETTINGS_SEED__` in `src/renderer/panels/settings-window.js`, taken once in `src/renderer/panels/settings-panel.js`; `test/settings-window-scope.test.js`, `test/settings-mcp-addon-handoff.test.js` |

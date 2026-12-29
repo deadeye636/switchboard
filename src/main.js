@@ -2428,6 +2428,7 @@ mcpPackages.init({
   isForeignNetworkPath: (p) => isForeignNetworkFile(p),
   terminalShellIsWsl: (projectPath) => isWslShell(resolveShell(resolveTerminalShellProfileId(projectPath)).path),
   openTab: (tab) => windows.runInMainWindow('run-command-tab', tab),
+  getSetting, setSetting, listSettings, getProjectStates, activeSessions,
 });
 mcpPackages.registerIpc(ipcMain);
 const { detectSessionTransitions } = sessionTransitions;

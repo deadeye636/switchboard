@@ -959,12 +959,32 @@
   // PyPI takes `A.b`, `a-b` and `a_b` for one package.
   const pypiKey = (name) => name.toLowerCase().replace(/[-_.]+/g, '-');
 
-  /** Which managers hold this package: [{ runtime, version }]. `installed` is main's answer, or null before it. */
-  function heldBy(p, installed) {
-    if (!installed || !p || p.registry !== 'pypi') return [];
-    return Object.entries(installed).flatMap(([runtime, answer]) => (answer && Array.isArray(answer.tools) ? answer.tools : [])
-      .filter(t => t && typeof t.name === 'string' && pypiKey(t.name) === pypiKey(p.identifier))
-      .map(t => ({ runtime, version: typeof t.version === 'string' ? t.version : '' })));
+  /** Every tool the managers hold, as [{ runtime, ...main's tool }]. `installed` is main's answer, or null before it. */
+  const allHeld = (installed) => Object.entries(installed || {}).flatMap(([runtime, answer]) => (answer && Array.isArray(answer.tools) ? answer.tools : [])
+    .filter(t => t && typeof t.name === 'string').map(t => ({ ...t, runtime })));
+
+  /** The tools that are this package, one per manager holding it. */
+  const heldBy = (p, installed) => (!p || p.registry !== 'pypi' ? [] : allHeld(installed).filter(t => pypiKey(t.name) === pypiKey(p.identifier)));
+
+  const projectsOf = (t) => (Array.isArray(t.projects) ? t.projects : []).filter(p => p && typeof p.name === 'string');
+  const sessionWords = (n) => `${n} running ${n === 1 ? 'session' : 'sessions'}`;
+  const projectWords = (t) => projectsOf(t).map(p => (p.sessions > 0 ? `${p.name} (${sessionWords(p.sessions)})` : p.name)).join(', ');
+
+  // pipx can hold one package twice, told apart by a suffix: `id` is what the manager knows it by.
+  const toolId = (t) => t.id || t.name;
+  const toolLabel = (t) => (toolId(t) === t.name ? t.name : `${t.name} (${toolId(t)})`);
+
+  /** What is said of one installed tool, with its commands: `onManage(action, tool)` is the Update and the Remove button. */
+  function heldLines(t, msg, signal, onManage) {
+    const lines = [node('div', 'settings-description', `Installed with ${t.runtime}${t.version ? `, version ${t.version}` : ''}.`)];
+    lines.push(node('div', 'settings-description', projectsOf(t).length ? `Used by: ${projectWords(t)}` : 'No project names it as a server.'));
+    for (const [action, label] of [['update', 'Update'], ['remove', 'Remove']]) {
+      if (typeof t[action] !== 'string') continue;
+      const line = copyLine(label, t[action], msg, signal);
+      line.appendChild(cardButton(label, () => onManage(action, t), signal));
+      lines.push(line);
+    }
+    return lines;
   }
 
   /** A registry row's one line: how it is had (a runtime main built a command for, else the package kind; remote), stars. */
@@ -981,9 +1001,10 @@
 
   /**
    * One registry result's detail page, every string set as text. Marked Unverified. `installed` is what the managers
-   * hold (null = not read yet), `onInstall(package, command)` the Install button, there only for a manager that answered.
+   * hold (null = not read yet), `onInstall(package, command)` the Install button, there only for a manager that answered,
+   * `onManage` as in `heldLines`.
    */
-  function registryResult(r, msg, signal, installed, onInstall) {
+  function registryResult(r, msg, signal, installed, onInstall, onManage) {
     const card = node('div', 'sv-registry-result');
     const info = node('div', 'sv-mcp-card-info');
     const head = node('div', 'sv-mcp-card-head');
@@ -1001,7 +1022,7 @@
       if (!p || typeof p.registry !== 'string' || typeof p.identifier !== 'string') continue;
       info.appendChild(node('div', 'settings-description', `${p.registry}: ${p.identifier}`));
       const held = heldBy(p, installed);
-      for (const h of held) info.appendChild(node('div', 'settings-description', `Installed with ${h.runtime}${h.version ? `, version ${h.version}` : ''}.`));
+      for (const h of held) info.append(...heldLines(h, msg, signal, onManage));
       if (held.length) continue;
       for (const c of Array.isArray(p.commands) ? p.commands : []) {
         const line = copyLine(`Install with ${c.runtime}`, c.install, msg, signal);
@@ -1133,7 +1154,13 @@
       }, { signal });
     }
 
-    const registry = node('div', 'settings-section');
+    const installedHost = node('div', 'settings-section sv-installed');
+    installedHost.hidden = true;
+    const installedMsg = node('div', 'settings-hint sv-installed-msg');
+    installedMsg.setAttribute('aria-live', 'polite');
+    host.append(installedHost, installedMsg);
+
+    const registry = node('div', 'settings-section sv-registry');
     const field = node('div', 'settings-field settings-field-wide sv-addon-search');
     const rInfo = node('div', 'settings-field-info');
     const rHead = node('div', 'settings-field-header');
@@ -1143,7 +1170,8 @@
     rInfo.appendChild(node('div', 'settings-description', 'From GitHub\'s MCP registry, the most starred first, not reviewed by Switchboard.'));
     rInfo.appendChild(node('div', 'settings-more',
       'Showing this page asks GitHub\'s registry for its first servers. An empty search shows that list again. A search sends your text there, and to the official MCP Registry when GitHub does not answer. '
-      + 'Install asks first, then runs the command in a terminal tab of the main window, in your home folder. '
+      + 'Install, Update and Remove ask first, then run the command in a terminal tab of the main window, in your home folder. '
+      + 'Installed lists what was installed from here and what a project names as a server. '
       + 'A remote server runs at its own address and needs no install.'));
     field.appendChild(rInfo);
     const rControl = node('div', 'settings-field-control');
@@ -1185,42 +1213,79 @@
       renderDetail: (h, container) => {
         const pageMsg = node('div', 'settings-hint sv-mcp-form-msg');
         pageMsg.setAttribute('aria-live', 'polite');
-        const page = node('div');
-        const draw = () => {
-          page.replaceChildren(registryResult(h.r, pageMsg, signal, installed, (p, c) => install(h.r, p, c, pageMsg)));
-          // Whoever comes back while the command still runs asks once more; nothing here hears it end.
-          if ((Array.isArray(h.r.packages) ? h.r.packages : []).some(waitsFor)) page.appendChild(cardButton('Check again', () => readInstalled(), signal));
-          else if (pageMsg.textContent === HANDED_OVER) pageMsg.textContent = '';
-        };
-        draw();
-        openPage = { page, draw };
-        container.appendChild(page);
-        container.appendChild(pageMsg);
+        openPage(container, pageMsg, (page) => {
+          const packages = (Array.isArray(h.r.packages) ? h.r.packages : []).filter(p => p && typeof p.identifier === 'string');
+          page.replaceChildren(registryResult(h.r, pageMsg, signal, installed, (p, c) => install(h.r, p, c, pageMsg), (action, t) => manage(action, t, pageMsg)));
+          return packages.some(p => p.registry === 'pypi' && waiting.some(w => pypiKey(w.name) === pypiKey(p.identifier)));
+        });
       },
     });
 
-    // What uv and pipx hold. Read when the page is first shown, and after an install when the window comes back (main
-    // says so) or gets the focus: the command runs in a terminal of the main window, and nothing here hears it end.
-    let installed = null;
-    let openPage = null;
+    // What uv and pipx hold. Read when the page is first shown, and after a command was handed over when the window comes
+    // back (main says so) or gets the focus: it runs in a terminal of the main window, and nothing here hears it end.
     const HANDED_OVER = 'Handed to a terminal tab in the main window. What is installed is read again when you come back here.';
-    let waiting = [];   // the packages an install was started for and no manager holds yet
-    const waitsFor = (p) => !!p && p.registry === 'pypi' && typeof p.identifier === 'string' && waiting.some(w => pypiKey(w.identifier) === pypiKey(p.identifier));
+    const WATCH_MS = 10 * 60 * 1000;
+    let installed = null;
+    let waiting = [];   // the commands handed over whose result is not seen yet: { action, runtime, name, version, until }
+    let openPages = [];
     let readSeq = 0;
+    let silent = [];   // managers the last read got no list from; nothing is concluded from what they do not say
+    // An install is waited for by its package, an update and a removal by the one environment they are about.
+    const about = (w, t) => t.runtime === w.runtime && (w.action === 'install' ? pypiKey(t.name) === pypiKey(w.name) : toolId(t) === w.id);
+    // Seen: an install once a manager holds it, a removal once its own does not, an update once the version is another.
+    // An update that finds nothing newer changes nothing, so every wait has an end as well.
+    function seen(w) {
+      if (Date.now() > w.until) return true;
+      if (silent.includes(w.runtime)) return false;
+      const t = allHeld(installed).find(x => about(w, x));
+      return w.action === 'install' ? !!t : !t || (w.action === 'update' && t.version !== w.version);
+    }
+
+    /** Draw a detail page now and after every read, for as long as it is on screen. `draw(page)` answers whether it still waits. */
+    function openPage(container, pageMsg, draw) {
+      const page = node('div', 'sv-addon-detail');
+      const redraw = () => {
+        // Whoever comes back while the command still runs asks once more.
+        if (draw(page)) page.appendChild(cardButton('Check again', () => readInstalled(), signal));
+        else if (pageMsg.textContent === HANDED_OVER) pageMsg.textContent = '';
+      };
+      container.appendChild(page);
+      container.appendChild(pageMsg);
+      redraw();
+      openPages.push({ page, redraw });
+    }
+
+    /** -> whether this read is what the page now shows: not when it failed or a later one has started. */
     async function readInstalled() {
-      if (signal.aborted || !window.api || typeof window.api.getInstalledMcpPackages !== 'function') return;
+      if (signal.aborted || !window.api || typeof window.api.getInstalledMcpPackages !== 'function') return false;
       const mine = ++readSeq;   // coming back can start two reads; the later one is the answer
       let res = null;
       try { res = await window.api.getInstalledMcpPackages(); } catch { res = null; }
-      if (signal.aborted || mine !== readSeq || !host.isConnected || !res || typeof res !== 'object') return;
-      installed = res;
-      waiting = waiting.filter(p => !heldBy(p, installed).length);
+      if (signal.aborted || mine !== readSeq || !host.isConnected || !res || typeof res !== 'object') return false;
+      const before = installed || {};
+      const state = (from, runtime) => (from[runtime] ? from[runtime].state : '');
+      silent = Object.keys(res).filter(runtime => state(res, runtime) !== 'ok');
+      installed = { ...res };
+      // One that could not be asked keeps what it held. One that is gone from PATH can manage nothing, so its tools go.
+      const kept = silent.filter(runtime => state(res, runtime) === 'unknown' && state(before, runtime) === 'ok');
+      for (const runtime of kept) installed[runtime] = before[runtime];
+      const done = waiting.filter(seen);
+      waiting = waiting.filter(w => !done.includes(w));
+      const removed = done.filter(w => w.action === 'remove' && !silent.includes(w.runtime) && !allHeld(installed).some(t => about(w, t)));
+      const lost = silent.filter(runtime => state(res, runtime) === 'missing' && state(before, runtime) === 'ok');
+      drawInstalled([
+        ...removed.map(w => `${w.label} is not installed any more.`),
+        ...lost.map(runtime => `${runtime} was not found on PATH.`),
+        ...silent.filter(runtime => kept.includes(runtime) || (res[runtime] && res[runtime].onPath)).map(runtime => `${runtime} could not be asked what is installed.`),
+      ]);
       if (list && list.view) list.view.refresh(listModel());
-      if (openPage && openPage.page.isConnected) {
-        const hadFocus = openPage.page.contains(document.activeElement);
-        openPage.draw();
-        if (hadFocus) openPage.page.querySelector('button')?.focus();
+      openPages = openPages.filter(p => p.page.isConnected);
+      for (const p of openPages) {
+        const focused = p.page.contains(document.activeElement);
+        p.redraw();
+        if (focused) p.page.querySelector('button')?.focus();
       }
+      return true;
     }
     const reread = () => { if (waiting.length) readInstalled(); };
     window.addEventListener('focus', reread, { signal });
@@ -1229,11 +1294,60 @@
       if (typeof stop === 'function') signal.addEventListener('abort', stop, { once: true });
     }
 
+    // The servers of this machine, there only while there is one: a tool installed from here, or one a project names.
+    // It does not depend on the registry, so it stays usable when that does not answer.
+    let installedView = null;
+    const toolKey = (t) => `${t.runtime}:${toolId(t)}`;
+    const servers = () => allHeld(installed).filter(t => t.known).sort((x, y) => x.name.localeCompare(y.name) || x.runtime.localeCompare(y.runtime));
+    const usedWords = (n) => (n ? `used by ${n} ${n === 1 ? 'project' : 'projects'}` : 'not used by a project');
+    const installedModel = () => ({
+      filterPlaceholder: 'Filter the installed servers',
+      sections: [{ title: 'Installed', rows: servers() }],
+      rowKey: toolKey,
+      rowLabel: toolLabel,
+      rowMeta: (t) => [t.runtime, t.version, usedWords(projectsOf(t).length)].filter(Boolean).join(' · '),
+      renderDetail: (row, container) => {
+        const pageMsg = node('div', 'settings-hint sv-mcp-form-msg');
+        pageMsg.setAttribute('aria-live', 'polite');
+        openPage(container, pageMsg, (page) => {
+          const t = allHeld(installed).find(x => toolKey(x) === toolKey(row));
+          if (!t) return false;   // the kit has gone back to the list, whose line says what happened
+          page.replaceChildren(...heldLines(t, pageMsg, signal, (action, tool) => manage(action, tool, pageMsg)));
+          return waiting.some(w => about(w, t));
+        });
+      },
+    });
+    function drawInstalled(news) {
+      installedMsg.textContent = news.join(' ');
+      const focused = installedHost.contains(document.activeElement);
+      if (installedView) installedView.refresh(installedModel());
+      else if (servers().length) installedView = window.pluginsKit.mountView(installedHost, installedModel());
+      installedHost.hidden = !servers().length;
+      // The page of a server that is gone closes; the focus it held goes to what is left.
+      if (focused && !installedHost.contains(document.activeElement)) (installedHost.querySelector('.plugins-row-open') || input).focus();
+    }
+
+    /** Hand one request to main, after the question. `w` is what to wait for. */
+    async function handOver(request, w, pageMsg) {
+      let res = null;
+      try { res = await window.api.runMcpPackage({ ...request, projectPath: (opts && opts.projectPath) || null }); } catch { res = null; }
+      if (signal.aborted) return;
+      if (res && res.ok === true) {
+        waiting = waiting.filter(x => toolKey(x) !== toolKey(w));
+        waiting.push({ ...w, until: Date.now() + WATCH_MS });
+        pageMsg.textContent = HANDED_OVER;
+        for (const p of openPages) if (p.page.isConnected) p.redraw();
+      } else {
+        pageMsg.textContent = res && typeof res.reason === 'string' ? res.reason : 'The terminal tab could not be opened.';
+      }
+    }
+    const STEPS_ASIDE = 'This window steps aside for the terminal tab. Open the same settings again to go on where you were.';
+
     /** Ask, then have main type the command into a terminal tab. The words name what the user is about to run. */
     async function install(r, p, c, pageMsg) {
       const yes = await window.showControlDialog({
         title: `Install ${p.identifier}?`,
-        message: 'This is third-party code that Switchboard has not reviewed. It runs with your rights. This window steps aside for the terminal tab. Open the same settings again to go on where you were.',
+        message: 'This is third-party code that Switchboard has not reviewed. It runs with your rights. ' + STEPS_ASIDE,
         details: [
           { label: 'Server', value: registryLabel(r) },
           { label: 'Package', value: `${p.identifier} (PyPI)` },
@@ -1246,16 +1360,48 @@
         tone: 'warning',
       });
       if (yes !== true || signal.aborted) return;
-      let res = null;
-      try { res = await window.api.installMcpPackage({ runtime: c.runtime, identifier: p.identifier, projectPath: (opts && opts.projectPath) || null }); } catch { res = null; }
+      await handOver({ action: 'install', runtime: c.runtime, identifier: p.identifier }, { action: 'install', runtime: c.runtime, name: p.identifier }, pageMsg);
+    }
+
+    /** Update or remove one installed tool. Read once more first: who uses it is what the question is about. */
+    let managing = false;
+    async function manage(action, tool, pageMsg) {
+      if (managing) { pageMsg.textContent = 'Still reading who uses a server. Try again in a moment.'; return; }
+      managing = true;
+      try { await askAndHandOver(action, tool, pageMsg); } finally { managing = false; }
+    }
+    async function askAndHandOver(action, tool, pageMsg) {
+      pageMsg.textContent = 'Reading who uses it…';
+      const fresh = await readInstalled();
       if (signal.aborted) return;
-      if (res && res.ok === true) {
-        if (!waitsFor(p)) waiting.push(p);
-        pageMsg.textContent = HANDED_OVER;
-        if (openPage && openPage.page.isConnected) openPage.draw();
-      } else {
-        pageMsg.textContent = res && typeof res.reason === 'string' ? res.reason : 'The terminal tab could not be opened.';
-      }
+      if (fresh && !silent.includes(tool.runtime) && !allHeld(installed).some(x => toolKey(x) === toolKey(tool))) installedMsg.textContent = `${toolLabel(tool)} is not installed any more.`;
+      if (!pageMsg.isConnected) return;   // left by the user, or closed with its server: nothing is asked any more
+      pageMsg.textContent = '';
+      if (!fresh || silent.includes(tool.runtime)) { pageMsg.textContent = `${tool.runtime} could not be asked. Try again.`; return; }
+      const t = allHeld(installed).find(x => toolKey(x) === toolKey(tool));
+      if (!t || typeof t[action] !== 'string') return;
+      const running = projectsOf(t).reduce((n, p) => n + (p.sessions > 0 ? p.sessions : 0), 0);
+      const word = action === 'update' ? 'Update' : 'Remove';
+      const yes = await window.showControlDialog({
+        title: `${word} ${toolLabel(t)}?`,
+        message: [
+          action === 'update' ? 'This takes the newest version, third-party code that Switchboard has not reviewed.'
+            : projectsOf(t).length ? 'The entries in the projects stay and may no longer start.' : 'This removes it from this machine.',
+          running ? `${sessionWords(running)} may still use it.` : '',
+          window.api.platform === 'win32' ? 'Stop whatever still uses it first: Windows does not replace or delete files in use.' : '',
+          STEPS_ASIDE,
+        ].filter(Boolean).join(' '),
+        details: [
+          { label: 'Installed', value: `${t.runtime}${t.version ? `, version ${t.version}` : ''}` },
+          { label: 'Used by, as far as Switchboard knows', value: projectWords(t) || 'no project' },
+          { label: 'Command', value: t[action] },
+        ],
+        confirmLabel: word,
+        initialFocus: 'cancel',
+        tone: action === 'remove' ? 'danger' : 'warning',
+      });
+      if (yes !== true || signal.aborted) return;
+      await handOver({ action, runtime: t.runtime, identifier: toolId(t) }, { action, runtime: t.runtime, id: toolId(t), name: t.name, label: toolLabel(t), version: t.version }, pageMsg);
     }
 
     /** Load the first page for `term` ('' = the whole list), or with `more` the next page of what is shown. */

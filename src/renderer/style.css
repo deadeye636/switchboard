@@ -13103,6 +13103,10 @@ details.settings-adv.backend-env-adv #lc-env-add { margin: 4px 16px 14px; }
 /* A catalog entry's and a registry hit's page (#803 T8): one column, long commands wrap inside it. */
 .sv-addon, .sv-addon-detail, .sv-registry-result { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .sv-addon-search .sv-mcp-row .settings-input { flex: 1; min-width: 0; }
+/* The Marketplace holds two lists (#977). A server's open page stands alone. */
+.sv-installed-msg:empty { display: none; }
+#sv-mcp-addons:has(> .sv-installed .plugins-detail-page:not([hidden])) > .sv-registry,
+#sv-mcp-addons:has(> .sv-registry .plugins-detail-page:not([hidden])) > .sv-installed { display: none; }
 /* Show more belongs to the list; a server's open page has no next page. */
 .sv-registry-results:has(.plugins-detail-page:not([hidden])) + .sv-mcp-add { display: none; }
 /* #870: the session sidebar's Changes group. The select and the All / Split toggle reuse .ssb-sort and .ssb-issue-toggle;

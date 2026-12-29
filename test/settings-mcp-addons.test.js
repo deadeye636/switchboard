@@ -29,7 +29,7 @@ function setup({ check, search, clipboard, projects, dialog, catalog = EXAMPLE, 
   window.api = {
     onSettingsBack: (cb) => { calls.back = cb; return () => { calls.back = null; }; },
     getInstalledMcpPackages: async () => { calls.reads += 1; return installed ? installed(calls.reads) : { uv: { state: 'missing' }, pipx: { state: 'missing' } }; },
-    installMcpPackage: async (request) => { calls.installs.push(request); return install || { ok: true }; },
+    runMcpPackage: async (request) => { calls.installs.push(request); return install || { ok: true }; },
     getProjectsAdmin: async () => {
       calls.projects += 1;
       return projects === undefined ? { ok: true, projects: [] } : projects;
@@ -393,7 +393,7 @@ test('Install asks with everything that is about to run; no runs nothing, yes ha
       const [asked] = plain(env.calls.dialogs);
       assert.match(asked.message, /not reviewed/);
       assert.deepEqual(asked.details.map(d => d.value), ['Demo (io.example/demo)', 'Demo_mcp (PyPI)', 'https://example.invalid/demo', 'MIT License', 'uv tool install Demo_mcp']);
-      assert.deepEqual(plain(env.calls.installs), yes ? [{ runtime: 'uv', identifier: 'Demo_mcp', projectPath: '/work/p' }] : []);
+      assert.deepEqual(plain(env.calls.installs), yes ? [{ action: 'install', runtime: 'uv', identifier: 'Demo_mcp', projectPath: '/work/p' }] : []);
       assert.equal(asked.initialFocus, 'cancel');
       assert.equal(/Handed to a terminal tab/.test(detail.textContent), yes);
     } finally { env.dom.window.close(); }
@@ -456,6 +456,220 @@ test('only the page of the package being installed waits for it, and a late olde
     resultRows(waiting.body)[1].querySelector('.plugins-row-open').click();
     assert.deepEqual(buttonsNamed(waiting.body.querySelector('.sv-registry-results .plugins-detail'), 'Check again'), []);
   } finally { waiting.dom.window.close(); }
+});
+
+// --- Installed, update and remove (#977 T4) ---
+
+const TOOL = (extra) => ({ id: 'demo-mcp', name: 'demo-mcp', version: '1.2', commands: ['demo-mcp'], projects: [], known: true, update: 'uv tool upgrade demo-mcp', remove: 'uv tool uninstall demo-mcp', ...extra });
+const installedBox = (body) => body.querySelector('.sv-installed');
+const offline = () => ({ ok: false, reason: 'offline' });
+
+test('the installed list shows the servers only, is not there without one, and does not need the registry', async () => {
+  const env = setup({ search: offline, installed: () => ({ uv: okWith(TOOL({ projects: [{ name: 'Alpha', sessions: 2 }] }), TOOL({ id: 'black', name: 'black', known: false })), pipx: { state: 'unknown', onPath: true } }) });
+  try {
+    env.show(); await tick(); await tick();
+    const box = installedBox(env.body);
+    assert.equal(box.hidden, false);
+    assert.deepEqual([...box.querySelectorAll('.plugins-row')].map(r => r.querySelector('.plugins-row-meta').textContent), ['uv · 1.2 · used by 1 project']);
+    assert.match(env.body.querySelector('.sv-installed-msg').textContent, /pipx could not be asked/);
+  } finally { env.dom.window.close(); }
+  const none = setup({ search: listOf(ONE), installed: () => ({ uv: okWith(TOOL({ known: false })), pipx: { state: 'missing' } }) });
+  try {
+    none.show(); await tick(); await tick();
+    assert.equal(installedBox(none.body).hidden, true);
+    assert.equal(none.body.querySelector('.sv-installed-msg').textContent, '');
+  } finally { none.dom.window.close(); }
+});
+
+test('Update and Remove read once more, name who uses the server, and run nothing without a yes', async () => {
+  for (const [label, action] of [['Update', 'update'], ['Remove', 'remove']]) {
+    for (const yes of [false, true]) {
+      const env = setup({ search: offline, dialog: yes, installed: (n) => ({ uv: okWith(TOOL({ projects: n < 2 ? [] : [{ name: 'Alpha', sessions: 2 }, { name: 'Beta', sessions: 0 }] })), pipx: { state: 'missing' } }) });
+      try {
+        env.window.api.platform = 'win32';
+        env.show(); await tick(); await tick();
+        const box = installedBox(env.body);
+        box.querySelector('.plugins-row-open').click();
+        assert.match(box.textContent, /No project names it/);
+        buttonsNamed(box, label)[0].click(); await tick(); await tick(); await tick();
+        const [asked] = plain(env.calls.dialogs);
+        assert.equal(asked.title, `${label} demo-mcp?`);
+        assert.match(asked.message, /2 running sessions may still use it\..*files in use/);
+        assert.deepEqual(asked.details.map(d => d.value), ['uv, version 1.2', 'Alpha (2 running sessions), Beta', TOOL()[action]]);
+        assert.deepEqual([asked.initialFocus, asked.tone], ['cancel', action === 'remove' ? 'danger' : 'warning']);
+        assert.deepEqual(plain(env.calls.installs), yes ? [{ action, runtime: 'uv', identifier: 'demo-mcp', projectPath: null }] : []);
+        assert.equal(buttonsNamed(box, 'Check again').length, yes ? 1 : 0);
+      } finally { env.dom.window.close(); }
+    }
+  }
+});
+
+test('a removed server leaves the list and is named; a manager that gives no answer changes nothing', async () => {
+  const answers = [okWith(TOOL()), okWith(TOOL()), { state: 'unknown', onPath: true }, okWith()];
+  const env = setup({ search: listOf(ONE), installed: (n) => ({ uv: answers[Math.min(n, 4) - 1], pipx: { state: 'missing' } }) });
+  try {
+    env.show(); await tick(); await tick();
+    const box = installedBox(env.body);
+    box.querySelector('.plugins-row-open').click();
+    buttonsNamed(box, 'Remove')[0].click(); await tick(); await tick(); await tick();
+    env.calls.back(); await tick(); await tick();
+    const line = () => env.body.querySelector('.sv-installed-msg').textContent;
+    assert.match(line(), /^uv could not be asked/);
+    assert.match(box.textContent, /Installed with uv, version 1\.2/, 'what it held before stays');
+    buttonsNamed(box, 'Check again')[0].focus();
+    buttonsNamed(box, 'Check again')[0].click(); await tick(); await tick();
+    assert.equal(line(), 'demo-mcp is not installed any more.');
+    assert.equal(box.hidden, true);
+    assert.equal(env.window.document.activeElement, env.body.querySelector('.sv-addon-search input'));
+    env.window.dispatchEvent(new env.window.Event('focus')); await tick();
+    assert.equal(env.calls.reads, 4, 'nothing is waited for any more');
+  } finally { env.dom.window.close(); }
+});
+
+test('a manager that gives no answer to the read before the question stops there', async () => {
+  const env = setup({ search: offline, installed: (n) => ({ uv: n < 2 ? okWith(TOOL()) : { state: 'unknown', onPath: true }, pipx: { state: 'missing' } }) });
+  try {
+    env.show(); await tick(); await tick();
+    const box = installedBox(env.body);
+    box.querySelector('.plugins-row-open').click();
+    buttonsNamed(box, 'Remove')[0].click(); await tick(); await tick(); await tick();
+    assert.deepEqual([env.calls.dialogs.length, env.calls.installs.length], [0, 0]);
+    assert.match(box.textContent, /uv could not be asked\. Try again\./);
+  } finally { env.dom.window.close(); }
+});
+
+/** The installed list with its first page open; `reads` answers the n-th read, a promise included. */
+async function openInstalled(reads, extra) {
+  const env = setup({ search: offline, installed: reads, ...extra });
+  env.show(); await tick(); await tick();
+  const box = installedBox(env.body);
+  box.querySelector('.plugins-row-open').click();
+  return { env, box, line: () => env.body.querySelector('.sv-installed-msg').textContent };
+}
+const settle = async () => { for (let i = 0; i < 5; i++) await tick(); };
+const both = (uv) => ({ uv, pipx: { state: 'missing' } });
+
+test('one question at a time, on what was read last, and none after leaving the page', async () => {
+  const late = [];
+  const { env, box } = await openInstalled((n) => (n < 2 ? both(okWith(TOOL())) : new Promise(r => late.push(r))));
+  try {
+    buttonsNamed(box, 'Update')[0].click();
+    buttonsNamed(box, 'Remove')[0].click();
+    buttonsNamed(box, 'Remove')[0].click(); await settle();
+    assert.equal(late.length, 1);
+    late[0](both(okWith(TOOL({ projects: [{ name: 'Alpha', sessions: 3 }] })))); await settle();
+    assert.deepEqual(plain(env.calls.dialogs).map(d => [d.title, d.details[1].value]), [['Update demo-mcp?', 'Alpha (3 running sessions)']]);
+    assert.equal(env.calls.installs.length, 1);
+    buttonsNamed(box, 'Remove')[0].click(); await settle();
+    box.querySelector('.plugins-back').click();
+    late[1](both(okWith(TOOL()))); await settle();
+    assert.equal(env.calls.dialogs.length, 1, 'the page was left before the question');
+  } finally { env.dom.window.close(); }
+});
+
+test('a read that failed or answered nothing leads to no question', async () => {
+  for (const kind of ['failed', 'empty']) {
+    const late = [];
+    const { env, box } = await openInstalled((n) => (n < 2 ? both(okWith(TOOL())) : new Promise((r, no) => late.push({ r, no }))));
+    try {
+      buttonsNamed(box, 'Remove')[0].click(); await settle();
+      if (kind === 'failed') late[0].no(new Error('gone'));
+      else late[0].r(null);
+      await settle();
+      assert.equal(env.calls.dialogs.length, 0, kind);
+      assert.match(box.textContent, /uv could not be asked\. Try again\./, kind);
+      buttonsNamed(box, 'Remove')[0].click(); await settle();
+      assert.equal(late.length, 2, 'the next click works again');
+    } finally { env.dom.window.close(); }
+  }
+});
+
+test('no answer is never a removal: unsure keeps the list, gone from PATH empties it without a word about the server', async () => {
+  for (const [state, stays] of [['unknown', true], ['missing', false]]) {
+    const { env, box, line } = await openInstalled((n) => both(n < 3 ? okWith(TOOL()) : { state }));
+    try {
+      buttonsNamed(box, 'Remove')[0].click(); await settle();
+      env.calls.back(); await settle();
+      assert.doesNotMatch(line(), /not installed any more/, state);
+      assert.equal(box.hidden, !stays, state);
+      assert.match(line(), stays ? /uv could not be asked/ : /uv was not found on PATH\./, state);
+    } finally { env.dom.window.close(); }
+  }
+});
+
+test('two environments of one package are told apart', async () => {
+  const plainOne = TOOL();
+  const dev = TOOL({ id: 'demo-mcp-dev', version: '2', remove: 'pipx uninstall demo-mcp-dev' });
+  const { env, box, line } = await openInstalled((n) => ({ uv: { state: 'missing' }, pipx: n < 3 ? okWith(plainOne, dev) : okWith(dev) }));
+  try {
+    box.querySelector('.plugins-back').click();
+    assert.deepEqual([...box.querySelectorAll('.plugins-row-open')].map(b => b.textContent.split('pipx')[0]), ['demo-mcp', 'demo-mcp (demo-mcp-dev)']);
+    box.querySelector('.plugins-row-open').click();
+    buttonsNamed(box, 'Remove')[0].click(); await settle();
+    env.calls.back(); await settle();
+    assert.equal(line(), 'demo-mcp is not installed any more.');
+    box.querySelector('.plugins-row-open').click();
+    assert.deepEqual(buttonsNamed(box, 'Check again'), []);
+    buttonsNamed(box, 'Update')[0].click(); await settle();
+    env.calls.back(); await settle();
+    assert.equal(buttonsNamed(box, 'Check again').length, 1, 'the same version is no update');
+    assert.equal(plain(env.calls.installs)[1].identifier, 'demo-mcp-dev');
+  } finally { env.dom.window.close(); }
+});
+
+test('a server gone before the question is said, and a second click elsewhere is not silent', async () => {
+  const late = [];
+  const other = TOOL({ id: 'other-mcp', name: 'other-mcp' });
+  const { env, box, line } = await openInstalled((n) => (n < 2 ? both(okWith(TOOL(), other)) : new Promise(r => late.push(r))));
+  try {
+    buttonsNamed(box, 'Remove')[0].click(); await settle();
+    box.querySelector('.plugins-back').click();
+    box.querySelectorAll('.plugins-row-open')[1].click();
+    buttonsNamed(box, 'Remove')[0].click(); await settle();
+    assert.match(box.textContent, /Try again in a moment/);
+    late[0](both(okWith(other))); await settle();
+    assert.equal(line(), 'demo-mcp is not installed any more.');
+    assert.equal(env.calls.dialogs.length, 0);
+  } finally { env.dom.window.close(); }
+});
+
+test('a wait ends after ten minutes', async () => {
+  const { env, box } = await openInstalled(() => both(okWith(TOOL())));
+  try {
+    buttonsNamed(box, 'Update')[0].click(); await settle();
+    const now = env.window.Date.now();
+    env.window.Date.now = () => now + 11 * 60 * 1000;
+    env.calls.back(); await settle();
+    assert.deepEqual(buttonsNamed(box, 'Check again'), []);
+    const { reads } = env.calls;
+    env.window.dispatchEvent(new env.window.Event('focus')); await tick();
+    assert.equal(env.calls.reads, reads);
+  } finally { env.dom.window.close(); }
+});
+
+test('an update is seen once the version is another', async () => {
+  const env = setup({ search: offline, installed: (n) => ({ uv: okWith(TOOL({ version: n < 4 ? '1.2' : '1.3' })), pipx: { state: 'missing' } }) });
+  try {
+    env.show(); await tick(); await tick();
+    const box = installedBox(env.body);
+    box.querySelector('.plugins-row-open').click();
+    buttonsNamed(box, 'Update')[0].click(); await tick(); await tick(); await tick();
+    env.calls.back(); await tick(); await tick();
+    assert.equal(buttonsNamed(box, 'Check again').length, 1);
+    buttonsNamed(box, 'Check again')[0].click(); await tick(); await tick();
+    assert.match(box.textContent, /version 1\.3/);
+    assert.deepEqual(buttonsNamed(box, 'Check again'), []);
+  } finally { env.dom.window.close(); }
+});
+
+test('a registry server that is installed can be updated and removed from its own page', async () => {
+  const env = setup({ search: listOf(ONE), installed: () => ({ uv: okWith(TOOL({ known: false })), pipx: { state: 'missing' } }) });
+  try {
+    const detail = await openFirst(env);
+    assert.deepEqual([buttonsNamed(detail, 'Update').length, buttonsNamed(detail, 'Remove').length, buttonsNamed(detail, 'Install').length], [1, 1, 0]);
+    buttonsNamed(detail, 'Remove')[0].click(); await tick(); await tick(); await tick();
+    assert.deepEqual(plain(env.calls.installs), [{ action: 'remove', runtime: 'uv', identifier: 'demo-mcp', projectPath: null }]);
+  } finally { env.dom.window.close(); }
 });
 
 test('servers from the official registry say so', async () => {

@@ -98,7 +98,7 @@ A NEW IPC handler does not go in src/main.js. Pick the module that owns the area
   src/app/idle-maintenance.js    what a pipe-driven session does while it sits idle, and its running-session override
   src/app/resource-sources.js    which of another backend's skills, commands, agents and MCP servers a session takes over
   src/app/external-mcp-check.js  the static check of a project's external MCP server entries (command, variables, which backends take it)
-  src/app/mcp-packages.js        installing an MCP server in a terminal tab, and what uv and pipx hold
+  src/app/mcp-packages.js        installing, updating and removing an MCP server in a terminal tab, and what uv and pipx hold
   src/app/mcp-registry.js        the list of MCP servers from a public registry (one outbound GET per page or search)
   src/app/session-view.js        which view (terminal or GUI) a session opens in, when that is not a spawn
   src/app/search-place.js        where in its transcript a hit of the sidebar's search is, and whether there is one to open (#960)

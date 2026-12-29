@@ -90,17 +90,22 @@ function remoteUrl(v) {
   return httpsUrl(v.replace(/\{[A-Za-z0-9_-]+\}/g, 'x')) ? v : '';
 }
 
+const COMMANDS = {
+  uv: { install: ['uv', 'tool', 'install'], update: ['uv', 'tool', 'upgrade'], remove: ['uv', 'tool', 'uninstall'] },
+  pipx: { install: ['pipx', 'install'], update: ['pipx', 'upgrade'], remove: ['pipx', 'uninstall'] },
+};
+
+/** The line that does `action` (install, update, remove) to one PyPI package, or null when a part does not pass (D10). */
+function packageCommand(action, runtime, identifier) {
+  const argv = Object.hasOwn(COMMANDS, runtime) && Object.hasOwn(COMMANDS[runtime], action) ? COMMANDS[runtime][action] : null;
+  if (!argv || typeof identifier !== 'string' || identifier.length > CAPS.identifier || !PYPI_NAME.test(identifier)) return null;
+  try { return commandLine([...argv, identifier]); } catch { return null; }
+}
+
 /** The install commands main builds for one package, or none (D10). */
 function commandsFor(registry, identifier) {
-  if (registry !== 'pypi' || !PYPI_NAME.test(identifier)) return [];
-  try {
-    return [
-      { runtime: 'uv', install: commandLine(['uv', 'tool', 'install', identifier]) },
-      { runtime: 'pipx', install: commandLine(['pipx', 'install', identifier]) },
-    ];
-  } catch {
-    return [];
-  }
+  if (registry !== 'pypi') return [];
+  return Object.keys(COMMANDS).map((runtime) => ({ runtime, install: packageCommand('install', runtime, identifier) })).filter((c) => c.install);
 }
 
 /** Whether a package comes from PyPI itself: uv and pipx would take the same name from there, whatever index it names. */
@@ -260,4 +265,4 @@ function registerIpc(ipc) {
   ipc.handle('mcp-registry-search', (_event, term, cursor) => searchKept(term, cursor));
 }
 
-module.exports = { init, registerIpc, commandsFor, searchRegistry, searchKept, requestUrl, SOURCES, FAILED, BUSY, LONG_TERM, MAX_TERM, MAX_RESULTS, KEEP_MS };
+module.exports = { init, registerIpc, packageCommand, searchRegistry, searchKept, requestUrl, SOURCES, FAILED, BUSY, LONG_TERM, MAX_TERM, MAX_RESULTS, KEEP_MS };

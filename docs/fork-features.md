@@ -593,7 +593,7 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   one, in the conversation view; Hermes has no per-launch channel yet. The list lives in the app's settings, edited as a card per
   server with an on/off switch and an add/edit form, with an *Edit as JSON* view for the raw list; it is dropped on
   settings import, since a stdio entry is a command that runs. Entries hold `${VAR}` references, and no secret value
-  reaches a command line. There is no tabbed marketplace; the list below finds and installs a server. The injection is confirmed
+  reaches a command line. There is no tabbed marketplace; the list below finds, installs, updates and removes a server. The injection is confirmed
   on a real spawn for Codex, agy and Claude, and a Claude/Haiku turn chose and called an external server's tool.
   Slice A2 adds a per-project *prune* switch (off by default, dropped on settings import): Claude and claude-native
   then start with `--strict-mcp-config`, so only the servers Switchboard injected are present and the user's own,
@@ -606,7 +606,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   does not answer, a search goes to the official MCP Registry and the page says so. Every server is marked *Unverified*
   and shown as text: how it is had, stars, licence, source, the address of a remote one, and an install command when main
   can build one from a valid PyPI name. *Install* asks, then runs that command in a terminal tab, in the home folder, and
-  the list says *installed* once `uv` or `pipx` reports the package. The catalog kept in the repository is empty and not
+  the list says *installed* once `uv` or `pipx` reports the package. An *Installed* list above it updates and removes the same
+  way, and names the projects and running sessions that use a server first. The catalog kept in the repository is empty and not
   shown. Spec:
   [`specs/38-mcp-addon-catalog.md`](specs/38-mcp-addon-catalog.md).
 - **Plugins manager (#803)** — a *Plugins* group in the nav of both settings windows (and *Open Plugins* in the
