@@ -127,7 +127,7 @@ name and both commands were checked against the upstream project, and what was c
 
 | Entry | Verified on | Checked against |
 |---|---|---|
-| jcodemunch | 2026-10-27 | Package page `pypi.org/project/jcodemunch-mcp` (installs with `uv tool install` and `pipx install`); upstream `pyproject.toml` (`name`, `license = "LicenseRef-jCodeMunch-Dual-Use-1"`, `[project.scripts]` names `jcodemunch-mcp`); upstream `LICENSE` ("jCodeMunch-MCP — Dual-Use License", version 1.2: non-commercial use free, commercial use needs a paid license). |
+| jcodemunch | 2026-10-27 | Package page `pypi.org/project/jcodemunch-mcp` (installs with `uv tool install` and `pipx install`); upstream `pyproject.toml` (`name`, `license = "LicenseRef-jCodeMunch-Dual-Use-1"`, `[project.scripts]` names `jcodemunch-mcp`); upstream `LICENSE` ("jCodeMunch-MCP — Dual-Use License", version 1.2: non-commercial use free, commercial use needs a paid license). Licence read again on 2026-12-29: version 1.3, effective 2026-11-23. It restricts redistribution and the use of the name; the terms the catalog shows still hold. |
 | jdocmunch | 2026-10-27 | Package page `pypi.org/project/jdocmunch-mcp` (`uv tool install`, `pipx install`); upstream `pyproject.toml` (`license = "LicenseRef-jDocMunch-Dual-Use"`, `[project.scripts]` names `jdocmunch-mcp`); upstream `LICENSE` ("jDocMunch-MCP — Dual-Use License", same terms). |
 | jdatamunch | 2026-10-27 | Package page `pypi.org/project/jdatamunch-mcp` (`uv tool install`, `pipx install`); upstream `pyproject.toml` (`license = "LicenseRef-jDataMunch-Dual-Use"`, `[project.scripts]` names `jdatamunch-mcp`); upstream `LICENSE` ("jDataMunch-MCP — Dual-Use License", same terms). |
 
