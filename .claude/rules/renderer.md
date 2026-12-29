@@ -408,7 +408,7 @@ and why a third writer has to answer the same question before it exists.
 hidden behind it: a key that still holds what it was filled with, and that the stored blob has changed since, keeps the
 stored value (`test/settings-save-snapshot.test.js`). An edited field wins. Two limits: an object value
 (`runningInbox`, `backendDefaults`) is compared as a whole, and a global default is known only for a field filled through
-`fieldValue`.
+`fieldValue` (the tray icon sets its own, from what its controls show).
 
 ## The settings screen: grouped by subject, counted, and closed by default (#471, #472)
 

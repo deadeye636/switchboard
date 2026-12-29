@@ -17,8 +17,10 @@ const BACKEND = {
   configFields: [{ id: 'rich', label: 'Rich', type: 'toggle', default: false, description: 'Short line.' }],
 };
 
+const USAGE_BACKENDS = [BACKEND, { ...BACKEND, id: 'cli-y', label: 'CLI Y' }].map((b) => ({ ...b, usage: { read: true } }));
+
 /** The settings page over `store`, with a Save that answers what it wrote. */
-async function settingsWindow(store, projectPath) {
+async function settingsWindow(store, projectPath, backends = [BACKEND]) {
   const dom = new JSDOM(`<!DOCTYPE html><html><body><div id="settings-viewer" style="display:none;">
     <div id="settings-viewer-header"><span id="settings-viewer-title">Settings</span></div>
     <div id="settings-viewer-body"></div></div></body></html>`, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
@@ -30,7 +32,7 @@ async function settingsWindow(store, projectPath) {
     setSetting: async (key, value) => { store[key] = JSON.parse(JSON.stringify(value)); return { ok: true }; },
     getShellProfiles: async () => [], projectTagsGet: async () => [], projectTagsListAll: async () => [],
     tagDefsList: async () => ({ ok: true, tags: [] }), getAboutInfo: async () => ({}),
-    backends: { list: async () => ({ backends: [BACKEND], defaultLaunchTarget: 'cli-x' }), listResources: async () => ({ ok: true, resources: [] }) },
+    backends: { list: async () => ({ backends, defaultLaunchTarget: 'cli-x' }), listResources: async () => ({ ok: true, resources: [] }) },
     profiles: { list: async () => ({ profiles: [] }) },
   };
   window.api = new Proxy(target, { get: (t, p) => (p in t ? t[p] : (p === 'then' ? undefined : anyCall())) });
@@ -89,5 +91,71 @@ test('a project keeps what was written, added or removed meanwhile, and its own 
     const saved = await save();
     assert.deepEqual([saved.displayName, saved.planDir, saved.added, 'handoffDir' in saved], ['New', 'edited', 1, false]);
     assert.deepEqual(saved.backendDefaults, { 'cli-x': { rich: true, rules: ['a', 'b'] } });
+  } finally { window.close(); }
+});
+
+// The usage section (#982): it was filled from an empty object, so it showed defaults and a Save wrote them back.
+const USAGE = {
+  usageBackends: { 'cli-x': false, 'cli-off': false },
+  usageTray: { enabled: true, mode: 'rotate', backendId: 'cli-gone', rotateSeconds: 20, style: 'badge' },
+};
+const usageRow = (window, id) => window.document.querySelector(`.sv-usage-backend[data-backend="${id}"]`);
+const usageOf = ({ usageBackends, usageTray }) => ({ usageBackends, usageTray });
+
+test('the usage section shows what is stored, and a Save that leaves it alone keeps it', async () => {
+  const store = { global: structuredClone(USAGE) };
+  const { window, field, save } = await settingsWindow(store, undefined, USAGE_BACKENDS);
+  try {
+    assert.deepEqual([usageRow(window, 'cli-x').checked, usageRow(window, 'cli-y').checked], [false, true]);
+    assert.deepEqual([field('sv-usage-tray').checked, field('sv-usage-tray-mode').value, field('sv-usage-tray-backend').value,
+      field('sv-usage-tray-seconds').value, field('sv-usage-tray-style').value], [true, 'rotate', 'cli-gone', '20', 'badge']);
+    field('sv-terminal-font-size').value = '15';
+    assert.deepEqual(usageOf(await save()), USAGE);
+  } finally { window.close(); }
+});
+
+test('an edit in the usage section is saved, and only the edit', async () => {
+  const store = { global: structuredClone(USAGE) };
+  const { window, field, save } = await settingsWindow(store, undefined, USAGE_BACKENDS);
+  try {
+    usageRow(window, 'cli-x').checked = true;
+    usageRow(window, 'cli-y').checked = false;
+    field('sv-usage-tray-style').value = 'ring';
+    assert.deepEqual(usageOf(await save()), {
+      usageBackends: { 'cli-x': true, 'cli-y': false, 'cli-off': false },
+      usageTray: { ...USAGE.usageTray, style: 'ring' },
+    });
+  } finally { window.close(); }
+});
+
+test('a usage value written elsewhere meanwhile survives the Save, stored before, in part or not at all', async () => {
+  for (const before of [structuredClone(USAGE), { usageTray: { enabled: false } }, {}]) {
+    const store = { global: structuredClone(before) };
+    const { window, save } = await settingsWindow(store, undefined, USAGE_BACKENDS);
+    try {
+      store.global.usageBackends = { 'cli-y': false };
+      store.global.usageTray = { ...before.usageTray, enabled: true, style: 'badge' };
+      const written = structuredClone(store.global);
+      written.usageTray.backendId ||= 'cli-x'; // the one the select shows
+      assert.deepEqual(usageOf(await save()), usageOf(written), JSON.stringify(before));
+    } finally { window.close(); }
+  }
+});
+
+test('a tray backend that was never stored is the one the select shows', async () => {
+  const store = { global: { usageTray: { enabled: true } } };
+  const { window, field, save } = await settingsWindow(store, undefined, USAGE_BACKENDS);
+  try {
+    assert.equal(field('sv-usage-tray-backend').value, 'cli-x');
+    assert.deepEqual((await save()).usageTray, { enabled: true, backendId: 'cli-x' });
+  } finally { window.close(); }
+});
+
+test('typed seconds are saved where the stored ones lie outside the range', async () => {
+  const store = { global: { usageTray: { ...USAGE.usageTray, rotateSeconds: 1000 } } };
+  const { window, field, save } = await settingsWindow(store, undefined, USAGE_BACKENDS);
+  try {
+    field('sv-usage-tray-seconds').value = '600';
+    assert.equal((await save()).usageTray.rotateSeconds, 600);
   } finally { window.close(); }
 });

@@ -327,7 +327,7 @@
     // Asked over IPC rather than read from `window._backendsById`: Settings is its OWN window
     // (settings.html) and does not load backend-registry.js, so that cache is empty here. Reading it
     // would have produced no rows at all, in the one window where the rows live.
-    const usageSelection = (globalSettings && globalSettings.usageBackends) || {};
+    const usageSelection = fieldValue('usageBackends', {}) || {};
     let usageCapable = [];
     try {
       const res = await window.api.backends.list();
@@ -364,7 +364,7 @@
     // The tray icon's own settings (#113). Its backend list is the SAME `usageCapable` set the rows above
     // are built from — a tray that could name a backend the bar cannot show would be a second, invisible
     // selection, and the one promise this feature makes is that it reuses what the app already has.
-    const usageTrayStored = (globalSettings && globalSettings.usageTray) || {};
+    const usageTrayStored = fieldValue('usageTray', {}) || {};
     const usageTrayEnabledValue = usageTrayStored.enabled === true;
     const usageTrayModeValue = usageTrayStored.mode === 'rotate' ? 'rotate' : 'fixed';
     const usageTraySecondsValue = Number(usageTrayStored.rotateSeconds) > 0 ? Number(usageTrayStored.rotateSeconds) : 8;
@@ -1370,6 +1370,27 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
       });
     }
 
+    // What the tray controls show for the stored value, defaults filled in: a save that finds them so writes the value
+    // back as it was stored.
+    const usageTrayShown = isProject ? null : (filledWith.usageTray = readUsageTray());
+    function readUsageTray() {
+      const enabled = settingsViewerBody.querySelector('#sv-usage-tray');
+      const mode = settingsViewerBody.querySelector('#sv-usage-tray-mode');
+      const backend = settingsViewerBody.querySelector('#sv-usage-tray-backend');
+      const seconds = parseInt(settingsViewerBody.querySelector('#sv-usage-tray-seconds')?.value, 10);
+      const style = settingsViewerBody.querySelector('#sv-usage-tray-style');
+      return {
+        enabled: !!(enabled && enabled.checked),
+        mode: (mode && mode.value === 'rotate') ? 'rotate' : 'fixed',
+        // Kept even in rotate mode, so switching back does not lose the choice — and falling back to
+        // what was STORED rather than to null, because a select with no usable option must not be
+        // read as "the user cleared this".
+        backendId: (backend && backend.value) || usageTrayStored.backendId || null,
+        rotateSeconds: Math.max(2, Math.min(600, Number.isFinite(seconds) ? seconds : 8)),
+        style: (style && style.value === 'badge') ? 'badge' : 'ring',
+      };
+    }
+
     // Terminal tools (T-3.10) — the custom-launcher list of THIS scope. The panel owns its DOM and
     // hands the edited list back at save time (launchersPanel.read).
     const launchersRoot = settingsViewerBody.querySelector('#sv-launchers-root');
@@ -1699,30 +1720,22 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
           // are enabled right now, so writing a fresh object from them would silently drop the tick of a
           // backend the user has temporarily switched off. Turning Codex off for a day must not erase
           // the wish to see its usage when it comes back.
-          const stored = { ...((globalSettings || {}).usageBackends || {}) };
+          //
+          // A row nobody touched is left as it is stored, a missing key included (it means shown).
+          const stored = { ...usageSelection };
           settingsViewerBody.querySelectorAll('.sv-usage-backend').forEach(cb => {
-            stored[cb.dataset.backend] = !!cb.checked;
+            if (cb.checked !== (stored[cb.dataset.backend] !== false)) stored[cb.dataset.backend] = !!cb.checked;
           });
           settings.usageBackends = stored;
         }
         {
           // The tray icon (#113). One object rather than four flat keys: it is one feature with one
           // switch, and a mode that is meaningless without the backend beside it.
-          const enabled = settingsViewerBody.querySelector('#sv-usage-tray');
-          const mode = settingsViewerBody.querySelector('#sv-usage-tray-mode');
-          const backend = settingsViewerBody.querySelector('#sv-usage-tray-backend');
-          const seconds = parseInt(settingsViewerBody.querySelector('#sv-usage-tray-seconds')?.value, 10);
-          const style = settingsViewerBody.querySelector('#sv-usage-tray-style');
-          settings.usageTray = {
-            enabled: !!(enabled && enabled.checked),
-            mode: (mode && mode.value === 'rotate') ? 'rotate' : 'fixed',
-            // Kept even in rotate mode, so switching back does not lose the choice — and falling back to
-            // what was STORED rather than to null, because a select with no usable option must not be
-            // read as "the user cleared this".
-            backendId: (backend && backend.value) || usageTrayStored.backendId || null,
-            rotateSeconds: Math.max(2, Math.min(600, Number.isFinite(seconds) ? seconds : 8)),
-            style: (style && style.value === 'badge') ? 'badge' : 'ring',
-          };
+          const tray = readUsageTray();
+          // The seconds as typed: what is read from the field is clamped, so a stored 1000 and a typed 600 read the same.
+          const untouched = JSON.stringify(tray) === JSON.stringify(usageTrayShown)
+            && settingsViewerBody.querySelector('#sv-usage-tray-seconds')?.value === String(usageTraySecondsValue);
+          settings.usageTray = (untouched && current.usageTray) || tray;
         }
         settings.terminalTheme = settingsViewerBody.querySelector('#sv-terminal-theme').value || 'switchboard';
         {
@@ -1963,6 +1976,10 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
       if (!isProject) {
         const existing = (await window.api.getSetting('global')) || {};
         keepNewer(settings, existing);
+        // The welcome tour stores the switch alone. The select shows a backend then, so the save stores it: the icon would
+        // otherwise pick one of its own.
+        const trayBackend = !settings.usageTray.backendId && readUsageTray().backendId;
+        if (trayBackend) settings.usageTray = { ...settings.usageTray, backendId: trayBackend };
         // Re-base the hand-merged sub-objects on the freshly-read global so keys another
         // settings window changed since this dialog opened aren't clobbered — a rebind of
         // the non-managed nextAttention shortcut, or any future notifications key. The
