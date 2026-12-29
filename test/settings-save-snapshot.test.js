@@ -81,6 +81,27 @@ test('a value set back before the page is rebuilt after Apply is saved', async (
   } finally { window.close(); }
 });
 
+test('a second Save before the page is rebuilt keeps what the first one kept, and takes an edit made between them (#985)', async () => {
+  const key = 'project:' + PROJECT;
+  for (const [blob, projectPath, name, id, was, newer, typed] of [
+    ['global', undefined, 'terminalFontSize', 'sv-terminal-font-size', 13, 18, 15],
+    [key, PROJECT, 'planDir', 'sv-plan-dir', 'plans', 'newer', 'typed'],
+  ]) {
+    const store = { [blob]: { [name]: was } };
+    const { window, field, save } = await settingsWindow(store, projectPath);
+    try {
+      store[blob][name] = newer;
+      assert.equal((await save())[name], newer);
+      assert.equal(field(id).value, String(was), 'the page still shows the old value');
+      assert.equal((await save())[name], newer, 'the second Save');
+      field(id).value = String(typed);
+      assert.equal((await save())[name], typed);
+      field(id).value = String(was);
+      assert.equal((await save())[name], was, 'set back by hand');
+    } finally { window.close(); }
+  }
+});
+
 test('a project keeps what was written, added or removed meanwhile, and its own edits', async () => {
   const key = 'project:' + PROJECT;
   const store = { [key]: { displayName: 'Old', planDir: 'plans', backendDefaults: { 'cli-x': { rich: true, rules: ['a'] } }, handoffDir: 'hand' } };
@@ -148,6 +169,8 @@ test('a tray backend that was never stored is the one the select shows', async (
   try {
     assert.equal(field('sv-usage-tray-backend').value, 'cli-x');
     assert.deepEqual((await save()).usageTray, { enabled: true, backendId: 'cli-x' });
+    store.global.usageTray.enabled = false; // written elsewhere before the page is rebuilt (#985)
+    assert.deepEqual((await save()).usageTray, { enabled: false, backendId: 'cli-x' });
   } finally { window.close(); }
 });
 

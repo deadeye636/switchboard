@@ -1594,14 +1594,18 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
 
     // This window is a snapshot (#146): a field nobody touched here, and another writer has changed since, keeps the newer
     // value. It can stay open behind the main window for as long as an install takes (#977). `savedAs` is the blob the
-    // form stands on: what it was filled from, then what the last Save wrote (Apply rebuilds the form a moment later).
+    // form stands on: what it was filled from, then what the last Save wrote (Apply rebuilds the form a moment later). Where
+    // that Save kept a newer value the form still shows the old one, so that is what it stands on there (`kept`, #985).
     let savedAs = current;
+    let kept = {};
     function keepNewer(settings, stored) {
+      kept = {};
       const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
       // A project's blob is written whole, so a key added or taken away meanwhile counts there as well.
       for (const key of isProject ? new Set([...Object.keys(savedAs), ...Object.keys(stored)]) : Object.keys(settings)) {
         const was = savedAs[key] !== undefined || isProject ? savedAs[key] : filledWith[key];
         if (same(stored[key], was) || !same(settings[key], was)) continue;
+        kept[key] = was;
         if (stored[key] !== undefined) settings[key] = stored[key];
         else if (isProject) delete settings[key];
       }
@@ -1979,7 +1983,10 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         // The welcome tour stores the switch alone. The select shows a backend then, so the save stores it: the icon would
         // otherwise pick one of its own.
         const trayBackend = !settings.usageTray.backendId && readUsageTray().backendId;
-        if (trayBackend) settings.usageTray = { ...settings.usageTray, backendId: trayBackend };
+        if (trayBackend) {
+          if (!('usageTray' in kept)) kept.usageTray = settings.usageTray; // what the untouched form gives the next Save too
+          settings.usageTray = { ...settings.usageTray, backendId: trayBackend };
+        }
         // Re-base the hand-merged sub-objects on the freshly-read global so keys another
         // settings window changed since this dialog opened aren't clobbered — a rebind of
         // the non-managed nextAttention shortcut, or any future notifications key. The
@@ -1996,7 +2003,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
       }
 
       await window.api.setSetting(settingsKey, settings);
-      savedAs = settings;
+      savedAs = { ...settings, ...kept };
 
       // Keep the profiles store's own default in step with the single default marker: if the
       // default launch target is a user profile, it is also the default profile; otherwise no
