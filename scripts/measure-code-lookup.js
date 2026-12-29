@@ -43,20 +43,20 @@ const CONCEPTS = [
 ];
 const RULES = 'dot-claude/rules/';
 const DOCS = [
-  ['why does a fresh spawn not arm the redraw nudge', [`${RULES}main-process.md`]],
+  ['why does a fresh spawn not arm the redraw nudge', [`${RULES}main-process-terminal.md`]],
   ['how long may a review run before it is stopped', ['docs/specs/39-review-tool.md']],
   ['why is the -shm file of a WAL database not watched', [`${RULES}main-process.md`, `${RULES}backends.md`, 'docs/specs/11-performance.md']],
   ['which SSH settings are dropped when settings are imported', ['docs/specs/53-ssh-hosts.md', 'docs/settings-reference.md']],
   ['byte order mark in the CSV export of the stats page', ['docs/specs/48-stats-page.md']],
   ['when does the MCP catalog show a server as installed', ['docs/specs/38-mcp-addon-catalog.md']],
   ['how does a session get access to another project', ['docs/specs/51-cross-project-mcp.md']],
-  ['which renderer is used when two panes are visible', [`${RULES}renderer.md`, 'docs/specs/16-panes-mode.md']],
+  ['which renderer is used when two panes are visible', [`${RULES}renderer-terminal.md`, 'docs/specs/16-panes-mode.md']],
   ['how to add a new database migration', [`${RULES}db.md`]],
   ['how to run an isolated demo instance', ['docs/demo-env.md', 'docs/ai/running-and-data.md', 'docs/ai/driving-the-app.md']],
   ['how are colours of the sidebar customised', ['docs/customizing-colors.md']],
   ['what happens to a detached window when its session ends', ['docs/specs/17-detached-windows.md']],
   ['how is a handoff file named', ['docs/specs/25-handoffs.md', 'docs/handoffs-convention.md', 'docs/specs/29-agent-side-conventions.md']],
-  ['how does the app know that Codex is busy', ['docs/specs/09-multi-llm.md', 'docs/specs/05-status-hooks.md', 'docs/multi-llm.md', 'docs/backend-formats.md', 'docs/specs/49-codex-native.md', `${RULES}backends.md`]],
+  ['how does the app know that Codex is busy', ['docs/specs/09-multi-llm.md', 'docs/specs/05-status-hooks.md', 'docs/multi-llm.md', 'docs/backend-formats.md', 'docs/specs/49-codex-native.md', `${RULES}backends-modes.md`]],
   ['undo after restoring files to an earlier prompt', ['docs/specs/55-restore-files.md']],
   ['when is a session marked as marathon risk', ['docs/specs/28-session-health.md']],
   ['what does the worktree of a writing task allow', ['docs/specs/41-task-sessions.md']],

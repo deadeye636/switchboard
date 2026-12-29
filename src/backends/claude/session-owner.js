@@ -12,7 +12,7 @@
 //     does not: the terminal shows the dialog anyway on 2.1.352, and 2.1.340 exits on it as an unknown option.
 //
 // So the app asks before the launch (`app/terminal/spawn.js`) and launches with the variable once the user chose.
-// Everything here is asynchronous and bounded: it runs on the launch path (`.claude/rules/backends.md`).
+// Everything here is asynchronous and bounded: it runs on the launch path (`.claude/rules/backends-sessions.md`).
 'use strict';
 
 const fs = require('fs');

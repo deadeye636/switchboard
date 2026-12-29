@@ -3,7 +3,7 @@
 Status: **built** (#471, #472, #490; later #565, #593, #803, #761).
 Written after the fact, as a design record.
 
-The enforceable half is the *settings screen* section of [`.claude/rules/renderer.md`](../../.claude/rules/renderer.md);
+The enforceable half is the *settings screen* section of [`.claude/rules/renderer-settings.md`](../../.claude/rules/renderer-settings.md);
 that file says what to do, this one says why. What each setting means is
 [`docs/settings-reference.md`](../settings-reference.md).
 

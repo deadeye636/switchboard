@@ -208,7 +208,7 @@ document.addEventListener('visibilitychange', () => {
 // --- Gliding re-ordered projects into place (#868) ---
 // FLIP: measure every project group before morphdom, let morphdom move them (it keeps the elements, keyed by
 // id), measure again, and play a transform from the old place to the new. TRANSIENT on purpose: each animation
-// ends in ~180 ms and leaves nothing running (renderer.md, "Motion is paid for BY THE FRAME"). It also plays
+// ends in ~180 ms and leaves nothing running (renderer-sidebar.md, "Motion is paid for BY THE FRAME"). It also plays
 // for the order #867 held back, because that release is an ordinary render through finalizeSidebar.
 const PROJECT_GLIDE_MS = 180;
 

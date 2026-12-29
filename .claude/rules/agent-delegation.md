@@ -5,8 +5,10 @@ session's context for decisions, not for file dumps, test logs, or unstructured 
 
 ## The agents
 
-Subagents are leaves: Claude Code gives a subagent no Agent tool, so whatever you spawn reports back
-to you and spawns nothing itself.
+**A subagent starts no agents of its own. That is our rule, not a limit of Claude Code:** it would let one start others,
+three levels deep by default. Here whatever you spawn reports back to you, so what runs, and what it costs, is decided in
+one place. The agents of this repository have no `Agent` in their `tools`; a built-in one such as `general-purpose` has it,
+so its prompt has to say so (below).
 
 - **Main session.** Talks to the user, settles decisions, designs, plans and edits, drives the app for the
   click test.
@@ -71,6 +73,7 @@ The agent knows only its prompt. A missing line is a rule it will break.
   session has them (the documentation tools, spec 59).
 - **The shared-tree ban, verbatim:** no `git stash`, `git reset`, `git checkout --`, no branch
   switch; an older revision only through `git show <ref>:<path>`.
+- **For a built-in agent, verbatim:** start no agents of your own.
 - The expected output shape — the `output-contract` skill, or the verdict format of `test-runner` and
   `verifier`. Short, with `file:line`, no pasted source.
 

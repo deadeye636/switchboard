@@ -95,4 +95,4 @@ seeded demo layout under `C:\temp\switchboard` — see `docs/demo-env.md`.
 Enabling the toggle returns `{ devBlocked: true }` and writes nothing; attention falls back to the
 OSC-9 heuristic. To work on the hook itself:
 `SWITCHBOARD_DEV_ATTENTION_HOOK=1 npm run start:debug`. Why, and what it protects:
-`.claude/rules/main-process.md`.
+`.claude/rules/main-process-windows.md`.

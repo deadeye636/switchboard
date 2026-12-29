@@ -62,7 +62,7 @@ with each request and are checked again in the worker (`src/app/docs-folders.js`
 
 **`src/workers/flow-worker.js` is not an index worker** (#826, spec 46). It is one short-lived worker per Flow request,
 started and terminated by `src/app/session-flow.js` (terminating it IS the cancel), and it loads the backend registry and
-nothing else: no database, no Electron, no log. Its rules are `.claude/rules/backends.md` ("The session flow is a hook
+nothing else: no database, no Electron, no log. Its rules are `.claude/rules/backends-sessions.md` ("The session flow is a hook
 PAIR") and spec 46, not this file.
 
 `worktree-dirs.js` is the odd one and says so in its own header: it reads the FILESYSTEM, not the

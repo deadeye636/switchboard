@@ -22,8 +22,9 @@ You advise on how Switchboard reads, parses and tracks the state of each support
 - **Stored semantics:** append-only migrations in `src/db/migrations.js` and the
   `PARSER_SCHEMA_VERSION` bump rule (`.claude/rules/db.md`).
 
-The reference is `docs/backend-formats.md`; the boundaries are `.claude/rules/backends.md` and, for
-the pipe-driven backends, `.claude/rules/backends-native.md`.
+The reference is `docs/backend-formats.md`; the boundaries are `.claude/rules/backends.md`,
+`.claude/rules/backends-sessions.md` (what a parser reports), `.claude/rules/backends-hermes.md` and, for the pipe-driven
+backends, `.claude/rules/backends-native.md`.
 
 ## Rules
 

@@ -466,7 +466,7 @@ the command that ended its predecessor, and fixing that needs one question answe
 this row still nothing but the command it opened with? The reader answered it from Claude's transcript
 markup; the renderer answered it again, with its own regex over the same markup.
 
-Two copies of a derivation is a named trap in `.claude/rules/renderer.md`, so the obvious repair was one
+Two copies of a derivation is a named trap in `.claude/rules/renderer-sidebar.md`, so the obvious repair was one
 copy in `src/shared/` — and that made it worse rather than better: one CLI's transcript grammar now loaded
 in both processes, in the directory whose whole reason is code that must compute identically on both sides.
 `test/backend-integrations.test.js` hunts backend IDs and found none; `test/backend-path-neutrality.test.js`
@@ -648,7 +648,7 @@ Two things to take from it:
   `settings-adv` in the app is for. It did not, and could not.
 - **The cost of a rule is where it gets re-broken.** #472 removed exactly this cost; #490 restored it
   through a control that had never heard of it. The guard is now a condition in the code
-  (`dataset.loaded === '1'`) and a sentence in `.claude/rules/renderer.md` that describes the BEHAVIOUR
+  (`dataset.loaded === '1'`) and a sentence in `.claude/rules/renderer-settings.md` that describes the BEHAVIOUR
   rather than the intention — the previous wording said the search opens "one" disclosure, which is what
   the author meant and not what the loop does.
 
@@ -932,7 +932,7 @@ Six objects and four numbers per entry accounted for essentially all of the grow
 Finding that our own clears drove the growth made the fix look obvious: stop clearing. It was wrong twice
 over, and both were caught before shipping — the first by a rule file, the second by a reviewer.
 
-`.claude/rules/renderer.md` records #320 as the previous attempt to relax exactly this protection after a
+`.claude/rules/renderer-terminal.md` records #320 as the previous attempt to relax exactly this protection after a
 bench measurement, disproved by daily use within hours. That is why the clear became conditional rather
 than absent: a merge rewrites texture coordinates under every other terminal, and only then does the
 shared atlas have to be wiped.

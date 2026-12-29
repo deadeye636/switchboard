@@ -234,7 +234,7 @@ function sendOp(state, op) {
 }
 
 // How many shells and agents a session runs in the background (#691), for the sidebar. Always to the MAIN
-// window: the sidebar lives there whichever window renders the session (main-process.md, the routing table).
+// window: the sidebar lives there whichever window renders the session (main-process-windows.md, the routing table).
 function announceBackground(state) {
   const found = findSession(state.tag);
   const w = ctx.getMainWindow ? ctx.getMainWindow() : null;

@@ -8,7 +8,7 @@ characters of a message until about 8,000 were collected, agy kept the title and
 index cut everything at 32,768 characters. On one real store 245 of 331 main sessions were longer than 8,000 characters,
 and on an earlier real index 225 of 286 Claude sessions were at the limit.
 
-The operating rules are in `.claude/rules/db.md` ("The search index", "A scan's writes") and `.claude/rules/backends.md` ("The session's
+The operating rules are in `.claude/rules/db.md` ("The search index", "A scan's writes") and `.claude/rules/backends-sessions.md` ("The session's
 text per turn"). This file says why it is built like that, what it costs and what it does not do.
 
 ## What is indexed

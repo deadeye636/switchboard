@@ -228,7 +228,7 @@ function stagePromptForSession(sessionId, text) {
   // Deliver FIRST and paint once. The ordinary case for a session that is ready is that the item goes
   // straight out, and repainting before the delivery meant two full sidebar renders back to back for one
   // gesture — the first drawing a chip that the second immediately took away again. `refreshSidebar` is
-  // the whole tree, so the redundant one is not free (`.claude/rules/renderer.md`).
+  // the whole tree, so the redundant one is not free (`.claude/rules/renderer-sidebar.md`).
   if (!deliverStagedPrompts()) refreshStagedPromptViews();
   return true;
 }

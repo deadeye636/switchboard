@@ -958,7 +958,7 @@ before morphdom (`beginProjectGlide`, `src/renderer/shell/sidebar-sort.js`), and
 `translateY` from the old place to the new one (FLIP; morphdom keeps the elements, keyed by id). The decision is
 `shouldGlideProjects` in `src/renderer/lib/project-sort.js`: Activity sort only, order actually changed (an added
 or removed project alone is not a re-order), not under `prefers-reduced-motion`, not in a hidden window. Each
-animation ends by itself, so nothing keeps running (`.claude/rules/renderer.md`, "Motion is paid for BY THE
+animation ends by itself, so nothing keeps running (`.claude/rules/renderer-sidebar.md`, "Motion is paid for BY THE
 FRAME"). The release of a held order (#867) is an ordinary render, so it glides too. Guarded by
 `test/sidebar-project-glide-vm.test.js`.
 

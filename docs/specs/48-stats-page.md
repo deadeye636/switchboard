@@ -253,7 +253,7 @@ Rhythm (collapsible): year heatmap  |  weekday x hour grid
 - **Responsive grid (V9).** The page is a CSS grid that fills the view: key figures `auto-fit` wrap, the chart spans the
   row, the tables and Rhythm take two columns when wide enough and stack when not. No fixed max width. The scroll
   container is the existing Stats body; the filter bar is `position: sticky` inside it, which also holds when the
-  view is hosted in a pane (`stats` is a singleton pane kind, `.claude/rules/renderer.md`).
+  view is hosted in a pane (`stats` is a singleton pane kind, `.claude/rules/renderer-views.md`).
 - **Reuse existing styling (reflex 8).** The filter controls, tabs, tables and the export menu reuse existing classes
   (the pill and button classes the old filter bar and the Backends panel use); no bare `<button>` or `<select>`.
 - **Empty states.** The filter bar is always drawn, even when the result is empty: a filter that vanishes with its own

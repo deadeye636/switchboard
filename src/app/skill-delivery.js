@@ -27,7 +27,7 @@ const { isAtOrInside } = require('./path-containment');
 /**
  * Is the skill file under one of the directories the resolver named? Asked BOTH ways and either answer
  * counts: the file was joined onto the listed directory by the backend's expander, so the lexical answer
- * is the namespace the listing speaks (backends.md, #544), and a skill folder that is a junction to
+ * is the namespace the listing speaks (backends-resources.md, #544), and a skill folder that is a junction to
  * somewhere else is under it lexically while its real path is not. The real-path half covers a listing
  * spelled through a link. This is a MATCH, not a guard — nothing is read or written on its answer.
  */

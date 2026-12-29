@@ -8,6 +8,13 @@ paths:
 
 # Main process, ctx, IPC
 
+Two narrower files are loaded by their own paths:
+
+| Before you change | Read as well |
+|---|---|
+| a terminal's spawn, resize or reattach, a plain terminal | `.claude/rules/main-process-terminal.md` |
+| which window a message goes to, detached windows, the attention hook | `.claude/rules/main-process-windows.md` |
+
 ## `src/main.js` is a composition root
 
 a couple of thousand lines, down from 5011 — the split is done (#213), #227 moved nine more handlers out. What is
@@ -67,7 +74,7 @@ moving them buys churn).
 - `instruction-files.js` — the instruction, memory and settings files of one scope, and work files; spec 44
 - `lifecycle.js` — boot, the single-instance lock and the ordered teardown
 - `line-diff.js` — two texts as a unified diff, without version control; spec 57
-- `live-owners.js` — whether something OUTSIDE Switchboard runs a session (#172; `.claude/rules/backends.md`)
+- `live-owners.js` — whether something OUTSIDE Switchboard runs a session (#172; `.claude/rules/backends-sessions.md`)
 - `live-sessions.js` — what main knows about a running session the index has never seen (#461)
 - `mcp-inject.js` — the per-spawn MCP injection; specs 34, 36
 - `mcp-packages.js` — installing, updating and removing an MCP server in a terminal tab, what uv, pipx and npm hold and who uses it; spec 38
@@ -129,24 +136,6 @@ moving them buys churn).
 - `windows.js` — the main and settings windows, the close guard, zoom (#34)
 - `terminal/` — `spawn.js` (open-terminal, `resume-launch-preview`), `io.js` (input, resize, redraw, flow control), `session-identity.js` (whose exit a late exit is, #854), `stop-session.js`, `images.js`, and the PTY's pure logic: list the folder.
 
-**A plain terminal WRAPS nothing, and says what it is instead (#588).** It used to install a `claude`
-shim 300 ms after the spawn — a shell function, a PowerShell function or a doskey macro — that printed
-"use the + button" and refused. The text was never the problem; the wrapper was. `export -f` carried it
-into every child process, so a script that shelled out to the CLI got the refusal; a custom launcher's
-command is typed into that same shell at 600 ms and was refused by the app that typed it; `ENV` and
-`BASH_ENV` were set to the wrapper TEXT while both name a file to source, so they defined nothing and
-leaked two junk values into every child; and it had to be spelled per shell syntax, where "bash-like"
-meant anything that was not pwsh or cmd — fish and nushell were handed bash. It also named a backend
-binary in `src/app/**`, which is reflex 5.
-
-What replaced it is one dim line in the session's own buffer, through the same path as the startup hint
-and the resume notice, naming no backend. Two things about it are not obvious and are measured, not
-chosen: it **waits for the shell to stop drawing** (a Git Bash login shell under ConPTY sends its
-mode-set at 267 ms and its `ESC[2J` at 268 ms, so a notice written at open and a notice written on the
-first byte were both wiped one millisecond later), and a **launcher terminal does not get it** — that
-terminal was opened to run one command the user saved, and telling them it is unmonitored answers a
-question they did not ask. A shell that prints nothing never shows it either; the silence notice covers
-that case and says something more useful.
 **The directory is the truth** — this enumeration has now silently missed modules twice, most recently
 five at once including `convention-dirs.js`, which CLAUDE.md reflex 12 sends you here to find. It is
 kept complete rather than cut down to the pointer, because the alternative was tried and the pointer is
@@ -207,7 +196,7 @@ process and offers to stop it. Do not put the group back.
 `stopForeignPid` beside the rest is the one thing here that kills a process the app did not start
 (#607) — same primitive, deliberately different bookkeeping: it never enters `pendingPids`, because a
 foreign pid in the set the quit waits on would hold the teardown open for a process the app has no claim
-to. `.claude/rules/backends.md` has which process it may be, and why it is the leaf and not the daemon.
+to. `.claude/rules/backends-sessions.md` has which process it may be, and why it is the leaf and not the daemon.
 
 And a hard deadline inside `awaitAllStopped`, because everything it waits on belongs to someone else: a
 `taskkill` that never calls back would otherwise leave the promise pending forever. **An app that will
@@ -307,127 +296,6 @@ not a terminal.
 Not swept, and deliberately: `src/app/vcs.js` and `src/main.js` run `git` with the same open pipe. `git
 status`, `diff` and `worktree remove` do not read standard input, and nobody has watched one hang — a
 sweep on suspicion would have touched half the file for nothing.
-
-## A FRESH spawn does not arm the redraw nudge (#560)
-
-`src/app/terminal/io.js` follows a resize with a `cols+1` / `cols` wiggle when the session carries
-`firstResize: true`. `src/app/terminal/spawn.js` sets that flag on the **reattach** path and NOT on a
-fresh spawn, and the asymmetry is the point rather than an oversight somebody forgot to tidy.
-
-The nudge exists to make a TUI that has been drawing all along repaint into a terminal that was just
-re-mounted. A CLI that started three milliseconds ago has drawn nothing to repaint. What the nudge does
-there is hand it two more geometry changes inside its first 150 ms — the PTY spawns at 120x30,
-`syncPtySize` pushes the real size, then the wiggle adds two more. Three geometry changes while the CLI
-is drawing its first frame.
-
-That is not free, because **Claude Code counts a fullscreen session as started only once it has drawn a
-frame and survived** — and after two failed starts it moves that machine to its classic renderer,
-silently, until the CLI is updated or the user runs `/tui fullscreen`. `.claude/rules/renderer.md` has
-the consequence from the other end: the conversation leaves the alternate screen, and PageUp/PageDown
-change meaning under the user (#558). This app was one of the things causing those failed starts.
-
-`test/spawn-first-resize.test.js` pins it, as a SOURCE check — `node-pty` is required at module load, so
-there is no seam a test can reach a fresh spawn through. It exists for the regression that will actually
-happen: someone restores the symmetry between the two branches because it looks like a bug.
-
-The other half of #560 — four CLIs plus a cold scan starving the first frame, measured at 10-13 s to the
-alternate screen — was **#567**, closed since. Do not re-derive it here; `docs/specs/11-performance.md`
-and the issue's closing comments carry the measurements, including that the 18.5 s figure was a first-ever
-launch and a gated second launch costs a fraction of it (#589). The half that landed: the cold scan's database apply used to take the main
-thread in one 0.8-2.2 s bite. The worker now streams a folder at a time and main writes it in steps, one per
-event-loop turn, a large folder over several (`src/index/steps.js`, #951). What that block did not account for turned out to be first-launch cost; the folder
-gate of #589 is what an ordinary launch pays instead. **The apply yields now, so a
-`get-projects` taken mid-scan can see some folders, or part of one, rebuilt and others not** — a torn read, self-corrected
-by the final `projects-changed`, and the deliberate price of not blocking main.
-
-## The alternate-screen flag CARRIES a tail, and the reattach fails toward not injecting (#561)
-
-`spawn.js` decides which screen buffer a CLI is on by searching the raw PTY chunks. ConPTY cuts its
-reads wherever it likes, so an eight-byte sequence split across two of them matched neither half and the
-transition was never seen — the flag then kept whatever it last said for the life of the session.
-`scanAltScreen` therefore takes the previous chunk's tail (`session._altScreenCarry`, one byte less than
-the longest sequence) and scans `carry + chunk`. Two properties are load-bearing and easy to undo: the
-LAST match in the scan wins (the predecessor applied "on" then "off" unconditionally), and a match whose
-final byte lies inside the carry is skipped, because it was already answered when that chunk arrived.
-
-**It is still a substring search, not a parser.** A private-mode set spelled some other way, or bytes
-arriving in an order this search does not expect, stays invisible. xterm runs the only real parser, and
-#561's second option — have the renderer report the buffer type it has — is what would use it.
-
-**The reattach injection stays, and it is now second-guessed.** It exists for the transition that has
-scrolled out of the replay buffer, which trims from the front; where the buffer still carries a
-transition, `altScreenFromReplay` reads it and a replay that ends in the NORMAL buffer suppresses the
-injection. Forcing the alternate screen on a session that has left it is the worse failure of the two.
-**And the scrolled-out case is MEASURED, so the line stays on evidence rather than on caution.** A live
-Claude session on the alternate screen, reattached repeatedly while its output grew, replay captured each
-time: the enter sequence sat at byte 1862 through 5 296 bytes, 77 671, 149 715 and 221 759 — then at
-261 984, against a `MAX_BUFFER_SIZE` of 262 144, it was gone. The offset never moved until it vanished,
-which is the front-trim doing exactly what `output-buffer.js` describes. Past that point the injection is
-the only thing putting xterm where the CLI is. The first reading of this said the injection was
-redundant, and it was taken on a 12 KB replay — a sample far too young to say anything about a 256 KB
-buffer.
-
-## What routes per session, and what stays in main (#2, #393, #395)
-
-A session can live in a window of its own. `app/detach.js` owns the map and answers
-`windowForSession(id)`. What follows the session:
-
-| Routed to the window that renders the session | Why |
-|---|---|
-| `terminal-data` | the bytes belong to the terminal showing them |
-| `mcp-open-diff` / `mcp-open-file` / `mcp-diff-expired` (to the window that shows it, #912) / `mcp-close-tab` / `mcp-close-all-diffs` (#393) | a review opens where the user is looking and is answered in the terminal underneath it |
-| `timeline-signal` (#395) | that window's own timeline and status — **record-only by contract** |
-| `agent-event` (#568) | a runtime-driven session's ops are its conversation — the same bytes-belong-to-the-view reason as `terminal-data` |
-
-Everything else — `cli-busy-state`, `terminal-notification`, `attention-signal`, `session-forked`,
-`process-exited` for the sidebar's copy, `agent-background` (#691, the sidebar's count of a session's
-background tasks) — goes to the **main window**, because that is where the
-sidebar, the attention inbox and the badges live. Route those too and the badges stop appearing for
-exactly the session the user pushed onto the other monitor.
-
-**The one-inbox rule has three layers, and only two are structural.** `timeline-signal`'s handler
-(`recordAttentionSignal`) has no path to the attention sets, the chime or the notification, so what
-arrives there *cannot* raise — that holds whoever calls it. `raisesAttention` (#390) gates the four
-OS-facing surfaces on top. What is **convention** is the third: that the raising channels above are
-addressed to `getMainWindow()` at their producers. Nothing enforces it. Parameterising one of those
-sends is a change to this rule, not a refactor.
-
-**Routing a review costs an obligation (#393).** A diff can now live in a window whose ordinary
-lifecycle ends while the CLI's `tools/call` is still open, so each pending diff records the window its
-view was **sent** to — deliberately not "the window that renders the session", because the view does not
-follow a session that moves. `detach.js`'s `closed` handler calls `rejectPendingDiffsForWindow` **first**,
-before the session handover the CLI would otherwise wait through; `did-start-navigation` does the same
-for a reload; and `hasPendingDiffsForWindow` stops the auto-close from taking a window down under an
-open review (grid mode reports no views, so nothing else would notice one).
-
-The corollary bites in the renderer: **nothing may mount a session that is detached**, and there are
-more mount paths than `openSession` (`attachRunningSession`, the grid's auto-open). Two xterms on one
-PTY echo every keystroke twice and fight over the size — the failure is loud but its cause is not.
-
-**A window owns a SET of sessions (#316).** The map is keyed by session, so several keys may point at
-one window, and `move-session-to-window` moves one in any direction — main → detached, detached → main,
-detached → detached. Four things follow, and `docs/specs/17-detached-windows.md` §2b is the long form:
-
-- The order inside that handler is load-bearing: **release, re-register, adopt.** The giving window is
-  told to let go first, or two renderers hold one PTY for an IPC round trip; the re-registration sits
-  in the middle because `windowForSession` decides where the replay the target is about to ask for goes.
-- `session-detached` / `session-reattached` are addressed to a **specific window**, not always main.
-- `session-reattached` carries a `running` flag from `activeSessions`. The renderer must not answer
-  that question itself — its `activePtyIds` is a poll that backs off to 30 s in an idle window, and
-  adopting a dead session resumes its CLI.
-- …and a `busy` flag beside it (#395). A session that is busy and *stays* busy sends no new edge, so a
-  window taking one mid-turn would draw a visibly working session as idle until the turn happened to
-  end. The renderer applies it through `setActivity`, never the record half: that file runs in the main
-  window too, and the carried flag comes from the title-spinner latch the ready-guard exists to
-  disbelieve (#252).
-- **`reattach-session` no longer exists.** It was `move-session-to-window(id, 'main')` with a window
-  destroy hard-coded, which is wrong for a window holding more than one session.
-- **A move does NOT require a live process, and do not put that guard back (#332).** It was there, it
-  predated #319, and by the time it was removed it stranded a dormant session in a window it shared —
-  the only exit was closing the window, which handed back the live sessions too. The rule it protected
-  ("a window change never resumes a CLI") belongs where the mount happens: the renderer gates on it in
-  three places from the `running` flag above. Which window can *show* a dormant session is a renderer
-  question too — `docs/specs/17-detached-windows.md` §2b has the three answers.
 
 ## Where an IPC handler goes
 
@@ -581,30 +449,3 @@ Two things that audit is worth carrying:
 - **A module's DEFAULT counts too.** Claude's root is injected by main.js and was correct in the app —
   but the module's own default was the real home, so anything reading before that injection got the
   real one and looked isolated. That is what made the first pass of the audit itself misreport.
-
-## The attention hook stays quiet for a session driven over a pipe (#659)
-
-The hooks in the CLI's global settings fire in a piped child too, and that session already reports busy and
-ready from its own stream (`agent-rpc.js` → `deliverBindSignal`). `hooks.js` therefore drops the attention
-delivery for a session whose active entry carries `transport` and keeps the transcript refresh beside it.
-Keyed on `sess.transport`, never on a backend id. Spec 05 has the reasoning.
-
-## The attention hook is OFF in a dev build (#219)
-
-`~/.claude/settings.json` is a shared, CLI-owned file, and `src/app/hooks.js` writes an HTTP entry
-into it. A dev run is force-killed by `npm run stop:dev` (no `before-quit`), so a written hook would
-be left behind on a dead port — and because the sentinel carries no instance marker, a dev
-enable/quit also strips the **installed** app's live hook. So an **unpackaged** build makes the whole
-write/strip path a no-op: enabling returns `{ devBlocked: true }` and writes nothing, disabling
-strips nothing, attention falls back to the OSC-9 heuristic.
-
-To work on the hook itself: `SWITCHBOARD_DEV_ATTENTION_HOOK=1 npm run start:debug`.
-`test/hook-ingest.test.js` pins both states.
-
-**And `{ devBlocked: true }` is now SHOWN, on both surfaces that can set the toggle (#146).** The handler
-returned it from the day it was written, with a comment saying the renderer could note why the toggle did
-not take effect — and for as long as that comment stood, nobody did: the settings screen discarded the
-answer, so the switch read as on with no hook behind it, which is the one failure a hook-based feature
-must not have silently. The welcome tour says it inline; the settings screen says it in a dialog, because
-Save closes that panel and Apply rebuilds it 600 ms later, so anything written into its DOM is gone before
-it can be read. A refused write (`{ ok: false, error }`) takes the same path.

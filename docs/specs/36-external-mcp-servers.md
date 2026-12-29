@@ -392,7 +392,7 @@ backend, what it does and shows a declining backend as "not applied".
 
 ### Surface
 
-Reuses slice B's styling and the settings screen's rules (`renderer.md`): the switch sits in the existing "MCP
+Reuses slice B's styling and the settings screen's rules (`renderer-settings.md`): the switch sits in the existing "MCP
 servers" category, is stored by the window's own Save (the window is a snapshot, #146), and takes effect on the next
 session. The per-backend lines come from the `backends-list` payload's capability answers (state and note), so the
 renderer holds no backend name and no mechanism text.

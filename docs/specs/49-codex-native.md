@@ -249,7 +249,7 @@ the sentence). An MCP tool's question and a `writeStdin` approval did not come u
 ## The seam in agent-rpc (neutral, first, on its own)
 
 Everything here is added to `src/app/agent-rpc.js` and read there before any backend declares it
-(`.claude/rules/backends.md`, "A runtime-driven backend keeps its translator and nothing the core already has";
+(`.claude/rules/backends-modes.md`, "A runtime-driven backend keeps its translator and nothing the core already has";
 `test/runtime-backends.test.js` fails an `rpc` key the core does not read). Every addition is optional, and a half that
 declares none of it behaves byte for byte as before.
 

@@ -10,7 +10,7 @@ projects. `README.md` has the user-facing feature list.
 
 ## Read this first
 
-Before you touch an area, read its path-scoped rule file:
+Before you touch an area, read its path-scoped rule file. A large area has more than one: the file named here opens with a table of the narrower ones.
 
 | You are about to touch | Read first |
 |---|---|
@@ -26,7 +26,7 @@ Before you touch an area, read its path-scoped rule file:
 | handoffs / plans | `docs/specs/25-handoffs.md` + `docs/specs/20-plans.md` + `docs/specs/29-agent-side-conventions.md` |
 | settings / welcome tour / session health | `docs/specs/26-settings-screen.md`, `27-welcome-tour.md`, `28-session-health.md` |
 | document cards in the conversation view | `docs/specs/33-document-preview.md` |
-| the session flow (Flow tab, its readers, the exports) | `docs/specs/46-session-flow.md` + the session-flow section of `.claude/rules/backends.md` |
+| the session flow (Flow tab, its readers, the exports) | `docs/specs/46-session-flow.md` + the session-flow section of `.claude/rules/backends-sessions.md` |
 | a feature with its own spec (MCP server, review, plugins, tasks, sidebar, instructions, idle maintenance, …) | its row in `docs/specs/README.md` |
 | driving the app / performance | `docs/ai/driving-the-app.md` + `docs/ai/lessons.md` |
 | running, data isolation, release | `docs/ai/running-and-data.md` + `docs/ai/release.md` |

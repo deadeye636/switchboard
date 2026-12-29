@@ -855,7 +855,7 @@ The only backend whose history is **not** in files — the reason the discovery 
      (`taskkill /T`) of one CLI stops it for ALL clients — the others respawn it on their next turn at up to
      ~18 s. A pty close or a graceful `/exit` leaves it running. Switchboard's Stop is a pty close; the quit's
      escalation for a process that outlived it ends only that process for a backend declaring
-     `sharedDescendants` and spawned in argv mode (see `.claude/rules/backends.md`). **Measured (0.23.1, isolated
+     `sharedDescendants` and spawned in argv mode (see `.claude/rules/backends-hermes.md`). **Measured (0.23.1, isolated
      home, argv mode, `taskkill /PID <launcher> /F` without `/T`):** the tree is `hermes.exe` (the pty's pid) →
      the venv's `python.exe` → the CLI's own `python.exe` → a short-lived `python -I -c` stub → `python -m
      hermes_cli.main gateway run` → `conhost`. Ending the launcher alone also ended the two python processes of
@@ -1588,7 +1588,7 @@ what a level the model does not list does (the last bullet but one); everything 
   and fork) continued on both versions for this account: the `-p` stop 2.1.341 announced is rolling out and was not
   active. A start that `-p` refuses arrives as a `result` with `is_error`, the CLI's sentences in `errors` and a
   `startup_failure_reason` (measured with an unknown session id: `resume_target_not_found`), which claude-native
-  already shows as an error notice. Switchboard asks before such a launch (`resumeAccount`, `.claude/rules/backends.md`).
+  already shows as an error notice. Switchboard asks before such a launch (`resumeAccount`, `.claude/rules/backends-sessions.md`).
 - **Claude: an untrusted `--add-dir` (#935, measured on 2.1.352 with `claude-haiku-4-5`, a trusted project and a
   fresh extra folder).** Interactive Claude, new session and `--resume` alike, stops before anything else at "Adding a
   new directory: <dir> … This session hasn't worked here before. Is this a directory you created or one you trust? …
@@ -1597,7 +1597,7 @@ what a level the model does not list does (the last bullet but one); everything 
   #627). No variable or flag answers it (the binary has none that does; `CLAUDE_CODE_IGNORE_PERSISTED_TRUST` works the
   other way). `claude -p` with claude-native's argv does not ask: the `init` line lists the folder under
   `additional_directories` and the turn read a file in it. Switchboard therefore reports such a terminal session as
-  waiting for the user (`startupPrompt`, `.claude/rules/backends.md`) and trusts nothing. Not measured, and inferred
+  waiting for the user (`startupPrompt`, `.claude/rules/backends-sessions.md`) and trusts nothing. Not measured, and inferred
   from the trust rule only: an extra folder that is its own git repository inside a trusted parent (the rule asks its
   repository root, not the parent), a folder named in the settings' `permissions.additionalDirectories`, and every
   platform but Windows, where the app therefore reports nothing.

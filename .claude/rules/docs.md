@@ -52,6 +52,12 @@ both enumerations that list them, and spec 09 called #211 open in one paragraph 
 So **do not write the number** — name the list, the test or the directory that holds the answer. If
 you must write one, write what you compared it against.
 
+## A rule file stays under 40,000 characters
+
+Claude Code cuts a longer one that loads by its `paths:` on a model with a 200K window (#965). `test/rule-files.test.js` fails
+above that. Do not shorten the text to fit: move whole sections, unchanged, into a file with narrower `paths:`, name it in the
+table at the top of the area's file, and repoint what refers to the moved section.
+
 ## Language & privacy
 
 - All docs, code comments and user-facing UI text are **English**. Commit messages too. The one recorded

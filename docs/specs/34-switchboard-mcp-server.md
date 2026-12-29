@@ -266,7 +266,7 @@ What landed, by module:
 
 - `src/app/mcp-inject.js` — the core that composes rows and calls a backend's hook (T2), wired into the spawn
   path in `src/app/terminal/spawn.js` (T4). The descriptor quartet and the `mcpInject` capability row are
-  described in `.claude/rules/backends.md`; every backend answers it.
+  described in `.claude/rules/backends-modes.md`; every backend answers it.
 - `src/servers/mcp-bridge.js` — request handling split from the WebSocket write, registry shared by both
   transports (T5); the group table holds Claude's five tools and the new `diff` group (T7).
 - `src/servers/mcp-http.js` — the app-wide listener and `registerSession` (T6). It replies as a JSON body or

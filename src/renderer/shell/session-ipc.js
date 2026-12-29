@@ -135,7 +135,7 @@ function rekeyStatusState(oldId, newId) {
 // Move every piece of renderer state a session is keyed by onto its new id.
 //
 // Split out of the `session-forked` handler because that event reaches the MAIN window only — by
-// design, since the sidebar and the badges live there (see `.claude/rules/main-process.md`). A
+// design, since the sidebar and the badges live there (see `.claude/rules/main-process-windows.md`). A
 // detached window learns about the move through `detached-session-rekeyed` instead, and used to do
 // nothing with it beyond its own title: its `openSessions` and `sessionMap` stayed on the id the CLI
 // had retired, so terminal output arriving under the new id found no entry and went nowhere (#348).
