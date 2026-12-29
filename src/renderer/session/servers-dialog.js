@@ -17,7 +17,7 @@
 // The state is read again after every action and while a server is still connecting — the runtime pushes no
 // change on its own — and a sign-in is followed until the server has one, then reconnected (owner decision O3).
 //
-// Free globals read at call time: trapControlDialogFocus, controlDialogId (dialogs/control-dialogs.js), window.showControlToast.
+// Free globals read at call time: trapControlDialogFocus, dialogOfKey, controlDialogId (dialogs/control-dialogs.js), window.showControlToast.
 // Callers: `openSessionServers`, which the conversation view's `/mcp` and the session sidebar's server rows share (#822).
 
 // How often the list is read again while something is expected to move, and for how long a sign-in in the
@@ -463,8 +463,7 @@ function showServersDialog({ list, load, act, reload: reloadServers, openUrl, on
   function onKey(event) {
     if (closed) return;
     // Only while this dialog is the top one: a dialog opened over it keeps its own keys.
-    const overlays = document.querySelectorAll('.control-dialog-overlay');
-    if (overlays[overlays.length - 1] !== overlay) return;
+    if (dialogOfKey(event) !== overlay) return;
     if (event.key === 'Tab') {
       const stops = tabStops();
       const at = stops.indexOf(document.activeElement);

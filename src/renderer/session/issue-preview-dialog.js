@@ -8,7 +8,7 @@
 // keys scroll. × stands first and "Open as tab" last: the Tab trap cycles between a dialog's first and last button, and
 // the links of the text lie between them.
 //
-// Free globals read at call time: trapControlDialogFocus, controlDialogId (dialogs/control-dialogs.js), escapeHtml
+// Free globals read at call time: trapControlDialogFocus, dialogOfKey, controlDialogId (dialogs/control-dialogs.js), escapeHtml
 // (lib/utils.js), foreignMarkdownHtml (views/viewer-panel.js).
 
 /**
@@ -55,8 +55,7 @@ async function showIssuePreviewDialog({ title, load, openTab, onClose }) {
   function onKey(event) {
     if (event.key !== 'Escape') return;
     // Only the topmost dialog answers the keyboard, as in control-dialogs.js.
-    const overlays = document.querySelectorAll('.control-dialog-overlay');
-    if (overlays[overlays.length - 1] !== overlay) return;
+    if (dialogOfKey(event) !== overlay) return;
     event.preventDefault();
     close(onClose, true);
   }

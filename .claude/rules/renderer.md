@@ -345,6 +345,10 @@ dialog is open, and `aria-modal` is how it knows one; without it the next Enter 
 It also keeps the focus (#978): `trapControlDialogFocus(overlay, dialog)` once it is on the page, and the release that answers after
 `overlay.remove()`, on every way out. `test/dialog-modal-markup.test.js` finds every `overlay` hung on the page and checks both.
 
+**A key has one owner (#979).** A dialog's listener on the document asks `dialogOfKey(e) !== overlay` first, or it answers the Escape
+meant for a confirm on top; a view behind asks `dialogOfKey(e)` before it takes an Escape, or it closes with the dialog. Enter for the main
+action is `isMainEnter(e)`: on a button Enter presses that button, Cancel too. `test/dialog-keys.test.js` checks the dialogs, not the views.
+
 **A dialog that holds work must not be dismissible by accident.** A stray backdrop click or a
 reflexive Escape closes a `showControlDialog` — fine for a question, wrong for anything holding
 something the user cannot get back (a handoff packet an agent spent tokens writing). Pass

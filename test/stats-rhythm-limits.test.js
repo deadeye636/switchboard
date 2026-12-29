@@ -10,6 +10,7 @@ const { JSDOM } = require('jsdom');
 const stats = require('../src/app/stats');
 
 const FILE = path.join(__dirname, '..', 'src', 'renderer', 'views', 'stats-view.js');
+const DIALOGS_FILE = path.join(__dirname, '..', 'src', 'renderer', 'dialogs', 'control-dialogs.js');
 const CHART_FILE = path.join(__dirname, '..', 'src', 'renderer', 'views', 'stats-chart.js');
 const HTML = '<!DOCTYPE html><html><body><div id="stats-viewer-body"></div></body></html>';
 
@@ -21,6 +22,8 @@ function setup(api, cardsOf) {
   window.backendIconKnownColour = () => null;
   if (cardsOf) window.getUsageLimitCards = cardsOf;
   vm.runInContext(fs.readFileSync(CHART_FILE, 'utf8'), dom.getInternalVMContext(), { filename: CHART_FILE });
+  // Whose key an Escape is (#979): the popovers ask it.
+  vm.runInContext(fs.readFileSync(DIALOGS_FILE, 'utf8'), dom.getInternalVMContext(), { filename: DIALOGS_FILE });
   vm.runInContext(fs.readFileSync(FILE, 'utf8'), dom.getInternalVMContext(), { filename: FILE });
   return window;
 }
@@ -190,6 +193,13 @@ test('the strip: a chip with the tightest window and the plain tooltip; it opens
   assert.ok(doc.querySelector('.stats-limits-pop .usage-card'), 'the detail uses the existing usage cards');
   assert.equal(doc.querySelectorAll('.stats-limits-pop .usage-card').length, 2);
   assert.equal(chips[0].getAttribute('aria-expanded'), 'true');
+  const dialog = doc.createElement('div');
+  doc.body.append(dialog);
+  const releaseFocus = w.trapControlDialogFocus(dialog, dialog);
+  doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.ok(doc.querySelector('.stats-limits-pop'), 'an Escape pressed in a dialog over the page is the dialog\'s');
+  dialog.remove();
+  releaseFocus();
   doc.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.equal(doc.querySelector('.stats-limits-pop'), null);
   assert.equal(chips[0].getAttribute('aria-expanded'), 'false');

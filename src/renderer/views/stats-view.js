@@ -559,6 +559,7 @@ function openExportMenu(wrap, button) {
   const options = [...el.querySelectorAll('button')];
   const onKey = (e) => {
     if (!el.isConnected || el.offsetParent === null) { closeExportMenu(false); return; }
+    if (dialogOfKey(e)) return;   // pressed in a dialog over this page (#979)
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeExportMenu(true); return; }
     // The arrows belong to the menu only while focus is inside it: after a Tab out, they are the page's again.
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && el.contains(document.activeElement)) {
@@ -1521,7 +1522,7 @@ function openLimitsPop(strip, chip, usage) {
   chip.setAttribute('aria-expanded', 'true');
 
   const onKey = (e) => {
-    if (e.key !== 'Escape') return;
+    if (e.key !== 'Escape' || dialogOfKey(e)) return;   // a dialog's Escape is its own (#979)
     // The popover's host went away or is hidden without a close (the view was hidden, moved or rebuilt): clean up, do not
     // swallow the key. A hidden Stats view keeps the popover connected, so `offsetParent` is what tells it is not on screen.
     if (!el.isConnected || el.offsetParent === null) { closeLimitsPop(false); return; }

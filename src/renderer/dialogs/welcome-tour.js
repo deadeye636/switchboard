@@ -35,7 +35,7 @@
 // screenshot, since it is about WHERE a control is rather than what it does; it is drawn too, and
 // `FIG_GEAR` carries the argument. **There is no image file and no `assets/` directory.**
 //
-// Depends on renderer globals: window.api · trapControlDialogFocus (dialogs/control-dialogs.js) · window.isDetachedWindow (shell/detach-window.js) ·
+// Depends on renderer globals: window.api · trapControlDialogFocus, dialogOfKey (dialogs/control-dialogs.js) · window.isDetachedWindow (shell/detach-window.js) ·
 // window._backendsById, window._defaultBackendId (backends/backend-registry.js) · window.backendBadgeHtml (backends/backend-icons.js) ·
 // reapplyGlobalSettings (app.js) · backendModes (shared/backend-modes.js) · SESSION_SIDEBAR_GROUP_NAMES
 // (lib/sidebar-groups.js) · conventionDirNameProblem (shared/convention-dir-name.js). All read at call time;
@@ -1246,7 +1246,7 @@
     // document-level too (they close a viewer, or an admin tab), and an Escape that reaches a terminal is
     // an interrupt to whatever the CLI is doing.
     escapeHandler = (e) => {
-      if (e.key !== 'Escape' || !isOpen()) return;
+      if (e.key !== 'Escape' || !isOpen() || dialogOfKey(e) !== overlay) return;
       e.stopPropagation();
       e.preventDefault();
       // An open badge popover takes the first Escape, as it does in the Backends list (#873).

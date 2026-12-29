@@ -7,7 +7,8 @@
 //   getSessionHealth, buildHandoffTemplate, buildHandoffRequestPrompt,
 //   DEFAULT_HANDOFF_PROMPT, fillPromptTemplate, withDirHint (session-health.js);
 //   extractLatestAssistantText (handoff-extract.js); computeHandoffActions (handoff-actions.js);
-//   showControlDialog, showControlToast, trapControlDialogFocus (control-dialogs.js);
+//   showControlDialog, showControlToast, trapControlDialogFocus, dialogOfKey, isMainEnter
+//   (control-dialogs.js);
 //   activePtyIds, findProjectForSession, resolveDefaultSessionOptions, launchNewSession,
 //   cleanDisplayName (dialogs.js / app.js / utils.js); window.api.
 // Since #473 it also OWNS the command-palette action that opens this flow, so it reaches
@@ -289,6 +290,7 @@ async function showHandoffReviewDialog(session, _unused, packet) {
     }
 
     function onKey(e) {
+      if (dialogOfKey(e) !== overlay) return;
       if (e.key === 'Escape') { e.preventDefault(); discard(); }
     }
     document.addEventListener('keydown', onKey);
@@ -399,8 +401,9 @@ function showHandoffSaveDialog(session) {
     dialog.querySelector('.new-session-start-btn').onclick = () => close(input.value.trim() || suggested);
     overlay.addEventListener('click', e => { if (e.target === overlay) close(null); });
     function onKey(e) {
+      if (dialogOfKey(e) !== overlay) return;
       if (e.key === 'Escape') close(null);
-      else if (e.key === 'Enter') close(input.value.trim() || suggested);
+      else if (isMainEnter(e)) close(input.value.trim() || suggested);
     }
     document.addEventListener('keydown', onKey);
   });
@@ -565,7 +568,7 @@ async function showHandoffResumePicker(project) {
   }
   let releaseFocus = () => {};
   function close() { overlay.remove(); document.removeEventListener('keydown', onKey); releaseFocus(); }
-  function onKey(e) { if (e.key === 'Escape') close(); }
+  function onKey(e) { if (e.key === 'Escape' && dialogOfKey(e) === overlay) close(); }
 
   function render() {
     dialog.innerHTML = `

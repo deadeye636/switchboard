@@ -1185,7 +1185,7 @@ async function showDeleteWorktreeDialog(name, worktreePath) {
     overlay.addEventListener('click', (e) => { if (e.target === overlay) close(false); });
 
     function onKey(e) {
-      if (e.key === 'Escape') close(false);
+      if (e.key === 'Escape' && dialogOfKey(e) === overlay) close(false);
     }
     document.addEventListener('keydown', onKey);
   });

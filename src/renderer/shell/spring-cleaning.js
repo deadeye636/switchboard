@@ -237,7 +237,7 @@ function showSpringCleaningDialog() {
   dialog.querySelector('.spring-cleaning-close-btn').addEventListener('click', close);
   dialog.querySelector('.spring-cleaning-cancel-btn').addEventListener('click', close);
   overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
-  function onKey(event) { if (event.key === 'Escape') close(); }
+  function onKey(event) { if (event.key === 'Escape' && dialogOfKey(event) === overlay) close(); }
   document.addEventListener('keydown', onKey);
 
   overlay.appendChild(dialog);

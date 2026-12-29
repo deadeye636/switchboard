@@ -11,7 +11,7 @@
 // log would be stale the moment the next turn arrived. It holds nothing the user cannot get back, so a
 // backdrop click and Escape close it like any question.
 //
-// Free globals read at call time: trapControlDialogFocus, controlDialogId (dialogs/control-dialogs.js).
+// Free globals read at call time: trapControlDialogFocus, dialogOfKey, controlDialogId (dialogs/control-dialogs.js).
 
 // The three views of the tree (owner decision T2). The runtime's own tree view has more; these are the ones
 // that answer "where do I want to go back to".
@@ -205,6 +205,7 @@ function showBranchTreeDialog({ rows, truncated, onSwitch } = {}) {
   }
 
   function onKey(event) {
+    if (dialogOfKey(event) !== overlay) return;
     if (event.key === 'Escape') { event.preventDefault(); close(); return; }
     if (event.target !== list) return;
     if (event.key === 'ArrowDown') { event.preventDefault(); move(1); }

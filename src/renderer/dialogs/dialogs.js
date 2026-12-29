@@ -543,8 +543,9 @@ function showCustomCommandDialog(project) {
     });
   }
   function onKey(e) {
+    if (dialogOfKey(e) !== overlay) return;
     if (e.key === 'Escape') close();
-    else if (e.key === 'Enter') run();
+    else if (isMainEnter(e)) run();
   }
   dialog.querySelector('.new-session-cancel-btn').onclick = close;
   dialog.querySelector('.new-session-start-btn').onclick = run;
@@ -1167,9 +1168,9 @@ async function showGeneratedConfigDialog(project, backend, modes = null) {
     launchNewSession(project, options);
   }
   function onKey(e) {
+    if (dialogOfKey(e) !== overlay) return;
     if (e.key === 'Escape') close();
-    // Enter on the mode switch presses that button; it must not start the session as well.
-    else if (e.key === 'Enter' && !(e.target && e.target.closest && e.target.closest('.new-session-mode-switch'))) start();
+    else if (isMainEnter(e)) start();
   }
   dialog.querySelector('.new-session-cancel-btn').onclick = close;
   dialog.querySelector('.new-session-start-btn').onclick = start;
@@ -1687,9 +1688,9 @@ async function showGeneratedResumeDialog(session, initialBackend) {
     openSession(session, options);
   }
   function onKey(e) {
+    if (dialogOfKey(e) !== overlay) return;
     if (e.key === 'Escape') close();
-    // Enter on a View button toggles it; it must not also start the session.
-    else if (e.key === 'Enter' && !e.target.matches('input') && !e.target.closest('.resume-view-switch')) resume();
+    else if (isMainEnter(e) && !e.target.matches('input')) resume();
   }
   dialog.querySelector('.new-session-cancel-btn').onclick = close;
   dialog.querySelector('.new-session-start-btn').onclick = resume;
@@ -1924,10 +1925,10 @@ function showAddProjectDialog() {
   overlay.addEventListener('click', (e) => { if (e.target === overlay && !holdsInput()) close(); });
 
   function onKey(e) {
+    if (dialogOfKey(e) !== overlay) return;
     if (e.key === 'Escape') close();
     // In the tag input Enter makes a chip (the editor only preventDefaults it), so it must not also add.
-    // On a focused button Enter is that button's own click — Add & Edit must not turn into a plain Add.
-    if (e.key === 'Enter' && e.target !== tagsInput && !(e.target.closest && e.target.closest('button'))) addProject();
+    if (isMainEnter(e) && e.target !== tagsInput) addProject();
   }
   document.addEventListener('keydown', onKey);
 }

@@ -460,7 +460,11 @@
   let releaseFocus = null;   // of the open overlay
 
   function closeOverlay() {
-    if (activeOverlay) { activeOverlay.remove(); activeOverlay = null; releaseFocus(); }
+    if (activeOverlay) { activeOverlay.remove(); activeOverlay = null; releaseFocus(); document.removeEventListener('keydown', onOverlayKey, true); }
+  }
+
+  function onOverlayKey(e) {
+    if (e.key === 'Escape' && dialogOfKey(e) === activeOverlay) closeOverlay();
   }
 
   async function openOverlay() {
@@ -560,9 +564,7 @@
     releaseFocus = trapControlDialogFocus(overlay, box);
     activeOverlay = overlay;
     overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) closeOverlay(); });
-    document.addEventListener('keydown', function esc(e) {
-      if (e.key === 'Escape') { closeOverlay(); document.removeEventListener('keydown', esc, true); }
-    }, true);
+    document.addEventListener('keydown', onOverlayKey, true);
 
     renderList();
   }

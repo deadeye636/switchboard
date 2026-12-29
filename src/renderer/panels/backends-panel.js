@@ -1379,7 +1379,7 @@
         releaseFocus();
         resolve(saved);
       };
-      const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(false); } };
+      const onKey = (e) => { if (e.key === 'Escape' && dialogOfKey(e) === overlay) { e.preventDefault(); close(false); } };
       document.addEventListener('keydown', onKey);
       overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(false); });
       dialog.querySelector('#be-cancel').addEventListener('click', () => close(false));

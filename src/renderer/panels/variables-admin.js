@@ -15,7 +15,7 @@
 // the full list has no one right answer. A SCOPE filter keeps them, because a moved row lands directly
 // before or after the row it was dropped on and every hidden row keeps its place (lib/variable-order.js).
 //
-// Depends on globals: escapeHtml (utils.js), showControlToast / showControlDialog / showControlMessage / trapControlDialogFocus
+// Depends on globals: escapeHtml (utils.js), showControlToast / showControlDialog / showControlMessage / trapControlDialogFocus / dialogOfKey
 // (control-dialogs.js),
 // moveVariableInOrder / stepVariableInOrder / variableIdsByName / orderVariableRows / sameVariableOrder
 // (lib/variable-order.js), window.api (preload) — reorderSavedVariables among them.
@@ -741,7 +741,7 @@
       });
       if (discard) close();
     }
-    function onKey(e) { if (e.key === 'Escape') { e.stopPropagation(); tryClose(); } }
+    function onKey(e) { if (e.key === 'Escape' && dialogOfKey(e) === overlay) { e.stopPropagation(); tryClose(); } }
     document.addEventListener('keydown', onKey);
     overlay.querySelector('.va-dialog-close').addEventListener('click', tryClose);
     overlay.querySelector('#va-f-cancel').addEventListener('click', tryClose);

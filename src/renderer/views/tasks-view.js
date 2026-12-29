@@ -5,7 +5,7 @@
 // tasks-logic.js (shared with node tests); this file is render + wiring only.
 //
 // Depends on globals: escapeHtml, formatDate (utils.js), hideAllViewers,
-// returnToTerminal (app.js), showControlToast, trapControlDialogFocus (control-dialogs.js),
+// returnToTerminal (app.js), showControlToast, trapControlDialogFocus, dialogOfKey (control-dialogs.js),
 // filterTasks, filterIssues, sortTasks, nextTaskStatus, taskStatusLabel, taskScopeLabel,
 // TASK_STATUS_ORDER, and for the issue filters (#830) normalizeIssueFilter, issueQueryOf, issueLabels,
 // issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT, and for the forge search (#897)
@@ -172,7 +172,7 @@
       titleInput.focus();
       titleInput.select();
 
-      function close(value) { overlay.remove(); releaseFocus(); resolve(value); }
+      function close(value) { overlay.remove(); document.removeEventListener('keydown', onKey); releaseFocus(); resolve(value); }
       function commit() {
         const t = titleInput.value.trim();
         if (!t) { titleInput.focus(); return; }
@@ -184,12 +184,14 @@
       // Enter in the title field submits; Ctrl/Cmd+Enter submits from the note.
       titleInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); commit(); }
-        else if (e.key === 'Escape') { e.preventDefault(); close(null); }
       });
       noteInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commit(); }
-        else if (e.key === 'Escape') { e.preventDefault(); close(null); }
       });
+      function onKey(e) {
+        if (e.key === 'Escape' && dialogOfKey(e) === overlay) { e.preventDefault(); close(null); }
+      }
+      document.addEventListener('keydown', onKey);
     });
   }
 

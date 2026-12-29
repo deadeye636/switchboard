@@ -172,7 +172,7 @@
       releaseFocus();
     };
     function onKey(e) {
-      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      if (e.key === 'Escape' && dialogOfKey(e) === overlay) { e.preventDefault(); close(); }
     }
     // Nothing here holds work the user could lose, so a backdrop click and Escape both close it.
     overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });

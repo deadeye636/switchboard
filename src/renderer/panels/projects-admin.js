@@ -602,7 +602,7 @@
         resolve(result);
         releaseFocus();
       };
-      function onKey(e) { if (e.key === 'Escape') close(null); }
+      function onKey(e) { if (e.key === 'Escape' && dialogOfKey(e) === overlay) close(null); }
       dialog.querySelector('.control-dialog-cancel').addEventListener('click', () => close(null));
       dialog.querySelector('.control-dialog-confirm').addEventListener('click', () => close({
         deleteBackends: [...dialog.querySelectorAll('.pa-del-backend:checked')].map(c => c.dataset.backend),
@@ -750,7 +750,7 @@
         resolve(result);
         releaseFocus();
       };
-      function onKey(e) { if (e.key === 'Escape') close(null); }
+      function onKey(e) { if (e.key === 'Escape' && dialogOfKey(e) === overlay) close(null); }
       dialog.querySelector('.control-dialog-cancel').addEventListener('click', () => close(null));
       confirm.addEventListener('click', () => close(chosen().map(el => {
         const e = ordered[Number(el.dataset.index)];

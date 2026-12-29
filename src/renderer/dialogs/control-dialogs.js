@@ -141,6 +141,24 @@
   //
   // Call it once the overlay is in the document; call the returned release when it comes out.
   const openTraps = [];   // the overlays that trap, the topmost last
+  const topDialog = () => openTraps.filter((o) => o.isConnected).pop() || null;
+  let lastKey = { event: null, dialog: null };   // the last key press while a dialog was open, and the one on top then
+
+  /**
+   * Whose key is this? The overlay of the dialog that was on top when it was pressed, or null when none is open (#979). A key has one
+   * owner: whoever listens on the document asks first, a dialog whether it is its own (`dialogOfKey(e) !== overlay`), a view behind
+   * whether there is one at all. As it was at the press, because the handler of the top dialog may have closed it by now.
+   * A press while no dialog is open is not recorded, so a dialog that the press itself opens counts as its owner from then on.
+   */
+  function dialogOfKey(event) {
+    return lastKey.event === event ? lastKey.dialog : topDialog();
+  }
+
+  /** Is this the Enter that runs a dialog's main action? Not on a button or a link: there it presses that one, Cancel too (#501, #979). */
+  function isMainEnter(event) {
+    return event.key === 'Enter' && !event.target?.closest?.('button, a[href], summary');
+  }
+
   let owedFocus = null;   // what a dialog closed by a key will give the focus to in a moment
 
   const FOCUSABLE = 'button, input:not([type="hidden"]), select, textarea, a[href], summary, iframe, [tabindex], [contenteditable="true"]';
@@ -156,10 +174,11 @@
     let duringKey = false;
     openTraps.push(overlay);
 
-    const isTop = () => openTraps.filter((o) => o.isConnected).pop() === overlay;
+    const isTop = () => topDialog() === overlay;
 
     // A key that closes the dialog is not over when its keydown is: its keypress goes to whatever has the focus by then (#918).
     function onAnyKey(event) {
+      if (lastKey.event !== event) lastKey = { event, dialog: topDialog() };
       if (event.key === 'Tab') return;   // moves the focus, closes nothing
       duringKey = true;
       setTimeout(() => { duringKey = false; }, 0);
@@ -329,8 +348,7 @@
         if (event.key === 'Tab') return;
         // Only the TOPMOST dialog answers the keyboard, as in the Tab trap: a dialog stacked over this one must not
         // close or answer it with the key meant for the one on top.
-        const overlays = document.querySelectorAll('.control-dialog-overlay');
-        if (overlays[overlays.length - 1] !== overlay) return;
+        if (dialogOfKey(event) !== overlay) return;
         // Escape throws the dialog away exactly like a backdrop click does, so a dialog that holds work
         // has to be safe from both. It is not "one is deliberate and the other is not": Escape is a
         // reflex, and the packet it discards took an agent minutes and tokens to write. An explicit
@@ -436,6 +454,8 @@
     showControlDialog,
     showControlMessage,
     trapControlDialogFocus,
+    dialogOfKey,
+    isMainEnter,
     controlDialogId,
     showControlToast,
   };
