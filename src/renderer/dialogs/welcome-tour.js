@@ -35,7 +35,7 @@
 // screenshot, since it is about WHERE a control is rather than what it does; it is drawn too, and
 // `FIG_GEAR` carries the argument. **There is no image file and no `assets/` directory.**
 //
-// Depends on renderer globals: window.api · window.isDetachedWindow (shell/detach-window.js) ·
+// Depends on renderer globals: window.api · trapControlDialogFocus (dialogs/control-dialogs.js) · window.isDetachedWindow (shell/detach-window.js) ·
 // window._backendsById, window._defaultBackendId (backends/backend-registry.js) · window.backendBadgeHtml (backends/backend-icons.js) ·
 // reapplyGlobalSettings (app.js) · backendModes (shared/backend-modes.js) · SESSION_SIDEBAR_GROUP_NAMES
 // (lib/sidebar-groups.js) · conventionDirNameProblem (shared/convention-dir-name.js). All read at call time;
@@ -601,7 +601,7 @@
   let seen = new Set();
   let settings = {};           // the blob as it was when this pane was rendered
   let panes = [];              // PANES with pane 1's controls resolved
-  let previousFocus = null;
+  let releaseFocus = null;   // of the open tour (`trapControlDialogFocus`)
   let escapeHandler = null;
   // The mode a CLI had when its toggle was switched off in this tour, so switching it on brings that mode
   // back (D14 of #761, the Backends list's `rememberedModes`). Not stored: a reopened tour starts empty.
@@ -1183,7 +1183,6 @@
     current = 0;
     seen = new Set([0]);
     rememberedModes = {};
-    previousFocus = document.activeElement;
 
     overlay = document.createElement('div');
     overlay.className = 'new-session-overlay wt-overlay';
@@ -1206,6 +1205,7 @@
         </section>
       </div>`;
     document.body.appendChild(overlay);
+    releaseFocus = trapControlDialogFocus(overlay, overlay);
 
     overlay.addEventListener('click', (e) => {
       // Four ways out, on purpose: the × in the corner, Close the tour, Escape, and a click on the backdrop (Done on the last pane is a fifth).
@@ -1269,8 +1269,7 @@
     }
     overlay.remove();
     overlay = null;
-    try { previousFocus?.focus?.(); } catch { /* the element may be gone */ }
-    previousFocus = null;
+    releaseFocus();
   }
 
   async function dismiss() {

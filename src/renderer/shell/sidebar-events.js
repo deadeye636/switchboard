@@ -1144,6 +1144,7 @@ async function showDeleteWorktreeDialog(name, worktreePath) {
 
     overlay.appendChild(dialog);
     document.body.appendChild(overlay);
+    const releaseFocus = trapControlDialogFocus(overlay, dialog);
 
     const statusEl = dialog.querySelector('#dwt-status');
 
@@ -1175,6 +1176,7 @@ async function showDeleteWorktreeDialog(name, worktreePath) {
     function close(confirmed) {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
+      releaseFocus();
       resolve(confirmed);
     }
 

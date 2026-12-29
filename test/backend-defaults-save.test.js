@@ -276,6 +276,8 @@ async function mountWithProfiles(storedProfiles) {
   Object.defineProperty(window, 'CSS', {
     value: { escape: (s) => String(s).replace(/([^\w-])/g, '\$1') }, writable: true, configurable: true,
   });
+  // The template editor holds the focus through it (#978). Loaded first: the confirm it brings is stubbed below.
+  vm.runInContext(fs.readFileSync(path.join(SRC_DIR, 'renderer', 'dialogs', 'control-dialogs.js'), 'utf8'), dom.getInternalVMContext(), { filename: 'control-dialogs.js' });
   // The panel's confirmDialog() delegates to showControlDialog() and otherwise falls back to
   // window.confirm, which jsdom does not implement. Stub the real seam.
   Object.defineProperty(window, 'showControlDialog', {
@@ -426,7 +428,7 @@ async function mountTooled({ app = {}, stored = {}, own = null, profiles = [], l
   };
   window.renderBackendIcon = () => window.document.createElement('span');
   window.CSS = { escape: (s) => String(s).replace(/([^\w-])/g, '\\$1') };
-  for (const f of ['shared/backend-modes.js', 'renderer/lib/model-choices.js', 'renderer/panels/backends-panel.js']) {
+  for (const f of ['shared/backend-modes.js', 'renderer/dialogs/control-dialogs.js', 'renderer/lib/model-choices.js', 'renderer/panels/backends-panel.js']) {
     vm.runInContext(fs.readFileSync(path.join(SRC_DIR, f), 'utf8'), dom.getInternalVMContext(), { filename: f });
   }
   const root = window.document.getElementById('root');

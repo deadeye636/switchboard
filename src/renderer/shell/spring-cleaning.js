@@ -60,6 +60,7 @@ function showSpringCleaningDialog() {
   function close() {
     overlay.remove();
     document.removeEventListener('keydown', onKey);
+    releaseFocus();
   }
 
   function refreshCandidates() {
@@ -241,6 +242,7 @@ function showSpringCleaningDialog() {
 
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  const releaseFocus = trapControlDialogFocus(overlay, dialog);
   renderAgeOptions();
   refreshCandidates();
   dialog.querySelector('.spring-cleaning-close-btn').focus();

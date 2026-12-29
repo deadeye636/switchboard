@@ -7,7 +7,7 @@
 //   getSessionHealth, buildHandoffTemplate, buildHandoffRequestPrompt,
 //   DEFAULT_HANDOFF_PROMPT, fillPromptTemplate, withDirHint (session-health.js);
 //   extractLatestAssistantText (handoff-extract.js); computeHandoffActions (handoff-actions.js);
-//   showControlDialog, showControlToast (control-dialogs.js);
+//   showControlDialog, showControlToast, trapControlDialogFocus (control-dialogs.js);
 //   activePtyIds, findProjectForSession, resolveDefaultSessionOptions, launchNewSession,
 //   cleanDisplayName (dialogs.js / app.js / utils.js); window.api.
 // Since #473 it also OWNS the command-palette action that opens this flow, so it reaches
@@ -233,6 +233,7 @@ async function showHandoffReviewDialog(session, _unused, packet) {
 
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  const releaseFocus = trapControlDialogFocus(overlay, dialog);
 
   const textarea = dialog.querySelector('#handoff-packet-text');
   // The packet the producer wrote. (Falling back to the transcript's last turn keeps "Refresh from
@@ -244,6 +245,7 @@ async function showHandoffReviewDialog(session, _unused, packet) {
     function close(result) {
       overlay.remove();
       document.removeEventListener('keydown', onKey);
+      releaseFocus();
       resolve(result);
     }
 
@@ -386,12 +388,13 @@ function showHandoffSaveDialog(session) {
   `;
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  const releaseFocus = trapControlDialogFocus(overlay, dialog);
   const input = dialog.querySelector('#handoff-save-label');
   input.value = suggested;
   input.focus();
   input.select();
   return new Promise(resolve => {
-    function close(result) { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(result); }
+    function close(result) { overlay.remove(); document.removeEventListener('keydown', onKey); releaseFocus(); resolve(result); }
     dialog.querySelector('.new-session-cancel-btn').onclick = () => close(null);
     dialog.querySelector('.new-session-start-btn').onclick = () => close(input.value.trim() || suggested);
     overlay.addEventListener('click', e => { if (e.target === overlay) close(null); });
@@ -560,7 +563,8 @@ async function showHandoffResumePicker(project) {
     try { const d = new Date(iso); return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
     catch { return ''; }
   }
-  function close() { overlay.remove(); document.removeEventListener('keydown', onKey); }
+  let releaseFocus = () => {};
+  function close() { overlay.remove(); document.removeEventListener('keydown', onKey); releaseFocus(); }
   function onKey(e) { if (e.key === 'Escape') close(); }
 
   function render() {
@@ -670,6 +674,7 @@ async function showHandoffResumePicker(project) {
   }
 
   document.body.appendChild(overlay);
+  releaseFocus = trapControlDialogFocus(overlay, dialog);
   overlay.addEventListener('click', e => { if (e.target === overlay) close(); });
   document.addEventListener('keydown', onKey);
   render();

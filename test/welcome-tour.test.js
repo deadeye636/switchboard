@@ -283,7 +283,7 @@ const REN = path.join(ROOT, 'src', 'renderer');
 // The scripts the tour reads at call time, out of index.html, so a tour that stops being able to reach
 // one of them fails here rather than in the app.
 function tourPageScripts() {
-  const wanted = ['shared/backend-modes.js', 'lib/sidebar-groups.js', 'shared/convention-dir-name.js', 'dialogs/welcome-tour.js'];
+  const wanted = ['shared/backend-modes.js', 'lib/sidebar-groups.js', 'shared/convention-dir-name.js', 'dialogs/control-dialogs.js', 'dialogs/welcome-tour.js'];
   const srcs = pageScripts('index.html');
   return wanted.map((w) => {
     const hit = srcs.find((s) => s.endsWith(w));

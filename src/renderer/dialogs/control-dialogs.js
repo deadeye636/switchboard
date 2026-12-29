@@ -132,20 +132,42 @@
       : false;
   }
 
-  // Everything an overlay with the control-dialog look owes the keyboard, in ONE place (#503, #505):
-  // the Tab cycle inside it, and the caret handed back to whoever had it when the dialog goes away.
+  // Everything a dialog owes the keyboard, in ONE place (#503, #505, #978): the Tab cycle inside it, and the caret handed back to
+  // whoever had it when the dialog goes away.
   //
-  // It is exported because `showControlDialog` is not the only dialog wearing these classes — the
-  // remove-project confirm builds its own markup, for checkbox lists this API has no shape for, and the
-  // "topmost overlay" rule below is only true while EVERY `.control-dialog-overlay` traps. One that does
-  // not is a hole in the other's promise, not just in its own.
+  // It is exported because `showControlDialog` is not the only dialog: every overlay hung on the page uses it, whatever it looks
+  // like (`test/dialog-modal-markup.test.js`). The "topmost" rule below is only true while EVERY one of them traps. One that does
+  // not is a hole in the others' promise, not just in its own.
   //
   // Call it once the overlay is in the document; call the returned release when it comes out.
+  const openTraps = [];   // the overlays that trap, the topmost last
+  let owedFocus = null;   // what a dialog closed by a key will give the focus to in a moment
+
+  const FOCUSABLE = 'button, input:not([type="hidden"]), select, textarea, a[href], summary, iframe, [tabindex], [contenteditable="true"]';
+  /** What Tab stops at inside `dialog`, in document order. jsdom has no `checkVisibility`; there everything counts as shown. */
+  function tabStopsOf(dialog) {
+    return [...dialog.querySelectorAll(FOCUSABLE)].filter((el) => !el.matches(':disabled') && el.tabIndex >= 0
+      && (typeof el.checkVisibility !== 'function' || el.checkVisibility({ visibilityProperty: true })));
+  }
+
   function trapControlDialogFocus(overlay, dialog) {
-    const previouslyFocused = document.activeElement;
+    // A dialog that opens where another was just closed by a key: that one's target is this one's, and <body> only looks like it.
+    const previouslyFocused = owedFocus && document.activeElement === document.body ? owedFocus : document.activeElement;
+    let duringKey = false;
+    openTraps.push(overlay);
+
+    const isTop = () => openTraps.filter((o) => o.isConnected).pop() === overlay;
+
+    // A key that closes the dialog is not over when its keydown is: its keypress goes to whatever has the focus by then (#918).
+    function onAnyKey(event) {
+      if (event.key === 'Tab') return;   // moves the focus, closes nothing
+      duringKey = true;
+      setTimeout(() => { duringKey = false; }, 0);
+    }
 
     function onTabKey(event) {
-      if (event.key !== 'Tab') return;
+      // Ctrl+Tab and the like are the app's. A control that answered Tab itself has moved the focus already.
+      if (event.key !== 'Tab' || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return;
       // `aria-modal="true"` tells assistive technology to ignore everything behind this dialog — but it
       // does not move focus, so Tab past the last button walked into a page the screen reader had just
       // been told is not there. The list is queried per press rather than captured: a confirm can be
@@ -156,21 +178,32 @@
       // `Element` is not in the renderer lint environment's globals anyway.
       const inThisDialog = !!event.target && dialog.contains(event.target);
       // Only the TOP dialog pulls stray focus back, or two open dialogs fight over it.
-      const overlays = document.querySelectorAll('.control-dialog-overlay');
-      if (!inThisDialog && overlays[overlays.length - 1] !== overlay) return;
-      const focusables = [...dialog.querySelectorAll('button:not([disabled]), input:not([disabled])')];
-      if (!focusables.length) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (!inThisDialog) { event.preventDefault(); (event.shiftKey ? last : first).focus(); return; }
-      if (!event.shiftKey && event.target === last) { event.preventDefault(); first.focus(); }
-      else if (event.shiftKey && event.target === first) { event.preventDefault(); last.focus(); }
+      if (!inThisDialog && !isTop()) return;
+      const stops = tabStopsOf(dialog);
+      if (!stops.length) { if (inThisDialog) event.preventDefault(); return; }
+      // Is there another stop on the way? Asked by position, because the focus may be on something that is none itself.
+      const way = event.shiftKey ? 2 : 4;   // Node.DOCUMENT_POSITION_PRECEDING : _FOLLOWING
+      if (inThisDialog && stops.some((el) => event.target.compareDocumentPosition(el) & way)) return;
+      event.preventDefault();
+      (event.shiftKey ? stops[stops.length - 1] : stops[0]).focus();
     }
 
+    document.addEventListener('keydown', onAnyKey, true);
     document.addEventListener('keydown', onTabKey);
 
-    return function releaseControlDialogFocus() {
-      document.removeEventListener('keydown', onTabKey);
+    // A dialog whose caller puts the focus nowhere gets it itself. Left where it was, it can be in the terminal, which keeps Tab and
+    // Escape for the CLI. On the dialog and not on a button, so that no key presses anything unasked.
+    Promise.resolve().then(() => {
+      if (!overlay.isConnected || !isTop() || overlay.contains(document.activeElement)) return;
+      if (!dialog.hasAttribute('tabindex')) dialog.tabIndex = -1;
+      dialog.style.outline = 'none';
+      dialog.focus();
+    });
+
+    function handBack() {
+      // Whoever took the focus since the dialog went away keeps it: a session it started, a dialog it opened.
+      const now = document.activeElement;
+      if (now && now !== document.body && !overlay.contains(now)) return;
       // Closing used to leave focus on <body>: the focused button is removed with the overlay and nothing
       // claims it. That strands the caret outside every dialog — including one still open UNDERNEATH this
       // one, whose trap cannot pull it back until the next Tab press.
@@ -179,6 +212,16 @@
         ? previouslyFocused
         : null;
       if (returnTo) returnTo.focus();
+    }
+
+    return function releaseControlDialogFocus() {
+      document.removeEventListener('keydown', onAnyKey, true);
+      document.removeEventListener('keydown', onTabKey);
+      const at = openTraps.indexOf(overlay);
+      if (at >= 0) openTraps.splice(at, 1);
+      if (!duringKey) { handBack(); return; }
+      owedFocus = previouslyFocused;
+      setTimeout(() => { owedFocus = null; handBack(); }, 0);
     };
   }
 

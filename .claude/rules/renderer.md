@@ -342,7 +342,8 @@ one property.
 
 **A dialog carries `role="dialog"`, `aria-modal="true"` and a name** (#966). A sidebar render gives the focus back to the terminal unless a
 dialog is open, and `aria-modal` is how it knows one; without it the next Enter or Escape goes to the CLI.
-`test/dialog-modal-markup.test.js` finds every `overlay` hung on the page.
+It also keeps the focus (#978): `trapControlDialogFocus(overlay, dialog)` once it is on the page, and the release that answers after
+`overlay.remove()`, on every way out. `test/dialog-modal-markup.test.js` finds every `overlay` hung on the page and checks both.
 
 **A dialog that holds work must not be dismissible by accident.** A stray backdrop click or a
 reflexive Escape closes a `showControlDialog` — fine for a question, wrong for anything holding

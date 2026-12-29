@@ -457,9 +457,10 @@
   // --- Bookmark overlay (global list, click to jump) ---
 
   let activeOverlay = null;
+  let releaseFocus = null;   // of the open overlay
 
   function closeOverlay() {
-    if (activeOverlay) { activeOverlay.remove(); activeOverlay = null; }
+    if (activeOverlay) { activeOverlay.remove(); activeOverlay = null; releaseFocus(); }
   }
 
   async function openOverlay() {
@@ -556,6 +557,7 @@
 
     overlay.appendChild(box);
     document.body.appendChild(overlay);
+    releaseFocus = trapControlDialogFocus(overlay, box);
     activeOverlay = overlay;
     overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) closeOverlay(); });
     document.addEventListener('keydown', function esc(e) {

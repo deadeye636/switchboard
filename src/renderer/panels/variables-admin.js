@@ -15,7 +15,8 @@
 // the full list has no one right answer. A SCOPE filter keeps them, because a moved row lands directly
 // before or after the row it was dropped on and every hidden row keeps its place (lib/variable-order.js).
 //
-// Depends on globals: escapeHtml (utils.js), showControlToast / showControlDialog / showControlMessage (control-dialogs.js),
+// Depends on globals: escapeHtml (utils.js), showControlToast / showControlDialog / showControlMessage / trapControlDialogFocus
+// (control-dialogs.js),
 // moveVariableInOrder / stepVariableInOrder / variableIdsByName / orderVariableRows / sameVariableOrder
 // (lib/variable-order.js), window.api (preload) — reorderSavedVariables among them.
 
@@ -361,6 +362,7 @@
         </form>
       </div>`;
     document.body.appendChild(overlay);
+    const releaseFocus = trapControlDialogFocus(overlay, overlay.querySelector('.va-dialog'));
 
     const nameInput = overlay.querySelector('#va-f-name');
     const valueInput = overlay.querySelector('#va-f-value');
@@ -722,6 +724,7 @@
     const close = () => {
       document.removeEventListener('keydown', onKey);
       overlay.remove();
+      releaseFocus();
     };
     // This dialog holds work that cannot be recovered — a value the user typed, possibly a credential in the
     // middle of a rotation. It used to discard that on Escape or a stray backdrop click, with no

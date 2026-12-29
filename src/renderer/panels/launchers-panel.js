@@ -111,6 +111,7 @@
 
       window.modelChoices.bindHelp(dialog);
       document.body.appendChild(overlay);
+      const releaseFocus = trapControlDialogFocus(overlay, dialog);
 
       const nameInput = dialog.querySelector('#lc-name');
       const commandInput = dialog.querySelector('#lc-command');
@@ -197,6 +198,7 @@
       const close = (entry) => {
         document.removeEventListener('keydown', onKey);
         overlay.remove();
+        releaseFocus();
         resolve(entry);
       };
       const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(null); } };

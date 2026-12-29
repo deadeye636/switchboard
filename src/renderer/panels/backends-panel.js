@@ -1190,6 +1190,7 @@
       }
 
       document.body.appendChild(overlay);
+      const releaseFocus = trapControlDialogFocus(overlay, dialog);
       paintIcons(dialog);
 
       const nameInput = dialog.querySelector('#be-name');
@@ -1375,6 +1376,7 @@
       const close = (saved) => {
         document.removeEventListener('keydown', onKey);
         overlay.remove();
+        releaseFocus();
         resolve(saved);
       };
       const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(false); } };

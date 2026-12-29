@@ -453,8 +453,8 @@ function showServersDialog({ list, load, act, reload: reloadServers, openUrl, on
     if (typeof onClose === 'function') onClose();
   }
 
-  // What Tab walks through on this page: its list, menu or field, then the buttons. The shared trap knows only
-  // buttons and inputs, so a focused list would let Shift+Tab leave the dialog.
+  // What Tab walks through on this page: its list, menu or field, then the buttons. In this order, which is not
+  // the document's, so the shared trap (which goes by the document) does not decide it.
   function tabStops() {
     const main = body.querySelector('.servers-list, .servers-menu, .servers-input');
     return [main, ...body.querySelectorAll('button'), reloadBtn.hidden ? null : reloadBtn, backBtn.hidden ? null : backBtn, closeBtn].filter(Boolean);

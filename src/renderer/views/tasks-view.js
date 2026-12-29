@@ -5,7 +5,7 @@
 // tasks-logic.js (shared with node tests); this file is render + wiring only.
 //
 // Depends on globals: escapeHtml, formatDate (utils.js), hideAllViewers,
-// returnToTerminal (app.js), showControlToast (control-dialogs.js),
+// returnToTerminal (app.js), showControlToast, trapControlDialogFocus (control-dialogs.js),
 // filterTasks, filterIssues, sortTasks, nextTaskStatus, taskStatusLabel, taskScopeLabel,
 // TASK_STATUS_ORDER, and for the issue filters (#830) normalizeIssueFilter, issueQueryOf, issueLabels,
 // issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT, and for the forge search (#897)
@@ -168,10 +168,11 @@
       box.appendChild(row);
       overlay.appendChild(box);
       document.body.appendChild(overlay);
+      const releaseFocus = trapControlDialogFocus(overlay, box);
       titleInput.focus();
       titleInput.select();
 
-      function close(value) { overlay.remove(); resolve(value); }
+      function close(value) { overlay.remove(); releaseFocus(); resolve(value); }
       function commit() {
         const t = titleInput.value.trim();
         if (!t) { titleInput.focus(); return; }

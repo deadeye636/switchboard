@@ -123,8 +123,8 @@ const CAPTION_BUDGET_PX = FIGURE_BOX_PX * 0.9;
 // the app will not use, an absolute one may be perfectly good and is simply not placeable here.
 const CAP_TWO = 'neither value could be drawn here — the defaults are shown instead';
 
-// The two scripts, read out of index.html so the list cannot drift away from the page. `endsWith` rather
-// than an index: the page's order is asserted separately, and only these two are loaded.
+// The scripts, read out of index.html so the list cannot drift away from the page. `endsWith` rather
+// than an index: the page's order is asserted separately, and only these are loaded.
 function tourScripts() {
   const srcs = pageScripts('index.html');
   const rule = srcs.findIndex(s => s.endsWith('shared/convention-dir-name.js'));
@@ -132,7 +132,9 @@ function tourScripts() {
   assert.ok(rule >= 0, 'index.html must load src/shared/convention-dir-name.js — the tour asks it what a name means');
   assert.ok(tour >= 0, 'index.html must load dialogs/welcome-tour.js');
   assert.ok(rule < tour, 'the shared rule loads before the tour that calls it');
-  return [srcs[rule], srcs[tour]];
+  const dialogs = srcs.findIndex(s => s.endsWith('dialogs/control-dialogs.js'));
+  assert.ok(dialogs >= 0 && dialogs < tour, 'the tour holds the focus through control-dialogs.js (#978)');
+  return [srcs[rule], srcs[dialogs], srcs[tour]];
 }
 
 // Everything the tour asks main for. `getSetting` is the only answer the open path consumes; the rest

@@ -521,6 +521,7 @@ function showCustomCommandDialog(project) {
     </div>`;
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  const releaseFocus = trapControlDialogFocus(overlay, dialog);
 
   const input = dialog.querySelector('#ccd-command');
   input.focus();
@@ -528,6 +529,7 @@ function showCustomCommandDialog(project) {
   function close() {
     overlay.remove();
     document.removeEventListener('keydown', onKey);
+    releaseFocus();
   }
   function run() {
     const command = input.value.trim();
@@ -570,6 +572,8 @@ async function showNewSessionPopover(project, anchorEl) {
   popover.className = 'new-session-popover';
   // Opened from a row of the project list: the Activity order holds while it is open (#867, shell/sidebar-sort.js).
   if (anchorEl && anchorEl.closest && anchorEl.closest('#sidebar-content')) popover.dataset.projectList = '1';
+  // A dialog gives the focus back to what had it when it opened. The pressed entry goes with this popover, so that is its anchor (#978).
+  const closeForDialog = () => { popover.remove(); anchorEl?.focus?.({ preventScroll: true }); };
 
   // One row per ready && enabled backend (T-3.2). The row BODY launches with the effective defaults;
   // the inline gear opens the Configure dialog for a one-off override. This merges Claude's old
@@ -683,7 +687,7 @@ async function showNewSessionPopover(project, anchorEl) {
     gearBtn.title = `Configure this ${backend.label} session`;
     gearBtn.setAttribute('aria-label', `Configure ${backend.label}`);
     gearBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
-    gearBtn.onclick = () => { popover.remove(); showNewSessionDialog(project, backend.id); };
+    gearBtn.onclick = () => { closeForDialog(); showNewSessionDialog(project, backend.id); };
 
     row.appendChild(gearBtn);
     popover.appendChild(row);
@@ -702,7 +706,7 @@ async function showNewSessionPopover(project, anchorEl) {
     resumeBtn.innerHTML = '<svg class="popover-option-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg> Resume from handoff';
     resumeBtn.disabled = true;
     resumeBtn.title = 'Checking saved handoffs…';
-    resumeBtn.onclick = () => { popover.remove(); showHandoffResumePicker(project); };
+    resumeBtn.onclick = () => { closeForDialog(); showHandoffResumePicker(project); };
     popover.appendChild(resumeBtn);
     // Enable once we know the project has at least one saved handoff.
     window.api.listHandoffs(project.projectPath).then(list => {
@@ -737,7 +741,7 @@ async function showNewSessionPopover(project, anchorEl) {
   customCmdBtn.className = 'popover-option popover-option-terminal';
   customCmdBtn.innerHTML = TERMINAL_POPOVER_ICON + ' Custom command…';
   customCmdBtn.title = 'Run any command once in a terminal tab';
-  customCmdBtn.onclick = () => { popover.remove(); showCustomCommandDialog(project); };
+  customCmdBtn.onclick = () => { closeForDialog(); showCustomCommandDialog(project); };
   popover.appendChild(customCmdBtn);
 
   // Saved launchers (T-3.10) — the effective global ⊕ project list for THIS project, behind ONE entry
@@ -1118,6 +1122,7 @@ async function showGeneratedConfigDialog(project, backend, modes = null) {
   render();
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  const releaseFocus = trapControlDialogFocus(overlay, dialog);
 
   // Un-ticking "use the backend's default" hands the option to the user: the control comes alive at the
   // value it was already showing, and that value will be sent. Re-ticking it hands it back — the same
@@ -1136,6 +1141,7 @@ async function showGeneratedConfigDialog(project, backend, modes = null) {
   function close() {
     overlay.remove();
     document.removeEventListener('keydown', onKey);
+    releaseFocus();
   }
   async function start() {
     // Start from what would happen ANYWAY — the cascade, resolved for this backend and project — and lay
@@ -1649,10 +1655,12 @@ async function showGeneratedResumeDialog(session, initialBackend) {
   await renderFor(backend);
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  const releaseFocus = trapControlDialogFocus(overlay, dialog);
 
   function close() {
     overlay.remove();
     document.removeEventListener('keydown', onKey);
+    releaseFocus();
   }
   function resume() {
     // No backendId is sent — main reapplies the session's RECORDED backend (§5.11). We only carry this
@@ -1793,6 +1801,7 @@ function showAddProjectDialog() {
 
   overlay.appendChild(dialog);
   document.body.appendChild(overlay);
+  const releaseFocus = trapControlDialogFocus(overlay, dialog);
 
   const pathInput = dialog.querySelector('#add-project-path');
   const nameInput = dialog.querySelector('#add-project-name');
@@ -1826,6 +1835,7 @@ function showAddProjectDialog() {
     listeners.abort();
     overlay.remove();
     document.removeEventListener('keydown', onKey);
+    releaseFocus();
   }
 
   let busy = false;   // Enter and a click can both land while the first add is still awaiting main

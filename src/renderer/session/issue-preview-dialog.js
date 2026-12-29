@@ -53,12 +53,6 @@ async function showIssuePreviewDialog({ title, load, openTab, onClose }) {
     else done();
   }
   function onKey(event) {
-    // With "Open as tab" disabled, × is the only button and stands before the body: Tab would leave the dialog.
-    if (event.key === 'Tab' && !event.shiftKey && tabBtn.disabled && event.target === body) {
-      event.preventDefault();
-      dialog.querySelector('.issue-preview-close').focus();
-      return;
-    }
     if (event.key !== 'Escape') return;
     // Only the topmost dialog answers the keyboard, as in control-dialogs.js.
     const overlays = document.querySelectorAll('.control-dialog-overlay');
