@@ -58,7 +58,7 @@ files there. A first run without that copy found the right file for 7 of 10 ques
 
 - The questions were written by the person who ran the measurement, for one JavaScript repository. A difference of one or two hits means nothing.
 - The ripgrep numbers for plain-words questions are a first try with every longer word. An agent narrows its search down and needs several turns
-  for it.
+  for it. As whole runs the same eight questions are no weakness: see "One sentence instead of an index".
 
 ### Whole agent runs (the gate, 2026-12-28)
 
@@ -121,6 +121,33 @@ Against plain search, compared per report, with a 95 % range:
 So an index can pay off on harder work, by a small amount, and it depends on the server. Neither made the answers better. B is the one a company has
 to pay for; its file limit had to be raised for the TypeScript repository (2000 files by default), and it does not index `.pyx` files. **Limits:**
 one small model, two repositories, finding only: nothing was fixed. The time also depends on what else ran on the machine.
+
+### One sentence instead of an index (2026-12-29)
+
+Would it do to tell the agent how to search? Haiku got the sixteen bug reports again, and as whole runs the eight plain-words questions of the first
+table, on this repository at f5bfebcb. One variant had Read, Grep and Glob, the other the same and this sentence in the system prompt:
+
+> Before you search the code for something, first list five to ten names the code may use for it: functions, variables, types, files, messages, with
+> synonyms. Then search for all of them in one Grep call, as alternatives (`nameA|nameB|nameC`), and go on from the files that match best.
+
+Four runs per task and variant, 192 in all, both variants on the same day and in turn. `scripts/measure-bug-lookup.js run --say=<sentence>` repeats the
+bug reports; the plain-words questions are `CONCEPTS` in `scripts/measure-code-lookup.js`, asked with the same closing form.
+
+| Mean per run | First file right | Files found | A right file in the first five | Tokens read | Turns | Cost |
+|---|---|---|---|---|---|---|
+| Plain-words questions | 88 % | 83 % | 91 % | 51 430 | 5.3 | $0.0031 |
+| with the sentence | 91 % | 90 % | 94 % | 41 727 | 4.0 | $0.0029 |
+| Bug reports | 73 % | 67 % | 91 % | 138 398 | 10.8 | $0.0079 |
+| with the sentence | 69 % | 65 % | 89 % | 117 299 | 8.7 | $0.0073 |
+
+- **The gap an index was meant to close is not there.** A single ripgrep call with every word of the question had a right file in the first five for 1 of
+  8. The agent with the same tool gets there in 91 % of its runs, because it searches for names of its own already: in 73 of 96 runs its first
+  Grep had alternatives, 3.9 names on average. With the sentence it was every run and 10.0 names.
+- **The sentence saves turns, and nothing else for certain.** On the bug reports 19 % fewer (95 % range 8 to 29 %). Tokens read (15 % less, range 32 %
+  less to 7 % more) and cost (7 % less, 19 % less to 8 % more) are within chance. No answer got better; the first file was right 5 points less often
+  (range 13 less to 0).
+
+**Limits:** one small model, finding only, and the plain-words questions were written by someone who knows this code, so some of their words are in it.
 
 ### What others measured
 
@@ -216,3 +243,5 @@ worker.
 - [ ] **O-3** Whether such an entry should switch the server's own web page off.
 - [ ] **O-4** A catalog entry has to say what is installed, from where and under which licence (spec 38, D2), so it cannot be neutral like D3. Is
   one wanted at all?
+- [x] **O-5** An own code search over functions and classes, without call resolution. Not built (owner, 2026-12-29): the questions it was meant for are
+  answered without it, see "One sentence instead of an index". The sentence does not become a default either.

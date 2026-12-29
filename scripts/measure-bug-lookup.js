@@ -8,13 +8,14 @@
 //
 //   node scripts/measure-bug-lookup.js prepare --work=<dir> --repo=<owner/name> --since=<yyyy-mm-dd> --fix=<regex> --source=<regex> [--not=<regex>] [--base=<commit>]
 //   node scripts/measure-code-lookup.js index --work=<dir> --server=<adapter.js>
-//   node scripts/measure-bug-lookup.js run --work=<dir> --arm=<name> [--server=<adapter.js>] [--runs=4] [--lanes=4] [--model=haiku]
+//   node scripts/measure-bug-lookup.js run --work=<dir> --arm=<name> [--server=<adapter.js>|--say=<sentence>] [--runs=4] [--lanes=4] [--model=haiku]
 //   node scripts/measure-bug-lookup.js report --work=<dir>
 //
 // `prepare` clones the repository without file history from <since> on, exports its oldest commit (or --base) to <dir>/code (no `.git`, so the
 // fix is not in reach) and takes the first eight fixes that follow by a fixed rule: the subject matches --fix, two to six files
 // match --source and not --not, all of them exist in the export, and a reported issue belongs to it that names none of them.
-// It asks GitHub through `gh`. `run` appends to <dir>/results.jsonl; the arm without --server is the baseline and is called `plain`.
+// It asks GitHub through `gh`. `run` appends to <dir>/results.jsonl; the arm without --server and --say is the baseline and is called `plain`.
+// `--say` adds a sentence to the system prompt and nothing else.
 //
 // REAL TURNS on the user's own login: eight a run and arm. No session is stored, no user or project settings are read, and the
 // model gets no tool that writes or runs anything. A report is text from the internet and goes into the prompt as data.
@@ -89,7 +90,8 @@ function ask(program, task, server) {
   const servers = server ? { lookup: { command: server.cmd, args: server.args || [], env: server.env || {} } } : {};
   const argv = ['-p', prompt, '--model', flag('model', 'haiku'), '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--setting-sources', '',
     '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: servers }), '--tools', 'Read,Grep,Glob', '--allowedTools', ['Read', 'Grep', 'Glob', ...(server ? ['mcp__lookup'] : [])].join(',')];
-  if (server) argv.push('--append-system-prompt', 'To find something in this project, use the tools of the MCP server `lookup` first. Use Grep and Read only when they do not answer.');
+  const say = server ? 'To find something in this project, use the tools of the MCP server `lookup` first. Use Grep and Read only when they do not answer.' : flag('say');
+  if (say) argv.push('--append-system-prompt', say);
   return new Promise((resolve) => {
     const child = spawn(program, argv, { cwd: CODE, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
     let end = null, asked = 0, own = 0;
@@ -118,7 +120,7 @@ function ask(program, task, server) {
 async function run() {
   const { tasks } = JSON.parse(fs.readFileSync(TASKS, 'utf8'));
   const server = flag('server') ? require(path.resolve(flag('server')))({ work, code: CODE, docs: path.join(work, 'docs') }) : null;
-  const arm = server ? flag('arm', server.name) : 'plain';
+  const arm = server ? flag('arm', server.name) : flag('say') ? flag('arm', 'say') : 'plain';
   const program = claudePath();
   const queue = [];
   for (let n = 0; n < Number(flag('runs', '4')); n++) queue.push(...tasks);
