@@ -11,7 +11,7 @@ const codexNative = require('../../src/backends/codex-native');
 const { launchInit } = require('../../src/backends/codex-native/launch-init');
 
 const { calls, NOTIFICATIONS } = protocol;
-const full = { model: 'm', effort: 'high', approvalMode: 'on-request', sandbox: 'workspace-write' };
+const full = { model: 'm', effort: 'high', approvalMode: 'on-request', sandbox: 'workspace-write', whoApproves: 'auto_review' };
 const images = [{ mimeType: 'image/png', data: 'QUJD' }];
 const turn = { threadId: 't', turnId: 'u', text: 'hi' };
 

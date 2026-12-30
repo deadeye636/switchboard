@@ -445,7 +445,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   [`specs/32-claude-native.md`](specs/32-claude-native.md).
 - **Codex driven through app-server (#734)** — `Codex (GUI)` starts the installed Codex as `codex app-server`
   and draws the conversation in the same view: messages and reasoning as they are written, commands, file changes, tool
-  calls and agents with their results, and Codex' approvals as cards with "for this session" where Codex offers it. Turns
+  calls and agents with their results, and Codex' approvals as cards with "for this session" where Codex offers it
+  (from Codex 0.180.0 on its own reviewer answers them by default; "Who approves: You" in its launch defaults brings the cards back, #990). Turns
   are sent, held, steered and stopped from the text field; sessions are resumed and forked. It needs Codex 0.151.0 or newer, starts only in a project Codex trusts, and handles no login. The sessions stay Codex' rows: a marker in the rollout says where one was
   started, and switched off they open in the terminal. Off by default. Shift+Tab switches Codex' plan mode, in which
   its questions to the user arrive as a card. Images pasted or dropped go out with the next turn. The model and the effort are switched from the

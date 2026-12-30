@@ -23,7 +23,7 @@ const { NOTICES, textOf, oneLineDescription, safeError } = require('../rpc-share
 const items = require('./items');
 const approvals = require('./approvals');
 const sessionCommands = require('./session-commands');
-const { permissionsHold } = require('./launch-init');
+const { permissionsHold, reviewerNotice } = require('./launch-init');
 const { version: APP_VERSION } = require('../../../package.json');
 
 // --- What is sent ---
@@ -242,6 +242,8 @@ function createInstance({ init, link }) {
     s.opening = false;
     if (!s.threadId) return { error: openFailure(opened && opened.error) };
     if (!permissionsHold(opts, opened && opened.data)) return { error: 'Codex did not take the permissions this session has to run with, so it was not started.' };
+    const kept = reviewerNotice(opts, opened && opened.data);
+    if (kept) s.notices.push(kept);
     return { sessionId: s.threadId, notices: s.notices, context: s.context || (s.model ? { model: s.model } : null) };
   }
 

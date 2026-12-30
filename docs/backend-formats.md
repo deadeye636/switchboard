@@ -467,7 +467,8 @@ Measured on cli 0.166.0 with `codex exec` (gpt-5.6-luna) and read back from exis
   `function_call` `spawn_agent`, `wait_agent`, `wait` and `send_message`; an `inter_agent_communication_metadata`
   line with `trigger_turn` marks a turn another agent started. The shell is `custom_tool_call` `exec`.
 - **Permissions per turn.** `turn_context` carries `approval_policy`, `approvals_reviewer` (`auto_review`),
-  `sandbox_policy`, `permission_profile` and `active_permission_profile`.
+  `sandbox_policy`, `permission_profile` and `active_permission_profile`. From 0.180.0 `auto_review` is the default over
+  app-server for `on-request` with `workspace-write` where a sandbox is in place (#990; the runs are in spec 49, "A review or a task on Codex").
 - **Escalation is in the call.** A call that wants out of the sandbox carries `sandbox_permissions:
   "require_escalated"` and a `justification` in its `exec` input. That input is script source calling
   `tools.exec_command({ cmd, workdir, yield_time_ms, max_output_tokens, sandbox_permissions, justification })`;

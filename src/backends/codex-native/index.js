@@ -42,9 +42,21 @@ const SKILL_MARKER = new RegExp(`(?:^|\\s)\\$([A-Za-z0-9](?:[\\w.:-]*[\\w-])?)${
 // options are flags of its command line, and none of them has been measured here (spec 49 O4). The tool-group toggles
 // open a group of the per-spawn MCP server (spec 49, "The app's MCP servers", #911); a group opens only for a toggle declared here.
 // `diffTool` is back since #912: a decision later than Codex waits reaches it as a message (spec 49, "The diff group").
+// Who answers Codex' approvals (#990). An option of this backend's own: terminal Codex is not measured. Empty sends nothing, so
+// `approvals_reviewer` in the user's config.toml decides, else Codex, which from 0.180.0 on reviews by itself where its sandbox
+// is on. The id differs from the profiles' `approvalsReviewer` on purpose: a review or task names that one, which wins and is
+// held to (`./launch-init.js`), so no stored value of this field loosens its start. A finished one that is resumed is the user's.
+const WHO_APPROVES = { id: 'whoApproves', label: 'Who approves', type: 'select',
+  choices: ['', 'user', 'auto_review'], choiceLabels: { '': 'Codex\' own setting', user: 'You', auto_review: 'Codex' }, default: '',
+  description: 'Who answers when Codex asks for an approval.',
+  more: 'You: every request comes as a card in the conversation. Codex: its automatic reviewer decides, also about writing outside the project. '
+    + 'Codex\' own setting is approvals_reviewer in config.toml; without it, Codex 0.180 and later reviews by itself where its sandbox is on, and no card appears. '
+    + 'An existing session keeps its last choice until another one is set. Reviews and tasks start under their own rule.' };
+
 const configFields = [
   ...['model', 'effort', 'approvalMode', 'sandbox', 'diffTool', 'discoveryTools', 'reviewTools', 'taskTools', 'browserTools', 'sshTools', 'contextTools', 'docsTools']
-    .map(id => codex.configFields.find(f => f.id === id)).filter(Boolean),
+    .map(id => codex.configFields.find(f => f.id === id)).filter(Boolean)
+    .flatMap(f => (f.id === 'sandbox' ? [f, WHO_APPROVES] : [f])),
   // #941: a message when a review or task this session started ends. A pipe's own field: only it has a queue to wait in.
   appToolTexts.runEndMessagesField(),
   ...CALLER_CHOICES.fields,

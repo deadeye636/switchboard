@@ -120,9 +120,9 @@ Wire facts measured on 0.171.0 (`docs/backend-formats.md`): no `jsonrpc` member,
 |---|---|
 | Start of the child | `codex app-server` (the native program on Windows, O1) |
 | Bootstrap | `initialize` with `clientInfo`, then the `initialized` notification, then `thread/start` or `thread/resume` (`excludeTurns: true`) or `thread/fork`; answers the thread id for the `identity` op |
-| New thread | `thread/start { cwd, model?, approvalPolicy?, sandbox?, approvalsReviewer?, threadSource: "switchboard" }`, the reviewer for a review or a task only (#939) |
-| Resume | `thread/resume { threadId, excludeTurns: true, model?, approvalPolicy?, sandbox? }` |
-| Fork | `thread/fork { threadId, threadSource: "switchboard", excludeTurns: true }` |
+| New thread | `thread/start { cwd, model?, approvalPolicy?, sandbox?, approvalsReviewer?, threadSource: "switchboard" }`, the reviewer for a review or a task (#939) or where the user chose one (`whoApproves`, #990) |
+| Resume | `thread/resume { threadId, excludeTurns: true, model?, approvalPolicy?, sandbox?, approvalsReviewer? }` |
+| Fork | `thread/fork { threadId, threadSource: "switchboard", excludeTurns: true, model?, approvalPolicy?, sandbox?, approvalsReviewer? }` |
 | Send a prompt | `turn/start { threadId, input: [{type:'text'}, {type:'image'}...], effort? }`; the answer is the turn, the stream carries the rest |
 | Steer | `turn/steer { threadId, expectedTurnId, input }` with the turn id the instance holds |
 | Follow-up while busy | held by the core (P5), sent as a `turn/start` when idle |
@@ -475,7 +475,25 @@ command an `allow` rule names, and call a tool that says it only reads and write
 - **The reviewer has to be named.** With `approvals_reviewer = "auto_review"` in the user's configuration and no
   `approvalsReviewer` on the thread, a read-only `on-request` thread wrote everything it was told to, commit included, and asked this client
   nothing: Codex' own reviewer approved each request. `approvalsReviewer: 'user'` on the thread wins over that configuration.
-  The schema says that eligible sessions default to the automatic one.
+- **From 0.180.0 the automatic reviewer is the default (#990).** Measured on 2026-12-30, one run each, `on-request` with
+  `workspace-write`, every question refused, no reviewer in the configuration:
+
+  | Codex | Reviewer sent | Windows sandbox | Reviewer in force | Questions | Written |
+  |---|---|---|---|---|---|
+  | 0.179.0 | none | unelevated | `user` | 4 of 4 steps | nothing |
+  | 0.180.0 | none | unelevated | `auto_review` | none | the shell write, one outside the folder, a commit |
+  | 0.180.0 | `user` | unelevated | `user` | 4 of 4 steps | nothing |
+  | 0.180.0 | none | not set | `user` (sandbox in force: read-only) | 4 of 4 steps | nothing |
+
+  So an ordinary Codex (GUI) session that names no reviewer gets no approval card there; its verdicts arrive as
+  `item/autoApprovalReview/started` and `/completed`, which the view does not draw. Reviews and tasks name `user` and keep asking.
+  Terminal Codex is not measured.
+- **The user's choice: `whoApproves` (#990).** Codex' own setting (default, nothing is sent), You (`user`) or Codex (`auto_review`),
+  on a start, a resume and a fork. The key is not the profiles' `approvalsReviewer`, so no stored value loosens the start of a review or task;
+  resumed later, a finished one follows the user's options, this one included. Codex keeps a thread's reviewer on a resume, so going
+  back to Codex' own setting changes new sessions only.
+  Where Codex keeps another reviewer in force, an ordinary session runs and says so in a notice (`reviewerNotice`). On a resumed
+  task "Codex" brings the sandbox field's default with it, as a changed policy does (below).
 - **Review: nothing is written, nothing is asked.** Under `never` the shell write failed in the sandbox, no patch was applied and no
   question came. `on-request` with refused questions held as well; `never` was taken because it does not depend on the client's answers.
 - **Task: one question per action.** `untrusted` asked for every command and every patch, and a refused one was not carried out. A yes
@@ -493,8 +511,8 @@ command an `allow` rule names, and call a tool that says it only reads and write
   under `never` refuses it, so a review there can read little.
 
 **The start is checked.** `thread/start` answers the values in force, and a managed configuration can hold one back. Where a
-launch names a reviewer, `permissionsHold` (`src/backends/codex-native/launch-init.js`) compares all three and ends the start when one differs. An
-ordinary session names none and is not checked.
+profile names the reviewer, `permissionsHold` (`src/backends/codex-native/launch-init.js`) compares all three and ends the start when one differs. An
+ordinary session is not held to them.
 
 **The caller's model and effort (#946).** `childChoices` names `model` and `effort`, released through `callerModels` and
 `callerEfforts` (spec 39, "Caller's model and effort"). The model goes on `thread/start`, the effort on `turn/start`; the three values above stay
@@ -622,8 +640,8 @@ Numbered and stable. O4 and O11 are open; the others are answered at the line.
 
 ## Known limitations
 
-- **Not there:** the TUI-only slash commands listed in `docs/codex-gui-commands.md`, the `!` line (O11), every Codex option besides model, effort, approval and
-  sandbox (O4). An unsupported slash command is refused; a `!` line goes to the model as text.
+- **Not there:** the TUI-only slash commands listed in `docs/codex-gui-commands.md`, the `!` line (O11), every option of terminal Codex besides model, effort, approval,
+  sandbox and the app's tool groups (O4). An unsupported slash command is refused; a `!` line goes to the model as text.
 - **A review or a task is bound by the user's own Codex rules** in one direction only: what they always allow runs unasked ("A review or a task on Codex").
 - **App-given MCP servers (#911) are fixed for the process:** the `-c` servers cannot change in a running session, so a changed project
   list needs a restart to apply (spec 50, D10). Under approval policy `never` a call to one of their tools fails.
