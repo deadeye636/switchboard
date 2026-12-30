@@ -14,6 +14,7 @@
 //   - A terminal's CLI gets the time to end by itself first: it may still be writing. Through a shell it is not the terminal's first process,
 //     so all that shares the terminal's console is waited for. A CLI on a pipe never had that time (`agent-rpc.js`).
 //   - What stays, runs on after the app too, and `leave` sees to that at the end of the quit.
+//   - A `!` line the app runs itself has a job of its own, and its Stop spares nothing (`agent-shell.js`, #988).
 //   - Not in a job: a plain terminal, and a CLI that declares `sharedDescendants` (#864), whose helper belongs to every client of the machine.
 //
 // Without the native module (it is built at `npm install` and needs a C++ compiler) there is no job, and a session ends as it did before.
@@ -52,9 +53,10 @@ const holding = new Set();
  *
  *   - `endNow()` — ends the CLI and everything it started.
  *   - `endWithCli()` — lets the CLI end by itself first, for a terminal that is closed right after.
+ *   - `endAll()` — ends everything in the job, also a program with a window and a shared server. For a `!` line (`agent-shell.js`).
  *   - `release()` — the CLI ended by itself: its programs run on, and no end after that touches them. Does nothing once an end was asked for.
  *
- * Both ends resolve when it is done and never reject.
+ * An end resolves when it is done and never rejects.
  */
 function openJob(pid, { api = loadNative(), log = null, isSharedHelper = null } = {}) {
   let job = null;
@@ -80,11 +82,12 @@ function openJob(pid, { api = loadNative(), log = null, isSharedHelper = null } 
     return promise;
   }
 
-  async function passes(clis = [pid]) {
+  // `clis`: the pids that never stay, asked for again in each pass.
+  async function passes(clis = () => [pid]) {
     let ended = 0;
     let kept = [];
     for (const ms of PASSES_MS) {
-      const pass = api.end(job, clis, shared()) || { ended: 0, kept: [] };
+      const pass = api.end(job, clis(), shared()) || { ended: 0, kept: [] };
       ended += pass.ended;
       kept = pass.kept;
       await wait(ms);
@@ -96,12 +99,13 @@ function openJob(pid, { api = loadNative(), log = null, isSharedHelper = null } 
 
   return {
     endNow: () => track(() => passes()),
+    endAll: () => track(() => passes(members)),
     endWithCli() {
       polite = polite || track(async () => {
         // Read before the console closes: the callers ask for the end first and close the terminal then.
         const clis = [...new Set([pid, ...api.attached(job, pid)])];
         for (const end = Date.now() + CLI_MS; Date.now() < end && members().some((p) => clis.includes(p));) await wait(POLL_MS);
-        await passes(clis);
+        await passes(() => clis);
       });
       return polite;
     },

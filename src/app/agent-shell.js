@@ -17,10 +17,14 @@
 //   - Each stream is kept up to OUTPUT_CAP characters, the head, and the line says whether it cut. The app only
 //     draws this text and the backend sends the model a smaller cut of its own; a command that writes megabytes
 //     must not hold them in the main process.
-//   - Stopping takes the whole tree — `taskkill /T` on Windows, the process group elsewhere — because a shell
-//     line is usually a shell running something else, and killing the shell alone leaves that running. On Windows the
-//     tree has no root any more once the shell has ended, so `./shell-line-tree.js` knows what it started (#983).
+//   - Stopping takes all the line has started, because a shell line is usually a shell running something else, and
+//     killing the shell alone leaves that running. Off Windows that is the process group. On Windows it is a job
+//     object of the line's own (`./session-job.js`, #988), which also knows what an ended shell has left behind. A
+//     program with a window ends too, unlike in a session: it can hold the output, and the line would then run on after
+//     Stop with nothing left to stop it. Where the native module is not built, `taskkill /T` ends the tree while the
+//     shell lives, and `./shell-line-tree.js` follows what it started (#983), which can miss a program on a busy machine.
 //     A Stop that did not end the line can be repeated.
+//   - A line that ended by itself leaves its programs running.
 //   - No timeout. `!npm test` runs for minutes; Stop and the session's end are the bounds. A line counts as
 //     finished when its output streams close, so one that leaves a background child holding them (`!server &`)
 //     stays running until Stop — the honest reading, since its output is still coming.
@@ -29,6 +33,7 @@
 const { spawn, execFile } = require('child_process');
 const { commandArgs, closeProbeStdin, absoluteSystemShell } = require('./terminal/shell-profiles');
 const { followShellLine, listProcesses } = require('./shell-line-tree');
+const { openJob, loadNative } = require('./session-job');
 
 const OUTPUT_CAP = 200000;
 
@@ -40,8 +45,9 @@ const BEFORE_TIMEOUT_MS = 1000;
  * they arrived, each time more arrives. Answers `{ done, stop, pid }`: `done` resolves once with
  * `{ stdout, stderr, exitCode, cancelled, truncated, failed }` — `failed` when the shell could not be started,
  * in which case nothing ran — and `stop()` ends the line and its tree. `pid` is the shell's, null until it runs.
+ * `jobApi` stands in for the native module, for tests; null is a machine without it.
  */
-function runShellLine({ command, cwd, shellPath, env, onOutput }) {
+function runShellLine({ command, cwd, shellPath, env, onOutput, log = null, jobApi = loadNative() }) {
   let stdout = '';
   let stderr = '';
   let shown = '';
@@ -50,6 +56,7 @@ function runShellLine({ command, cwd, shellPath, env, onOutput }) {
   let settled = false;
   let shellEnded = false;
   let child = null;
+  let job = null;
   let tree = null;
   let resolveDone;
   const done = new Promise((resolve) => { resolveDone = resolve; });
@@ -57,6 +64,7 @@ function runShellLine({ command, cwd, shellPath, env, onOutput }) {
     if (settled) return;
     settled = true;
     if (tree) tree.close();
+    if (job) job.release();
     resolveDone({ stdout, stderr, exitCode: exitCode == null ? null : exitCode, cancelled, truncated, failed });
   };
 
@@ -75,7 +83,7 @@ function runShellLine({ command, cwd, shellPath, env, onOutput }) {
   };
   const endLeft = () => { if (tree) tree.endLeft(() => settled); };
 
-  // `before`: the processes from before the shell, on Windows. None means that what it starts is not followed.
+  // `before`: the processes from before the shell, on Windows without a job. None means that what it starts is not followed.
   function start(before) {
     if (settled) return; // stopped before it began
     const { args, verbatim } = commandArgs(shellPath, command, cwd);
@@ -95,6 +103,10 @@ function runShellLine({ command, cwd, shellPath, env, onOutput }) {
       finish(null, true);
       return;
     }
+    // Right after the start: what the shell starts before this is not in the job.
+    if (child.pid) job = openJob(child.pid, { api: jobApi, log });
+    // Not seen so far. The line then ends through `taskkill /T`, which misses what an ended shell has left.
+    if (child.pid && jobApi && !job && log) log.warn(`[agent-shell] pid=${child.pid} Windows gave no job for a shell line`);
     if (child.pid && before.length) tree = followShellLine(child.pid, before);
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
@@ -111,7 +123,7 @@ function runShellLine({ command, cwd, shellPath, env, onOutput }) {
     child.on('close', (code) => finish(code));
   }
 
-  if (process.platform === 'win32') listProcesses(BEFORE_TIMEOUT_MS).then(start).catch(() => finish(null, true));
+  if (process.platform === 'win32' && !jobApi) listProcesses(BEFORE_TIMEOUT_MS).then(start).catch(() => finish(null, true));
   else start([]);
 
   function stop() {
@@ -120,6 +132,7 @@ function runShellLine({ command, cwd, shellPath, env, onOutput }) {
     if (!child) { finish(null); return; }
     const pid = child.pid;
     if (!pid) return;
+    if (job) { job.endAll(); return; }
     if (process.platform === 'win32') {
       // The pid of a shell that has ended may be somebody else's.
       if (shellEnded) { endLeft(); return; }

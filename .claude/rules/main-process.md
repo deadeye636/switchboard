@@ -106,13 +106,13 @@ moving them buys churn).
 - `session-changes.js` — what a session changed since the last review; spec 47
 - `session-context.js` — a session's context figures for its own agent, and its scheduled compaction; spec 56
 - `session-flow.js` — the Flow tab's read, one short-lived worker per request; spec 46
-- `session-job.js` — what a session has started ends with it, Windows; spec 60
+- `session-job.js` — what a session or a `!` line has started ends with it, Windows; spec 60
 - `session-notice.js` — the app's own message to a running session; spec 34
 - `session-shutdown.js` — stopping every CLI process and CHECKING that it stopped (#424)
 - `session-view.js` — taking back the view stored for a session (#670)
 - `settings-transfer.js` — export and import of the global settings and the project list; spec 10
 - `settings.js` — the settings blob, its scrub, the cascade; spec 26
-- `shell-line-tree.js` — what a `!` line has started and what its shell left behind, Windows; spec 32
+- `shell-line-tree.js` — the same for a `!` line where `native/session-job` is not built, Windows; spec 32
 - `skill-delivery.js` — what one skill is to one target backend; spec 40
 - `skills.js` — what a session can be asked to run, and the skill editor's doors; specs 21, 40
 - `spell-check.js` — the spell check of a text field and its menu; spec 32

@@ -556,9 +556,19 @@ So the app runs the line. `appCommandOp` answers `{ op: 'shell', command }` for 
 terminal profile (a POSIX shell as a login shell, PowerShell without its profile) with the session's environment and no stdin. The line is drawn
 through the same `localCommand` ops pi-native's lines use, so the view, Stop and a late mount behave the same.
 Stop ends the line and what it started, also when the shell itself has ended and only a background child holds the output (`!server &`).
-On Windows `src/app/shell-line-tree.js` knows those children, because `taskkill /T` finds nothing without the shell (#983). It needs the
-optional process list module, and it misses a child whose own parent came and went unseen. A process that no longer holds the output
-is not the line's any more once that has ended.
+On Windows the line's shell runs in a job object of its own (`src/app/session-job.js`, spec 60, #988), so Stop reaches everything the line has
+started, also on a busy machine. A program with a window ends too, unlike when a session ends: it can hold the output, and the line would
+then stay `running` after Stop. A line that ends by itself leaves its programs running, and no later Stop reaches them.
+
+Where `native/session-job` is not built, `src/app/shell-line-tree.js` follows the process list instead (#983), because `taskkill /T` finds nothing
+without the shell. It needs the optional `@vscode/windows-process-tree`; without that only `taskkill /T` is left. Following the list can miss a program on a busy machine. Each of these was forced and left the program running (#988):
+
+- The list from before the line takes longer than 1 s, or comes back empty. The line is then not followed at all.
+- The machine has 1024 processes or more, where the module cuts its list.
+- Git Bash starts so slowly that its second, short-lived bash lives between the looks at about 5 s and 10 s.
+
+If the module is built and Windows still refuses a job, only `taskkill /T` is left too, and the log says so. That was not seen.
+
 The backend words the ending (`shellLineResult`): stdout, then stderr, then `Exit code N`, `[cancelled]` or
 `[output truncated]`, each stream cut to 30 000 characters with both ends kept.
 

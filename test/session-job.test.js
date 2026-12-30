@@ -102,6 +102,19 @@ test('a program with a window stays, and what starts while the others are ended 
   assert.deepEqual(m.passes, [[7, 8, 9], [9, 10]]);
 });
 
+test('a shell line ends with all of it, a window and what starts meanwhile too', async () => {
+  let late = [10];
+  const m = standIn({ members: [7, 8, 9], windows: [9, 10], onPass: (at) => { at.members.push(...late); late = []; } });
+  const job = openJob(7, { api: m.api });
+  const done = job.endAll();
+  assert.equal(await settled(0), 1, 'the quit knows of it');
+  await done;
+  assert.deepEqual([m.members, m.passes], [[], [[7, 8, 9], [10]]]);
+  m.members = [11];
+  await job.endAll();
+  assert.deepEqual(m.members, [], 'a Stop can be repeated');
+});
+
 test('a server that other sessions share stays, the CLI itself never does', async () => {
   const m = standIn({ members: [7, 8, 9] });
   await openJob(7, { api: m.api, isSharedHelper: (line) => ['program 7', 'program 9'].includes(line) }).endNow();

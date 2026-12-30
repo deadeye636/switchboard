@@ -748,6 +748,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
       cwd: state.cwd,
       shellPath,
       env: state.env,
+      log: ctx.log,
       // Through the coalescing every runtime line's output takes, so a chatty command costs a redraw per
       // interval, not per write.
       onOutput: (output) => handleOp({ op: 'localCommand', id, status: 'running', output }),

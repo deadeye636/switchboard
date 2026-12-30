@@ -9,6 +9,7 @@ const path = require('node:path');
 
 const { runShellLine } = require('../src/app/agent-shell');
 const { listProcesses } = require('../src/app/shell-line-tree');
+const { loadNative } = require('../src/app/session-job');
 const { commandArgs } = require('../src/app/terminal/shell-profiles');
 
 const SHELL = process.platform === 'win32' ? (process.env.COMSPEC || 'cmd.exe') : '/bin/sh';
@@ -88,11 +89,14 @@ test('stop ends a running line and says it was stopped', async () => {
   assert.ok(Date.now() - started < 20000, 'well before the command would have ended by itself');
 });
 
-// #983: the shell of `server &` ends at once and its child holds the output. `taskkill /T` finds nothing then. The `sleep` under Git Bash
-// gives a busy machine the time for a look while the second bash lives (the header of `src/app/shell-line-tree.js` has that limit).
+// #983, #988: the shell of `server &` ends at once and its child holds the output. `taskkill /T` finds nothing then. With the native module
+// the line has a job. Without it the process list is followed, and the `sleep` under Git Bash gives that the time for a look while the
+// second bash lives (the header of `src/app/shell-line-tree.js` has that limit).
+const JOBS = loadNative();
 const GIT_BASH = process.platform === 'win32' ? path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : null;
 const BACKGROUND = process.platform === 'win32'
-  ? [['cmd', SHELL, 'start /b ping -n 60 127.0.0.1'], ['Git Bash', GIT_BASH, 'ping -n 60 127.0.0.1 & sleep 3']]
+  ? [['cmd', SHELL, 'start /b ping -n 60 127.0.0.1'], ['Git Bash', GIT_BASH, `ping -n 60 127.0.0.1 &${JOBS ? '' : ' sleep 3'}`],
+    ['PowerShell', path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), 'Start-Process -NoNewWindow ping -ArgumentList "-n 60 127.0.0.1"']]
   : [['sh', SHELL, 'sleep 60 &']];
 const pidOf = async (run) => {
   for (const end = Date.now() + 20000; !run.pid;) {
@@ -103,7 +107,7 @@ const pidOf = async (run) => {
 };
 for (const [name, shellPath, command] of BACKGROUND) {
   test(`${name}: stop ends what the shell left running after its own end`, { skip: !fs.existsSync(shellPath) && 'not installed' }, async (t) => {
-    if (process.platform === 'win32' && !(await listProcesses()).length) { t.skip('no process list on this machine'); return; }
+    if (process.platform === 'win32' && !JOBS && !(await listProcesses()).length) { t.skip('no process list on this machine'); return; }
     const started = Date.now();
     const run = runShellLine({ command, cwd: os.tmpdir(), shellPath, env: process.env });
     t.after(() => run.stop());
@@ -120,8 +124,80 @@ for (const [name, shellPath, command] of BACKGROUND) {
   });
 }
 
-test('a line stopped before its shell runs never runs', { skip: process.platform !== 'win32' && 'elsewhere the shell starts at once' }, async () => {
-  const run = runShellLine({ command: 'echo ran', cwd: os.tmpdir(), shellPath: SHELL, env: process.env });
+// #988: what made Stop miss a program before the line had a job. The first list came too late or empty.
+test('Stop needs no process list where a line has a job', { skip: !JOBS && 'needs native/session-job' }, async (t) => {
+  const file = require.resolve('../src/app/agent-shell');
+  const kept = require.cache[file];
+  t.after(() => { require.cache[file] = kept; });
+  t.mock.method(require('../src/app/shell-line-tree'), 'listProcesses', async () => []);
+  delete require.cache[file];
+  const run = require('../src/app/agent-shell').runShellLine({ command: 'start /b ping -n 60 127.0.0.1', cwd: os.tmpdir(), shellPath: SHELL, env: process.env });
+  const pid = await pidOf(run);
+  for (const end = Date.now() + 20000; Date.now() < end;) {
+    try { process.kill(pid, 0); } catch { break; }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  const stopped = Date.now();
+  run.stop();
+  assert.equal((await run.done).cancelled, true);
+  assert.ok(Date.now() - stopped < 20000, 'before the child would have ended by itself');
+});
+
+test('Stop on a line spares no program with a window, and a refused job is logged', { skip: process.platform !== 'win32' && 'Windows only' }, async () => {
+  const WINDOW = 999999999;
+  const never = [];
+  let run;
+  const jobApi = {
+    open: () => ({}),
+    members: () => [run.pid, WINDOW],
+    commandLine: () => null,
+    end: (_job, clis) => { never.push(clis); try { process.kill(run.pid); } catch { /* it has ended */ } return { ended: 1, kept: [] }; },
+  };
+  run = runShellLine({ command: 'ping -n 3 127.0.0.1', cwd: os.tmpdir(), shellPath: SHELL, env: process.env, jobApi });
+  run.stop();
+  assert.equal((await run.done).cancelled, true);
+  assert.deepEqual(never[0], [run.pid, WINDOW]);
+  const warned = [];
+  await runShellLine({ command: 'echo x', cwd: os.tmpdir(), shellPath: SHELL, env: process.env, jobApi: { open: () => null }, log: { warn: (m) => warned.push(m) } }).done;
+  assert.match(warned.join(), /no job/);
+});
+
+test('what a line leaves without its output runs on when nobody stops it, also after a late Stop', { skip: !JOBS && 'needs native/session-job' }, async (t) => {
+  const program = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' }); console.log(String(c.pid)); c.unref();`;
+  const run = runShellLine({ command: `"${process.execPath}" -e "${program}"`, cwd: os.tmpdir(), shellPath: SHELL, env: process.env });
+  const r = await run.done;
+  const left = Number(r.stdout);
+  t.after(() => { try { process.kill(left); } catch { /* it has ended */ } });
+  assert.deepEqual([r.exitCode, r.cancelled, left > 0], [0, false, true], r.stderr);
+  run.stop();
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  assert.equal(process.kill(left, 0), true);
+});
+
+test('without the native module, what the shell started is followed and Stop ends what is left', { skip: process.platform !== 'win32' && 'Windows only' }, async (t) => {
+  const tree = require('../src/app/shell-line-tree');
+  const file = require.resolve('../src/app/agent-shell');
+  const kept = require.cache[file];
+  t.after(() => { require.cache[file] = kept; });
+  const calls = [];
+  let over;
+  t.mock.method(tree, 'listProcesses', async () => [{ pid: 1, ppid: 0, name: 'x' }]);
+  t.mock.method(tree, 'followShellLine', (pid, before) => {
+    calls.push(`follow ${before.length}`);
+    return { look() {}, shellEnded() { calls.push('ended'); over(); }, endLeft() { calls.push('endLeft'); }, close() { calls.push('close'); } };
+  });
+  const ended = new Promise((resolve) => { over = resolve; });
+  delete require.cache[file];
+  // The child holds the output for 3 s, so the line is still running at the Stop.
+  const run = require('../src/app/agent-shell').runShellLine({ command: 'start /b ping -n 4 127.0.0.1', cwd: os.tmpdir(), shellPath: SHELL, env: process.env, jobApi: null });
+  await ended;
+  run.stop();
+  assert.equal((await run.done).cancelled, true);
+  assert.deepEqual(calls, ['follow 1', 'ended', 'endLeft', 'close']);
+});
+
+test('without the native module, a line stopped before its shell runs never runs', { skip: process.platform !== 'win32' && 'elsewhere the shell starts at once' }, async () => {
+  const run = runShellLine({ command: 'echo ran', cwd: os.tmpdir(), shellPath: SHELL, env: process.env, jobApi: null });
   run.stop();
   const r = await run.done;
   assert.deepEqual([r.cancelled, r.failed, r.stdout], [true, false, '']);
@@ -140,7 +216,7 @@ test('a stop that did not end the line can be repeated', async (t) => {
   t.mock.method(childProcess, 'execFile', (exe, args, opts, cb) => (exe === 'taskkill' && !kills++ ? execFile(process.execPath, ['-e', ''], opts, cb) : execFile(exe, args, opts, cb)));
   t.mock.method(process, 'kill', (pid, signal) => (signal === 'SIGTERM' && !kills++ ? true : kill.call(process, pid, signal)));
   delete require.cache[file];
-  const run = require('../src/app/agent-shell').runShellLine({ command: LONG, cwd: os.tmpdir(), shellPath: SHELL, env: process.env });
+  const run = require('../src/app/agent-shell').runShellLine({ command: LONG, cwd: os.tmpdir(), shellPath: SHELL, env: process.env, jobApi: null });
   t.after(() => run.stop());
   const started = Date.now();
   await pidOf(run);

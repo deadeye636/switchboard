@@ -1,6 +1,8 @@
 // app/shell-line-tree.js — which processes a `!` line has started, and which of them are left when its shell is gone (#983).
 //
-// Windows only. `taskkill /T` needs the shell as the root of the tree: once the shell has ended (`server &`, `start /b server`) it
+// Windows only, and only where `native/session-job` is not built: with it a line has a job object, which needs none of this (#988).
+//
+// `taskkill /T` needs the shell as the root of the tree: once the shell has ended (`server &`, `start /b server`) it
 // answers "not found" and leaves the children alone, and a child that starts while the kill runs survives it. A process keeps the
 // pid of its parent when that one ends, so the children can still be told by it. macOS and Linux need none of this: the process group
 // outlives its leader.
@@ -20,7 +22,9 @@
 //
 //   - What a program started that came and went between two looks. One look at the shell's end is not enough: Git for Windows'
 //     `bin/bash.exe` starts a second bash that does the work and ends with it (measured), so what is left is the child of that one. Hence
-//     the close looks at the start. If the app is too busy to take one while that second bash lives, its child is not found.
+//     the close looks at the start. When Git Bash itself starts slowly, its second bash lives between two later looks, about 5 s and
+//     10 s after the start, and its child is not found (#988).
+//   - Anything, when the list from before the line does not come in time (`BEFORE_TIMEOUT_MS` in `agent-shell.js`).
 //   - Anything, without `@vscode/windows-process-tree`, an optional dependency, and on a machine with so many processes that the
 //     module cuts its list. Stop then does what `taskkill /T` on the shell does.
 'use strict';
