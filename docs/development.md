@@ -27,7 +27,8 @@ covers what the app *does*; this page covers working on it.
 | `node-gyp`, `tar` | [`build-windows.md`](build-windows.md), section 1 |
 | `brace-expansion@1`, `brace-expansion@2` | denial-of-service advisories, the last one GHSA-q2hr-2g5m-vwhr; it comes in through `minimatch` under electron-builder, whose packages pin the old lines |
 | `js-yaml@4` | GHSA-2883-xcg3-v3hh; electron-builder uses it as well, and the app parses with the same version. Version 5 is its own question (#609) |
-| `minimatch@9`, `minimatch@10` | GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4, both fixed only in the 11 line; it comes in through electron-builder and eslint |
+| `minimatch@9`, `minimatch@10` | GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4 and GHSA-p9q2-3w37-w9wr, all fixed only in the 11 line; it comes in through electron-builder and eslint |
+| `semver@7` | GHSA-rfgr-cjwv-66j6, fixed in 7.8.6; electron-builder asks for `~7.7.3` and would hold it back (#991) |
 
 ## CI traps
 
