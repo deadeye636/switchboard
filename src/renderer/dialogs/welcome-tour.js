@@ -412,7 +412,8 @@
         <p><b>Every refresh and every compaction is a real model turn</b>, counted against your plan or
         your API bill. A compaction cannot be undone. That is why this is off until you choose it.</p>
         <p>A project can set its own mode in its project settings. The Idle button on a running session
-        changes it for that session alone.</p>`,
+        changes it for that session alone.</p>
+        <p>Leaving for longer? <b>Idle: Auto</b> in the status bar turns it off everywhere until you are back.</p>`,
       // Shown only when an installed, enabled backend answers the `idleMaintenance` capability.
       capability: 'idleMaintenance',
       controls: [{

@@ -13,15 +13,20 @@ const REFRESH_LIMIT_CEILING = 10;      // whatever a settings file says, no idle
 const CEILING_MINUTES_CEILING = 1440;  // ...and none runs later than this after the last turn
 const BLOCKED_RETRY_MS = 15000;        // a tick the gate refused looks again this soon, within its bound
 const BOUND_SLACK_MS = 20000;          // a timer may run this late; later than that (a machine asleep) the cache is presumed cold
+const RETURN_SLACK_MS = 30000;         // see `userReturned`: below the shortest absence, above how late a window reports input
 const WARM_RATIO = 0.9;                // Pi's measured hits read at least 0.998 of the previous prompt, and its misses 0
 
 let ctx = null;
 let stopped = false;
+let pausedAt = null;         // the switch in the status bar (#989): when it went Off, or null. In memory, so an app start is Auto.
+let lastPauseState = null;   // what the windows were last told, as text
 const sessions = new Map();  // tag -> the session's schedule, see `sessionFor`
 
 function init(context) {
   ctx = context;
   stopped = false;
+  pausedAt = null;
+  lastPauseState = null;
 }
 
 const now = () => (ctx.now ? ctx.now() : Date.now());
@@ -88,6 +93,7 @@ function planFor(session) {
 
 function say(session) {
   if (ctx.onStateChanged) ctx.onStateChanged(stateOf(session));
+  tellPauseState();
 }
 
 function record(session, label, detail) {
@@ -123,6 +129,8 @@ function endPeriod(session, why) {
 // What comes next in a period, from where it stands. Nothing is sent from here: `tick` decides again when the time comes.
 function armNext(session) {
   const { plan } = session;
+  // Off (#989): the period ends here rather than waiting, so nothing is overdue when the switch is Auto again.
+  if (pausedAt !== null && (plan.warm || plan.compact)) { endPeriod(session, 'paused'); return; }
   // A cold cache is never kept warm, and compacting it takes the user's say-so.
   if (session.verdict === 'cold') {
     if (plan.compact && plan.bestEffortCompact) arm(session, 'compact', now());
@@ -144,6 +152,7 @@ function startPeriod(session) {
   session.ended = null;
   session.running = null;
   session.gaveUpAtLine = null;
+  session.pausedInAction = false;
   session.plan = planFor(session);
   armNext(session);
 }
@@ -169,6 +178,7 @@ async function tick(session, action) {
   const { plan } = session;
   session.nextAction = null;
   session.nextAt = null;
+  if (pausedAt !== null) { endPeriod(session, 'paused'); return; }
   if (session.verdict === 'cold' || !plan[action]) {
     if (session.verdict !== 'cold' || !(action === 'compact' && plan.compact && plan.bestEffortCompact)) { armNext(session); return; }
   }
@@ -228,6 +238,8 @@ function afterWarm(session) {
   session.lastTurnAt = now();
   session.verdict = hitVerdict(session.usageBefore, session.handle.usage(), plan.callsCold);
   record(session, 'Refresh', session.verdict);
+  // Off at any time during the refresh ends the period, even where the user is back before it ended.
+  if (pausedAt !== null || session.pausedInAction) { endPeriod(session, 'paused'); return; }
   if (session.verdict === 'cold') {
     // Keeping a cold cache warm would be rebuilding it. Compacting would read the whole context at full price, so it
     // takes the user's say-so.
@@ -242,7 +254,7 @@ function afterWarm(session) {
 function sessionFor(handle) {
   let session = sessions.get(handle.tag);
   if (!session) {
-    session = { handle, overrides: {}, boundId: null, timer: null, nextAction: null, nextAt: null, refreshes: 0, plan: null, verdict: null, ended: null, running: null, clockAt: 0, lastTurnAt: 0, usageBefore: null, atBusy: null, gone: false };
+    session = { handle, overrides: {}, boundId: null, timer: null, nextAction: null, nextAt: null, refreshes: 0, plan: null, verdict: null, ended: null, running: null, clockAt: 0, lastTurnAt: 0, usageBefore: null, atBusy: null, pausedInAction: false, gone: false };
     sessions.set(handle.tag, session);
   }
   return session;
@@ -293,11 +305,13 @@ function track({ edge, handle, quiet, confirmed = null, cause = null }) {
   if (edge !== 'exit') bindStored(session);
   switch (edge) {
     case 'start':
+      tellPauseState();
       return;
     case 'exit':
       clear(session);
       session.gone = true;
       sessions.delete(handle.tag);
+      tellPauseState();
       return;
     case 'rekey':
       // Another conversation now: nothing planned for the last one applies to it.
@@ -307,6 +321,7 @@ function track({ edge, handle, quiet, confirmed = null, cause = null }) {
       session.ended = null;
       session.verdict = null;
       session.refreshes = 0;
+      session.pausedInAction = false;
       // A `/clear` moves in the middle of its own turn, whose end must not count as a turn of the new conversation.
       session.atBusy = handle.busy() ? { usage: handle.usage(), ended: null, refreshes: 0, clockAt: 0, lastTurnAt: 0 } : null;
       say(session);
@@ -335,7 +350,7 @@ function track({ edge, handle, quiet, confirmed = null, cause = null }) {
       }
       clear(session);
       session.running = null;
-      session.atBusy = { usage: handle.usage(), ended: session.ended, refreshes: session.refreshes, clockAt: session.clockAt, lastTurnAt: session.lastTurnAt };
+      session.atBusy = { usage: handle.usage(), ended: session.pausedInAction ? 'paused' : session.ended, refreshes: session.refreshes, clockAt: session.clockAt, lastTurnAt: session.lastTurnAt };
       session.clockAt = -1;
       say(session);
       return;
@@ -384,8 +399,67 @@ function stateOf(session) {
     limit: plan.limit || 0,
     verdict: session.verdict,
     ended: session.ended,
+    paused: pausedAt !== null,
     overrides: { ...session.overrides },
   };
+}
+
+// --- The switch in the status bar (#989, spec 45 "The switch in the status bar") ---
+
+// Is there anything to pause: the global mode, or the mode of a session that runs now? A session whose backend declines
+// has none, whatever its settings say.
+function inUse() {
+  const active = (mode) => Boolean(mode) && mode !== 'off';
+  if (ctx.globalMode && active(ctx.globalMode())) return true;
+  for (const session of sessions.values()) if (active(planFor(session).mode)) return true;
+  return false;
+}
+
+/** What the switch shows: `{ paused, inUse }`. */
+function pauseState() {
+  if (!ctx || stopped) return { paused: false, inUse: false };
+  return { paused: pausedAt !== null, inUse: inUse() };
+}
+
+/** Tell the windows, but only what they were not told yet: `say` reaches here on every edge of every session. */
+function tellPauseState() {
+  if (!ctx || stopped || !ctx.onPauseChanged) return;
+  const state = pauseState();
+  const text = JSON.stringify(state);
+  if (text === lastPauseState) return;
+  lastPauseState = text;
+  ctx.onPauseChanged(state);
+}
+
+/**
+ * Off (`true`) or Auto. Off ends every period that waits; an action already out ends normally and nothing follows it. No
+ * setting and no override is written. Auto starts nothing: a session's next turn does, or an overdue compaction would run
+ * the moment the user is back.
+ */
+function setPaused(paused, why = 'user') {
+  if (!ctx || stopped || paused === (pausedAt !== null)) return pauseState();
+  pausedAt = paused ? now() : null;
+  if (ctx.log) ctx.log.info(`[idle-maintenance] ${paused ? 'off' : 'auto'} (${why})`);
+  if (paused) {
+    for (const session of sessions.values()) {
+      if (session.timer) endPeriod(session, 'paused');
+      else if (session.running) session.pausedInAction = true;
+      // A period interrupted by a busy edge comes back if that turns out to be no turn (a local command): it ends too.
+      else if (session.atBusy && session.atBusy.clockAt > 0 && !session.atBusy.ended) session.atBusy.ended = 'paused';
+    }
+  }
+  tellPauseState();
+  return pauseState();
+}
+
+/**
+ * The user is back (`src/app/presence.js`, `{ awaySince, awayMs }`): Off ends. Only for an absence that began while it was
+ * Off. One that ended before the click can be reported after it, because the machine's idle time is polled. `awaySince` is
+ * the last input main heard of, which may lie a little before the click itself, hence the slack.
+ */
+function userReturned(absence) {
+  if (pausedAt === null || !absence || !(absence.awaySince >= pausedAt - RETURN_SLACK_MS)) return;
+  setPaused(false, 'the user is back');
 }
 
 function find(sessionId) {
@@ -413,6 +487,7 @@ function setOverride(sessionId, patch) {
   if (changed) saveOverride(session);
   session.plan = planFor(session);
   if (session.clockAt > 0 && !session.running && !session.ended) armNext(session);
+  tellPauseState(); // a mode picked in a session with no period yet brings the switch up as well
   return stateOf(session);
 }
 
@@ -438,6 +513,9 @@ function registerIpc(ipc) {
   ipc.handle('idle-maintenance-state', (_event, sessionId) => getState(sessionId));
   ipc.handle('idle-maintenance-runtime-warm', () => runtimeWarmNotes());
   ipc.handle('idle-maintenance-set', (_event, sessionId, patch) => setOverride(sessionId, patch));
+  // Told first: a window that asks (a changed setting) must not leave the others, or the next push, behind.
+  ipc.handle('idle-maintenance-pause-state', () => { tellPauseState(); return pauseState(); });
+  ipc.handle('idle-maintenance-pause', (_event, paused) => setPaused(paused === true));
 }
 
-module.exports = { init, registerIpc, track, stop, getState, setOverride, hitVerdict, runtimeWarmNotes, REFRESH_LIMIT_CEILING };
+module.exports = { init, registerIpc, track, stop, getState, setOverride, setPaused, pauseState, tellPauseState, userReturned, hitVerdict, runtimeWarmNotes, REFRESH_LIMIT_CEILING };

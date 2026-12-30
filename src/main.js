@@ -470,6 +470,8 @@ presence.init({
   // A resume says the time asleep was real (#673); presence subscribes while its poll runs.
   onSystemResume: (fn) => powerMonitor.on('resume', fn),
   offSystemResume: (fn) => powerMonitor.removeListener('resume', fn),
+  // The status bar's Off ends when the user is back (#989). Required further down, read only when an absence ends.
+  onReturned: (absence) => idleMaintenance.userReturned(absence),
   log,
 });
 presence.registerIpc(ipcMain);
@@ -2537,6 +2539,11 @@ idleMaintenance.init({
   // The session's own override, kept with its id so a resumed session runs on what the user last picked (spec 45, O2).
   loadOverride: (sessionId) => getIdleOverride(sessionId),
   saveOverride: (sessionId, overrides) => setIdleOverride(sessionId, overrides),
+  // The switch in the status bar (#989): shown where maintenance is in use, and the same in every window.
+  globalMode: () => settings.effectiveSettings(null).idleMaintenanceMode,
+  onPauseChanged: (state) => {
+    for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('idle-maintenance-pause-changed', state);
+  },
   log,
 });
 idleMaintenance.registerIpc(ipcMain);

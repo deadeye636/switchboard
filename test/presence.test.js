@@ -196,6 +196,26 @@ test('#673: a return noticed by the poll is announced, dated from the last input
   assert.deepEqual(presence.pendingRecapAbsence(), absence, 'held for a reload like any other (#422)');
 });
 
+test('#989: main hears of a return as well, whichever source noticed it, and a listener that throws costs nobody else', () => {
+  const heard = [];
+  const sent = [];
+  const win = { isDestroyed: () => false, webContents: { send: (channel) => sent.push(channel) } };
+  let idleSeconds = 0;
+  presence.init({
+    getSetting: () => ({ awayIdleMinutes: 10 }), getMainWindow: () => win, getDetachedWindows: () => [],
+    getSystemIdleSeconds: () => idleSeconds, log: { info() {}, warn() {} },
+    onReturned: (absence) => { heard.push(absence); throw new Error('no'); },
+  });
+  presence.recordActivity(T0);
+  idleSeconds = 4;
+  presence.pollSystemIdle(T0 + 45 * MIN + 4000);
+  assert.deepEqual(heard, [{ awaySince: T0, awayMs: 45 * MIN }]);
+  idleSeconds = 0;
+  presence.recordWindowActivity(T0 + 90 * MIN);
+  assert.equal(heard.length, 2);
+  assert.deepEqual(sent, ['presence-returned', 'presence-returned']);
+});
+
 test('#673: a poll never moves the last sign of life backwards past a renderer report', () => {
   const { state, sent } = wireWithIdle();
   presence.recordActivity(T0);

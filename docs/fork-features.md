@@ -457,6 +457,10 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   cannot take, such as a server the launch gave Claude, a header for Pi, or any change for Codex, whose app-given servers are
   fixed for the process, gets one "Restart the session to apply" line in the conversation. Codex (GUI) also gets the app's own servers and tool groups
   at launch (#911). Spec: [`specs/50-mcp-live-reload.md`](specs/50-mcp-live-reload.md).
+- **Idle maintenance off until you are back (#989)** — `Idle: Auto` in the status bar, left of the zoom buttons, turns keep warm
+  and idle compaction off in every session with one click. It turns itself on again when you return to the machine after the
+  away time, and no setting is changed. Shown only where idle maintenance is in use. Spec:
+  [`specs/45-idle-maintenance.md`](specs/45-idle-maintenance.md).
 - **One row per CLI (#761)** — a CLI and its GUI mode (`Claude` / `Claude (GUI)`, `Codex` / `Codex (GUI)`, `Pi` / `Pi (GUI)`) are one row,
   one launch-defaults page and one project pane, with a mode badge (Terminal, GUI or Both; a click opens the choices) that
   writes the per-id `backendEnabled` flags. Launch fields every mode declares alike are stored once under the CLI; the permission mode

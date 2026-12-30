@@ -270,6 +270,10 @@ function announceAbsence(absence, source) {
   if (ctx && ctx.log && typeof ctx.log.info === 'function') {
     ctx.log.info(`[presence] back after ${Math.round(absence.awayMs / 1000)}s away (${source})`);
   }
+  // Main's own listener (#989). One that throws must not cost the windows their announcement.
+  if (ctx && typeof ctx.onReturned === 'function') {
+    try { ctx.onReturned(absence); } catch (err) { if (ctx.log) ctx.log.warn(`[presence] a listener failed: ${err.message}`); }
+  }
   for (const win of liveWindows()) {
     try { win.webContents.send('presence-returned', absence); } catch { /* a window on its way out */ }
   }

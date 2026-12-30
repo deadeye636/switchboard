@@ -10887,6 +10887,9 @@ body.pane-sashing .terminal-container { pointer-events: none; }
   line-height: 1;
 }
 .statusbar-zoom-btn:hover { border-color: #d97757; color: #d0d0dc; }
+/* The idle maintenance switch (#989) shares the zoom buttons' look; Off is a state to notice, and `display` above beats [hidden]. */
+.statusbar-zoom-btn[hidden] { display: none; }
+.statusbar-zoom-btn.statusbar-idle-off { color: #d9a441; border-color: rgba(217,164,65,0.5); }
 .zoom-popover {
   position: fixed;
   z-index: 1200;

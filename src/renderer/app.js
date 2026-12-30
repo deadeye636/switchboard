@@ -2541,6 +2541,8 @@ async function reapplyGlobalSettings() {
   // The usage tray icon (#113). Off unless asked for, and it draws from the same payload the
   // status bar just rendered — no poll of its own.
   window._setUsageTray?.(g.usageTray || {});
+  // The status bar's idle switch (#989) is shown by the global mode, among others: main answers.
+  window.refreshIdleSwitch?.();
   if (g.visibleSessionCount != null) window._setVisibleSessionCount?.(g.visibleSessionCount);
   if (g.sessionMaxAgeDays != null) window._setSessionMaxAge?.(g.sessionMaxAgeDays);
   if (g.sidebarCollapseDefault) window._setSidebarCollapseDefault?.(g.sidebarCollapseDefault);

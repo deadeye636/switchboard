@@ -200,6 +200,25 @@ own, which then applies. Settings in the popover clears the stored value. A fork
 Default is Off.
 All keys are added to `docs/settings-reference.md` with their real code defaults.
 
+### The switch in the status bar (#989)
+
+`Idle: Auto` or `Idle: Off`, left of the font size and zoom buttons (`src/renderer/shell/statusbar-idle.js`), for every session at
+once. Off is for leaving the machine without spending anything: no refresh and no idle compaction, with no setting and no session
+override written. The value is main's (`setPaused` in `src/app/idle-maintenance.js`), in memory, so an app start is Auto.
+
+- **Off ends every waiting period** (`ended: 'paused'`), and a period that would start under it ends at once. An action already
+  out ends normally and nothing follows it, even where the user is back before it ends. **Nothing is caught up:** a session's next turn starts the next period, or an overdue
+  compaction would run the moment the user is back.
+- **Off ends by itself when the user is back**, by the absence `src/app/presence.js` reports (`onReturned`): input anywhere on the
+  machine after `awayIdleMinutes` (default 10) without any. Only an absence that began under Off counts, because one that ended
+  before the click can be reported after it. Rejected: ending it at the next prompt (sending a last long task and leaving would
+  switch it on again), and by hand only (it stays off, forgotten).
+- **Known limits.** A bumped mouse is a return. A break shorter than the away threshold is not, nor for certain one
+  up to 20 seconds longer (the poll's interval), so Off stays. Where the system reports
+  no idle time (some Wayland sessions) Off ends by hand or with the app.
+- **Shown** only where maintenance is in use (the global mode is not Off, or a running session has a mode), and while it is Off.
+- **Not covered:** a runtime that warms its own cache (below), and a compaction the session's agent asked for (spec 56).
+
 ### Hit check (best effort)
 
 After a warm turn the decoder's `usage` yields a verdict `warm` / `cold` / `unknown` by comparing `cacheRead` with the

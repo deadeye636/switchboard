@@ -152,6 +152,7 @@
     "project-menu.js",
     "jsonl-search-logic.js",
     "jsonl-search.js",
+    "statusbar-idle.js",
     "statusbar-zoom.js",
     "app.js",
     "timeline-view.js",

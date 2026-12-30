@@ -9,7 +9,7 @@ const MIN = 60000;
 const PI_LIKE = { cacheClass: '5m', maxRefreshMs: 270000, warm: true, compact: true, callsCold: true };
 const CLAUDE_LIKE = { cacheClass: '1h', maxRefreshMs: 50 * MIN, warm: true, compact: true, callsCold: false };
 
-function setup(settings, { answer = PI_LIKE, usageAfter = () => ({ input: 10, read: 5000, write: 10 }), store = null, tag = 't1' } = {}) {
+function setup(settings, { answer = PI_LIKE, usageAfter = () => ({ input: 10, read: 5000, write: 10 }), store = null, tag = 't1', extra = {} } = {}) {
   let time = 1000;
   let timers = [];
   const sent = [];
@@ -45,6 +45,7 @@ function setup(settings, { answer = PI_LIKE, usageAfter = () => ({ input: 10, re
       saveOverride: (sid, o) => { if (o) store.set(sid, { ...o }); else store.delete(sid); },
     } : {}),
     log: { info() {}, warn() {} },
+    ...extra,
   });
   const edge = (e, quiet = false) => idle.track({ edge: e, handle, quiet });
   // Run the clock to the next timer, its action, and the quiet edges a warm turn would bring.
@@ -634,4 +635,173 @@ test('the settings screen asks the notes of the backends that leave the warm to 
   assert.deepEqual(idle.runtimeWarmNotes(), []);
   idle.init({ runtimeWarmNotes: () => [{ backendId: 'x', label: 'X', note: 'n' }], log: { info() {}, warn() {} } });
   assert.deepEqual(idle.runtimeWarmNotes(), [{ backendId: 'x', label: 'X', note: 'n' }]);
+});
+
+// --- The status bar's switch (#989) ---
+
+test('off in the status bar ends a waiting period, writes nothing, and the next turn after auto starts a new one', async (t) => {
+  t.after(() => idle.stop());
+  const store = new Map();
+  const h = setup({ idleMaintenanceMode: 'warm' }, { store });
+  h.edge('start');
+  h.realTurn();
+  assert.equal(h.timers().length, 1);
+  idle.setPaused(true);
+  assert.equal(h.timers().length, 0);
+  const state = idle.getState('s1');
+  assert.equal(state.ended, 'paused');
+  assert.equal(state.paused, true);
+  assert.equal(state.mode, 'warm', 'the setting in force is unchanged');
+  assert.equal(store.size, 0, 'no override is stored');
+  idle.setPaused(false);
+  assert.equal(h.timers().length, 0, 'nothing is caught up');
+  h.realTurn();
+  assert.equal(h.timers().length, 1);
+  await h.step();
+  assert.deepEqual(h.sent, ['warm']);
+});
+
+test('a period that would start while it is off does not, for refreshes and for compaction', async (t) => {
+  t.after(() => idle.stop());
+  for (const mode of ['warm', 'compact', 'warm-compact']) {
+    const h = setup({ idleMaintenanceMode: mode }, { tag: mode });
+    h.edge('start');
+    idle.setPaused(true);
+    h.realTurn();
+    assert.equal(h.timers().length, 0, mode);
+    idle.setOverride('s1', { idleMaintenanceMode: 'compact' });
+    assert.equal(h.timers().length, 0, `${mode}, with an override picked meanwhile`);
+    h.advance(60 * MIN);
+    idle.setPaused(false);
+    assert.equal(h.timers().length, 0, `${mode}: no overdue action on return`);
+    assert.deepEqual(h.sent, [], mode);
+    idle.stop();
+  }
+});
+
+test('off while a refresh runs lets it end and sends nothing after it', async (t) => {
+  t.after(() => idle.stop());
+  const h = setup({ idleMaintenanceMode: 'warm-compact', idleMaintenanceRefreshLimit: 1 });
+  h.edge('start');
+  h.realTurn();
+  const { maintain } = h.handle;
+  h.handle.maintain = async (what) => { const res = await maintain(what); idle.setPaused(true); return res; };
+  await h.step();
+  assert.deepEqual(h.sent, ['warm']);
+  assert.equal(h.notes.at(-1).label, 'Refresh', 'the refresh that ran is recorded');
+  assert.equal(idle.getState('s1').ended, 'paused');
+  assert.equal(h.timers().length, 0, 'the compaction after the last refresh is not planned');
+});
+
+test('off during a local command does not leave its old clock behind', (t) => {
+  t.after(() => idle.stop());
+  const h = setup({ idleMaintenanceMode: 'compact' });
+  h.edge('start');
+  h.realTurn();
+  h.edge('busy');
+  idle.setPaused(true);
+  h.advance(60 * MIN);
+  idle.setPaused(false);
+  h.edge('idle'); // no model call: the clock would go back to the turn an hour ago, and its compaction be overdue
+  assert.equal(h.timers().length, 0);
+  assert.equal(idle.getState('s1').ended, 'paused');
+});
+
+test('off ends with an absence that began under it, not with one that ended before the click', (t) => {
+  t.after(() => idle.stop());
+  const h = setup({ idleMaintenanceMode: 'warm' });
+  h.edge('start');
+  h.advance(60 * MIN);
+  const click = h.time();
+  idle.setPaused(true);
+  // Back from lunch a moment before the click, and reported only now.
+  idle.userReturned({ awaySince: click - 45 * MIN, awayMs: 45 * MIN - 1000 });
+  assert.equal(idle.pauseState().paused, true);
+  idle.userReturned({ awaySince: click - 61000, awayMs: 60000 }); // the shortest absence there is
+  assert.equal(idle.pauseState().paused, true);
+  h.advance(30 * MIN);
+  idle.userReturned({ awaySince: click - 2000, awayMs: 30 * MIN });
+  assert.equal(idle.pauseState().paused, false);
+});
+
+test('the windows hear of the switch only when it changes, and it is in use by the global mode or by a session', (t) => {
+  t.after(() => idle.stop());
+  const told = [];
+  let globalMode = 'off';
+  const h = setup({ idleMaintenanceMode: 'off' }, { extra: { onPauseChanged: (s) => told.push(s), globalMode: () => globalMode } });
+  h.edge('start');
+  assert.deepEqual(told, [{ paused: false, inUse: false }]);
+  h.realTurn();
+  assert.equal(told.length, 1, 'an edge that changes nothing is not told');
+  idle.setOverride('s1', { idleMaintenanceMode: 'warm' });
+  assert.deepEqual(told.at(-1), { paused: false, inUse: true });
+  idle.setPaused(true);
+  assert.deepEqual(told.at(-1), { paused: true, inUse: true });
+  h.edge('exit');
+  assert.deepEqual(told.at(-1), { paused: true, inUse: false });
+  globalMode = 'warm';
+  assert.deepEqual(idle.pauseState(), { paused: true, inUse: true });
+});
+
+test('a session whose backend declines does not bring the switch up, and a new start is auto', (t) => {
+  t.after(() => idle.stop());
+  const h = setup({ idleMaintenanceMode: 'warm' }, { answer: null });
+  h.edge('start');
+  assert.deepEqual(idle.pauseState(), { paused: false, inUse: false });
+  idle.setPaused(true);
+  idle.stop();
+  setup({ idleMaintenanceMode: 'warm' });
+  assert.equal(idle.pauseState().paused, false);
+});
+
+test('off and back while one refresh runs: nothing follows it, however the refresh ends', async (t) => {
+  t.after(() => idle.stop());
+  for (const limit of [1, 3]) {
+    const h = setup({ idleMaintenanceMode: 'warm-compact', idleMaintenanceRefreshLimit: limit }, { tag: `limit${limit}` });
+    h.edge('start');
+    h.realTurn();
+    const { maintain } = h.handle;
+    h.handle.maintain = async (what) => { const res = await maintain(what); idle.setPaused(true); h.advance(60 * MIN); idle.setPaused(false); return res; };
+    await h.step();
+    assert.deepEqual(h.sent, ['warm']);
+    assert.equal(h.timers().length, 0, `limit ${limit}`);
+    assert.equal(idle.getState('s1').ended, 'paused');
+    h.handle.maintain = maintain;
+    h.realTurn();
+    assert.equal(h.timers().length, 1, 'the next turn starts a period as usual');
+    idle.stop();
+  }
+});
+
+test('off and back while a refresh runs that a local command then takes over', async (t) => {
+  t.after(() => idle.stop());
+  // The figures stay the same object: no model call came, which is what tells a local command from a turn.
+  const h = setup({ idleMaintenanceMode: 'warm-compact', idleMaintenanceRefreshLimit: 1 }, { usageAfter: () => h.handle.usage() });
+  h.edge('start');
+  h.realTurn();
+  const { maintain } = h.handle;
+  h.handle.maintain = async (what) => {
+    const res = await maintain(what);
+    idle.setPaused(true);
+    idle.setPaused(false);
+    h.edge('busy');
+    return res;
+  };
+  await h.step();
+  h.edge('idle');
+  assert.equal(h.timers().length, 0);
+});
+
+test('a mode picked before the first turn, or while one runs, brings the switch up at once', (t) => {
+  t.after(() => idle.stop());
+  const told = [];
+  const h = setup({ idleMaintenanceMode: 'off' }, { extra: { onPauseChanged: (s) => told.push(s) } });
+  h.edge('start');
+  idle.setOverride('s1', { idleMaintenanceMode: 'warm' });
+  assert.deepEqual(told.at(-1), { paused: false, inUse: true });
+  idle.setOverride('s1', { idleMaintenanceMode: null });
+  assert.deepEqual(told.at(-1), { paused: false, inUse: false });
+  h.edge('busy');
+  idle.setOverride('s1', { idleMaintenanceMode: 'compact' });
+  assert.deepEqual(told.at(-1), { paused: false, inUse: true });
 });

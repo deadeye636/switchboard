@@ -523,6 +523,10 @@ contextBridge.exposeInMainWorld('api', {
     idleMaintenanceState: (id) => ipcRenderer.invoke('idle-maintenance-state', id),
     idleMaintenanceRuntimeWarm: () => ipcRenderer.invoke('idle-maintenance-runtime-warm'),
     idleMaintenanceSet: (id, patch) => ipcRenderer.invoke('idle-maintenance-set', id, patch),
+    // The status bar's switch (#989): `{ paused, inUse }`, for every session at once.
+    idlePauseState: () => ipcRenderer.invoke('idle-maintenance-pause-state'),
+    setIdlePaused: (paused) => ipcRenderer.invoke('idle-maintenance-pause', paused),
+    onIdlePauseChanged: (cb) => ipcRenderer.on('idle-maintenance-pause-changed', (_e, state) => cb(state)),
     abort: (id) => ipcRenderer.invoke('agent-abort', id),
     stopShellLine: (id, lineId) => ipcRenderer.invoke('agent-stop-shell-line', id, lineId),
     // A prompt held while a turn runs (#702): 'withdraw' takes it back (its text and images), 'send' sends it next.

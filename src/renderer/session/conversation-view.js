@@ -1650,6 +1650,10 @@ function createConversationView(getSession, container) {
     }).catch(() => { /* the session has ended */ });
   }
 
+  // The status bar's switch (#989) lies outside the container, so an open popover stays open and has to follow it.
+  const onIdlePauseChanged = () => { if (view.idleOpen) refreshIdleMaintenance(); };
+  document.addEventListener('idle-pause-changed', onIdlePauseChanged); // removed again in `dispose`
+
   // The idle control's popover (spec 45): the mode as this session's override, and what the schedule knows. It stands on the
   // container like the Background list; `view.idleOpen` outlives the redraws of the session line that holds its button.
   const IDLE_LABELS = { off: 'Off', warm: 'Keep warm', compact: 'Compact only', 'warm-compact': 'Warm then compact' };
@@ -1671,7 +1675,10 @@ function createConversationView(getSession, container) {
       state.refused ? `Not running: ${state.refused}` : next,
       state.limit ? `Refreshes this idle period: ${state.refreshes} of ${state.limit}.` : '',
       state.verdict ? `Last refresh found the cache: ${state.verdict} (best effort).` : '',
-      state.ended ? `Ended: ${state.ended}.` : '',
+      // The status bar's switch (#989) says so itself: what ended this period, and what starts the next one.
+      state.paused ? 'Off for every session in the status bar, until you are back at the machine.'
+        : state.ended === 'paused' ? 'It was off in the status bar. It goes on after the next turn.'
+          : state.ended ? `Ended: ${state.ended}.` : '',
     ].filter(Boolean);
   }
   function renderIdlePop() {
@@ -3523,6 +3530,7 @@ function createConversationView(getSession, container) {
       disposed = true;
       reportDraft(false);
       document.removeEventListener('visibilitychange', onWindowVisibility);
+      document.removeEventListener('idle-pause-changed', onIdlePauseChanged);
       // A viewer still open over the view goes with it, so an agent's tail stops now rather than at its end (#787).
       const viewer = container.querySelector(':scope > .document-viewer');
       if (viewer && viewer._close) viewer._close();

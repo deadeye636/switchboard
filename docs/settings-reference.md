@@ -90,7 +90,8 @@ demo store (not delete it): absent is re-stamped, `false` is left alone and show
 ## Session idle maintenance
 
 Its own category in both settings windows (#832); a running session can override the mode from the idle
-control's popover in the conversation view (spec 45).
+control's popover in the conversation view (spec 45). `Idle: Auto` in the status bar switches all of it off for every
+session until you are back at the machine after `awayIdleMinutes` without input (#989). That is not a stored setting: an app start is Auto.
 
 | Key | Label | Values | Default | Scope |
 |---|---|---|---|---|
@@ -432,7 +433,8 @@ Warn/crit pairs are clamped so warn < crit; an invalid pair falls back to the de
 `awayIdleMinutes` counts minutes with **no input anywhere on the machine**, not only in Switchboard
 (#673): main polls the operating system's idle time every 20 s, and input in any Switchboard window —
 main, detached, settings, changes, diff — counts at once. Below one minute falls back to the default.
-Where the OS reports no idle time (some Wayland setups answer 0), nobody is ever counted away.
+Where the OS reports no idle time (some Wayland setups answer 0), nobody is ever counted away. The same absence turns
+idle maintenance back on after `Idle: Off` in the status bar (#989).
 `docs/specs/03-what-changed.md` has the reasoning.
 
 **These keys are written by the main process rather than by the screen**, and neither is in a settings export:
