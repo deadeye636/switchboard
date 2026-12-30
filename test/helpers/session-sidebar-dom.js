@@ -27,6 +27,7 @@ const windows = [];
  * @param {object} [opts.issues]  turns the forge issues on (#882): loads views/tasks-logic.js and fakes `forgeIssuesList`,
  *   `forgeIssuesFollow`, `forgeIssuesUnfollow` and `onForgeIssuesUpdated`; recorded in `calls.issueLists`, `calls.issueFollows`
  *   and fired through `calls.issuesListener`. `issues.list` may be a function (projectPath, query, options) giving the answer.
+ *   `issues.kept` (projectPath, query, shown) gives what main kept (#992); without it the window has no such door.
  */
 function setupSessionSidebar({ hidden = [], mergeFails = false, processUsage, openGroups = ALL_GROUPS, changesAnswer, followAnswer, issues } = {}) {
   // jsdom's own vm context: since jsdom 31 a window made a context from outside is no EventTarget inside it.
@@ -66,6 +67,7 @@ function setupSessionSidebar({ hidden = [], mergeFails = false, processUsage, op
         if (answer === null) return Promise.resolve(null);   // main declined a background read
         return Promise.resolve(answer || { enabled: true, ok: true, provider: 'GitHub', issues: [{ number: 1, title: 'First', labels: [], author: 'a', state: 'open' }], limit: 100, query, supports: { state: true, assignee: true, author: true }, web: { issues: 'https://example.org/issues', newIssue: 'https://example.org/issues/new' } });
       },
+      ...(issues.kept ? { forgeIssuesKept: (projectPath, query, shown) => Promise.resolve(issues.kept(projectPath, JSON.parse(JSON.stringify(query)), shown && JSON.parse(JSON.stringify(shown)))) } : {}),
       forgeIssuesFollow: (id, projectPath, query, tier) => { calls.issueFollows.push({ op: 'follow', id, projectPath, query: JSON.parse(JSON.stringify(query)), tier }); return Promise.resolve({ ok: true }); },
       forgeIssuesUnfollow: (id) => { calls.issueFollows.push({ op: 'unfollow', id }); },
       onForgeIssuesUpdated: (cb) => { calls.issuesListener = cb; return () => { calls.issuesListener = null; }; },

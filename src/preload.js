@@ -266,6 +266,9 @@ contextBridge.exposeInMainWorld('api', {
   // #816: a project's forge issues, and whether the saved CLI path answers. #830: `query` is { state, assignee,
   // author }, `options.force` skips main's short cache.
   forgeIssuesList: (projectPath, query, options) => ipcRenderer.invoke('forge-issues-list', projectPath, query, options),
+  // The project's last good list, whichever session read it, or null. Starts no CLI (#992). With `shown`, the
+  // { readAt, source } of the list on screen, only a newer one, or { moved: true } when the remote or provider changed.
+  forgeIssuesKept: (projectPath, query, shown) => ipcRenderer.invoke('forge-issues-kept', projectPath, query, shown),
   // An open, visible issues list follows (#882): `tier` is 'focused' or 'visible', and calling again changes it. Main reads
   // on a timer for the fastest follower and sends `forge-issues-updated` { projectPath, query }; the window asks the list
   // again. `onForgeIssuesUpdated` returns its unsubscribe.

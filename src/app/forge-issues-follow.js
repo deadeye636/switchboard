@@ -29,10 +29,11 @@ const TIER_MS = { focused: FOCUSED_MS, visible: VISIBLE_MS };
 
 /**
  * `read(projectPath, query)` is the forced list read and answers its `{ ok }`; `normalizeQuery` is the list's own.
+ * `lastReadOf(projectPath, query)` is when a list that is still fresh was read, else null.
  * Clock, timers and the away and quitting questions arrive as arguments so a test can drive them.
  */
 function createFollowers({
-  read, normalizeQuery, isAway = () => false, quitting = () => false,
+  read, normalizeQuery, lastReadOf = () => null, isAway = () => false, quitting = () => false,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, log,
 }) {
   const groups = new Map();      // key -> { key, projectPath, query, followers: Map<followerKey, { sender, tier }>, lastRead, failures, timer, reading }
@@ -122,8 +123,8 @@ function createFollowers({
     if (before && before !== key) dropFollower(fkey);
     let g = groups.get(key);
     if (!g) {
-      // The window asks right after its own read, so "now" is when the list was last read.
-      g = { key, projectPath, query: q, followers: new Map(), lastRead: now(), failures: 0, timer: null, reading: false };
+      // The window shows a list that is still fresh, whoever read it (#992), and reads an older one itself, now.
+      g = { key, projectPath, query: q, followers: new Map(), lastRead: lastReadOf(projectPath, q) ?? now(), failures: 0, timer: null, reading: false };
       groups.set(key, g);
     }
     g.followers.set(fkey, { sender, tier: tier === 'focused' ? 'focused' : 'visible' });

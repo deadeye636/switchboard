@@ -39,7 +39,7 @@ parse.
 
 ## Choices worth keeping
 
-- **Asked when the view or the sidebar's group opens, on a refresh, and — only for an open, visible session-sidebar
+- **Asked when the view or the sidebar's group opens (the group not while the kept list is fresh, #992), on a refresh, and — only for an open, visible session-sidebar
   group — on a timer (#882, below).** The original rule was "never on a timer", because a CLI start and a server request
   per project per interval would be paid whether anyone looks or not. The owner replaced it on 2026-11-17: with a
   manual refresh control beside it, the automatic one can be slow, and it runs only for a list someone can see. The
@@ -84,6 +84,12 @@ Decisions are on the issue (three comments of 2026-11-09). What was built:
 - **One cache, in main.** `listIssues(projectPath, query, { force })` holds one answer per project, query, remote,
   provider and binary path for 30 seconds. A failed answer is held only while it is in flight. The sidebar's own
   renderer-side cache went away.
+- **The last good list outlives those 30 seconds** (#992), at most 50 of them, each with the time its read began (`readAt`).
+  `forge-issues-kept` hands it to a sidebar and starts no CLI, so a session switch does not bring back an older list than the one just
+  seen. Before that each sidebar went by its own last read. A sidebar names the list it shows and gets only a newer one, or
+  the word that the remote or the provider was changed since; it then drops its list and reads at once. A search is not kept.
+- **What a sidebar draws is checked when it arrives:** an answer for another project or filter than the current one is dropped, and
+  an answer whose read began earlier never replaces one that began later.
 - **The filter is stored per project, in a row of its own**: `forgeIssueFilter:<owner>`, `<owner>` being
   `settingsOwnerPath`, so a worktree shares its project's filter. It holds state, the two toggles and the label; the
   free text is never stored. It is not in the `project:<path>` blob, because the project settings window replaces that
@@ -150,10 +156,14 @@ Decided by the owner (2026-11-17, issue comments); what was built:
   unfollows, so nothing starts for it. **5 minutes** when the window has focus and this is the active session
   (`focused`); **15 minutes** when it is shown but the window is unfocused or another session is active (`visible`).
   The user being away (`presence.js` `isUserAway`) pauses it. On becoming visible or active (tab or session switch,
-  window focus, window shown) the sidebar reads again only when its last read is older than **2 minutes**.
+  window focus, window shown) the sidebar first takes the project's last good list, when that is newer than its own (#992), and
+  reads again only when that is older than **2 minutes** too, whichever session read it. A group that opens does the same; when
+  its read fails, the kept list stays and nothing says so. A Reload in one sidebar is not announced to another one in view:
+  that one takes the list when it becomes active or with the timer.
+- **What this does not see:** a change on the forge that nobody has read yet shows with the next read.
 - **After a failed read** the interval doubles (5, 10, 20, 30), capped at **30 minutes**; a good read starts over. A
   failed timed read does not touch the list on screen: nothing is pushed, the last good list stays. A manual read shows
-  its failure as before.
+  its failure as before, until something newer was read.
 - **Refresh controls.** A new button in the issues subhead reads only the issues, forced (it skips main's 30 s cache);
   the sidebar's own Reload still reloads every open group, forced. Both restart the clock: main notes every real read
   of a followed list (`noteRead`), whoever asked.

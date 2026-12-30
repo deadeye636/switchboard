@@ -148,6 +148,172 @@ test('a notice, the refresh control and the group load are the user\'s reads, no
   assert.deepEqual(h.calls.issueLists.map((l) => l.background), [false, false, false]);
 });
 
+// #992: what another session of the project has read.
+const listed = (title, readAt) => ({ enabled: true, ok: true, provider: 'GitHub', issues: [{ number: 2, title, labels: [], author: 'a', state: 'open' }], limit: 100, query: QUERY, supports: {}, web: {}, readAt, source: 'origin' });
+const listText = (h) => h.root().querySelector('.ssb-issue-list').textContent;
+const refocus = async (h) => { h.setFocus(false); h.setFocus(true); await settle(); };
+
+test('becoming active shows the newer list another session has read, and starts nothing', async () => {
+  let kept = null;
+  const mine = Date.now() - 60 * 1000;
+  let asked = null;
+  const h = await open({ issues: { list: () => listed('Mine', mine), kept: (p, q, shown) => { asked = asked || shown; return kept; } } });
+  assert.match(listText(h), /Mine/);
+  const base = h.calls.issueLists.length;
+  kept = listed('Read elsewhere', mine + 30 * 1000);
+  await refocus(h);
+  assert.match(listText(h), /Read elsewhere/);
+  assert.equal(h.entry.sidebarIssuesReadAt, kept.readAt);
+  assert.deepEqual(asked, { readAt: mine, source: 'origin' }, 'only what is newer is handed over');
+  kept = listed('Older', mine - 1000);
+  await refocus(h);
+  assert.match(listText(h), /Read elsewhere/, 'an older one never replaces it');
+  assert.equal(h.calls.issueLists.length, base);
+});
+
+test('a kept list of 2 minutes or more is shown while it is read again, once', async () => {
+  let answer = null;
+  let kept = null;
+  const h = await open({ issues: { list: () => answer || listed('Mine', Date.now() - 2 * OLD), kept: () => kept } });
+  const base = h.calls.issueLists.length;
+  kept = listed('Read elsewhere', Date.now() - OLD);
+  let give;
+  answer = new Promise((resolve) => { give = resolve; });
+  h.setFocus(false);
+  h.setFocus(true);
+  h.run('sessionSidebarActiveChanged()');
+  await settle();
+  assert.match(listText(h), /Read elsewhere/);
+  assert.equal(h.calls.issueLists.length, base + 1);
+  give(listed('New', Date.now()));
+  await settle();
+  assert.match(listText(h), /New/);
+});
+
+test('a filter that changed while the kept list was asked for does not get it', async () => {
+  let give;
+  let asked = 0;
+  const h = await open({ issues: { list: () => listed('Mine', Date.now() - 60 * 1000), kept: () => (asked++ ? new Promise((resolve) => { give = resolve; }) : null) } });
+  await refocus(h);
+  h.entry.sidebarIssueFilter = { ...h.entry.sidebarIssueFilter, state: 'closed' };
+  give(listed('For the open ones', Date.now()));
+  await settle();
+  assert.match(listText(h), /Mine/);
+});
+
+test('a read under way when the filter changes does not replace the new filter\'s list', async () => {
+  let give;
+  const h = await open({ issues: {
+    list: (p, q, options) => (options && options.force ? new Promise((resolve) => { give = resolve; }) : listed('Open ones', Date.now() - 60 * 1000)),
+    kept: (p, q) => (q.state === 'closed' ? listed('Closed ones', Date.now() - 60 * 1000) : null),
+  } });
+  h.root().querySelector('[data-ssb="issues-refresh"]').click();
+  await h.run('sidebarChangeIssueFilter(__entry, { state: "closed" })');
+  await settle();
+  assert.match(listText(h), /Closed ones/);
+  give(listed('Open ones, late', Date.now()));
+  await settle();
+  assert.match(listText(h), /Closed ones/);
+});
+
+test('a load that began before a Reload and ends after it does not replace its list', async () => {
+  const gives = [];
+  const h = setupSessionSidebar({ openGroups: ['tasks'], issues: { list: () => new Promise((resolve) => { gives.push(resolve); }) } });
+  await settle();
+  h.root().querySelector('[data-ssb="issues-refresh"]').click();
+  await settle();
+  assert.equal(gives.length, 2);
+  gives[1](listed('Reloaded', 2000));
+  await settle();
+  gives[0](listed('Began first', 1000));
+  await settle();
+  assert.match(listText(h), /Reloaded/);
+  assert.equal(h.entry.sidebarIssuesReadAt, 2000);
+});
+
+test('nor does one that fails after it', async () => {
+  const gives = [];
+  const h = setupSessionSidebar({ openGroups: ['tasks'], issues: { list: () => new Promise((resolve) => { gives.push(resolve); }) } });
+  await settle();
+  h.root().querySelector('[data-ssb="issues-refresh"]').click();
+  await settle();
+  gives[1](listed('Reloaded', 2000));
+  await settle();
+  gives[0]({ enabled: true, ok: false, message: 'gh did not answer in time.' });
+  await settle();
+  assert.match(listText(h), /Reloaded/);
+});
+
+test('nothing is asked for while the group\'s own load is under way', async () => {
+  let asked = 0;
+  const h = setupSessionSidebar({ openGroups: ['tasks'], issues: { kept: () => { asked++; return new Promise(() => {}); } } });
+  await settle();
+  await refocus(h);
+  assert.deepEqual([asked, h.calls.issueLists.length], [1, 0]);
+});
+
+test('the message of a Reload that failed stays until something newer was read', async () => {
+  let fail = false;
+  let kept = null;
+  const h = await open({ issues: { list: () => (fail ? { enabled: true, ok: false, message: 'gh is not logged in here.' } : listed('Mine', Date.now() - 1000)), kept: (p, q, shown) => (shown && shown.readAt >= kept?.readAt ? null : kept) } });
+  kept = listed('Mine', Date.now() - 1000);
+  fail = true;
+  h.root().querySelector('[data-ssb="issues-refresh"]').click();
+  await settle();
+  await refocus(h);
+  assert.match(listText(h), /not logged in/);
+  kept = listed('Read elsewhere', Date.now() + 1);
+  await refocus(h);
+  assert.match(listText(h), /Read elsewhere/);
+});
+
+test('a changed remote reads again at once, however fresh the list on screen is', async () => {
+  let kept = null;
+  let answer = listed('Mine', Date.now());
+  const h = await open({ issues: { list: () => answer, kept: (p, q, shown) => (shown && shown.source ? kept : null) } });
+  const base = h.calls.issueLists.length;
+  kept = { moved: true };
+  answer = null; // the user is away: main declines
+  await refocus(h);
+  assert.equal(h.calls.issueLists.length, base + 1);
+  assert.equal(h.calls.issueLists.at(-1).background, true);
+  assert.match(listText(h), /was changed/);
+  answer = { enabled: true, ok: false, message: 'glab is not logged in here.' };
+  await refocus(h);
+  assert.equal(h.calls.issueLists.length, base + 2);
+  assert.match(listText(h), /not logged in/, 'never the other repository\'s list');
+  await refocus(h);
+  assert.equal(h.calls.issueLists.length, base + 2, 'and the 2 minutes hold again');
+});
+
+test('an older list handed over while the user is away is not drawn over a later failure', async () => {
+  let answer = listed('Mine', Date.now() - 2 * OLD);
+  const h = await open({ issues: { list: () => answer } });
+  answer = { enabled: true, ok: false, message: 'gh is not logged in here.' };
+  h.root().querySelector('[data-ssb="issues-refresh"]').click();
+  await settle();
+  h.entry.sidebarIssuesReadAt = Date.now() - OLD;
+  answer = { ...listed('Mine', Date.now() - 2 * OLD), held: true };
+  await refocus(h);
+  assert.match(listText(h), /not logged in/);
+});
+
+test('a group that opens takes a fresh kept list and reads nothing; an old one stays when the read fails', async () => {
+  let h = await open({ issues: { kept: () => listed('Read elsewhere', Date.now() - 60 * 1000) } });
+  assert.match(listText(h), /Read elsewhere/);
+  assert.equal(h.calls.issueLists.length, 0);
+  h.root().querySelector('[data-ssb="refresh"]').click();
+  await settle();
+  assert.equal(h.calls.issueLists.length, 1, 'Reload reads');
+  assert.match(listText(h), /First/);
+
+  const old = Date.now() - OLD;
+  h = await open({ issues: { list: () => ({ enabled: true, ok: false, message: 'gh did not answer in time.' }), kept: () => listed('Read elsewhere', old) } });
+  assert.equal(h.calls.issueLists.length, 1);
+  assert.match(listText(h), /Read elsewhere/);
+  assert.equal(h.entry.sidebarIssuesReadAt, old, 'so the next look reads again');
+});
+
 test('closing the group, hiding it and closing the sidebar each unfollow', async () => {
   let h = await open();
   h.slot('tasks').querySelector('.ssb-group').open = false;

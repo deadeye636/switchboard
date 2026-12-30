@@ -30,6 +30,10 @@ const GIT_TIMEOUT_MS = 5000;
 const MAX_OUTPUT = 32 * 1024 * 1024;
 // How long one answer per project and query is held, and how long a failed "who am I" is believed.
 const CACHE_MS = 30000;
+// The last good list per project and query outlives the cache (#992), for a sidebar that comes into view. This many at most.
+const KEPT_MAX = 50;
+// From this age on a sidebar reads again (`SIDEBAR_ISSUES_REREAD_MS` in session-sidebar.js), so the timer need not count it.
+const KEPT_FRESH_MS = 2 * 60 * 1000;
 const ME_RETRY_MS = 5 * 60 * 1000;
 
 const stringOr = (v) => (typeof v === 'string' ? v : '');
@@ -260,6 +264,8 @@ let ctx;
 // Project and query to { at, promise }; a host's user name to { at, promise, name }. Both start empty with every init.
 const answers = new Map();
 const names = new Map();
+// Project and query to the last good answer (#992), the one used last at the end.
+const kept = new Map();
 // Who wants the list kept fresh (#882). Built with every init; the timers end in `stop()`.
 let followers = null;
 function init(context) {
@@ -267,11 +273,17 @@ function init(context) {
   ctx = context;
   answers.clear();
   names.clear();
+  kept.clear();
   followers = createFollowers({
     // NOT forced: a read of the last 30 s (a window's own, one still in flight) answers the timer, so a tick and a
     // window's re-read share one CLI start, and the cached GitLab user name is kept (a forced read looks it up again).
     read: (projectPath, query) => listIssues(projectPath, query),
     normalizeQuery,
+    lastReadOf: (projectPath, query) => {
+      let answer = null;
+      try { answer = keptIssues(projectPath, query); } catch { /* settings that cannot be read: the list says so itself */ }
+      return answer && nowMs() - answer.readAt < KEPT_FRESH_MS ? answer.readAt : null;
+    },
     isAway: () => (typeof ctx.isUserAway === 'function' ? ctx.isUserAway() === true : false),
     quitting: () => (typeof ctx.getAppQuitting === 'function' ? ctx.getAppQuitting() === true : false),
     log: ctx.log,
@@ -318,16 +330,46 @@ function nameFor(forge, file, host, force) {
   return entry.promise;
 }
 
+// What an answer belongs to. A changed remote, provider or binary is another answer.
+const answerKey = (projectPath, settings, globalSettings, q) => JSON.stringify([projectPath, settings.forgeRemote, settings.forgeProvider,
+  globalSettings.forgeGhPath, globalSettings.forgeGlabPath, q.state, q.assignee, q.author, q.search || '']);
+
+// Which settings a list was read with, for a window that still shows it when they have changed.
+const sourceOf = (settings) => JSON.stringify([settings.forgeRemote, settings.forgeProvider]);
+
+// The last good list of a project and query, whoever read it and however long ago, or null. Starts nothing (#992).
+// `shown` ({ readAt, source }) is the list a window has on screen: null then also means that nothing newer is held, and
+// `{ moved: true }` that the remote or the provider was changed since and no list of the new one is held.
+function keptIssues(projectPath, query, shown) {
+  const settings = projectPath ? ctx.effectiveSettings(projectPath) : null;
+  if (!settings || settings.forgeIssuesEnabled !== true) return null;
+  const key = answerKey(projectPath, settings, ctx.getSetting('global') || {}, normalizeQuery(query));
+  const answer = kept.get(key);
+  const moved = !!(shown && shown.source && shown.source !== sourceOf(settings));
+  if (!answer) return moved ? { moved: true } : null;
+  kept.delete(key);
+  kept.set(key, answer);
+  return shown && !moved && shown.readAt >= answer.readAt ? null : answer;
+}
+
+function keep(key, answer) {
+  const have = kept.get(key);
+  if (have && have.readAt > answer.readAt) return; // a slower read that started earlier
+  kept.delete(key);
+  kept.set(key, answer);
+  if (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value);
+}
+
 // One answer per project and query for CACHE_MS, shared by every caller; `force` (the reload button) asks again. A
-// failed answer is held only while it is in flight, so a login fixed in a terminal shows at the next open.
+// failed answer is held only while it is in flight, so a login fixed in a terminal shows at the next open. A good one
+// says when its read began (`readAt`) and from where (`source`).
 async function listIssues(projectPath, query, options) {
   const settings = ctx.effectiveSettings(projectPath);
   if (!projectPath || settings.forgeIssuesEnabled !== true) return { enabled: false };
   const q = normalizeQuery(query);
   // Read now: the await below can outlast the database at quit.
   const globalSettings = ctx.getSetting('global') || {};
-  const key = JSON.stringify([projectPath, settings.forgeRemote, settings.forgeProvider,
-    globalSettings.forgeGhPath, globalSettings.forgeGlabPath, q.state, q.assignee, q.author, q.search || '']);
+  const key = answerKey(projectPath, settings, globalSettings, q);
   const now = nowMs();
   const held = answers.get(key);
   if (held && !(options && options.force === true) && now - held.at < CACHE_MS) return held.promise;
@@ -335,14 +377,15 @@ async function listIssues(projectPath, query, options) {
   // away (#882): the answer already held, however old, or nothing.
   if (options && options.background === true && options.force !== true && typeof ctx.isUserAway === 'function' && ctx.isUserAway() === true) {
     // Marked `held`, so the window draws it but does not count it as a read (its 2-minute rule must still fire on return).
-    return held ? held.promise.then((answer) => ({ ...answer, held: true })) : null;
+    const last = keptIssues(projectPath, q);
+    return last ? { ...last, held: true } : null;
   }
   for (const [k, v] of answers) if (now - v.at >= CACHE_MS) answers.delete(k);
   const force = !!(options && options.force === true);
-  const promise = readIssues(projectPath, settings, globalSettings, q, force);
+  const promise = readIssues(projectPath, settings, globalSettings, q, force).then((answer) => (answer.ok ? { ...answer, readAt: now, source: sourceOf(settings) } : answer));
   answers.set(key, { at: now, promise });
   const drop = () => { if (answers.get(key) && answers.get(key).promise === promise) answers.delete(key); };
-  promise.then((answer) => { if (!answer.ok) drop(); }, drop);
+  promise.then((answer) => { if (!answer.ok) drop(); else if (!q.search) keep(key, answer); }, drop);
   // A real read of a followed list restarts its clock, whoever asked (the timer, the Reload button, a window past the cache).
   if (followers) promise.then((answer) => followers.noteRead(projectPath, q, answer.ok === true), () => followers.noteRead(projectPath, q, false));
   return promise;
@@ -448,6 +491,7 @@ async function checkCli(providerId) {
 }
 
 function registerIpc(ipc) {
+  ipc.handle('forge-issues-kept', (_event, projectPath, query, shown) => keptIssues(projectPath, query, shown));
   ipc.handle('forge-issues-list', (_event, projectPath, query, options) => listIssues(projectPath, query, options));
   ipc.handle('forge-cli-check', (_event, providerId) => checkCli(providerId));
   ipc.handle('forge-issue-read', (_event, projectPath, number) => readIssue(projectPath, number));

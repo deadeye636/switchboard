@@ -821,8 +821,9 @@ function sidebarReloadTasksGroup(entry) {
 // other state unfollows, so main starts nothing for it. Each follow says how closely it is watched: `focused` (the window
 // has focus and this is the active session) or `visible`; main picks the fastest of its followers and sends
 // `forge-issues-updated` when it read, and this window then asks for the list again (main's cache answers: one CLI start
-// however many sidebars). Becoming visible or active reads again when the last read is older than 2 minutes. The
-// follower id is the entry's own, so a re-key moves nothing. Per entry: `sidebarIssueFollowerId`, `sidebarIssuesReadAt`.
+// however many sidebars). Becoming visible or active takes the project's last good list from main, which another session may
+// have read (#992), and reads again when that is older than 2 minutes. `sidebarIssuesReadAt` is the age of the list on
+// screen, not of this sidebar's own read. The follower id is the entry's own, so a re-key moves nothing. Per entry: `sidebarIssueFollowerId`, `sidebarIssuesReadAt`.
 const SIDEBAR_ISSUES_REREAD_MS = 2 * 60 * 1000;
 const sidebarIssueFollowers = new Map();   // entry -> { sig, projectPath, query }
 let sidebarIssuesOff = null;
@@ -897,6 +898,7 @@ async function sidebarReadIssues(entry, force, background = false) {
   const token = (entry.sidebarIssueReadToken || 0) + 1;
   entry.sidebarIssueReadToken = token;
   const readAtBefore = entry.sidebarIssuesReadAt;
+  const query = JSON.stringify(issueQueryOf(entry.sidebarIssueFilter));
   entry.sidebarIssuesReadAt = Date.now();   // at the start too: a burst of class changes must not queue reads
   let issues;
   try {
@@ -904,18 +906,38 @@ async function sidebarReadIssues(entry, force, background = false) {
   } catch {
     issues = { enabled: true, ok: false, message: 'The issues could not be read.' };
   }
+  // The project or the filter moved meanwhile: the group's own load brings the right list (#992).
+  if (sidebarSessionOf(entry).projectPath !== projectPath || JSON.stringify(issueQueryOf(entry.sidebarIssueFilter)) !== query) return;
   // Declined (null), or a background read that failed: the list on screen and the read time stay as they were, so the
   // next becoming-active still re-reads. An answer main marks `held` (an old one, handed over while the user is away)
-  // is drawn, but is not a read: the read time stays too.
-  if (entry.sidebarIssueReadToken === token && (issues === null || (background && !(issues && issues.enabled && issues.ok)))) {
+  // is drawn, but is not a read: the time it was read counts, or the one before. It is not drawn over a later failure.
+  // Without a list on screen there is nothing to keep, and a background read shows its failure.
+  const listShown = !!(entry.sidebarIssueAnswer && entry.sidebarIssueAnswer.ok);
+  if (entry.sidebarIssueReadToken === token && (issues === null || (background && listShown && !(issues && issues.enabled && issues.ok))
+    || (issues && issues.held === true && issues.readAt < readAtBefore))) {
     entry.sidebarIssuesReadAt = readAtBefore;
     return;
   }
   const heldOnly = !!(issues && issues.held === true);
   if (entry.sidebarIssueReadToken !== token || !entry.sidebar || entry.sidebarIssueOwner !== owner || entry.sidebarIssuesOn !== true) return;
+  sidebarSetIssueAnswer(entry, issues, heldOnly ? readAtBefore : Date.now());
+  sidebarDrawIssues(entry);
+}
+
+// Two reads can end in another order than they began: the one that began later stays.
+function sidebarSetIssueAnswer(entry, issues, readAt) {
+  const shown = entry.sidebarIssueAnswer;
+  if (issues && issues.ok && shown && shown.ok && issues.source === shown.source && issues.readAt < shown.readAt) {
+    entry.sidebarIssuesReadAt = shown.readAt;
+    return;
+  }
   entry.sidebarIssueAnswer = issues && issues.enabled ? issues : { ok: false, message: 'The issues could not be read.' };
   if (entry.sidebarIssueAnswer.ok && entry.sidebarIssueAnswer.supports) entry.sidebarIssueSupports = entry.sidebarIssueAnswer.supports;
-  entry.sidebarIssuesReadAt = heldOnly ? readAtBefore : Date.now();
+  entry.sidebarIssuesReadAt = entry.sidebarIssueAnswer.readAt || readAt;
+}
+
+// The issues' head and list alone, from the answer the entry holds.
+function sidebarDrawIssues(entry) {
   sidebarScheduleIssueSearch(entry);
   const root = entry.sidebar;
   const head = root.querySelector('.ssb-issue-head');
@@ -928,9 +950,39 @@ async function sidebarReadIssues(entry, force, background = false) {
   if (mark) sidebarRestoreFocus(root, mark);
 }
 
-// Becoming visible or active: read again only when the last read is older than 2 minutes.
-function sidebarIssuesRereadIfOld(entry) {
-  if (!sidebarIssuesDesired(entry)) return;
+// The project's last good list for this entry's filter, or null. Main holds it and starts nothing for it. With `shown` only
+// what is newer, or `{ moved: true }` (preload.js).
+async function sidebarKeptIssues(entry, shown) {
+  if (!window.api || typeof window.api.forgeIssuesKept !== 'function') return null;
+  return window.api.forgeIssuesKept(sidebarSessionOf(entry).projectPath, issueQueryOf(entry.sidebarIssueFilter), shown).catch(() => null);
+}
+
+// Becoming visible or active: what another session of the project has read since comes on screen first (#992), and only
+// when that is older than 2 minutes too is the list read again.
+async function sidebarIssuesCatchUp(entry) {
+  const asked = sidebarIssuesDesired(entry);
+  // Without an answer the group's own load is under way, and it asks for the kept list itself.
+  if (!asked || !entry.sidebarIssueAnswer) return;
+  // One switch can bring this twice (the tab's class and the active session): only the last one goes on.
+  const token = (entry.sidebarIssueCatchUpToken || 0) + 1;
+  entry.sidebarIssueCatchUpToken = token;
+  const source = entry.sidebarIssueAnswer.source;
+  // The time of a read that failed counts too: its message stays until something newer was read.
+  const kept = await sidebarKeptIssues(entry, { readAt: entry.sidebarIssuesReadAt, source });
+  // The tier may have moved meanwhile, the project and the filter may not.
+  const want = sidebarIssuesDesired(entry);
+  if (entry.sidebarIssueCatchUpToken !== token || !want || !entry.sidebarIssueAnswer || want.projectPath !== asked.projectPath || JSON.stringify(want.query) !== JSON.stringify(asked.query)) return;
+  // Compared again: a read may have begun or ended since.
+  if (kept && kept.ok && (kept.source !== source || !(entry.sidebarIssuesReadAt >= kept.readAt))) {
+    sidebarSetIssueAnswer(entry, kept);
+    sidebarDrawIssues(entry);
+  }
+  // The list on screen is another repository's now. It goes before the read, which may fail or, with the user away, not start.
+  if (kept && kept.moved) {
+    entry.sidebarIssueAnswer = { ok: false, message: 'The remote or the provider of this project was changed.' };
+    entry.sidebarIssuesReadAt = 0;
+    sidebarDrawIssues(entry);
+  }
   if (Date.now() - (entry.sidebarIssuesReadAt || 0) >= SIDEBAR_ISSUES_REREAD_MS) sidebarReadIssues(entry, false, true);
 }
 
@@ -941,7 +993,7 @@ function sidebarIssuesRefreshAll(becameActive) {
   for (const entry of openSessions.values()) {
     if (!entry || !entry.sidebar) continue;
     sidebarIssuesSync(entry);
-    if (becameActive && activeId && sidebarSessionOf(entry).sessionId === activeId) sidebarIssuesRereadIfOld(entry);
+    if (becameActive && activeId && sidebarSessionOf(entry).sessionId === activeId) sidebarIssuesCatchUp(entry);
   }
 }
 
@@ -1478,8 +1530,16 @@ const SESSION_SIDEBAR_GROUPS = [
       if (entry.sidebarIssuesOn) {
         if (entry.sidebarIssueAnswer && entry.sidebarIssueAnswer.ok && entry.sidebarIssueAnswer.supports) entry.sidebarIssueSupports = entry.sidebarIssueAnswer.supports;
         entry.sidebarIssueAnswer = null;
+        // The project's last list, which another session may have read (#992): shown at once, and enough while it is fresh.
+        const kept = force === true ? null : await sidebarKeptIssues(entry);
+        if (!current()) return html;
+        if (kept) sidebarSetIssueAnswer(entry, kept);
         // The tasks are local and the CLI can take its timeout, so they do not wait for it.
         html = sidebarTasksGroupHtml(entry);
+        if (kept && Date.now() - kept.readAt < SIDEBAR_ISSUES_REREAD_MS) {
+          sidebarScheduleIssueSearch(entry);
+          return html;
+        }
         draw(html);
         let issues;
         try {
@@ -1488,8 +1548,10 @@ const SESSION_SIDEBAR_GROUPS = [
           issues = { enabled: true, ok: false, message: 'The issues could not be read.' };
         }
         if (!current()) return html;
-        entry.sidebarIssueAnswer = issues && issues.enabled ? issues : { ok: false, message: 'The issues could not be read.' };
-        entry.sidebarIssuesReadAt = Date.now();
+        // A read that failed leaves a good list on screen, and its age, so the next look reads again: the kept one, or one
+        // that a Reload has brought meanwhile.
+        const failed = !(issues && (issues.ok || issues.enabled === false));
+        if (!failed || !(entry.sidebarIssueAnswer && entry.sidebarIssueAnswer.ok)) sidebarSetIssueAnswer(entry, issues, Date.now());
         // After this group is drawn: the search redraws the list it finds on screen.
         sidebarScheduleIssueSearch(entry);
         html = sidebarTasksGroupHtml(entry);
@@ -2282,7 +2344,7 @@ function buildSidebar(entry) {
       const section = root.querySelector(`.ssb-group[data-group="${group.id}"]`);
       if (section && section.open && section._stale) loadSidebarGroup(entry, group, section);
     }
-    if (!(tasksSection && tasksSection._stale)) sidebarIssuesRereadIfOld(entry);
+    if (!(tasksSection && tasksSection._stale)) sidebarIssuesCatchUp(entry);
     sidebarUpdateContextHead(entry);
     if (entry.sidebarChangesFigureStale) sidebarUpdateChangesHead(entry, true);
     if (entry.sidebarProcessDue) {

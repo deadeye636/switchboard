@@ -45,14 +45,21 @@ function sender(id) {
   };
 }
 
+// The IPC door the window has.
+const keptOf = (query, project = '<project>', shown = undefined) => {
+  const doors = {};
+  forgeIssues.registerIpc({ handle: (name, fn) => { doors[name] = fn; }, on() {} });
+  return doors['forge-issues-kept']({}, project, query, shown);
+};
+
 function setup({ failing = false, remote = 'https://github.com/o/r.git' } = {}) {
   const clk = clock();
   // `reads` are the list reads, `names` the GitLab user-name lookups.
-  const state = { away: false, failing, quitting: false, reads: [], names: 0, settingsThrow: false, cliThrows: false };
+  const state = { settings: {}, away: false, failing, quitting: false, reads: [], names: 0, settingsThrow: false, cliThrows: false };
   forgeIssues.init({
     effectiveSettings: () => {
       if (state.settingsThrow) throw new Error('settings');
-      return { forgeIssuesEnabled: true, forgeProvider: 'auto', forgeRemote: 'origin' };
+      return { forgeIssuesEnabled: true, forgeProvider: 'auto', forgeRemote: 'origin', ...state.settings };
     },
     getSetting: () => ({}),
     execFile: (file, args, options, cb) => {
@@ -309,6 +316,65 @@ test('a background read answers what is held while the user is away, and nothing
   state.away = false;
   await forgeIssues.listIssues('<project>', { state: 'closed' }, { background: true });
   assert.equal(state.reads.length, 3, 'present, a background read reads');
+});
+
+// #992: one list per project and query for every session, after the cache too.
+test('the last good list is kept with its time, for its own project, query and settings, and asking starts nothing', async () => {
+  const { clk, state } = setup();
+  assert.equal(keptOf(Q), null);
+  const at = clk.now();
+  await forgeIssues.listIssues('<project>', Q);
+  await clk.advance(10 * MIN);
+  assert.equal(keptOf(Q).readAt, at);
+  assert.equal(keptOf({ state: 'closed' }), null);
+  assert.equal(keptOf(Q, '<other>'), null);
+  for (const settings of [{ forgeRemote: 'upstream' }, { forgeProvider: 'gitlab' }, { forgeIssuesEnabled: false }]) {
+    state.settings = settings;
+    assert.equal(keptOf(Q), null, JSON.stringify(settings));
+  }
+  state.settings = {};
+  state.failing = true;
+  assert.equal((await forgeIssues.listIssues('<project>', Q)).ok, false);
+  assert.equal(keptOf(Q).readAt, at, 'a failed read takes nothing away');
+  state.failing = false;
+  await forgeIssues.listIssues('<project>', { ...Q, search: 'crash' });
+  assert.equal(keptOf({ ...Q, search: 'crash' }), null, 'a search is not a list');
+  assert.equal(state.reads.length, 3);
+});
+
+test('a window that names its list gets only a newer one, and hears that the remote has moved', async () => {
+  const { clk, state } = setup();
+  const first = await forgeIssues.listIssues('<project>', Q);
+  const shown = { readAt: first.readAt, source: first.source };
+  assert.equal(keptOf(Q, '<project>', shown), null);
+  await clk.advance(MIN);
+  const second = await forgeIssues.listIssues('<project>', Q);
+  assert.equal(keptOf(Q, '<project>', shown), second);
+  state.settings = { forgeRemote: 'upstream' };
+  assert.deepEqual(keptOf(Q, '<project>', shown), { moved: true });
+  const other = await forgeIssues.listIssues('<project>', Q);
+  assert.equal(keptOf(Q, '<project>', { readAt: other.readAt + 1, source: first.source }), other);
+});
+
+test('at most 50 lists are kept, and the one unused longest goes first', async () => {
+  setup();
+  for (let i = 0; i < 50; i++) await forgeIssues.listIssues(`<p${i}>`, Q);
+  assert.ok(keptOf(Q, '<p0>'), 'used now');
+  await forgeIssues.listIssues('<p50>', Q);
+  assert.ok(keptOf(Q, '<p0>'));
+  assert.equal(keptOf(Q, '<p1>'), null);
+});
+
+test('a follower that joins a fresh list is read again 5 minutes after that read, not after the join', async () => {
+  const { clk, state } = setup();
+  await forgeIssues.listIssues('<project>', Q);
+  await clk.advance(1.5 * MIN);
+  forgeIssues.follow('s2', sender(1), '<project>', Q, 'focused');
+  await clk.advance(FOCUSED_MS - 1.5 * MIN - 1);
+  assert.equal(state.reads.length, 1);
+  await clk.advance(1);
+  assert.equal(state.reads.length, 2);
+  forgeIssues.stop();
 });
 
 // L3: one failed read is one failure, however it failed.
