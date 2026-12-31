@@ -504,7 +504,7 @@ function writeRows(sessions, metricsMode) {
 // Every one of those pushes comes back as a `get-projects` a fraction of a second later — the renderer
 // debounces `projects-changed` and calls `loadProjects()` — and that refetch used to queue a full index
 // sweep. The sweep buys nothing there: whatever wrote the rows this push announces has already written
-// them, and on the transcript-append path `refreshFilePrepare` has already stamped the folder, so the
+// them, and on the transcript-append path the folder was stamped right after the row (`stampReadFolder`), so the
 // sweep finds zero tripped folders and clones every row for nothing. `app/index-sweep.js` reads this to
 // tell an echo from a request that came from somewhere else.
 //

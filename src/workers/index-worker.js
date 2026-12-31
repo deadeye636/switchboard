@@ -18,7 +18,8 @@
 // Protocol (see index-worker-client.js on the main side for the mirror image):
 //   IN  reconcile{reqId, roster, roots, folderMeta, removedSet, snapshot, recheck} — the periodic sweep; `recheck`: folders to look
 //                                                                            into whatever their stamp says (#951)
-//       file{reqId, folder, path, projectPath, parentSessionId, forceChanges} — the Claude watcher hot path; `forceChanges`: read in full
+//       file{reqId, folder, path, projectPath, parentSessionId, forceChanges, walk} — the Claude watcher hot path; `forceChanges`: read in full;
+//                                                                            `walk: {id, dir}`: say what the folder was before the read (#997)
 //       immediate{...file payload...}                                      — same, PRIORITY (jumps the queue)
 //       rebuild{reqId, roster, roots, folderMeta, removedSet, snapshot}    — force re-parse (B-4, async)
 //       rootCacheReset{}                                                   — clear the worker's _rootCache (F4)
@@ -26,7 +27,7 @@
 //       reply{..., part:true}                                              — the same, ahead of the last one (#951, reply-parts.js): a large
 //                                                                            sweep comes in several. An entry whose rows are not all in it has
 //                                                                            `reply: {sessions, more: true}` and, for Claude, `projectPath`
-//       reply{reqId, kind:'file', session, sessionId}
+//       reply{reqId, kind:'file', session, sessionId, folderState}         — `folderState`: getFolderIndexState, only for a request with `walk`
 //
 // Each per-folder / per-backend `reply` is byte-for-byte what parseClaudeFolder / parseBackendSessions
 // returns on-thread — main's replay (applyClaudeFolderReply / applyBackendReply) is the SAME code path.
@@ -225,9 +226,19 @@ function handleReconcile(msg, kind, post) {
 // The project a folder stands for, which main asks about before it writes the rows; a part has no stamp to read it from.
 const stampedPath = ({ folder, reply }) => ((reply.folderStamps || []).find((st) => st.folder === folder) || {}).projectPath;
 
+// The folder as it was before the file was read: main stamps it with this once the row is written (#997). So a line that comes during the
+// read is not behind the stamp. The requests of one flush carry one id and share the walk, the first one's: an older walk claims less.
+// Only the last walk is kept.
+let lastWalk = null;
+function folderStateBefore({ id, dir }) {
+  if (!lastWalk || lastWalk.id !== id || lastWalk.dir !== dir) lastWalk = { id, dir, state: getFolderIndexState(dir) };
+  return lastWalk.state;
+}
+
 function handleFile(msg) {
+  const folderState = msg.walk ? folderStateBefore(msg.walk) : null;
   const parsed = parseClaudeFile(msg.path, msg.folder, msg.projectPath, { parentSessionId: msg.parentSessionId, forceChanges: msg.forceChanges === true });
-  return { type: 'reply', reqId: msg.reqId, kind: 'file', session: parsed.session, sessionId: parsed.sessionId };
+  return { type: 'reply', reqId: msg.reqId, kind: 'file', session: parsed.session, sessionId: parsed.sessionId, folderState };
 }
 
 // Process ONE request to completion and post its reply. Parsing is synchronous (all fs sync), so a request

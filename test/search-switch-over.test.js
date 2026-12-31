@@ -11,6 +11,7 @@ const {
 const { partsOf, PART_ROWS, PART_CHARS } = require('../src/workers/reply-parts');
 const { splitReport } = require('../src/backends/turn-text');
 const { createStepRunner, STEP_CHARS } = require('../src/index/steps');
+const { getFolderIndexState } = require('../src/index/folder-index-state');
 
 // ── What is found ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -801,12 +802,13 @@ test('a live append does not stamp a folder whose rows are still being written',
   let writes = 0;
   m.launch({
     applyTurnReports: (entries) => {
-      if (++writes === 2) { storeIndexer.refreshFilePrepare(m.folder, path.join(m.folder, `${uuid(1)}.jsonl`)); m.during = m.stamp(); }
+      if (++writes === 2) { storeIndexer.stampReadFolder(m.folder, m.cwd, getFolderIndexState(path.join(m.store, m.folder))); m.during = m.stamp(); }
       return turns.applyTurnReports(entries);
     },
   });
+  sessions.setFolderMeta(m.folder, m.cwd, 1);
   await m.sweep();
-  assert.equal(m.during, undefined);
+  assert.equal(m.during, 1);
   assert.ok(m.stamp() > 0, 'and it is stamped once they are');
 });
 

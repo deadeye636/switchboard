@@ -33,7 +33,7 @@ const storeIndexer = require('../src/backends/claude/store-indexer');
 const backends = require('../src/backends');
 const sessionBackends = require('../src/session/session-backends');
 const { encodeProjectPath } = require('../src/session/encode-project-path');
-const { getFolderIndexMtimeMs } = require('../src/index/folder-index-state');
+const { getFolderIndexMtimeMs, getFolderIndexState } = require('../src/index/folder-index-state');
 const { fakeTurnReports } = require('./helpers/turn-reports');
 
 const CLAUDE_PARSER_VERSION = backends.get('claude').PARSER_SCHEMA_VERSION;
@@ -118,6 +118,13 @@ function setup(folders, { onUpsert, infoLines, onScanApplied = () => {} } = {}) 
 function recorder() {
   const seen = [];
   return { seen, onUpsert: (sessions) => { for (const s of sessions) seen.push(s.folder); } };
+}
+
+// What the watcher lane does with a changed file, but for the read itself (#997): the pre-work, and the stamp once its row is written.
+function liveAppend({ folder, dir, file }) {
+  const prep = storeIndexer.refreshFilePrepare(folder, path.join(folder, path.basename(file)));
+  storeIndexer.stampReadFolder(folder, prep.projectPath, getFolderIndexState(dir));
+  return prep;
 }
 
 // Move a transcript's mtime forward far enough that no filesystem timestamp granularity can hide it.
@@ -236,7 +243,7 @@ test('the watcher lane does not stamp a handed-over folder past a file that chan
 
     const later = new Date(Date.now() + 9000);
     fs.utimesSync(f.file, later, later);   // the live session appends
-    const prep = storeIndexer.refreshFilePrepare(f.folder, path.join(f.folder, path.basename(f.file)));
+    const prep = liveAppend(f);
     assert.ok(prep && prep.filePath, 'the watcher lane still parses its one file');
     assert.equal(w.db._folderMeta.get(f.folder).indexMtimeMs, stampBefore,
       'but it did not advance the stamp of a handed-over folder');
@@ -249,7 +256,7 @@ test('the watcher lane does not stamp a handed-over folder past a file that chan
     // Released: the watcher lane stamps normally again.
     const stampAfter = w.db._folderMeta.get(f.folder).indexMtimeMs;
     fs.utimesSync(f.file, new Date(Date.now() + 12000), new Date(Date.now() + 12000));
-    storeIndexer.refreshFilePrepare(f.folder, path.join(f.folder, path.basename(f.file)));
+    liveAppend(f);
     assert.ok(w.db._folderMeta.get(f.folder).indexMtimeMs > stampAfter, 'after the reconcile the watcher stamps again');
   } finally {
     fs.rmSync(w.root, { recursive: true, force: true });
@@ -776,7 +783,7 @@ test('a stale parser version re-reads the folder even though its stamp has not m
 });
 
 test('a stamped folder with no cached rows is re-read', async () => {
-  // The shape `refreshFilePrepare` leaves behind when its parse reply is lost: it stamps the folder BEFORE
+  // The shape `refreshFilePrepare` left behind when its parse reply was lost: until #997 it stamped the folder BEFORE
   // posting. index-worker-client rolls that stamp back now, but a database carrying one from before this
   // change must still be repairable.
   const rec = recorder();
@@ -986,7 +993,7 @@ test('a live append after the failed write, and a sweep posted before it, do not
     client._deliverReply(early);
     await earlyApplied;
     assert.equal(stamp(), 0, 'its answer is from before the write failed');
-    storeIndexer.refreshFilePrepare(bad.folder, path.join(bad.folder, bad.sessionId + '.jsonl'));
+    liveAppend(bad);
     assert.equal(stamp(), 0, 'a live append does not stamp it');
     assert.equal(fill.isPending(), true);
 
@@ -1132,12 +1139,11 @@ test('lifecycle asks for the FULL pass when the FTS tables were recreated', asyn
   assert.deepEqual(calls[0], { incremental: false }, 'the FIRST scan was the unconditional one');
 });
 
-// --- the up-front folder stamp, when its reply never comes -----------------------------------------
+// --- the folder stamp, when a file's reply never comes ---------------------------------------------
 
 test('a file reply lost with the worker un-stamps its folder, so the next gate re-reads it', () => {
-  // `refreshFilePrepare` stamps the folder as indexed-as-of-now BEFORE posting the parse, so the reconcile
-  // cannot jump in underneath the in-flight read. Lose that reply — a respawn, a quit — and the row was
-  // never written while the stamp says it was. The unconditional cold scan used to repair that for free.
+  // The file's own request stamps nothing before its row is written (#997), but a neighbour's can, with a walk that holds this file as it is
+  // now. Lose the reply — a respawn, a quit — and the row was never written while the stamp says it was.
   const client = require('../src/index/index-worker-client');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sb-unstamp-'));
   try {
@@ -1168,7 +1174,8 @@ test('a file reply lost with the worker un-stamps its folder, so the next gate r
     client._setTransport(() => { /* the request goes nowhere — the reply is lost */ });
 
     client.postFile(folder, path.join(folder, sessionId + '.jsonl'));
-    assert.ok(db._folderMeta.get(folder).indexMtimeMs > 0, 'the folder was stamped up front, as it always is');
+    assert.equal(db._folderMeta.has(folder), false, 'nothing is stamped before the row is written');
+    db.setFolderMeta(folder, cwd, getFolderIndexMtimeMs(dir));   // the neighbour's
 
     client.terminate();
     assert.equal(db._folderMeta.get(folder).indexMtimeMs, 0,

@@ -12,8 +12,8 @@
 //
 // Measured in an ordinary dev instance with two sessions writing: 28 reconcile posts in 93 s, each
 // carrying every cached row of every folder (`clone~35f/1177rows`), 1467 posts in 36 minutes. And the
-// punchline is that those sweeps found NOTHING: `refreshFilePrepare` stamps the folder before it posts
-// the parse, so the reconcile that the apply's own push provokes sees zero tripped folders. Measured
+// punchline is that those sweeps found NOTHING: the apply stamps the folder in the same step
+// as the row (`stampReadFolder`), so the reconcile that its own push provokes sees zero tripped folders. Measured
 // cost of one such post on main: 1.48 ms to gather and clone 1177 rows, so ~69 ms a minute and ~54 000
 // row copies a minute, paid continuously for as long as anything is writing.
 //

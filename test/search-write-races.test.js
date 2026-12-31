@@ -27,7 +27,6 @@ require('node:worker_threads').Worker = class extends EventEmitter {
   read() {
     const folder = this.folders.shift();
     if (folder === undefined) { this.out.push({ ok: true, folders: 1, skipped: 0 }); this.ended = true; return; }
-    const { getFolderIndexState } = require('../src/index/folder-index-state');
     const indexMtimeMs = getFolderIndexState(path.join(this.data.projectsDir, folder)).mtimeMs;
     const { projectPath, sessions } = require('../src/backends/claude/folder-reader').readFolderSessions(this.data.projectsDir, folder, {});
     if (!projectPath) return;
@@ -43,6 +42,7 @@ const {
 } = require('./helpers/search-machine');
 
 const indexSweep = require('../src/app/index-sweep');
+const { getFolderIndexState } = require('../src/index/folder-index-state');
 
 console.error = () => {};   // the indexer's word on every folder that failed
 
@@ -236,8 +236,8 @@ test('a folder the scan could not write can be stamped again once a sweep has', 
   assert.deepEqual(storeIndexer.handedOverSnapshot(), []);
   later(one, 1);
   client.postFile(m.folder, path.relative(m.store, one));
-  assert.ok(m.stamp() >= 2e12);
   await m.settle();
+  assert.ok(m.stamp() >= 2e12);
 });
 
 test('a stamp the database did not take back is taken back at the quit', async () => {
@@ -319,8 +319,8 @@ test('a scan or an index worker that dies in the middle of a folder leaves it to
     fs.appendFileSync(one, `${said(m.cwd, 'user', 'walrus')}\n`);
     later(one, 1);
     client.postFile(m.folder, path.relative(m.store, one));
-    assert.ok(m.stamp() >= 2e12, `${what}: the live lane may stamp it`);
     await m.settle();
+    assert.ok(m.stamp() >= 2e12, `${what}: the live lane may stamp it`);
   }
 });
 
@@ -329,12 +329,13 @@ test('L2: a folder two writers are at is not stamped when the first is through',
   const file = m.write(uuid(1), [said(m.cwd, 'user', 'walrus')]);
   const [a, b] = [{}, {}];
   for (const state of [a, b]) storeIndexer.claudeFolderSteps(m.folder, { sessions: [], more: true }, { state }).next();
-  const stamp = () => { storeIndexer.refreshFilePrepare(m.folder, path.relative(m.store, file)); return m.stamp() || 0; };
+  sessions.setFolderMeta(m.folder, m.cwd, 1);
+  const stamp = () => { storeIndexer.stampReadFolder(m.folder, m.cwd, getFolderIndexState(path.dirname(file))); return m.stamp(); };
   storeIndexer.endApplying(m.folder, a);
   storeIndexer.endApplying(m.folder, a);
-  assert.equal(stamp(), 0);
+  assert.equal(stamp(), 1);
   storeIndexer.endApplying(m.folder, b);
-  assert.ok(stamp() > 0);
+  assert.ok(stamp() > 1);
 });
 
 function random(seed) {   // mulberry32

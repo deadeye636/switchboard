@@ -354,8 +354,9 @@ function* claudeFileSteps(session, { skip } = {}) {
 }
 
 // Main-side pre-work for the worker `file` lane (#199 step 5.2b / F2). The watcher hot path's DB half —
-// the enable gate, the removed short-circuit, the vanished-file delete, the up-front folder stamp — that
-// must not lag or cross the thread. It is everything a single-file refresh does EXCEPT the parse (which
+// the enable gate, the removed short-circuit, the vanished-file delete — that
+// must not lag or cross the thread. A file that is to be read stamps nothing here: the worker walks the folder before it reads, and
+// `stampReadFolder` runs once the row is written (#997). It is everything a single-file refresh does EXCEPT the parse (which
 // parseClaudeFile runs in the worker) and the write (applyClaudeFileReply runs on the reply). This is the
 // only single-file path now; index-worker-client.postFile calls it before posting the parse off-thread.
 // Returns:
@@ -366,8 +367,9 @@ function* claudeFileSteps(session, { skip } = {}) {
 //   { filePath, folder, projectPath, parentSessionId } — post this to the worker to parse + apply.
 //
 // `walk` is an empty object the caller makes per folder and flush and drops with it (#997): the walk of the folder is made at most once
-// for all the files of a flush, and only when one of them needs it. An older walk claims less than a new one, so at worst a sweep looks at
-// the folder once too often. Whether the folder MAY be stamped is asked for every file: the one before may have handed it over.
+// for all the files of a flush, and only when one of them needs it: a deleted one, or one of a removed project. An older walk claims less
+// than a new one, so at worst a sweep looks at the folder once too often. Whether the folder MAY be stamped is asked for every file: the
+// one before may have handed it over.
 function refreshFilePrepare(folder, relFilename, walk = {}) {
   if (!claudeEnabled()) return null;
   const folderPath = path.join(PROJECTS_DIR, folder);
@@ -408,12 +410,10 @@ function refreshFilePrepare(folder, relFilename, walk = {}) {
     }
     if (ownedElsewhere(sessionId)) sessionId = null;
     if (sessionId) applyIndexResults({ deleteIds: [sessionId] });
-    stampFolderUnlessHandedOver(folder, projectPath, folderPath, walk);
+    // Only where the whole folder has been read: a stamp taken back at the last quit stands for a file this one says nothing about.
+    if (readStampOf(folder, projectPath)) stampFolderUnlessHandedOver(folder, projectPath, folderPath, walk);
     return { deletedId: sessionId || null };
   }
-  // Stamp the folder as indexed-as-of-now up front so the reconcile sweep doesn't jump in with a full
-  // refresh while the off-thread read is pending — exactly as refreshFile does inline.
-  stampFolderUnlessHandedOver(folder, projectPath, folderPath, walk);
   return { filePath, folder, projectPath, parentSessionId };
 }
 
@@ -493,6 +493,25 @@ const folderStateOnce = (walk, folderPath) => (walk.state ||= getFolderIndexStat
 function stampFolderUnlessHandedOver(folder, projectPath, folderPath, walk) {
   if (handedOver.has(folder) || applying.has(folder)) return;
   const state = folderStateOnce(walk, folderPath);
+  setFolderMeta(folder, projectPath, state.mtimeMs, state.size);
+}
+
+/** The folder's stamp, if somebody who read the whole folder has set it for this project. */
+function readStampOf(folder, projectPath) {
+  const meta = getFolderMeta ? getFolderMeta(folder) : null;
+  return meta && meta.indexMtimeMs && meta.projectPath === projectPath ? meta.indexMtimeMs : 0;
+}
+
+/**
+ * The stamp of the file lane (#997): a changed file was read and its row is written, `state` is the folder as the worker found it before
+ * the read. It moves a stamp FORWARD and does nothing else. One file cannot vouch for the others, so where nobody has read the whole folder
+ * for this project (no stamp, one that was taken back, another project since a remap) there is none, and a newer one stays. An incomplete
+ * walk stamps nothing either. Whatever is not stamped here costs one more look of a sweep, which reads no unchanged file.
+ */
+function stampReadFolder(folder, projectPath, state) {
+  if (!state || !state.complete || handedOver.has(folder) || applying.has(folder)) return;
+  const read = readStampOf(folder, projectPath);
+  if (!read || read > state.mtimeMs) return;
   setFolderMeta(folder, projectPath, state.mtimeMs, state.size);
 }
 // A copy at post time: the reconcile worker examines every folder it is sent, the ones that tripped (a reply)
@@ -593,7 +612,7 @@ function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, inde
  *   - the cold scan writes NOTHING for a skipped folder, the stamp included, so the reconcile's own gate
  *     (`matchesStamp`) still trips for a folder that moved, and the stamp is advanced only by
  *     whoever actually read the files. Until a reconcile has looked at the folder it also sits in
- *     `handedOver`, which keeps the watcher lane (`refreshFilePrepare`) from stamping it past a file that
+ *     `handedOver`, which keeps the watcher lane (`refreshFilePrepare`, `stampReadFolder`) from stamping it past a file that
  *     changed offline;
  *   - the reconcile is queued by `app/lifecycle.js` (`queueIndexSweep`) right after the scan settles, so the
  *     hand-over does not wait for a renderer `get-projects`; `index-sweep.js` always runs the first sweep.
@@ -606,9 +625,9 @@ function* scannedFolderSteps({ folder, projectPath, sessions, indexMtimeMs, inde
  *
  *   1. It carries a stamp. No stamp means main has never recorded indexing it.
  *   2. It has at least one cached row in Claude's scope. A folder that is stamped but has no rows is the
- *      shape `refreshFilePrepare` leaves behind when its parse reply is lost (a worker respawn, a quit):
- *      the stamp is written BEFORE the post. index-worker-client rolls those stamps back now, but a
- *      database that already carries one from before this change must still be repairable, and reading an
+ *      shape `refreshFilePrepare` left behind when its parse reply was lost (a worker respawn, a quit):
+ *      the stamp was written BEFORE the post until #997. A
+ *      database that already carries one from before must still be repairable, and reading an
  *      empty folder costs a readdir.
  *   3. Every one of those rows was written by the CURRENT parser. A parser bump moves no file's mtime, so
  *      a stamp comparison alone cannot see one — #152's per-row gate sits BEHIND the folder gate and
@@ -926,6 +945,7 @@ module.exports = {
   settleOwedStamps,
   noteDeleted,
   refreshFilePrepare,
+  stampReadFolder,
   handedOverSnapshot,
   handOverMark,
   releaseHandedOver,

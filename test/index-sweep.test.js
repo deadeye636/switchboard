@@ -78,7 +78,7 @@ test('duplicate requests inside one tick still collapse to one sweep', async () 
 
 test('a get-projects that our own projects-changed push provoked is NOT swept', async () => {
   // The sweep would clone every cached row of every folder to discover that the folder the push was
-  // about has already been stamped by refreshFilePrepare.
+  // about has already been stamped by the same apply.
   const w = boot();
   await prime(w);
   w.state.pushAt = Date.now();

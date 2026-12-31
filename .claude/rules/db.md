@@ -198,6 +198,9 @@ write left waiting is asked for by the store itself (`setLeftOverListener` -> `n
   The gate before it goes by both as well (#984): a folder's stamp keeps the total size of its transcripts (`matchesStamp` in
   `src/index/folder-index-state.js`, `cache_meta.indexSize`). A stamp without a size, or a walk that was not complete, goes by the time alone.
   A neighbour's live append stamps the folder as it is then, so growth nobody reported before it stays behind the stamp until the next launch.
+- **The file lane stamps after the row, too, and only moves a stamp forward** (`stampReadFolder`, #997). What it writes is the walk the worker made
+  BEFORE it read the first file of the flush; an older walk costs a sweep one look, a newer one hides a line. Main walks a project folder for a
+  deleted transcript and a removed project only, once per flush. Do not put a walk back on main.
 - **A folder is stamped at the very end**, and while its rows are being written the watcher lane may not stamp it (`applying` in the Claude
   indexer, counted). A quit in between leaves a folder that looks unread.
 - **"Look at this folder again" is `lookAgain`, never a stamp of 0 alone**: a neighbour's append stamps over it. It hands the folder over (`handedOver`)

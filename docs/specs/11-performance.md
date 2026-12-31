@@ -112,9 +112,26 @@ longer prints — see "Observability" below for what does.
     clones in **~0–1 ms** (fable's "measure the clone" corrective: it is not relocated, it is gone), and
     `get-projects` stays ~50–64 ms. Verified on-screen: session counts identical, xterm input responsive.
     `await window.api.indexWorkerStatus()` → `{alive, pending}` confirms the worker is live.
-  - **The file lane kept the same walk on main (#997).** `refreshFilePrepare` stamps the folder of every changed transcript, and each
-    stamp walked the whole folder: 73 ms for one changed file and 425 to 542 ms for eight, in a folder of 1750 transcripts. The files
-    of one watcher flush share one walk now (`walk`, made in `src/watch/projects.js` and dropped with the flush).
+  - **The file lane kept the same walk on main until #997.** `refreshFilePrepare` stamped the folder of every changed transcript before it
+    posted the read, and each stamp walked the whole folder. Now the worker walks it, before it reads the first file of a watcher flush
+    (`handleFile`), and the reply carries what it found. Main stamps the folder with it after the row is written, in the same step
+    (`stampReadFolder` in `src/backends/claude/store-indexer.js`). Measured in a folder of 1750 transcripts in 350 subfolders, two rounds,
+    the median of 12 flushes each, the post of a flush on main and the work of the worker for it:
+
+    | Changed files in a flush | 1 | 4 | 8 |
+    |---|---|---|---|
+    | Main, before | 73 / 76 ms | 260 / 214 ms | 425 / 542 ms |
+    | Main, now | 0.5 / 0.6 ms | 1.6 / 1.7 ms | 3.2 / 3.5 ms |
+    | Worker, now | 79 / 72 ms | 68 / 70 ms | 69 / 79 ms |
+
+    What is left on main: a flush with a **deleted** transcript or one of a **removed** project posts no read, so main walks the folder
+    itself, at most once for the whole flush (`walk`, made in `src/watch/projects.js` and dropped with the flush).
+    - The stamp only moves forward one that somebody who read the whole folder has set for this project. A folder that is handed over or
+      being written, one without a stamp, a newer stamp and an incomplete walk are left alone. The price is one more look of a sweep, which
+      compares each file with its row and reads none that is unchanged. The same happens to a sweep between the post and the reply.
+      A deletion asks the same before it stamps on main.
+    - The refresh at the end of a turn (`immediate`) and the full read of a session (`readInFull`) ask for no walk and stamp nothing.
+      The watcher posts the first one's change again a moment later; a sweep is owed to the second one's folder anyway.
   - **Cleanup:** once validated, the `SWITCHBOARD_INDEX_WORKER` flag and the runtime-dead inline parse
     (`reconcileCacheFromFilesystem`, `refreshFile`, `refreshAllBackendSessions`, the inline `queueIndexSweep`
     body) were removed — one path, no toggle; git history (`6605aef`, pre-worker) is the fallback.
@@ -130,7 +147,7 @@ longer prints — see "Observability" below for what does.
 ### Known gaps / follow-ups
 
 - **RESOLVED by step 5** — the reconcile + parse + the recursive `getFolderIndexMtimeMs` gate walk
-  (`gate=214 ms`/tick) no longer run on the main thread; they run in the persistent index worker (the file lane's own walk: #997, above). The
+  (`gate=214 ms`/tick) no longer run on the main thread; they run in the persistent index worker (the file lane's own walk since #997, above). The
   `[perf] reconcile … gate=` line is gone from main (main logs `[index-worker] post … postMs~0` instead).
 - **RESOLVED by [#208]** — the Axis-B store watcher no longer parses on main. `startBackendWatchers`'
   per-store-change flush now posts `indexWorker.postReconcile()` (the worker scans the whole ready+enabled
@@ -291,7 +308,7 @@ by name at info:
 ```
 
 `done(detail)` adds how much work it was, in numbers only: `index:file-prepare` says how many changed files the flush had and how many
-transcripts it walked for them (#997).
+transcripts main walked for them (#997), which is none unless one was deleted or its project is removed.
 
 Every IPC handler is measured this way (`noteIpcCalls`), and so is the application of an index-worker reply.
 For an async handler only the part before its first `await` is measured, because that is the part that
@@ -488,10 +505,10 @@ Three things on our side of that fence:
   folder-wide drift repair (below); a deleted transcript is still pruned by the reconcile.
 
   **A handed-over folder is not stamped by the watcher until a reconcile has covered it.** The watcher
-  starts before the cold scan, and `refreshFilePrepare` stamps a folder with its newest mtime while it
-  parses one file — so a live append would push the stamp past a file that changed offline, and the
+  starts before the cold scan, and its lane stamps a folder with its newest mtime although only
+  one file was parsed — so a live append would push the stamp past a file that changed offline, and the
   reconcile's gate would then skip the folder for good. `store-indexer.js` keeps the skipped folders in a
-  set (`handedOver`); `refreshFilePrepare` still parses and applies its one file but leaves the stamp
+  set (`handedOver`); the watcher lane still parses and applies its one file but leaves the stamp
   alone, and `applyReconcileReply` releases a folder only if the request was posted after the hand-over, examined the
   folder and wrote it cleanly. Since #951 a folder the cold scan reads is handed over as well, and that reconcile compares
   every file with its row instead of trusting the stamp (spec 54, "What keeps a folder from looking read").
@@ -527,11 +544,11 @@ Three things on our side of that fence:
   the stored one rather than a freshly derived one, which the unconditional pass repairs
   (rebuild, FTS recreate). (Search text without a cached session is on its own path since #951: the check of each launch, spec 54.) Since #880 a parser bump no longer runs that pass. (A transcript deleted in a cleared
   folder is pruned by the reconcile, so it is not on this list any more.)
-  The fourth case was a hazard rather than a cost and is closed: `refreshFilePrepare` stamps a folder
-  *before* posting its parse, so a reply lost to a worker respawn or a quit left the folder stamped with
+  The fourth case was a hazard rather than a cost and is closed: a reply lost to a worker respawn or a quit left the folder stamped with
   a row that was never written — repaired for free by the old unconditional scan, and lost for ever
-  under a gate. `index-worker-client.js` rolls those stamps back to 0 on `respawn` and `terminate`, so
-  the next gate trips on them.
+  under a gate. Until #997 the request's own stamp did that, because it was written *before* the post. A neighbour's still can: its walk
+  may hold the lost file as it is now. `index-worker-client.js` takes the stamp back to 0 on `respawn` and `terminate` and hands the folder
+  over, so the next gate trips on it.
 
 The general shape is worth keeping even after both are closed: **a cost this app pays on the main thread
 is not the only cost it imposes.** A CLI drawing its first frame is a real-time consumer of the PTY, and
@@ -554,7 +571,7 @@ transcript append → postFile → applyFileReply → onFileApplied → notifyRe
 ```
 
 Every file apply buys a full reconcile through the sidebar's own refetch. And the reconcile it buys
-finds **nothing**: `refreshFilePrepare` stamped that folder before it posted the parse, so the gate
+finds **nothing**: the folder was stamped with the row (`stampReadFolder`; until #997 before the parse was posted), so the gate
 walk trips on zero folders. 1177 rows gathered and cloned for a sweep with no work in it.
 
 Why the issue's three routes were not built. **Coalescing already exists** —

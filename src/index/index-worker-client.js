@@ -162,18 +162,15 @@ function ensureWorker() {
   return worker;
 }
 
-// A file request whose reply never came leaves the folder STAMPED but not written (#589).
+// A file request whose reply never came leaves a change nobody has read, and the folder may be STAMPED over it (#589).
 //
-// `refreshFilePrepare` stamps the folder as indexed-as-of-now BEFORE posting the parse, so the reconcile
-// cannot jump in with a full refresh underneath the in-flight read. If the reply is then lost — a worker
-// respawn, a quit — the row was never written and the stamp says it was. Until #589 the next launch
-// repaired that for free, because the cold scan re-read every folder unconditionally. Gated, it would not:
-// the folder is stamped, its other rows are current, and nothing would ever open it again.
+// The request itself stamps nothing before its row is written (#997). But a neighbour's reply and a deleted neighbour do, each with a walk
+// that can already hold this file as it is now, and so would the next append after the loss. The gated cold scan would not repair it either:
+// the folder is stamped, its other rows are current, and nothing would ever open it again. And a quiet app has to be asked for the sweep.
 //
 // The same when the reply came and could not be written, or was not written in time (#951): its request stays pending until it is.
 //
-// So roll the stamp back on the way out, and hand the folder over (`lookAgain`), or the next append of a neighbour
-// would stamp it again. Zero is what an unindexed folder looks like, so the next gate —
+// So take the stamp back on the way out, and hand the folder over (`lookAgain`). Zero is what an unindexed folder looks like, so the next gate —
 // the cold scan's and the reconcile's alike — trips and re-reads the folder in full. The cost of being
 // wrong here is one folder re-read; the cost of not doing it is a transcript nothing can find.
 function unstampLostFileRequests() {
@@ -187,14 +184,16 @@ function unstampLostFileRequests() {
 }
 
 // A file that gave no session: most are of a session about to exist, whose next line brings another request. But it can also be a known one
-// that could not be read, and the folder was stamped for it already. So the folder is looked at again, a few times per file, not for
-// every line of a file that never becomes a session.
+// that could not be read. So the folder is looked at again, a few times per file, not for every line of a file that never becomes a session:
+// then it is stamped like any other. Answers whether the folder is looked at again.
 const EMPTY_READS = 3;
 const emptyReads = new Map();   // file -> how often in a row
 function lookAgainAfterEmpty(p) {
   const times = (emptyReads.get(p.file) || 0) + 1;
   emptyReads.set(p.file, times);
-  if (times <= EMPTY_READS) storeIndexer.lookAgain(p.folder, p.projectPath);
+  if (times > EMPTY_READS) return false;
+  storeIndexer.lookAgain(p.folder, p.projectPath);
+  return true;
 }
 
 // Crash → drop the handle and let the next request spawn a fresh one. The in-flight requests are settled so
@@ -372,11 +371,14 @@ function doPostReconcile({ force = false, gate = false, backendIds = null } = {}
 }
 
 // The Claude single-file lane (watcher hot path). The DB pre-work that must not lag or cross the thread —
-// the removed short-circuit, the vanished-file delete, the up-front folder stamp — runs on main via
+// the removed short-circuit, the vanished-file delete — runs on main via
 // storeIndexer.refreshFilePrepare; then the parse is posted. F2: parseClaudeFile runs in the worker; the
-// #60 rename straddle + sink run on the reply. Returns a Promise that resolves once applied (or immediately
-// when the event was fully handled by the pre-work — nothing to parse). `walk`: see refreshFilePrepare.
-function postFile(folder, relFilename, { immediate = false, walk } = {}) {
+// #60 rename straddle + sink and the folder stamp run on the reply. Returns a Promise that resolves once applied (or immediately
+// when the event was fully handled by the pre-work — nothing to parse).
+//
+// `walk`: an object per folder and flush, see refreshFilePrepare. The worker walks the folder once for all requests of it (#997).
+// An `immediate` request asks for no walk and stamps nothing: it is there to be fast, and the watcher posts the same change a moment later.
+function postFile(folder, relFilename, { immediate = false, walk = {} } = {}) {
   if (isAppQuitting()) return Promise.resolve();
   let prep;
   try { prep = storeIndexer.refreshFilePrepare(folder, relFilename, walk); } catch (err) {
@@ -402,13 +404,15 @@ function postFile(folder, relFilename, { immediate = false, walk } = {}) {
 
   const reqId = ++reqSeq;
   const postedSeq = reqSeq;
+  walk.id ||= reqId;   // the flush is named after its first request
   return new Promise((resolve) => {
-    // `folder`/`projectPath` ride along so a reply lost with the worker can have its up-front folder stamp
-    // rolled back (unstampLostFileRequests).
+    // `folder`/`projectPath` ride along for the folder stamp, and so that a reply lost with the worker has the folder looked at again
+    // (unstampLostFileRequests).
     pending.set(reqId, { resolve, postedSeq, kind: 'file', folder, projectPath: prep.projectPath, file: prep.filePath });
     instrumentedPost({
       type: immediate ? 'immediate' : 'file',
       reqId, folder, path: prep.filePath, projectPath: prep.projectPath, parentSessionId: prep.parentSessionId,
+      walk: immediate ? null : { id: walk.id, dir: path.join(PROJECTS_DIR, folder) },
     }, { folders: 1, rows: 1 });
   });
 }
@@ -416,7 +420,8 @@ function postFile(folder, relFilename, { immediate = false, walk } = {}) {
 /**
  * These sessions' reports did not fit what the search index holds (#951): read each again in full. Their cache rows carry no parser
  * version, so any later scan would do it as well; this is so that a session somebody is working in is found now and not at the next
- * launch. How often one is asked for is `index-writes.js`'s to bound.
+ * launch. How often one is asked for is `index-writes.js`'s to bound. No walk and so no stamp: whoever missed the report has the folder
+ * looked at again, and that sweep stamps it.
  */
 function readInFull(rows) {
   if (isAppQuitting()) return;
@@ -460,7 +465,7 @@ function onReply(msg) {
     now: true,
     done: ({ error, stopped }) => {
       if (stopped) {
-        // A file's request stays pending: the teardown rolls its folder stamp back, the row was never written.
+        // A file's request stays pending: the teardown takes back a stamp a neighbour set, the row was never written.
         if (isAppQuitting()) { p.resolve(); if (p.gate) clearReconcileGate(); }
         return;
       }
@@ -590,13 +595,16 @@ function* reconcileReplySteps(msg, p) {
 }
 
 function* fileReplySteps(msg, p) {
-  if (!msg.session) { lookAgainAfterEmpty(p); return; }   // not yet a valid session — reconcile catches genuine losses
+  const stamp = () => storeIndexer.stampReadFolder(p.folder, p.projectPath, msg.folderState);
+  if (!msg.session) { if (!lookAgainAfterEmpty(p)) stamp(); return; }   // not yet a valid session — reconcile catches genuine losses
   emptyReads.delete(p.file);
   // skipped when deleted since the request — do not resurrect it
   const wasDeleted = deletedSince(p.postedSeq);
   const { written, unsettled } = yield* storeIndexer.claudeFileSteps(msg.session, { skip: wasDeleted });
-  if (unsettled || (wasDeleted(msg.session) && stillThere(p.file))) storeIndexer.lookAgain(p.folder, p.projectPath);
-  if (written.length) coalesceFilePush();   // fix 4: one trailing push per burst, matching the inline flush cadence
+  if (written.length) coalesceFilePush();   // fix 4: one trailing push per burst, matching the inline flush cadence. Before the stamp, which can fail
+  const there = stillThere(p.file);
+  if (unsettled || (wasDeleted(msg.session) && there)) storeIndexer.lookAgain(p.folder, p.projectPath);
+  else if (there) stamp();   // after the row, in the same step. A file that is gone has its own event, and that one stamps.
 }
 
 // The projectPath a folder reply resolved to — from its folderStamp (set for every visited folder) with a

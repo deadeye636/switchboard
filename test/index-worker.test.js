@@ -85,8 +85,11 @@ test('a spawned worker answers a file request with {session, sessionId}', async 
     const reply = await askWorker({
       type: 'file', reqId: 7,
       folder: 'proj-f', path: path.join(folderPath, 'abc.jsonl'),
-      projectPath: '/tmp/proj-f', parentSessionId: null,
+      projectPath: '/tmp/proj-f', parentSessionId: null, walk: { id: 7, dir: folderPath },
     });
+    const { mtimeMs, ...folder } = reply.folderState;
+    assert.ok(mtimeMs > 0);
+    assert.deepEqual(folder, { size: fs.statSync(path.join(folderPath, 'abc.jsonl')).size, complete: true, transcripts: 1 }, 'the folder as it was before the read (#997)');
     assert.equal(reply.kind, 'file');
     assert.equal(reply.reqId, 7);
     assert.ok(reply.session && reply.sessionId, 'a valid transcript yields a session');
