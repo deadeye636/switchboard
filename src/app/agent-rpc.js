@@ -115,6 +115,10 @@ const START_NOTICES_CAP = 4;
 // bound on a miscount, not a wait anyone sees. It is above the turn-hold's first recheck (4 s), so a hold
 // asks at least once while the count still stands.
 const OWED_GRACE_MS = 10000;
+const STEER_DELIVERED = 'That message has already been delivered.';
+const STEER_UNCONFIRMED = 'The session did not confirm that the message was withdrawn, so it may still be delivered.';
+const NOT_ANSWERING = 'The session does not answer, so nothing more is sent. End it and resume it; the waiting messages then come back to the input.';
+const STEERS_GONE_CAP = 50;  // how many delivered steers are remembered, for a withdrawal that comes too late
 // How many messages from the app wait to be played back at once (#941): their prompt lines are marked by their words.
 const APP_TURN_TEXTS_CAP = 8;
 
@@ -399,6 +403,12 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     held: [],
     heldPaused: false,
     heldInFlight: false,     // a held prompt was written and its turn has not started yet — see flushHeld
+    // Steers the runtime took and has not delivered yet (#995), `{ id, text, images, skill, at }`, oldest first — only for
+    // a half that can take one back. `as` is the text the runtime's queue holds it under, null while it holds none.
+    steers: [],
+    steersGone: [],          // the ids of the last delivered ones
+    steersMoving: false,     // the runtime's queue was cleared for a withdrawal and the others are not back yet
+    steersStuck: false,      // ...and the clear has had no answer in the time a request may take
     // Turns the APP sends this session (#941: a review or task it started has ended), `{ text, by }`, oldest first. They go out
     // through `deliverAppTurn`, after everything of the user's; `appTurnTexts` are the ones written whose prompt has not
     // been played back yet, so that line is marked as the app's when it is (`appTurn: true`). `by: 'agent'` is a prompt the
@@ -548,6 +558,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         clearTurnGap();
         if (state.maintenance) endMaintenance('rekey');
         if (state.identitySettled) maintenanceEdge('rekey');
+        if (state.identitySettled) steersLeftBehind();
         // The first id the runtime names is the conversation the app launched, so what the user allowed for it
         // moves along (#731). A later move is a new conversation or a fork, and starts empty.
         if (!state.identitySettled && ctx.approvalMemory && state.backendId) {
@@ -802,7 +813,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   function deliverShellCarry() {
     // Every place that delivers a carry is a moment the session may have become free, so an app turn is tried there too.
     if (!state.shellCarry.length) { deliverAppTurn(); return; }
-    if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length) return;
+    if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length || state.steersMoving) return;
     if (state.turnInFlight || state.maintenance || state.reloading || state.restoring || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     send({ text: '', mode: 'prompt', carryOnly: true }).then((res) => {
@@ -826,7 +837,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     if (!state.appTurns.length || state.appTurnInFlight || state.appTurnsPaused || state.shellCarry.length) return;
     // Not over something the user is typing: the next Send would only be held behind it (as idle maintenance waits too).
     if (state.draft) return;
-    if (state.exited || state.stopping || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length) return;
+    if (state.exited || state.stopping || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || state.held.length || state.steersMoving) return;
     if (state.turnInFlight || state.maintenance || state.reloading || state.restoring || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     // One its sender no longer wants (the agent fetched the result meanwhile) is dropped unsent.
@@ -1037,8 +1048,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         state.appTurnInFlight = false;
         clearTurnGap();
         if (!op.busy && state.maintenance && state.maintenance.endsBy === 'idle') state.maintenance = null;
-        // A paused queue that has run empty has nothing left to pause.
-        if (!op.busy && !state.held.length && state.heldPaused) { state.heldPaused = false; tellHeld(); }
+        // A paused queue that has run empty has nothing left to pause — unless steers may still move into it (#995).
+        if (!op.busy && !state.held.length && !state.steersMoving && state.heldPaused) { state.heldPaused = false; tellHeld(); }
         // Before anything held goes out: a held prompt's own busy edge must not reach the idle schedule ahead of the end of
         // the turn it follows.
         maintenanceEdge(op.busy ? 'busy' : 'idle', quietEdge, confirmed);
@@ -1076,10 +1087,17 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         deliverSubagentEdge(String(op.agentId), !!op.live);
         return;
       }
-      case 'queue':
+      case 'queue': {
+        const before = state.queue.steering;
         state.queue = { steering: op.steering || [], followUp: op.followUp || [] };
         flushPartial();
         sendOp(state, op);
+        followSteerQueue(before);
+        return;
+      }
+      case 'steer-settled':
+        // A steer left the runtime's queue (#995): delivered, or taken back (`withdrawn`). Nothing is drawn for it.
+        settleSteer(op.id, op.withdrawn === true);
         return;
       case 'ask':
         // A core observer answers first (spec 39: a review refuses every ask): written to the runtime, never drawn,
@@ -1310,6 +1328,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
         if (key) {
           state.recentAppends.push(op.entry);
           if (state.recentAppends.length > RECENT_APPENDS_CAP) state.recentAppends.shift();
+          // A steer played back is delivered (#995): it leaves the waiting list before its line is drawn, never after.
+          settleSteer(key);
         }
         sendOp(state, key ? { ...op, key: String(key) } : op);
         if (state.observer) {
@@ -1413,14 +1433,15 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // Held prompts never reached the runtime: each goes back to the input rather than vanishing with the process.
     // With their images, through the view's own take-back — they were never offered to the session, so the
     // "did not take this message" of an `unsent` would be the wrong sentence.
-    const back = state.held.splice(0).map(h => ({ text: h.text, images: h.images || [], ...(h.skill && { skill: h.skill }) }));
+    // A steer the runtime never delivered comes back the same way, in front of them (#995).
+    const back = [...state.steers.splice(0), ...state.held.splice(0)].map(givenBack);
     state.heldPaused = false;
     state.heldInFlight = false;
     clearTurnGap();
     state.maintenance = null;
     state.reloading = false;
     if (back.length) sendOp(state, { op: 'held-back', items: back });
-    sendOp(state, { op: 'held', items: [], paused: false, app: null });
+    sendOp(state, { op: 'held', items: [], steers: [], paused: false, app: null });
     // A background task does not outlive the process that ran it; the sidebar stops counting it (#691).
     if (state.tasks.length) { state.tasks = []; announceBackground(state); }
     // …and neither does a subagent (#769): an edge that said "started" is closed here, because the end the
@@ -1470,10 +1491,12 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   // A turn carries the shell lines run since the last one (`carryFor`, #786), and they are spent once the line
   // is written — or, for a runtime that answers, once it took it. `carryOnly` is the turn that carries nothing
   // else (`deliverShellCarry`, #788).
-  function send({ text, mode, images, skill, carryOnly }) {
+  //
+  // `id` is the line's own, for a steer that may be withdrawn by it (#995); every other line gets one here.
+  function send({ text, mode, images, skill, carryOnly, id: lineId = crypto.randomUUID() }) {
     // A line nobody answers is written, not requested, so it waits for the handshake here rather than in `request`.
     if (state.boot && rpc.sendAcknowledged === false) {
-      return state.boot.then(ok => (ok ? send({ text, mode, images, skill, carryOnly }) : { success: false, error: 'not running' }));
+      return state.boot.then(ok => (ok ? send({ text, mode, images, skill, carryOnly, id: lineId }) : { success: false, error: 'not running' }));
     }
     // A line from anyone else entering a warm turn (a steer, a trigger) makes the turn theirs, so it is no longer quiet.
     takeOverWarmTurn();
@@ -1484,7 +1507,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     const carried = shellLines ? { shellLines } : {};
     if (rpc.sendAcknowledged === false) {
       const wasBusy = state.busy;
-      if (!write(rpc.sendCommand({ id: crypto.randomUUID(), text, mode, busy: wasBusy, images, skill, ...carried }))) {
+      if (!write(rpc.sendCommand({ id: lineId, text, mode, busy: wasBusy, images, skill, ...carried }))) {
         return Promise.resolve({ success: false, error: 'not running' });
       }
       spend();
@@ -1496,7 +1519,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     }
     // Only the line that opened the gap settles it: a steer's answer says nothing about a prompt's turn.
     const gap = !state.busy && !state.turnInFlight && mode === 'prompt' ? openTurnGap() : null;
-    return request((id) => rpc.sendCommand({ id, text, mode, busy: state.busy, images, skill, ...carried })).then((res) => {
+    return request((id) => rpc.sendCommand({ id, text, mode, busy: state.busy, images, skill, ...carried }), { id: lineId }).then((res) => {
       if (res && res.success !== false) spend();
       if (gap) settleTurnGap(res, gap);
       return res;
@@ -1570,6 +1593,8 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
     // A review follows its one turn through the edges (spec 39), and a warm turn's edge would end the review.
     if (state.observer) return false;
     if (state.heldPaused || state.heldInFlight || state.held.length || state.asks.size) return false;
+    // A steer that waits in an idle session (Pi, after a Stop) goes out with the next turn, which must not be a quiet one (#995).
+    if (state.steers.length || state.steersMoving) return false;
     // A message from the app waits for the session to be free (#941): a warm turn now would only delay it. One its sender no
     // longer wants does not count, so a message nobody needs cannot keep the session from its maintenance.
     tellAppWait();
@@ -1687,13 +1712,15 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   state.send = send;
 
   // THE HELD QUEUE (#702). A prompt sent while a turn runs is kept here instead of in the runtime's own queue,
-  // because once it is written it can be neither withdrawn nor edited. It goes out when the session is idle
+  // because a written one is the runtime's: it cannot be edited, not every runtime gives it back (#995, below), and it
+  // starts by itself after a Stop. It goes out when the session is idle
   // again and no question is open — one at a time, each as a turn of its own, which is what the runtime's queue
   // did with it. A Stop pauses the queue (owner decision): the user stopped to look, so nothing starts by itself
   // until they send a held prompt or a new one. What the view draws comes from here, so a view that mounts later
   // or in another window shows the same queue.
   function heldView() {
-    return { items: state.held.map(h => ({ id: h.id, text: h.text, images: h.images ? h.images.length : 0 })), paused: state.heldPaused, app: appWaitView() };
+    const row = (h) => ({ id: h.id, text: h.text, images: h.images ? h.images.length : 0 });
+    return { items: state.held.map(row), steers: state.steers.map(row), paused: state.heldPaused, app: appWaitView() };
   }
   function tellHeld() {
     const view = heldView();
@@ -1710,7 +1737,7 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
   //   - a refusal puts the prompt back at the head, images and all, and PAUSES the queue, so send now appears
   //     instead of the rest sitting there with nothing to move them.
   function flushHeld() {
-    if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || !state.held.length) return;
+    if (state.exited || state.busy || state.heldPaused || state.heldInFlight || state.asks.size || !state.held.length || state.steersMoving) return;
     if (state.turnInFlight || state.maintenance || state.reloading || state.restoring || state.bootError) return;
     if (rpc.sendAcknowledged === false && state.owed > 0) return;
     const item = state.held.shift();
@@ -1727,6 +1754,238 @@ function start({ tag, rpc: declared, command, args, cwd, env, label, timeouts, f
       sendOp(state, { op: 'notice', level: 'error', text: 'The session did not take a queued prompt. It is back at the head of the queue, paused.' });
     });
   }
+
+  // STEERS THAT WAIT (#995). A steer is written at once, but the runtime delivers it only at its next tool boundary, and
+  // until then it can be taken back where the runtime can do that. Two shapes, because runtimes differ:
+  //   - by id (`withdrawSteerCommand` + `steerWithdrawn`): the steer's id goes out on its line, the withdrawal names it.
+  //     Its delivery is a `steer-settled` op or the `append` keyed by that id.
+  //   - by clearing (`clearQueueCommand` + `clearedQueue`): the runtime gives up its whole queue, as texts only, so the
+  //     others are sent again from the copies kept here. Its delivery is the `queue` op that no longer holds the text.
+  const steerById = typeof rpc.withdrawSteerCommand === 'function' && typeof rpc.steerWithdrawn === 'function';
+  const steerByClearing = !steerById && typeof rpc.clearQueueCommand === 'function' && typeof rpc.clearedQueue === 'function';
+  let steerSending = null;        // the steer whose answer is awaited: the text its queue op adds is what it is held under
+  let steerClearing = false;      // the clear is out: a shorter queue does not say yet what was delivered
+  let queueBeforeClear = [];      // ...so what the queue held before its last change is kept: before the clear's own, that is
+  let steersReplaced = false;     // the runtime moved to another conversation while the clear was out
+  let steerJobs = Promise.resolve();
+
+  // Off the list because the runtime delivered them.
+  function steersDelivered(items) {
+    if (!items.length) return;
+    state.steers = state.steers.filter(s => !items.includes(s));
+    state.steersGone = [...state.steersGone, ...items.map(s => s.id)].slice(-STEERS_GONE_CAP);
+    tellHeld();
+  }
+  function steerTakenBack(item) {
+    state.steers = state.steers.filter(s => s !== item);
+    tellHeld();
+  }
+  // `reason` for the view's sentence: `withdrawn` (the confirmation came after the answer) or `replaced`.
+  const handBackSteers = (items, reason) => sendOp(state, { op: 'held-back', reason, items: items.map(givenBack) });
+
+  function settleSteer(id, withdrawn = false) {
+    const item = state.steers.find(s => s.id === String(id));
+    if (!item) return;
+    if (!withdrawn) { steersDelivered([item]); return; }
+    item.withdrawn = true;
+    steerTakenBack(item);
+    // Nobody waits for this answer any more, or nobody here asked: it was not delivered, so it is not lost either.
+    if (!item.withdrawing) handBackSteers([item], 'withdrawn');
+  }
+  state.settleSteer = settleSteer;
+
+  // The runtime moved to another conversation. One whose queue is the session's own left it behind there.
+  function steersLeftBehind() {
+    if (!steerByClearing) return;
+    if (state.steersMoving) { steersReplaced = true; return; }
+    state.queue = { steering: [], followUp: [] };
+    const left = state.steers.splice(0);
+    if (left.length) { tellHeld(); handBackSteers(left, 'replaced'); }
+  }
+
+  // Which of our steers a queue of the runtime's holds, item -> its place. Matched from the end, because a delivery takes
+  // from the front: of two with the same words the later one is still there.
+  function steersIn(texts) {
+    const at = new Map();
+    let end = texts.length;
+    for (const s of state.steers.slice().reverse()) {
+      const i = s.as === null || !end ? -1 : texts.lastIndexOf(s.as, end - 1);
+      if (i >= 0) { at.set(s, i); end = i; }
+    }
+    return at;
+  }
+  const runGoesOn = () => state.busy || state.turnInFlight;
+  // A steer that becomes a held prompt. After a Stop nothing starts by itself (#702), also when the pause was dropped
+  // meanwhile because nothing was held; `appTurnsPaused` is the Stop the user has sent nothing after.
+  function holdSteers(items) {
+    if (items.length && !state.busy && state.appTurnsPaused) state.heldPaused = true;
+    tellHeld();
+    flushHeld();
+  }
+  function followSteerQueue(before) {
+    if (steerClearing) queueBeforeClear = before;
+    if (!steerByClearing || steerClearing) return;
+    const now = state.queue.steering;
+    if (steerSending && now.length > before.length) {
+      steerSending.as = now[now.length - 1];
+      if (!steerSending.listed) { steerSending.listed = true; state.steers.push(steerSending); tellHeld(); }
+    }
+    const held = steersIn(now);
+    steersDelivered(state.steers.filter(s => s.as !== null && !held.has(s)));
+  }
+
+  // The work on a queue that can only be cleared, one job at a time. A job that did not get its turn in the time a request
+  // may take is not run at all, so nothing goes out that its caller was told did not.
+  function steerJob(job) {
+    return new Promise((resolve) => {
+      let late = false;
+      const timer = setTimeout(() => { late = true; resolve({ success: false, error: 'no answer' }); }, responseMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      steerJobs = steerJobs.then(() => { clearTimeout(timer); return late ? null : job(resolve); }).catch((err) => {
+        ctx.log.warn(`[agent-rpc] a steer was not handled: ${err.message}`);
+        resolve({ success: false, error: 'refused' });
+      });
+    });
+  }
+  async function writeSteer(item) {
+    steerSending = item;
+    try { return await send({ text: item.text, mode: item.mode || 'steer', images: item.images || undefined, skill: item.skill }); } finally { steerSending = null; }
+  }
+
+  // A steer from the composer into a running turn -> what `sendTurn` answers.
+  async function sendSteer({ text, images, skill }) {
+    const item = { id: crypto.randomUUID(), text, images: images || null, skill, at: Date.now(), as: null };
+    const answer = (res) => (res && res.success !== false ? { ok: true } : { ok: false, error: (res && res.error) || 'The session refused the message.' });
+    if (steerById) {
+      state.steers.push(item);
+      const res = await send({ text, mode: 'steer', images, skill, id: item.id });
+      if (answer(res).ok) { tellHeld(); return { ok: true, steer: item.id }; }
+      steerTakenBack(item);
+      return answer(res);
+    }
+    return steerJob(async (resolve) => {
+      // The run ended while this one waited behind a withdrawal: a prompt then, behind the steers that were put back.
+      if (!runGoesOn() && !state.exited) {
+        state.held.push(asHeld(item));
+        holdSteers([item]);
+        resolve({ ok: true, held: item.id });
+        return;
+      }
+      const res = await writeSteer(item);
+      // Taken once the runtime's queue named it, whatever came after: from there on it is delivered or given back.
+      resolve(item.listed ? { ok: true, steer: item.id } : answer(res));
+    }).then(res => (res.success === false ? answer(res) : res));
+  }
+  state.sendSteer = steerById || steerByClearing ? sendSteer : null;
+  // A steer to an idle session: in a queue the core follows it would wait there for whatever turn comes next.
+  state.steerIsPrompt = () => steerByClearing && !runGoesOn();
+
+  // -> what `heldAction` answers, or null when the steer has become a held prompt meanwhile.
+  async function withdrawSteer(item) {
+    if (item.withdrawing) return { ok: false, error: 'That message is already being withdrawn.' };
+    item.withdrawing = true;
+    try { return await (steerById ? withdrawById(item) : withdrawByClearing(item)); } finally { item.withdrawing = false; }
+  }
+  state.withdrawSteer = withdrawSteer;
+
+  async function withdrawById(item) {
+    const res = await request((id) => rpc.withdrawSteerCommand(id, item.id));
+    const said = res && res.success !== false ? rpc.steerWithdrawn(res) : null;
+    // The exit handler has given it back, unless the runtime had already let it go.
+    if (state.exited && !item.withdrawn) return { ok: false, error: 'This session is not running.' };
+    if (item.withdrawn || said === true) { steerTakenBack(item); return { ok: true, ...givenBack(item) }; }
+    if (said === false || !state.steers.includes(item)) {
+      steersDelivered(state.steers.filter(s => s === item));
+      return { ok: false, error: STEER_DELIVERED };
+    }
+    return { ok: false, error: STEER_UNCONFIRMED };
+  }
+
+  function withdrawByClearing(item) {
+    return steerJob(async (resolve) => {
+      if (state.exited) { resolve({ ok: false, error: 'This session is not running.' }); return; }
+      if (!state.steers.includes(item)) { resolve(state.held.some(h => h.id === item.id) ? null : { ok: false, error: STEER_DELIVERED }); return; }
+      // Clearing takes everything, and what is not ours could only be put back without its images.
+      const foreign = state.queue.followUp.length + state.queue.steering.length - steersIn(state.queue.steering).size;
+      if (foreign > 0) {
+        resolve({ ok: false, error: 'The session also holds a message that was not sent as a steer from here, so this one cannot be withdrawn.' });
+        return;
+      }
+      state.steersMoving = true;
+      try { await clearFor(item, resolve); } finally { steerClearing = false; state.steersStuck = false; steersMoved(); }
+    }).then(res => (res && res.success === false ? { ok: false, error: STEER_UNCONFIRMED } : res));
+  }
+
+  async function clearFor(item, resolve) {
+    steerClearing = true;
+    steersReplaced = false;
+    queueBeforeClear = state.queue.steering;
+    // The caller is answered in the time any request may take. The clear itself is waited for as long as the process
+    // lives: carried out later, it empties the queue all the same, and the others have to go back.
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      state.steersStuck = true;
+      sendOp(state, { op: 'notice', level: 'error', text: NOT_ANSWERING });
+      resolve({ ok: false, error: STEER_UNCONFIRMED });
+    }, responseMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    const res = await request(rpc.clearQueueCommand, { timeoutMs: 0 });
+    clearTimeout(timer);
+    const cleared = res && res.success !== false ? rpc.clearedQueue(res) : null;
+    const ours = cleared ? steersIn(cleared.steering) : new Map();
+    // Gone although no change of the queue took them: the answer may be another conversation's, whose id is not known yet.
+    const left = cleared ? [...steersIn(queueBeforeClear).keys()].filter(s => !ours.has(s)) : [];
+    if (left.length && !steersReplaced && !state.exited) await followIdentity();
+    steerClearing = false;
+    // The exit handler has given back everything still listed.
+    if (state.exited) { resolve({ ok: false, error: 'This session is not running.' }); return; }
+    if (!cleared) {
+      if (res && res.success === false) followSteerQueue(state.queue.steering);
+      resolve({ ok: false, error: STEER_UNCONFIRMED });
+      return;
+    }
+    const undelivered = steersReplaced ? left : [];
+    const others = undelivered.filter(s => s !== item).reverse(); // `steersIn` names the newest first
+    state.steers = state.steers.filter(s => !others.includes(s));
+    if (others.length) handBackSteers(others, 'replaced');
+    steersDelivered(state.steers.filter(s => !ours.has(s) && !undelivered.includes(s)));
+    for (const s of state.steers) s.as = null;
+    if (ours.has(item) || undelivered.includes(item)) {
+      steerTakenBack(item);
+      if (late) handBackSteers([item], 'withdrawn');
+      else resolve({ ok: true, ...givenBack(item) });
+    } else resolve({ ok: false, error: STEER_DELIVERED });
+    // A message of someone else's that came in between the check and the clear goes back as the text it was.
+    const places = new Set(ours.values());
+    const extra = (text, mode) => ({ id: crypto.randomUUID(), text, images: null, at: Date.now(), as: null, listed: true, mode });
+    state.steers.push(...cleared.steering.filter((_text, i) => !places.has(i)).map(t => extra(t, 'steer')), ...cleared.followUp.map(t => extra(t, 'follow_up')));
+    await sendSteersAgain();
+  }
+
+  // The others go back in their order, as long as the run they were meant for goes on.
+  async function sendSteersAgain() {
+    for (const s of state.steers.slice()) {
+      if (state.exited || !state.busy) return;
+      const res = await writeSteer(s);
+      if (s.as !== null || !res) continue;
+      if (res.success !== false) { state.steers = state.steers.filter(x => x !== s); continue; } // taken without waiting in the queue we follow
+      // No answer is no refusal: the line is in the pipe, and the queue that comes with it names it.
+      if (res.error === 'no answer' || res.error === 'not started') s.as = s.text;
+    }
+  }
+  // The end of a withdrawal. A steer the runtime does not hold again is a held prompt now, in front of the others.
+  function steersMoved() {
+    state.steersMoving = false;
+    if (state.exited) return;
+    const back = state.steers.filter(s => s.as === null);
+    state.steers = state.steers.filter(s => s.as !== null);
+    state.held.unshift(...back.map(asHeld));
+    if (!state.busy && !state.held.length) state.heldPaused = false;
+    holdSteers(back);
+    deliverShellCarry();
+  }
+
   state.heldView = heldView;
   state.tellHeld = tellHeld;
   state.flushHeld = flushHeld;
@@ -2017,7 +2276,8 @@ async function attachFromRead(sessionId, state, read) {
   const keys = [];
   if (typeof rpc.entryKey === 'function') {
     const seen = new Set();
-    for (const e of out) { const k = rpc.entryKey(e); if (k) { seen.add(String(k)); keys.push(String(k)); } }
+    // A steer the file already has is delivered, whatever the pipe has said so far (#995).
+    for (const e of out) { const k = rpc.entryKey(e); if (k) { seen.add(String(k)); keys.push(String(k)); state.settleSteer(k); } }
     for (const e of state.recentAppends) {
       const k = rpc.entryKey(e);
       if (k && !seen.has(String(k))) { out.push(e); seen.add(String(k)); }
@@ -2192,7 +2452,7 @@ async function sendTurn(sessionId, payload) {
   if (checked.error) return { ok: false, error: checked.error };
   const { images } = checked;
   if (!text.trim() && !images.length) return { ok: false, error: 'Nothing to send.' };
-  const mode = SEND_MODES.has(payload && payload.mode) ? payload.mode : 'prompt';
+  let mode = SEND_MODES.has(payload && payload.mode) ? payload.mode : 'prompt';
   // Only a prompt waits while files are put back (#924): a shell line, which is never held, could write the same files.
   if (state.restoring && /^\s*!/.test(text)) return { ok: false, error: 'Files are being restored. Run the command when that is done.' };
   // A command the app answers itself (#719) goes nowhere near the runtime, busy or not. A shell line among them
@@ -2260,10 +2520,12 @@ async function sendTurn(sessionId, payload) {
   // a turn and runs beside one, so it is never held; where no `!` line runs it is a prompt like any other.
   // The same for a prompt in the gap before a turn begins, and during maintenance: Pi refuses both (spec 45).
   const shellLine = /^\s*!/.test(text) && (typeof state.rpc.shellCommand === 'function' || typeof state.rpc.shellLineResult === 'function');
+  // The turn a steer was meant for has just ended (#995).
+  if (mode === 'steer' && !shellLine && state.steerIsPrompt()) mode = 'prompt';
   // The user sent something: a Stop's hold on the app's messages is over, and they go after this turn (#941).
   if (mode === 'prompt' && !shellLine) { state.appTurnsPaused = false; state.tellAppWait(); }
   if (!shellLine) state.userTurns += 1;
-  if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || state.restoring || (state.held.length && !state.heldPaused))) {
+  if (mode === 'prompt' && !shellLine && (state.busy || state.turnInFlight || state.maintenance || state.reloading || state.restoring || state.steersMoving || (state.held.length && !state.heldPaused))) {
     const item = { id: crypto.randomUUID(), text, images: images.length ? images : null, skill, at: Date.now() };
     state.held.push(item);
     state.tellHeld();
@@ -2271,6 +2533,8 @@ async function sendTurn(sessionId, payload) {
     return { ok: true, held: item.id };
   }
   if (text.trim()) state.noteComposerLine(text);
+  // A steer into a running turn, where the runtime can take one back until it is delivered (#995): `steer` is its id.
+  if (mode === 'steer' && !shellLine && state.sendSteer && (state.busy || state.turnInFlight)) return state.sendSteer({ text, images: images.length ? images : undefined, skill });
   const res = await state.send({ text, mode, images: images.length ? images : undefined, skill });
   // A runtime's refusal is its own sentence about the request (Pi's "Agent is streaming…"), not a thrown
   // error that could carry a path, so it is passed on.
@@ -2333,22 +2597,34 @@ async function stopShellLine(sessionId, lineId) {
   return { ok: false, error: 'That shell line has already ended.' };
 }
 
+// A held prompt or a waiting steer, as the input gets it back; and a steer as the prompt it becomes.
+const givenBack = (item) => ({ text: item.text, images: item.images || [], ...(item.skill && { skill: item.skill }) });
+const asHeld = ({ id, text, images, skill, at }) => ({ id, text, images, skill, at });
+
 // A held prompt (#702): `withdraw` takes it out and hands its text and images back — for the view's edit, or
 // just to drop it — and `send` puts it first and lets the queue run again, at once when the session is idle.
+// `withdraw` also takes a steer the runtime has not delivered (#995); that one is the runtime's to answer, so for a steer
+// this is a Promise.
 function heldAction(sessionId, action, id) {
   const state = stateFor(sessionId);
   if (!state) return { ok: false, error: 'This session is not running.' };
   const i = state.held.findIndex(h => h.id === String(id || ''));
-  if (i < 0) return { ok: false, error: 'That prompt has already been sent.' };
+  if (i < 0) {
+    const steer = state.steers.find(s => s.id === String(id || ''));
+    if (steer && action === 'withdraw') return state.withdrawSteer(steer).then(res => res || heldAction(currentIdOf(sessionId), action, id));
+    if (steer) return { ok: false, error: 'Unknown action.' };
+    return { ok: false, error: state.steersGone.includes(String(id || '')) ? STEER_DELIVERED : 'That prompt has already been sent.' };
+  }
   if (action === 'withdraw') {
     const [item] = state.held.splice(i, 1);
     if (!state.held.length) state.heldPaused = false;
     state.tellHeld();
     // The last held prompt was what kept a finished shell line back (#788).
     state.deliverShellCarry();
-    return { ok: true, text: item.text, images: item.images || [], ...(item.skill && { skill: item.skill }) };
+    return { ok: true, ...givenBack(item) };
   }
   if (action === 'send') {
+    if (state.steersStuck) return { ok: false, error: NOT_ANSWERING };
     const [item] = state.held.splice(i, 1);
     state.held.unshift(item);
     state.heldPaused = false;

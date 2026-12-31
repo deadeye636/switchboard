@@ -124,7 +124,7 @@ Wire facts measured on 0.171.0 (`docs/backend-formats.md`): no `jsonrpc` member,
 | Resume | `thread/resume { threadId, excludeTurns: true, model?, approvalPolicy?, sandbox?, approvalsReviewer? }` |
 | Fork | `thread/fork { threadId, threadSource: "switchboard", excludeTurns: true, model?, approvalPolicy?, sandbox?, approvalsReviewer? }` |
 | Send a prompt | `turn/start { threadId, input: [{type:'text'}, {type:'image'}...], effort? }`; the answer is the turn, the stream carries the rest |
-| Steer | `turn/steer { threadId, expectedTurnId, input }` with the turn id the instance holds |
+| Steer | `turn/steer { threadId, expectedTurnId, input }` with the turn id the instance holds. It cannot be withdrawn (#995): app-server has no request that takes a `turn/steer` back, and `thread/queue/delete` covers Codex's own queue only (codex-cli 0.179.0) |
 | Follow-up while busy | held by the core (P5), sent as a `turn/start` when idle |
 | Stop | `turn/interrupt { threadId, turnId }`; the turn ends `interrupted` and the decoder marks `outcome: 'stopped'` |
 | Busy and idle | `turn/started` and `turn/completed` (P4, O3) |

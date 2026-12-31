@@ -105,7 +105,7 @@ test('a steer names the running turn', async (t) => {
   const h = await opened(t);
   await send(h, 'long');
   await busy(h);
-  assert.deepEqual(await send(h, 'now this', 'steer'), { ok: true });
+  assert.deepEqual(await send(h, 'now this', 'steer'), { ok: true }, 'no `steer` id: app-server takes none back (#995)');
   await idle(h);
   const last = (await log(h)).at(-1);
   assert.equal(last.method, 'turn/steer');

@@ -23,6 +23,11 @@
 // A turn whose content carries the shell lines the app ran (#786) is written with its blocks as they came and,
 // as measured on 2.1.296, NOT played back; its LAST text block is what the turn is about.
 //
+// A steer (`priority: 'next'` with a `uuid`, #995, measured on 2.1.358) waits while a turn runs: `command_lifecycle` says
+// `queued`, then `started` right behind its replay under the same uuid, or `cancelled` before the answer to
+// `cancel_async_message`. A steer still waiting when the turn ends, a Stop included, starts a turn of its own. No lines of
+// the CLI's, for the tests: `deliver` is the tool boundary, `mute` holds back what a cancel says until `unmute`.
+//
 // Control requests answered with something: `initialize` (the command list), `interrupt`, and `mcp_status` (two
 // servers, one with a `config` carrying a secret the app must not pass on), and the server actions of #728
 // (`mcp_reconnect`, `mcp_toggle`, `mcp_authenticate`, `mcp_clear_auth`) for those two names.
@@ -35,12 +40,26 @@ const turnMs = Number(process.env.FAKE_TURN_MS) || 0;
 let n = 0;
 let busy = false;
 const queue = [];
+const steers = [];   // { uuid, content }
+let muted = null;    // while muted: what a cancel would have said
 let waitingApproval = null;
 let turnTimer = null;
 
 const emit = (obj) => process.stdout.write(JSON.stringify({ session_id: session, ...obj }) + '\n');
 const record = (line) => { if (dir) fs.appendFileSync(path.join(dir, `${session}.jsonl`), JSON.stringify({ ...line, sessionId: session, entrypoint: 'sdk-switchboard' }) + '\n'); };
 const uuid = () => `u${++n}`;
+const lifecycle = (id, state) => emit({ type: 'command_lifecycle', command_uuid: id, state });
+function next() {
+  if (steers.length) {
+    const s = steers.shift();
+    setImmediate(() => { lifecycle(s.uuid, 'started'); start(s.content, s.uuid); });
+  } else if (queue.length) setImmediate(() => start(queue.shift()));
+}
+function cancelSteer(requestId, id) {
+  const i = steers.findIndex(s => s.uuid === id);
+  if (i >= 0) { steers.splice(i, 1); lifecycle(id, 'cancelled'); }
+  emit({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response: i >= 0 ? { cancelled: true, message_uuid: id } : { cancelled: false } } });
+}
 
 function assistantBlock(block, model) {
   const line = { type: 'assistant', uuid: uuid(), message: { role: 'assistant', model: model || 'fake', content: [block] } };
@@ -59,10 +78,10 @@ function streamText(text) {
 function finish() {
   emit({ type: 'result', subtype: 'success', is_error: false, result: '' });
   busy = false;
-  if (queue.length) setImmediate(() => start(queue.shift()));
+  next();
 }
 
-function start(content) {
+function start(content, id) {
   const blocks = Array.isArray(content) && content.some(b => b && /^<local-command-caveat>/.test(String(b.text || ''))) ? content : null;
   const text = blocks ? (blocks.filter(b => b && b.type === 'text').map(b => b.text).pop() || '') : String(content);
   busy = true;
@@ -84,7 +103,7 @@ function start(content) {
     finish();
     return;
   }
-  const user = { type: 'user', uuid: uuid(), message: { role: 'user', content: blocks || text } };
+  const user = { type: 'user', uuid: id || uuid(), message: { role: 'user', content: blocks || text } };
   record(user);
   // A turn carrying shell lines is written but not played back (measured on 2.1.296).
   if (!blocks) emit({ ...user, isReplay: true, parent_tool_use_id: null });
@@ -131,10 +150,24 @@ process.stdin.on('data', (chunk) => {
     try { msg = JSON.parse(raw); } catch { continue; }
     if (msg.type === 'user') {
       const content = msg.message && msg.message.content;
-      if (busy) queue.push(content);
+      if (busy && msg.priority === 'next' && msg.uuid) { steers.push({ uuid: msg.uuid, content }); lifecycle(msg.uuid, 'queued'); }
+      else if (busy) queue.push(content);
       else start(content);
+    } else if (msg.type === 'deliver') {
+      const s = steers.shift();
+      emit({ type: 'user', uuid: s.uuid, message: { role: 'user', content: s.content }, isReplay: true, parent_tool_use_id: null });
+      lifecycle(s.uuid, 'started');
+    } else if (msg.type === 'mute') {
+      muted = [];
+    } else if (msg.type === 'unmute') {
+      for (const m of muted) cancelSteer(...m);
+      muted = null;
     } else if (msg.type === 'control_request') {
       const sub = msg.request && msg.request.subtype;
+      if (sub === 'cancel_async_message') {
+        if (muted) muted.push([msg.request_id, msg.request.message_uuid]); else cancelSteer(msg.request_id, msg.request.message_uuid);
+        continue;
+      }
       // #728: a server action names its server; an unknown one is refused with the CLI's own sentence.
       if (['mcp_reconnect', 'mcp_toggle', 'mcp_authenticate', 'mcp_clear_auth'].includes(sub)) {
         const known = ['docs', 'remote'].includes(msg.request.serverName);
@@ -152,7 +185,7 @@ process.stdin.on('data', (chunk) => {
         continue;
       }
       const response = sub === 'initialize' ? { commands: [{ name: 'compact', description: 'Clear the conversation  but keep a summary', argumentHint: '' }] }
-        : sub === 'interrupt' ? { still_queued: [] }
+        : sub === 'interrupt' ? { still_queued: steers.map(s => s.uuid) }
           : sub === 'mcp_status' ? { mcpServers: [
             { name: 'docs', status: 'connected', scope: 'user', source: 'user', tools: [{ name: 'read' }, { name: 'write' }], config: { type: 'stdio', command: 'node', args: ['server.js'], env: { TOKEN: 'secret-token' } } },
             { name: 'remote', status: 'failed', error: 'getaddrinfo ENOTFOUND example.invalid', scope: 'project', source: 'project', config: { type: 'http', url: 'https://example.invalid/mcp', headers: { Authorization: 'Bearer secret-token' } } },
@@ -163,7 +196,7 @@ process.stdin.on('data', (chunk) => {
         turnTimer = null;
         emit({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['[ede_diagnostic] result_type=user last_content_type=n/a stop_reason=tool_use'], result: '' });
         busy = false;
-        if (queue.length) setImmediate(() => start(queue.shift()));
+        next();
       }
     } else if (msg.type === 'control_response' && waitingApproval && msg.response && msg.response.request_id === waitingApproval) {
       waitingApproval = null;

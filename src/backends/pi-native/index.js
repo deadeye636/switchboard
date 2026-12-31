@@ -157,6 +157,9 @@ module.exports = {
     // `../rpc-shared.js`, since Pi hands the image to whichever provider the session uses.
     imageInput: require('../rpc-shared').IMAGE_INPUT,
     abortCommand: protocol.abortCommand,
+    // A steer that is not delivered yet (#995): Pi can only give up its whole queue, so the core sends the others again.
+    clearQueueCommand: protocol.clearQueueCommand,
+    clearedQueue: protocol.clearedQueue,
     // The input's autocomplete (#643): the commands a `/` can complete to, and one command's arguments.
     commandsCommand: protocol.commandsCommand,
     commandsFromResponse: protocol.commandsFromResponse,

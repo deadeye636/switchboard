@@ -296,6 +296,9 @@ module.exports = {
     // A turn may carry images, as content blocks beside its text (#662).
     imageInput: protocol.IMAGE_INPUT,
     abortCommand: protocol.abortCommand,
+    // A steer that is not delivered yet, taken back by the id its line carried (#995).
+    withdrawSteerCommand: protocol.withdrawSteerCommand,
+    steerWithdrawn: protocol.steerWithdrawn,
     // One background task, not the turn (#691).
     stopTaskCommand: protocol.stopTaskCommand,
     // The context fill and the model for the line under the input (#691).

@@ -157,6 +157,20 @@ answers instead of the core learning its format:
   `entriesFromMessages(res, { cwd })`, because Pi names a file relative to it and its normaliser sees one message
   at a time; a half that does not need it ignores it. Codex (GUI) stamps only a picture Codex generated and saved (`imageGeneration`, #932). A backend that does not stamp (Hermes, agy) keeps
   its images inline. Spec 33 has the rest.
+- **A steer that is not delivered yet, taken back** (#995) — optional, one of two pairs, because runtimes differ:
+  - by id, `withdrawSteerCommand(id, steerId)` + `steerWithdrawn(response)` → `true` (taken back) / `false` (too late) /
+    `null` (not said). `sendCommand` gets the steer's id as `id` and puts it on the line. The decoder tells the end of the wait as
+    `{ op: 'steer-settled', id, withdrawn? }` (`withdrawn: true` when the runtime dropped it undelivered), and an `append` whose
+    `entryKey` is that id settles it too, before it is drawn. claude-native.
+  - by clearing, `clearQueueCommand(id)` + `clearedQueue(response)` → `{ steering, followUp }` (texts) or `null`, for a runtime
+    that can only empty its whole queue. Its `queue` op must carry the complete lists, and the one that adds a steer must come before
+    the answer to that steer. The core follows the list, sends the others again from its own copies and refuses when the queue
+    holds anything it did not send as a steer. pi-native.
+
+  codex-native declares neither, and a steer there gets no id. The core keeps the waiting steers (`state.steers`) and answers them as
+  `steers: [{ id, text, images }]` beside the held prompts (`held` op, attach). `agent-send` answers `steer: <id>` and `agent-held`
+  `withdraw` takes that id. `held-back` carries a `reason` while the session runs: `withdrawn` (confirmed after the caller was
+  answered) or `replaced` (the runtime moved to another conversation).
 - `answerCommand(id, answer, ask)` gets the question it answers, for a runtime that wants part of its own
   request back.
 - `assistantTextOf(entry)` — optional (spec 39). The text of an assistant entry, finished or still streaming (a partial has the same shape), in the backend's own shape,

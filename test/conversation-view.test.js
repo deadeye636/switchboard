@@ -814,6 +814,103 @@ test('the first held prompt says once how to steer instead', async () => {
   assert.equal(h.entry.element.textContent.match(/sends into the running turn instead/g).length, 1, 'once, not per prompt');
 });
 
+// #995: a steer the runtime has not delivered yet, drawn above the held prompts and taken back the same way.
+test('a waiting steer replaces its own "sending" line and can be edited or withdrawn, not sent', async () => {
+  const h = setup();
+  const conv = h.entry.conversation;
+  const asked = [];
+  h.w.api.agent.held = (id, action, heldId) => { asked.push([action, heldId]); return Promise.resolve({ ok: true, text: 'turn left', images: [] }); };
+  conv.apply({ op: 'busy', busy: true, seq: 1 });
+  h.input.value = 'turn left';
+  h.key({ key: 'Enter', ctrlKey: true });
+  conv.apply({ op: 'held', seq: 2, items: [{ id: 'h1', text: 'later', images: 0 }], steers: [{ id: 's9', text: 'turn left', images: 1 }], paused: true, app: null });
+  h.answerSend({ ok: true, steer: 's9' });
+  await h.settle();
+  const rows = [...h.entry.element.querySelectorAll('.conversation-pending')];
+  assert.deepEqual(rows.map(r => r.dataset.heldId), ['s9', 'h1'], 'no second line for the same steer, and it stands first');
+  assert.match(rows[0].querySelector('.conversation-pending-tag').textContent, /^steering · 1 image/);
+  assert.deepEqual([...rows[0].querySelectorAll('[data-held-action]')].map(b => b.dataset.heldAction), ['edit', 'withdraw']);
+  rows[0].querySelector('[data-held-action="edit"]').click();
+  await h.settle();
+  assert.deepEqual(asked, [['withdraw', 's9']]);
+  assert.equal(h.input.value, 'turn left');
+  conv.apply({ op: 'held', seq: 3, items: [], steers: [], paused: false, app: null });
+  assert.equal(h.entry.element.querySelectorAll('.conversation-pending').length, 0);
+});
+
+test('a steer that was already delivered: the refusal is shown and nothing goes into the input (#995)', async () => {
+  const h = setup();
+  h.w.api.agent.held = () => Promise.resolve({ ok: false, error: 'That message has already been delivered.' });
+  h.entry.conversation.apply({ op: 'held', seq: 1, items: [], steers: [{ id: 's9', text: 'turn left', images: 0 }], paused: false, app: null });
+  h.entry.element.querySelector('[data-held-action="edit"]').click();
+  await h.settle();
+  assert.match(h.entry.element.textContent, /already been delivered/);
+  assert.equal(h.input.value, '');
+});
+
+test('messages handed back say why: the session ended, a late withdrawal, another conversation (#995)', () => {
+  for (const [reason, said] of [[undefined, /session ended before a waiting message was delivered\. It is back/],
+    ['withdrawn', /The message was withdrawn after all\. It is back/], ['replaced', /conversation was replaced before a waiting/]]) {
+    const h = setup();
+    h.entry.conversation.apply({ op: 'held-back', seq: 1, items: [{ text: 'turn left', images: [] }], reason });
+    assert.match(h.entry.element.textContent, said);
+    assert.equal(h.input.value, 'turn left');
+  }
+});
+
+test('messages handed back during an attach are not taken for part of its snapshot (#995)', async () => {
+  let release;
+  const h = setup({ attachAnswer: () => new Promise((r) => { release = r; }) });
+  const attaching = h.entry.conversation.attach();
+  h.entry.conversation.apply({ op: 'held-back', seq: 5, items: [{ text: 'turn left', images: [] }], reason: 'withdrawn' });
+  release({ ok: true, entries: [], seq: 5 });
+  await attaching;
+  assert.equal(h.input.value, 'turn left');
+});
+
+test('taking a steer back asks once although the list is drawn anew, and leaves the focus where the user is (#995)', async () => {
+  const h = setup();
+  const conv = h.entry.conversation;
+  const answers = [];
+  h.w.api.agent.held = () => new Promise((r) => { answers.push(r); });
+  const list = (...ids) => ({ op: 'held', items: [], steers: ids.map((id) => ({ id, text: id, images: 0 })), paused: false, app: null });
+  const edit = () => h.entry.element.querySelector('[data-held-id="s2"] [data-held-action="edit"]').click();
+  conv.apply({ ...list('s1', 's2'), seq: 1 });
+  edit();
+  conv.apply({ ...list('s2'), seq: 2 });
+  edit();
+  assert.equal(answers.length, 1);
+  const other = h.w.document.body.appendChild(h.w.document.createElement('textarea'));
+  other.focus();
+  answers[0]({ ok: true, text: 's2', images: [] });
+  await h.settle();
+  assert.equal(h.input.value, 's2');
+  assert.equal(h.w.document.activeElement, other);
+});
+
+test('a delivered steer does not pull a reader who scrolled up; a new one does (#995)', () => {
+  const h = setup();
+  const conv = h.entry.conversation;
+  const log = h.entry.element.querySelector('.conversation-log');
+  Object.defineProperty(log, 'scrollHeight', { configurable: true, value: 1000 });
+  Object.defineProperty(log, 'clientHeight', { configurable: true, value: 100 });
+  const tell = (seq, ...ids) => conv.apply({ op: 'held', seq, items: [], steers: ids.map((id) => ({ id, text: id, images: 0 })), paused: false, app: null });
+  tell(1, 's1', 's2');
+  log.scrollTop = 200;
+  log.dispatchEvent(new h.w.Event('scroll'));
+  tell(2, 's2');
+  assert.equal(log.scrollTop, 200);
+  tell(3, 's2', 's3');
+  assert.notEqual(log.scrollTop, 200);
+});
+
+test('an attach draws the steers that wait (#995)', async () => {
+  const h = setup({ attachAnswer: () => Promise.resolve({ ok: true, entries: [], seq: 0, held: { items: [], steers: [{ id: 's9', text: 'turn left', images: 0 }], paused: false, app: null } }) });
+  await h.entry.conversation.attach();
+  await h.settle();
+  assert.equal(h.entry.element.querySelectorAll('[data-held-id="s9"]').length, 1);
+});
+
 test('an input method composing a character owns Enter and Escape', () => {
   const h = setup();
   h.entry.conversation.apply({ op: 'busy', busy: true, seq: 1 });

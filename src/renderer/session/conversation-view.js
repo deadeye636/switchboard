@@ -333,7 +333,7 @@ function createConversationView(getSession, container) {
     suggestion: null,        // the next prompt the runtime proposed, offered in the empty input (#693)
     pendingSends: [],        // messages sent from here that the runtime has not played back yet: { text, el, at } (#694)
     // prompts main holds while a turn runs: { id, text, images } (#702); `app`: Switchboard's own waiting messages (#944)
-    heldPrompts: { items: [], paused: false, app: null },
+    heldPrompts: heldFrom(null),
     tasks: [],               // what runs in the background: { id, kind, description, detail, toolUseId, startedAt } (#691)
     context: null,           // { percent, tokens, window, model, baseline?, breakdown? } as the backend last read them (#691, #758)
     mode: null,              // the permission mode, { id, label, symbol, tone } in the backend's words (#696)
@@ -666,21 +666,28 @@ function createConversationView(getSession, container) {
     return p;
   }
   // The held prompts (#702), each with what can be done to it: taken back into the input to rework it, or
-  // withdrawn. After a Stop the queue waits for the user, and each prompt can be sent from here.
-  let heldDrawn = '';
+  // withdrawn. After a Stop the queue waits for the user, and each prompt can be sent from here. Above them the steers
+  // the runtime has not delivered yet (#995), where it can give one back: `steers` is empty where it cannot.
+  let heldDrawn = { ids: [], paused: false };
+  function heldFrom(told) {
+    const list = (v) => (Array.isArray(v) ? v : []);
+    return { items: list(told && told.items), steers: list(told && told.steers), paused: !!(told && told.paused), app: (told && told.app) || null };
+  }
   function renderHeld() {
     heldEl.replaceChildren();
-    const { items, paused, app } = view.heldPrompts;
-    for (const item of items) {
+    const { items, steers, paused, app } = view.heldPrompts;
+    for (const item of [...steers, ...items]) {
+      const steer = steers.includes(item);
       const el = renderJsonlEntry({ type: 'user', message: { role: 'user', content: item.text } }, new Map());
       if (!el) continue;
       el.classList.add('conversation-pending', 'conversation-held');
       el.dataset.heldId = item.id;
       const tag = document.createElement('span');
       tag.className = 'conversation-pending-tag';
-      tag.textContent = (paused ? 'queued · paused' : 'queued') + (item.images ? ` · ${item.images} image${item.images === 1 ? '' : 's'}` : '');
+      tag.textContent = (steer ? 'steering' : paused ? 'queued · paused' : 'queued') + (item.images ? ` · ${item.images} image${item.images === 1 ? '' : 's'}` : '');
       // Which key does what while a turn runs (#756), where the user sees a prompt waiting.
-      tag.title = `Held until the running turn ends (${keyFor(false)}). ${keyFor(true)} steers into the running turn instead.`;
+      tag.title = steer ? `${view.busy ? 'Goes into the running turn after its current tool call' : 'Goes out with the next turn'}. Until then it can be taken back.`
+        : `Held until the running turn ends (${keyFor(false)}). ${keyFor(true)} steers into the running turn instead.`;
       const actions = document.createElement('span');
       actions.className = 'conversation-held-actions';
       const act = (action, label, title) => {
@@ -692,7 +699,7 @@ function createConversationView(getSession, container) {
         b.title = title;
         actions.appendChild(b);
       };
-      if (paused) act('send', 'send now', 'Send this prompt now');
+      if (paused && !steer) act('send', 'send now', 'Send this prompt now');
       act('edit', 'edit', 'Take it back into the input to rework it');
       act('withdraw', '×', 'Withdraw this prompt');
       tag.appendChild(actions);
@@ -701,11 +708,12 @@ function createConversationView(getSession, container) {
     }
     const waiting = app && app.count > 0 ? appWaitRow(app) : null;
     if (waiting) heldEl.appendChild(waiting);
-    // A row the app adds by itself must not pull a reader who scrolled up: only a change of the user's own prompts does.
-    const key = JSON.stringify([items.map((i) => i.id), paused]);
-    if (items.length && key !== heldDrawn) toEnd();
+    // A row the app adds by itself must not pull a reader who scrolled up, and neither must one that went out: only a
+    // prompt of the user's that is new here does, or a Stop that paused them.
+    const ids = [...steers, ...items].map((i) => i.id);
+    if (ids.some((id) => !heldDrawn.ids.includes(id)) || (ids.length && paused !== heldDrawn.paused)) toEnd();
     else if (waiting && stuck && shown()) toEnd();
-    heldDrawn = key;
+    heldDrawn = { ids, paused };
   }
   // A message from Switchboard that waits for the session (#944, sent after the user's own prompts): that it waits and what
   // for. Nothing to press: it goes out by itself.
@@ -728,18 +736,20 @@ function createConversationView(getSession, container) {
     el.appendChild(tag);
     return el;
   }
+  const heldAsked = new Set();   // by id, because a change of the list draws every row anew while a request is out
   heldEl.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-held-action]');
     const row = btn && btn.closest('[data-held-id]');
     if (!row) return;
     const action = btn.dataset.heldAction;
+    const { heldId } = row.dataset;
     // One press, one request: a second click on the same row while the first is out would only be told the
     // prompt is gone.
-    if (row.dataset.busy) return;
-    row.dataset.busy = '1';
+    if (heldAsked.has(heldId)) return;
+    heldAsked.add(heldId);
     let res;
-    try { res = await window.api.agent.held(view.session.sessionId, action === 'send' ? 'send' : 'withdraw', row.dataset.heldId); } catch { res = null; }
-    delete row.dataset.busy;
+    try { res = await window.api.agent.held(view.session.sessionId, action === 'send' ? 'send' : 'withdraw', heldId); } catch { res = null; }
+    heldAsked.delete(heldId);
     if (!res || !res.ok) { notice('error', (res && res.error) || 'The prompt could not be changed.'); return; }
     if (action === 'edit') takeBackHeld(res.text || '', res.images || [], res.skill);
   });
@@ -762,7 +772,9 @@ function createConversationView(getSession, container) {
     input.value = input.value.trim() ? `${input.value.replace(/\s+$/, '')}\n${body}` : body;
     renderAttachments();
     renderComposer();
-    input.focus();
+    // The answer can take a moment, and a hand-back comes by itself: whoever types elsewhere by now stays there.
+    const at = document.activeElement;
+    if (!at || at === document.body || container.contains(at)) input.focus();
   }
 
   function dropPendingSend(p) {
@@ -1052,7 +1064,7 @@ function createConversationView(getSession, container) {
     let res;
     try { res = await window.api.agent.send(view.session.sessionId, payload); } catch { res = null; }
     sending = false;
-    if (!res?.ok || res.held || res.control || res.local) dropPendingSend(pending);
+    if (!res?.ok || res.held || res.steer || res.control || res.local) dropPendingSend(pending);
     if (res && res.ok && res.held) hintHeldOnce();
     if (res && res.ok) {
       if (payload.skill === selectedSkill) selectedSkill = null;
@@ -3383,6 +3395,7 @@ function createConversationView(getSession, container) {
         view.busy = !!op.busy;
         // A maintenance turn leaves the suggestion where it is, as main does (spec 45, O4).
         if (view.busy && view.suggestion && !op.maintenance) setSuggestion(null);
+        if (view.heldPrompts.steers.length) renderHeld();   // what a waiting steer waits for has changed
         if (!view.busy) refreshIdleMaintenance();
         if (!view.busy && docsFailed) { docsFailed = false; docsAsked = false; showDocsStatus(); }
         if (!view.busy) { view.busySince = null; view.tools.clear(); renderActivity(); }
@@ -3399,12 +3412,16 @@ function createConversationView(getSession, container) {
         break;
       case 'mode': view.mode = op.mode || null; renderStatus(); break;
       case 'queue': view.queue = { steering: op.steering || [], followUp: op.followUp || [] }; renderStatus(); break;
-      case 'held': view.heldPrompts = { items: Array.isArray(op.items) ? op.items : [], paused: !!op.paused, app: op.app || null }; renderHeld(); break;
+      case 'held': view.heldPrompts = heldFrom(op); renderHeld(); break;
       case 'held-back': {
-        // The session ended with prompts still held (#702): each back into the input, images included.
+        // Messages that were never sent or delivered (#702, #995): each back into the input, images included. Without a
+        // reason the session ended with them; the other two arrive while it runs.
         const items = Array.isArray(op.items) ? op.items : [];
         for (const item of items) takeBackHeld(item.text || '', item.images || [], item.skill);
-        if (items.length) notice('info', `The session ended before ${items.length === 1 ? 'a queued prompt was' : `${items.length} queued prompts were`} sent. ${items.length === 1 ? 'It is' : 'They are'} back in the input.`);
+        const one = items.length === 1;
+        const why = op.reason === 'withdrawn' ? `${one ? 'The message was' : `${items.length} messages were`} withdrawn after all.`
+          : `The ${op.reason === 'replaced' ? 'conversation was replaced' : 'session ended'} before ${one ? 'a waiting message was' : `${items.length} waiting messages were`} delivered.`;
+        if (items.length) notice('info', `${why} ${one ? 'It is' : 'They are'} back in the input.`);
         break;
       }
       case 'notice': notice(op.level, op.text, op.links, op.files); break;
@@ -3562,7 +3579,7 @@ function createConversationView(getSession, container) {
     // fallback needs one (#854).
     if (view.busy && !view.busySince) view.busySince = Date.now();
     view.queue = res.queue || { steering: [], followUp: [] };
-    view.heldPrompts = res.held && Array.isArray(res.held.items) ? { items: res.held.items, paused: !!res.held.paused, app: res.held.app || null } : { items: [], paused: false, app: null };
+    view.heldPrompts = heldFrom(res.held);
     renderHeld();
     view.tasks = Array.isArray(res.tasks) ? res.tasks : [];
     view.context = res.context || null;
@@ -3582,9 +3599,9 @@ function createConversationView(getSession, container) {
     showDocsStatus();
     // What happened after the snapshot was taken, in order. Older ops are already in it.
     const since = Number(res.seq) || 0;
-    // An `unsent` hand-back is never part of a snapshot, so its number decides nothing: a refusal that
-    // arrived before the runtime answered the attach would otherwise be taken for "already in it" (#648).
-    for (const op of held) if (op.op === 'unsent' || !(Number(op.seq) <= since)) apply(op);
+    // A hand-back (`unsent`, `held-back`) is never part of a snapshot, so its number decides nothing: one that
+    // arrived before the runtime answered the attach would otherwise be taken for "already in it" (#648), and its text lost.
+    for (const op of held) if (op.op === 'unsent' || op.op === 'held-back' || !(Number(op.seq) <= since)) apply(op);
   }
 
   function markExited(exitCode) {

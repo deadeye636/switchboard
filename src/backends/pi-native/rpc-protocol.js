@@ -367,6 +367,16 @@ function sendCommand({ id, text, mode, busy, images } = {}) {
 }
 
 const abortCommand = (id) => ({ id, type: 'abort' });
+
+// Taking back what waits in Pi's queue (#995, read in Pi 1.11.0's source, not measured). `clear_queue` empties the steers and
+// the follow-ups at once and answers their texts, without their images: `{ steering: [text], followUp: [text] }`. A
+// `queue_update` with the complete lists follows every change; the one that adds a steer comes before the answer to that
+// steer, and holds the text after skills and templates are filled in. A delivery takes the first match out of the list.
+const clearQueueCommand = (id) => ({ id, type: 'clear_queue' });
+function clearedQueue(response) {
+  const d = response && response.success !== false ? response.data : null;
+  return d && Array.isArray(d.steering) && Array.isArray(d.followUp) ? { steering: d.steering, followUp: d.followUp } : null;
+}
 const commandsCommand = (id) => ({ id, type: 'get_commands' });
 
 // What a `/` in the input can complete to (A1): Pi's own list of extension commands, prompt templates and
@@ -1014,6 +1024,8 @@ module.exports = {
   promptTextOf,
   usageOf,
   abortCommand,
+  clearQueueCommand,
+  clearedQueue,
   commandsCommand,
   commandsFromResponse,
   argumentsCommand,

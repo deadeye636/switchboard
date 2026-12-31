@@ -125,6 +125,13 @@
 //      the whole line, and an attach turns its blocks into the same `local-command` entries the view drew. A `!!` line is not a shell line here and goes to the
 //      model as typed: in Pi's terminal it means "keep the output out of the context", and this path exists to
 //      put it in — the same reason pi-native refuses it.
+//  15. A steer that waits can be taken back (#995, measured on 2.1.358 with this backend's flags, on Haiku). A user line
+//      with a `uuid` is answered by `command_lifecycle` lines naming it (`command_uuid`): `queued` at once; `started`
+//      right behind its replay, which carries the same uuid; `completed` at the turn's end. The control request
+//      `cancel_async_message` with that uuid answers `{ cancelled: true }` before delivery, behind a `cancelled` line,
+//      and the model never sees the text; after delivery it answers `{ cancelled: false }`. Other waiting steers stay.
+//      A Stop leaves a waiting steer in the queue (`still_queued` in its answer), and it then starts a turn of its own:
+//      `started`, `system/init`, and the replay later. Only a steer carries a uuid here (and the warm turn, spec 45).
 'use strict';
 
 // IMAGE_INPUT is the images a turn may carry (#662), shared with pi-native because both answer to the same
@@ -930,6 +937,10 @@ function createDecoder() {
       case 'result': return ops.concat(onResult(msg));
       case 'system': return ops.concat(onSystem(msg));
       case 'control_request': return ops.concat(onControlRequest(msg));
+      case 'command_lifecycle':
+        // What became of a user line that carried a `uuid` (point 15): out of the CLI's queue in any state but `queued`.
+        return typeof msg.command_uuid === 'string' && msg.command_uuid && typeof msg.state === 'string' && msg.state !== 'queued'
+          ? ops.concat([{ op: 'steer-settled', id: msg.command_uuid, ...(msg.state === 'cancelled' && { withdrawn: true }) }]) : ops;
       case 'control_cancel_request':
         return msg.request_id == null ? ops : ops.concat([{ op: 'answered', id: String(msg.request_id) }]);
       case 'conversation_reset':
@@ -995,7 +1006,9 @@ const PRIORITIES = { steer: 'next', follow_up: 'later' };
 //
 // Shell lines the app ran since the last turn (point 14) go first, as the terminal interface's own lines would
 // have come first; the turn is then a content array even without images.
-function sendCommand({ text, mode, images, shellLines } = {}) {
+//
+// A steer carries the core's id as its `uuid` (point 15), so it can be withdrawn and its replay is known.
+function sendCommand({ id, text, mode, images, shellLines } = {}) {
   const body = String(text == null ? '' : text);
   const list = Array.isArray(images) ? images : [];
   const shells = Array.isArray(shellLines) && shellLines.length ? shellPrefaceBlocks(shellLines.map(shellParts)) : [];
@@ -1011,6 +1024,7 @@ function sendCommand({ text, mode, images, shellLines } = {}) {
     session_id: '',
   };
   if (PRIORITIES[mode]) line.priority = PRIORITIES[mode];
+  if (mode === 'steer' && id) line.uuid = String(id);
   return line;
 }
 
@@ -1049,6 +1063,14 @@ const control = (id, request) => ({ type: 'control_request', request_id: String(
 
 // Stop is a control request, not a signal: the turn ends and the process stays.
 const abortCommand = (id) => control(id, { subtype: 'interrupt' });
+
+// A steer still waiting, taken back by its uuid (point 15). True when the CLI did, false when it was too late, null when
+// the answer says neither.
+const withdrawSteerCommand = (id, steerId) => control(id, { subtype: 'cancel_async_message', message_uuid: String(steerId) });
+function steerWithdrawn(response) {
+  const said = response && response.success !== false && response.data ? response.data.cancelled : null;
+  return typeof said === 'boolean' ? said : null;
+}
 
 // One background task, not the turn (#691). Measured: the task ends at once (`task_updated` killed, a
 // `task_notification` stopped), the other tasks keep running, and a task that has already ended answers
@@ -1747,6 +1769,8 @@ module.exports = {
   promptTextOf,
   usageOf,
   abortCommand,
+  withdrawSteerCommand,
+  steerWithdrawn,
   stopTaskCommand,
   contextCommand,
   contextFromResponse,

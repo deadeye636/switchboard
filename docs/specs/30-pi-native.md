@@ -196,6 +196,30 @@ the state: Send when idle, and Queue, Steer and Stop while a turn runs.
 Measured in the demo: a steer sent while the agent was counting with one `bash` call per number arrived
 between two calls, and the agent stopped where the message told it to.
 
+**A steer that waits can be withdrawn (#995).** All of this was read in the source of Pi 1.11.0 and tested against a stand-in.
+Nothing was measured, and it was never driven with a real Pi. Pi has no request for a single message. `clear_queue` empties
+all of its queues and answers their texts, `{ steering, followUp }`, without the images. `queue_update` carries the complete lists after every change, the one that adds a steer comes before the answer to
+that steer and holds its text after skills and templates are filled in, and a delivery removes the text and sends another
+`queue_update`.
+
+So the core remembers which text Pi holds each steer under and follows the list. To withdraw one it clears the queue and
+sends the others again from its own copies, with text, images and skill, in their order. A steer sent meanwhile waits behind
+them. What this means at the edges:
+
+- If the run has ended before the others are back, or Pi refuses one, they become held prompts in front of the ones already
+  held. After a normal end they are sent on, one per run. After a Stop they stay paused until the user sends one or a new
+  prompt, also when the Stop was over before the withdrawal.
+- A steer that arrives when the run has just ended is sent as an ordinary prompt.
+- If `clear_queue` gets no answer, nothing more is sent, because the queue may still be emptied later. A notice says so once,
+  **send now** answers with the same sentence, and ending the session brings the waiting messages back to the input.
+- If the queue holds something the app did not send as a steer (a user message from an extension, a follow-up), the
+  withdrawal is refused and nothing is cleared, because its images could not be restored.
+- An extension's *custom* message (`sendMessage` with `deliverAs`) is in neither list, and `clear_queue` drops it all the
+  same. The app cannot see it, so a withdrawal in that moment loses it.
+- After a Stop Pi keeps the steer and delivers it with the next turn. Until then it stays on the list, can be withdrawn, and
+  keeps idle maintenance away. When the session moves to another conversation, waiting steers come back to the input,
+  also when the new conversation is the one that answers `clear_queue`.
+
 The skill, plan, handoff and variable pickers open in the field on the same shortcuts as in a terminal.
 They are handed an anchor instead of a terminal, the view's own element with a `focus()` back into the
 field, so the palette sits in the lower half of the conversation as it would in a terminal.

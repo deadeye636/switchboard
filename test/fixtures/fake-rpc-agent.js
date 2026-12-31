@@ -5,7 +5,7 @@
 
 const { ASK_PREFIX, DISMISS_PREFIX, STATS_PREFIX, EXPORT_PREFIX, COPY_PREFIX, SHELL_PREFIX, TREE_PREFIX, NAVIGATED_PREFIX, NAVIGATE_COMMAND, COMPLETE_COMMAND, COMPLETIONS_PREFIX } = require('../../src/backends/pi-native/session-commands');
 
-const SESSION_ID = 'fake-session';
+let SESSION_ID = 'fake-session';
 const messages = [];
 let buf = '';
 let runningBash = null;   // { id, printed } of a shell line waiting to be stopped
@@ -15,6 +15,25 @@ function out(obj) { process.stdout.write(JSON.stringify(obj) + '\n'); }
 let waitingForStop = false;
 let openTurn = null; // { text, begun } of a `hold …` turn that has not ended
 let compacting = false;
+
+// The queue of Pi 1.11.0 (#995, from its source): `queue_update` carries the complete lists after every change and comes
+// before the answer to a steer; `clear_queue` empties both. An abort leaves it alone. A line `/skill:x` is held expanded.
+// No commands of Pi's, for the tests: `deliver` hands the first steer over, `extension_queue` is an extension's message,
+// `steer_mode` makes the next steers be refused, `clear_mode` holds the clear's answer back until `clear_now`,
+// `move_to` is another conversation, whose queue is a new one and which says nothing about the old.
+let steering = [];   // { text, images }
+let followUp = [];
+let refuseSteers = false;
+let holdClear = false;
+let heldClear = null;
+const queueUpdate = () => out({ type: 'queue_update', steering: steering.map(s => s.text), followUp: [...followUp] });
+function clearQueue(id) {
+  const data = { steering: steering.map(s => s.text), followUp };
+  steering = [];
+  followUp = [];
+  queueUpdate();
+  out({ id, type: 'response', command: 'clear_queue', success: true, data });
+}
 
 function turn(text) {
   beginTurn(text);
@@ -160,6 +179,31 @@ process.stdin.on('data', (chunk) => {
           turn(cmd.message);
         }
         break;
+      case 'steer':
+        if (refuseSteers) { out({ id: cmd.id, type: 'response', command: 'steer', success: false, error: 'not now' }); break; }
+        steering.push({ text: cmd.message.replace(/^\/skill:(\S+)/, '<skill name="$1">'), images: cmd.images || [] });
+        queueUpdate();
+        out({ id: cmd.id, type: 'response', command: 'steer', success: true, data: { disposition: 'queued' } });
+        break;
+      case 'clear_queue':
+        if (holdClear) heldClear = cmd.id; else clearQueue(cmd.id);
+        break;
+      case 'deliver': {
+        const s = steering.shift();
+        queueUpdate();
+        const message = { role: 'user', content: [{ type: 'text', text: s.text }, ...s.images], timestamp: 4 };
+        out({ type: 'message_start', message });
+        out({ type: 'message_end', message });
+        break;
+      }
+      case 'extension_queue':
+        if (cmd.followUp) followUp.push(cmd.text); else steering.push({ text: cmd.text, images: [] });
+        queueUpdate();
+        break;
+      case 'move_to': SESSION_ID = cmd.sessionId; steering = []; followUp = []; break;
+      case 'steer_mode': refuseSteers = cmd.refuse; break;
+      case 'clear_mode': holdClear = cmd.hold; break;
+      case 'clear_now': clearQueue(heldClear); break;
       case 'finish_turn':
         finishOpenTurn();
         break;

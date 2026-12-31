@@ -178,8 +178,9 @@ Which of the two keys queues and which steers is the global setting `conversatio
 the default, is the table above; `steer` swaps them, so plain Enter reaches the running turn as it does in
 Claude Code's own terminal UI. The placeholder text, the two buttons' titles and the held prompt's tag name
 the current pair, and the first prompt the view ever holds says once how to steer instead. It applies to every
-backend the conversation view drives, since each offers Steer. A steered line cannot be withdrawn, which is why
-the default stays `hold`.
+backend the conversation view drives, since each offers Steer. The default stays `hold` because a steer changes the
+work under way, while a held prompt changes nothing until that is done. A steer can also be taken back only until the
+next tool boundary, and not in every backend.
 
 The protocol's `follow_up` mode maps to `priority: 'later'`, which queues the same way. The view sends
 nothing in that mode today. Claude's third priority, `now`, cuts the running turn off and runs the line at
@@ -209,8 +210,28 @@ hears the lines the core writes (`noteSent`) and draws that result as "Stopped."
 before it. A queued `later` line survives a Stop and runs right after (measured); a queued line without a
 priority was not measured against a Stop.
 
-**The app holds the queue (#702).** Once a line is written, Claude owns it: it cannot be withdrawn or
-edited, and nothing in the protocol was measured to take one back. So a prompt sent while a turn runs is not
+**A steer that waits can be withdrawn (#995).** Measured on 2.1.358 with the app's flags, on Haiku:
+
+- A user line with a `uuid` is answered by `command_lifecycle` lines that name it: `queued` at once, `started` right
+  behind its replay, `completed` at the turn's end. The replay carries the same uuid.
+- The control request `cancel_async_message { message_uuid }` answers `{ cancelled: true }` while the line waits, behind a
+  `cancelled` line. The model never sees the text, also when the request goes out right behind the steer. Another waiting
+  steer stays and is delivered. After the delivery the answer is `{ cancelled: false }`.
+- A Stop does not take the steer along. The answer to `interrupt` lists it in `still_queued`, the turn ends, and the steer
+  starts a turn of its own at once: `started`, `system/init`, and later the replay.
+
+So a steer goes out with an id of the core's as its `uuid`. The core keeps the steers Claude took and has not delivered
+(`steers` in `src/app/agent-rpc.js`) and tells every view through the `held` op and the attach. One leaves that list when
+its line is played back, before the line is drawn, or when `command_lifecycle` says anything but `queued`. A withdrawal hands the
+text, the images and the skill back. When it comes too late the answer says so, and with no answer the steer stays on the list
+and nothing is claimed. A confirmation that arrives after that puts the text back into the input (`held-back`, `reason: 'withdrawn'`).
+After a Stop the steer stays on the list until its own turn starts. If the process ends first, the waiting steers come back to
+the input in front of the held prompts. How a runtime declares this is in `.claude/rules/backends-native.md`; pi-native does it
+another way (spec 30), codex-native not at all (spec 49). The view draws a waiting steer above the held prompts, marked
+"steering", with the same **edit** and **×**.
+
+**The app holds the queue (#702).** Claude could give a queued prompt back too, but it owns the order once a line is
+written, a waiting line cannot be edited, and it starts by itself after a Stop. So a prompt sent while a turn runs is not
 written. `src/app/agent-rpc.js` holds it (`held`, per session, so a view mounted later or in another window
 shows the same list) and writes the first one when the session is idle again and no question is open, one
 per turn, in order. The view draws each held prompt with **edit** (back into the input, after what is
@@ -223,7 +244,7 @@ acknowledges its turns turns busy only when the turn starts, and a second flush 
 running turn. A held prompt the runtime refuses goes back to the head of the queue, images and all, and
 pauses it. While the core still owes a turn it wrote as keys (a trigger, a launcher), nothing is flushed
 over it. Held prompts that never went out come back to the input, with their images, if the process ends.
-A steer is never held, and neither is a `!` shell line. The turn-hold counts held prompts as owed turns
+A steer is not held, except one pi-native could not put back (spec 30), and neither is a `!` shell line. The turn-hold counts held prompts as owed turns
 unless the queue is paused. This applies to pi-native too, whose own follow-up queue the view no longer
 feeds.
 
