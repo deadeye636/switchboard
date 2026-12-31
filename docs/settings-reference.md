@@ -51,6 +51,7 @@ back on Save.
 | `confirmQuitWithRunningSessions` | Ask before closing while sessions run | bool | `true` | global |
 | `expandToolOutput` | Show tool calls expanded | bool | `false` | global |
 | `conversationEnterWhileBusy` | Enter while a turn runs | `hold` \| `steer` | `hold` | global |
+| `conversationConfirmStop` | Confirm before Stop: in the conversation view the first click on Stop or the first Escape asks for a second press within 3 seconds (#994, spec 32) | bool | `true` | global |
 | `conversationFileInsert` | Pasted or dropped file (`at` writes `@<path>`, which Claude expands into the turn; #922, spec 32) | `path` \| `at` | `path` | global |
 | `sessionSidebarDefault` | Session sidebar on a new session: whether it starts open in a session with no stored state (#831, spec 43) | `open` \| `closed` | `closed` | global |
 | `sessionSidebarScope` | Where the session sidebar's state (open or closed, width, expanded sections) applies: each session, each project (a worktree follows its project) or all sessions. It replaced the switch `sessionSidebarShared` (#892); a blob that has only that one, on, reads as `global` (#893, spec 43) | `session` \| `project` \| `global` | `session` | global |

@@ -60,31 +60,7 @@
     else { try { window.close(); } catch {} }
   }
 
-  // The project page's line about the documentation tools (#973): numbers from main, put into words here.
-  function docsStatusText(res) {
-    if (!res || !res.ok || typeof res.files !== 'number') return (res && res.text) || 'The documentation could not be read.';
-    const notes = res.notes || {};
-    const named = notes.folders || {};
-    const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-    const reasons = [['tooLarge', 'over the size limit'], ['overTotal', 'over the total size limit'], ['overFiles', 'over the file limit']]
-      .filter(([key]) => notes[key] > 0);
-    const out = reasons.reduce((n, [key]) => n + notes[key], 0);
-    const also = (notes.unreadable > 0 ? ` ${notes.unreadable} could not be read.` : '')
-      + (notes.reposLeftOut > 0 ? ` ${count(notes.reposLeftOut, 'repository', 'repositories')} inside the folder left out.` : '');
-    const folders = (named.read > 0 ? ` ${count(named.files, 'file is', 'files are')} from ${count(named.read, 'named folder', 'named folders')}.` : '')
-      + (named.missing > 0 ? ` ${count(named.missing, 'named folder is', 'named folders are')} missing.` : '')
-      + (named.refused > 0 ? ` ${count(named.refused, 'named folder is', 'named folders are')} not read: a link, or not inside the project.` : '')
-      + (named.cut > 0 ? ` ${count(named.cut, 'named folder is', 'named folders are')} cut: not everything in it is searched.` : '');
-    const cut = also + (notes.sectionsCut ? ' Not every section is searched.' : '') + (notes.listCut ? ' The folder was not walked completely.' : '') + folders;
-    // "No documentation files" only when nothing was left unlooked at.
-    if (!res.files && !out) {
-      return notes.unreadable > 0 || notes.reposLeftOut > 0 || notes.listCut || named.missing > 0 || named.refused > 0 || named.cut > 0
-        ? `No documentation file can be searched.${cut}` : `This project has no documentation files.${folders}`;
-    }
-    const why = reasons.length === 1 ? reasons[0][1] : reasons.map(([key, words]) => `${notes[key]} ${words}`).join(', ');
-    return `${count(res.files, 'documentation file', 'documentation files')} can be searched${out ? `, ${out} left out (${why})` : ''}.${cut}`;
-  }
-
+  // The project page's line about the documentation tools (#973); the words are lib/docs-status-text.js.
   // Writes into the line of the render that asked. A later render replaced that line, so its late answer is dropped.
   async function fillDocsStatus(projectPath, generation) {
     const line = settingsViewerBody.querySelector('#sv-docs-status');
@@ -472,6 +448,7 @@
     const confirmQuitValue = fieldValue('confirmQuitWithRunningSessions', true);
     const expandToolOutputValue = fieldValue('expandToolOutput', false);
     const conversationEnterWhileBusyValue = fieldValue('conversationEnterWhileBusy', 'hold');
+    const conversationConfirmStopValue = fieldValue('conversationConfirmStop', true);
     const conversationFileInsertValue = fieldValue('conversationFileInsert', 'path');
     const sessionSidebarDefaultValue = fieldValue('sessionSidebarDefault', 'closed');
     const sessionSidebarScopeValue = sessionSidebarScopeOf(current);
@@ -1190,7 +1167,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         handoffReadPromptValue, help, isMacPlatform, isWinPlatform, logLevelValue, maxAgeValue,
         mouseModeValue, nextAttentionShortcutLabel, notifyEnabledValue, notifyOnReadyValue,
         pixelSessionIconValue, sidebarProjectSecondLineValue, contextFillHandoffPercentValue, showContextFillValue, showBackgroundTasksValue,
-        projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, conversationFileInsertValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarTaskRowsValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
+        projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, conversationConfirmStopValue, conversationFileInsertValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarTaskRowsValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
         runningInboxMinutesValue, runningInboxModeValue, scIsMac, scShortcuts, secretRefCleanupValue,
         secretRefSweepValue, shellProfileValue, shellProfiles,
         awaySummaryValue,
@@ -1868,6 +1845,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         settings.confirmQuitWithRunningSessions = settingsViewerBody.querySelector('#sv-confirm-quit').checked;
         settings.expandToolOutput = settingsViewerBody.querySelector('#sv-expand-tool-output').checked;
         settings.conversationEnterWhileBusy = settingsViewerBody.querySelector('#sv-conversation-enter-while-busy')?.value === 'steer' ? 'steer' : 'hold';
+        settings.conversationConfirmStop = settingsViewerBody.querySelector('#sv-conversation-confirm-stop')?.checked !== false;
         settings.conversationFileInsert = settingsViewerBody.querySelector('#sv-conversation-file-insert')?.value === 'at' ? 'at' : 'path';
         settings.sessionSidebarDefault = settingsViewerBody.querySelector('#sv-session-sidebar-default')?.value === 'open' ? 'open' : 'closed';
         settings.sessionSidebarScope = sessionSidebarScopeOf({ sessionSidebarScope: settingsViewerBody.querySelector('#sv-session-sidebar-scope')?.value });

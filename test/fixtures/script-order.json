@@ -115,6 +115,7 @@
     "branch-tree-dialog.js",
     "file-restore.js",
     "servers-dialog.js",
+    "docs-status-text.js",
     "conversation-view.js",
     "sidebar-groups.js",
     "session-changes-rows.js",
@@ -200,6 +201,7 @@
     "settings-ssh.js",
     "settings-plugins.js",
     "sidebar-groups.js",
+    "docs-status-text.js",
     "settings-global-html.js",
     "settings-panel.js",
     "settings-window.js"

@@ -234,6 +234,11 @@ worker.
 - The project's settings say what the tools can search: one line on the Project page with the number of documentation files and, per reason,
   those left out, and what the named folders add, shown whether the switch is on or off. `get-docs-status` answers numbers only, for a listed project; the reader is
   released at once, so the worker stays only while a session holds one. There is no reindex button: every call is current.
+- The session line of a session without a terminal shows the same at its far right (#996): `Docs 214`, with the settings page's words as
+  tooltip, and `Docs 214 !` or `Docs !` in the warning colour when something is left out, cut or could not be read. Only a session whose
+  launch really got the tools has it, whatever the option says now. `get-session-docs-status` asks that session's own reader, so a worktree
+  answers for its checkout; the view asks once when it is mounted, again at the end of a turn while the answer is a failure, and keeps the
+  answer after the session ends. Asking starts the folder's worker, which stays its idle time, also when the agent never uses the tools.
 
 ## Open
 

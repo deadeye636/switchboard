@@ -190,7 +190,7 @@ still be withdrawn or taken back for editing; it is sent as an ordinary prompt o
 run (spec 32, "The app holds the queue"). That choice is made in the main process against the session's own
 busy state, not in the window, which hears about a settled run one op later and could otherwise queue a
 message behind a run that has already ended. Ctrl+Enter (Cmd+Enter on macOS) **steers** the running turn: Pi delivers the message after the
-current tool calls and before the next model call. Escape and the Stop button abort. The buttons follow
+current tool calls and before the next model call. Escape and the Stop button abort, on a second press unless `conversationConfirmStop` is off (#994, spec 32). The buttons follow
 the state: Send when idle, and Queue, Steer and Stop while a turn runs.
 
 Measured in the demo: a steer sent while the agent was counting with one `bash` call per number arrived

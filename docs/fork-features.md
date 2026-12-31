@@ -411,12 +411,15 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   project's local settings, which Claude then writes itself (#674). `AskUserQuestion` and `ExitPlanMode` arrive as a question card and a
   plan card. A pending card takes the input's place until it is answered, from the keyboard like in the CLI:
   a tab per question, numbered options, notes and "chat about this" (#704). A text field sends, queues and
-  steers turns, and Stop interrupts the turn without ending the process. A prompt sent during a turn is held
+  steers turns, and Stop interrupts the turn without ending the process (Stop and Escape ask for a second press,
+  unless *Confirm before Stop* is off, #994). A prompt sent during a turn is held
   by the app until the session is idle, so it can still be edited or withdrawn (#702); Ctrl+Enter steers it
   into the running turn instead, and *Enter while a turn runs* (`conversationEnterWhileBusy`) swaps the two
   keys for every conversation view (#756). Under the input a
   session line shows the context fill, the model, the permission mode (Shift+Tab switches it, #696) and the
-  working state, and background shells and agents get a list with Output, Open and Stop (#691, #695).
+  working state, and background shells and agents get a list with Output, Open and Stop (#691, #695). In a
+  session that has the documentation tools, its far right says how many documentation files they can search,
+  and marks it when something is left out or cannot be read (#996).
   Claude's prompt suggestions appear greyed in the empty input and Tab takes one (#693), a sent message
   shows at once (#694), and tool calls start collapsed unless *Show tool calls expanded* is on (#687). A
   skill the model loads is part of its `Skill` call's collapsed output, not a message from the user (#710).

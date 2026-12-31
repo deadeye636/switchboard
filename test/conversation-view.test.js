@@ -15,6 +15,8 @@ const COMPOSER_ACTIONS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', '
 const SHELL_STATUS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'shell-line-status.js'), 'utf8');
 const APPROVAL_CARD_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'approval-card.js'), 'utf8');
 
+const DOCS_TEXT_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'lib', 'docs-status-text.js'), 'utf8');
+
 // How a file is named in the text (#699) — the completion's own helper, taken on its own so the list the
 // completion opens stays out of these tests.
 const { composerFilePath, composerPathToken } = require('../src/renderer/session/composer-completion.js');
@@ -23,15 +25,16 @@ const richPaste = require('../src/renderer/lib/rich-paste.js');
 // `diskPaths` maps a file NAME to the path `getPathForFile` answers for it; a file not in it has none, the
 // way a clipboard bitmap has none.
 // `menu` loads the "+" menu (#920) with the backend's command list `commands` and its `shellLines` declaration.
-function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths = {}, globalSettings, url, mainAnswersRightClick, menu = false, commands = [], shellLines = false } = {}) {
+function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths = {}, globalSettings, url, mainAnswersRightClick, menu = false, commands = [], shellLines = false, docsStatus } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="terminals"></div></body>', url ? { url } : undefined);
   const w = dom.window;
   // A window in view: jsdom reports `document.hidden` unless told otherwise, and a hidden window draws
   // nothing (#723). A test of a hidden window redefines it.
   Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => false });
-  const calls = { send: [], abort: 0, attach: 0, copied: [] };
+  const calls = { send: [], abort: 0, attach: 0, copied: [], docs: [] };
   let resolveSend = null;
   w.api = {
+    getSessionDocsStatus: (id) => { calls.docs.push(id); return docsStatus ? docsStatus(id) : Promise.resolve(null); },
     getPathForFile: (f) => diskPaths[f.name] || '',
     readClipboard: () => Promise.resolve(clipboard),
     writeClipboard: (t) => { calls.copied.push(t); },
@@ -83,6 +86,7 @@ function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths
     function getBackend() { return { id: 'b1', transport: 'rpc', imageInput: __imageInput, shellLines: __shellLines }; }
   `, ctx);
   if (menu) vm.runInContext(COMPOSER_ACTIONS_SRC, ctx);
+  vm.runInContext(DOCS_TEXT_SRC, ctx);
   ctx.composerFilePath = composerFilePath;
   ctx.composerPathToken = composerPathToken;
   // A pasted mail (#779) — the page loads lib/rich-paste.js as a classic script; here its exports are handed
@@ -101,6 +105,22 @@ function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths
   const key = (props) => input.dispatchEvent(new w.KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...props }));
   const settle = () => new Promise((r) => setTimeout(r, 0));
   return { w, ctx, entry, input, key, calls, settle, answerSend: (res) => resolveSend(res) };
+}
+
+// Moves the window's clock and runs what came due, for the two-step Stop (#994). Only where a test asks for it:
+// the view's other timers go with it.
+function fakeClock(h) {
+  let now = Date.now();
+  let timerId = 0;
+  h.timers = new Map();
+  h.w.Date.now = () => now;
+  h.w.setTimeout = (fn, ms) => { h.timers.set(++timerId, { fn, at: now + (ms || 0) }); return timerId; };
+  h.w.clearTimeout = (id) => { h.timers.delete(id); };
+  h.pass = (ms) => {
+    now += ms;
+    for (const [id, t] of [...h.timers]) if (t.at <= now) { h.timers.delete(id); t.fn(); }
+  };
+  return h;
 }
 
 test('Enter sends a plain turn; Shift+Enter does not; the send mode is decided in main, not here', async () => {
@@ -739,13 +759,16 @@ test('an image the session would refuse is refused before it is attached', async
 });
 
 test('while a turn runs: Ctrl+Enter steers, Escape stops, Enter is still a plain turn', async () => {
-  const h = setup();
+  const h = fakeClock(setup());
   h.entry.conversation.apply({ op: 'busy', busy: true, seq: 1 });
   h.input.value = 'change course';
   h.key({ key: 'Enter', ctrlKey: true });
   assert.equal(h.calls.send[0].mode, 'steer');
   h.answerSend({ ok: true });
   await h.settle();
+  h.key({ key: 'Escape' });
+  assert.equal(h.calls.abort, 0, 'the first press only asks (#994)');
+  h.pass(600);
   h.key({ key: 'Escape' });
   await h.settle();
   assert.equal(h.calls.abort, 1);
@@ -1367,7 +1390,7 @@ test('a shell line is one entry that grows, and keeps its place in the order', (
 // A shell line raises no busy edge — the agent is not working — so a control gated on `busy` alone left
 // a running command with nothing to stop it, while main had the abort all along.
 test('Stop is offered while a shell line runs, and Escape reaches it', () => {
-  const h = setup();
+  const h = fakeClock(setup());
   const stopBtn = [...h.entry.element.querySelectorAll('button')].find(b => b.textContent === 'Stop' && !b.closest('.conversation-log'));
   assert.ok(stopBtn, 'the control exists');
   assert.equal(stopBtn.style.display, 'none', 'and is hidden while nothing is running');
@@ -1375,12 +1398,152 @@ test('Stop is offered while a shell line runs, and Escape reaches it', () => {
   h.entry.conversation.apply({ op: 'localCommand', seq: 1, id: 'r1', command: 'sleep 9', status: 'running', output: '' });
   assert.equal(stopBtn.style.display, '', 'a running shell line offers Stop, although the session is not busy');
   h.key({ key: 'Escape' });
+  h.pass(600);
+  h.key({ key: 'Escape' });
   assert.equal(h.calls.abort, 1, 'and Escape reaches the same abort');
 
   h.entry.conversation.apply({ op: 'localCommand', seq: 2, id: 'r1', status: 'cancelled', output: '[stopped]' });
+  h.pass(3000);   // its place is kept for as long as the question would have stood (#994)
   assert.equal(stopBtn.style.display, 'none', 'and it goes again when the line ends');
   h.key({ key: 'Escape' });
   assert.equal(h.calls.abort, 1, 'Escape stops nothing once there is nothing to stop');
+});
+
+// #994: Stop and Escape take a second, deliberate press.
+function running(opts) {
+  const h = fakeClock(setup(opts));
+  h.entry.conversation.apply({ op: 'busy', busy: true, seq: 1 });
+  h.stop = h.entry.element.querySelector('.conversation-stop');
+  h.said = h.entry.element.querySelector('.conversation-composer [role="status"]');
+  return h;
+}
+
+test('the first press on Stop asks, the second stops (#994)', () => {
+  const h = running();
+  h.stop.click();
+  assert.equal(h.calls.abort, 0);
+  assert.equal(h.stop.textContent, 'Stop again?');
+  assert.ok(h.stop.classList.contains('armed'));
+  assert.match(h.said.textContent, /again to stop/);
+  h.pass(600);
+  h.stop.click();
+  assert.equal(h.calls.abort, 1);
+  assert.equal(h.stop.textContent, 'Stop');
+  assert.equal(h.said.textContent, '');
+});
+
+test('the question goes away after 3 seconds, and the next press asks again (#994)', () => {
+  const h = running();
+  h.stop.click();
+  h.pass(2900);
+  assert.equal(h.stop.textContent, 'Stop again?');
+  h.pass(200);
+  assert.equal(h.stop.textContent, 'Stop');
+  h.stop.click();
+  assert.equal(h.calls.abort, 0);
+});
+
+test('a press within 500 ms is a double click and stays armed; a quick later one counts (#994)', () => {
+  const h = running();
+  h.stop.click();
+  h.pass(100);
+  h.stop.click();
+  h.pass(300);
+  h.key({ key: 'Escape' });
+  assert.equal(h.calls.abort, 0);
+  assert.equal(h.stop.textContent, 'Stop again?');
+  h.pass(100);
+  h.stop.dispatchEvent(new h.w.MouseEvent('click', { bubbles: true, detail: 3 }));
+  assert.equal(h.calls.abort, 1, 'time decides, not the click count');
+});
+
+test('a held Escape neither arms nor confirms, in the input and on the button (#994)', () => {
+  const h = running();
+  const onButton = (props) => h.stop.dispatchEvent(new h.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...props }));
+  h.key({ key: 'Escape', repeat: true });
+  onButton({ repeat: true });
+  assert.equal(h.stop.textContent, 'Stop');
+  h.key({ key: 'Escape' });
+  h.pass(600);
+  h.key({ key: 'Escape', repeat: true });
+  onButton({ repeat: true });
+  assert.equal(h.calls.abort, 0);
+});
+
+test('click and Escape mix, either way round (#994)', () => {
+  const h = running();
+  const onButton = () => h.stop.dispatchEvent(new h.w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  h.stop.click();
+  h.pass(600);
+  onButton();
+  assert.equal(h.calls.abort, 1, 'the focus is on the button after a click');
+  h.key({ key: 'Escape' });
+  h.pass(600);
+  h.stop.click();
+  assert.equal(h.calls.abort, 2);
+});
+
+test('the question ends with its turn, also when another starts at once (#994)', () => {
+  const h = running();
+  h.stop.click();
+  h.entry.conversation.apply({ op: 'busy', busy: false, seq: 2 });
+  h.entry.conversation.apply({ op: 'busy', busy: true, seq: 3 });
+  assert.equal(h.stop.textContent, 'Stop');
+  assert.equal(h.timers.size > 0 && [...h.timers.values()].some(t => t.fn.name === 'disarmStop'), false, 'its timer is cleared');
+  h.pass(600);
+  h.stop.click();
+  assert.equal(h.calls.abort, 0, 'the new turn is asked about on its own');
+});
+
+test('a turn that ends between the two presses leaves Stop\'s place empty, not Send in it (#994)', () => {
+  const h = running();
+  h.stop.click();
+  h.pass(1000);
+  h.entry.conversation.apply({ op: 'busy', busy: false, seq: 2 });
+  assert.equal(h.stop.style.display, '', 'the place is kept');
+  assert.equal(h.stop.style.visibility, 'hidden');
+  h.pass(2100);
+  assert.equal(h.stop.style.display, 'none');
+  h.entry.conversation.apply({ op: 'busy', busy: true, seq: 3 });
+  assert.equal(h.stop.style.visibility, '');
+});
+
+test('the question ends with the session and with the view (#994)', () => {
+  const gone = running();
+  gone.stop.click();
+  gone.entry.conversation.markExited(0);
+  assert.equal(gone.stop.textContent, 'Stop');
+  const closed = running();
+  closed.stop.click();
+  closed.entry.conversation.dispose();
+  assert.equal([...closed.timers.values()].some(t => t.fn.name === 'disarmStop'), false);
+});
+
+test('a shell line takes the same two presses, and its end drops the question (#994)', () => {
+  const h = fakeClock(setup());
+  const conv = h.entry.conversation;
+  const stop = h.entry.element.querySelector('.conversation-stop');
+  conv.apply({ op: 'localCommand', seq: 1, id: 'r1', command: 'sleep 9', status: 'running', output: '' });
+  stop.click();
+  assert.equal(h.calls.abort, 0);
+  conv.apply({ op: 'localCommand', seq: 2, id: 'r1', status: 'cancelled', output: '' });
+  assert.equal(stop.textContent, 'Stop');
+  conv.apply({ op: 'localCommand', seq: 3, id: 'r2', command: 'sleep 9', status: 'running', output: '' });
+  stop.click();
+  assert.equal(h.calls.abort, 0);
+  h.pass(600);
+  stop.click();
+  assert.equal(h.calls.abort, 1);
+});
+
+test('with conversationConfirmStop off, one press stops (#994)', () => {
+  const h = running({ globalSettings: { conversationConfirmStop: false } });
+  h.stop.click();
+  assert.equal(h.calls.abort, 1);
+  h.key({ key: 'Escape' });
+  assert.equal(h.calls.abort, 2);
+  assert.equal(h.stop.textContent, 'Stop');
+  assert.doesNotMatch(h.input.placeholder, /Esc twice/);
 });
 
 test('two shell lines are two entries, and a re-mount forgets them', () => {
@@ -1515,13 +1678,17 @@ test('a turn sent takes the caption down; a failed send and a send beside an ope
 });
 
 test('Stop takes the caption down, and with an approval open it waits for that approval to be dropped', async () => {
-  const h = setup();
+  const h = fakeClock(setup());
   const conv = h.entry.conversation;
   conv.apply({ op: 'busy', busy: true, seq: 1 });
+  h.key({ key: 'Escape' });
+  h.pass(600);
   h.key({ key: 'Escape' });
   await h.settle();
   assert.equal(cleared(h), 1, 'a Stop with nothing open is the user acting');
   conv.apply({ op: 'ask', seq: 2, request: { id: 'a1', kind: 'approval', tool: 'bash', answers: { once: 'A', refuse: 'R' } } });
+  h.key({ key: 'Escape' });
+  h.pass(600);
   h.key({ key: 'Escape' });
   await h.settle();
   assert.equal(h.calls.abort, 2);
@@ -2296,4 +2463,86 @@ test('the row about a waiting message does not pull a reader who scrolled up (#9
   log.dispatchEvent(new w.Event('scroll'));
   entry.conversation.apply({ op: 'held', items, paused: false, app: { count: 1, reason: 'draft' } });
   assert.equal(scrollTop, 100, 'only the app\'s reason moved');
+});
+
+// #996: the documentation tools' coverage, last on the session line.
+const DOCS_NOTES = { tooLarge: 0, overTotal: 0, overFiles: 0, unreadable: 0, reposLeftOut: 0, sectionsCut: false, listCut: false };
+async function docsEntry(answer, options = {}) {
+  const h = setup({ docsStatus: async () => answer, ...options });
+  await h.entry.conversation.attach();
+  await h.settle();
+  h.docs = h.entry.element.querySelector('.conversation-docs');
+  return h;
+}
+
+test('the documentation entry: the count at the very end, its words as tooltip and label, asked once', async () => {
+  const h = await docsEntry({ ok: true, files: 214, notes: DOCS_NOTES });
+  assert.equal(h.docs.hidden, false);
+  assert.equal(h.docs.querySelector('[aria-hidden]').textContent, 'Docs 214');
+  assert.equal(h.docs.title, '214 documentation files can be searched.');
+  assert.equal(h.docs.querySelector('.visually-hidden').textContent, 'Documentation tools: 214 documentation files can be searched.');
+  assert.ok(!h.docs.classList.contains('hot'));
+  assert.equal(h.docs.parentElement.lastElementChild, h.docs);
+  await h.entry.conversation.attach();
+  h.entry.conversation.markExited(0);
+  await h.settle();
+  assert.deepEqual(h.calls.docs, ['s1']);
+  assert.equal(h.docs.hidden, false, 'kept after the session ended');
+});
+
+test('the documentation entry: left out and failed stand out, nothing to search alone does not', async () => {
+  for (const [answer, shown, hot] of [
+    [{ ok: true, files: 0, notes: DOCS_NOTES }, 'Docs 0', false],
+    [{ ok: true, files: 3, notes: { ...DOCS_NOTES, tooLarge: 1 } }, 'Docs 3 !', true],
+    [{ ok: true, files: 3, notes: { ...DOCS_NOTES, folders: { read: 0, files: 0, missing: 1, refused: 0, cut: 0 } } }, 'Docs 3 !', true],
+    [{ ok: true, files: 3, notes: { ...DOCS_NOTES, listCut: true } }, 'Docs 3 !', true],
+    [{ ok: false, text: 'Reading the documentation took too long and was stopped. Try again.' }, 'Docs !', true],
+  ]) {
+    const h = await docsEntry(answer);
+    assert.equal(h.docs.querySelector('[aria-hidden]').textContent, shown);
+    assert.equal(h.docs.classList.contains('hot'), hot, shown);
+    if (answer.text) assert.equal(h.docs.title, answer.text);
+  }
+});
+
+test('the documentation entry: nothing without the tools, and the view does not wait for the answer', async () => {
+  assert.equal((await docsEntry(null)).docs.hidden, true);
+  const h = await docsEntry(null, { docsStatus: () => new Promise(() => {}) });
+  assert.equal(h.docs.hidden, true);
+});
+
+test('the documentation entry: a failure is asked again as a turn ends, a count is not', async () => {
+  const answers = [{ ok: false, text: 'Try again.' }, { ok: true, files: 9, notes: DOCS_NOTES }];
+  const h = await docsEntry(null, { docsStatus: async () => answers.shift() });
+  assert.equal(h.docs.querySelector('[aria-hidden]').textContent, 'Docs !');
+  let seq = 100;
+  const turn = async () => { for (const busy of [true, false]) h.entry.conversation.apply({ op: 'busy', busy, seq: ++seq }); await h.settle(); };
+  await turn();
+  assert.equal(h.docs.querySelector('[aria-hidden]').textContent, 'Docs 9');
+  assert.ok(!h.docs.classList.contains('hot'));
+  await turn();
+  assert.equal(h.calls.docs.length, 2);
+});
+
+test('the documentation entry: a late answer after dispose is dropped', async () => {
+  let answer;
+  const h = await docsEntry(null, { docsStatus: () => new Promise((resolve) => { answer = resolve; }) });
+  h.entry.conversation.dispose();
+  answer({ ok: true, files: 9, notes: DOCS_NOTES });
+  await h.settle();
+  assert.equal(h.docs.hidden, true);
+});
+
+test('the documentation entry: a re-key while it is counted does not lose it', async () => {
+  for (const first of [{ ok: true, files: 9, notes: DOCS_NOTES }, null]) {
+    const answers = [];
+    const h = await docsEntry(null, { docsStatus: () => new Promise((resolve) => { answers.push(resolve); }) });
+    h.entry.session = { ...h.entry.session, sessionId: 's2' };
+    answers[0](first);
+    await h.settle();
+    if (!first) answers[1]({ ok: true, files: 9, notes: DOCS_NOTES });
+    await h.settle();
+    assert.equal(h.docs.hidden, false);
+    assert.deepEqual(h.calls.docs, first ? ['s1'] : ['s1', 's2']);
+  }
 });

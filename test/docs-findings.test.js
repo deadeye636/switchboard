@@ -344,9 +344,7 @@ test('G1: an inner repository past the bound or behind a link is counted; an emp
 });
 
 test('G1: the status line does not say "no Markdown files" when something was left out', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'panels', 'settings-panel.js'), 'utf8');
-  const fn = /function docsStatusText\(res\) \{[\s\S]*?\n  \}/.exec(src)[0];
-  const text = new Function(`${fn}; return docsStatusText;`)();
+  const { docsStatusText: text } = require('../src/renderer/lib/docs-status-text');
   assert.equal(text({ ok: true, files: 0, notes: {} }), 'This project has no documentation files.');
   for (const notes of [{ reposLeftOut: 1 }, { unreadable: 1 }, { listCut: true }]) {
     assert.match(text({ ok: true, files: 0, notes }), /^No documentation file can be searched\. /);

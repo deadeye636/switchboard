@@ -1391,6 +1391,8 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
           mcpInjectedNames = Array.isArray(injection.names) ? injection.names : [];
           mcpExternalInjectedNames = Array.isArray(injection.externalNames) ? injection.externalNames : [];
         }
+        // #996: the session line shows the documentation only where the launch really carries the app's server.
+        if (docs && typeof docs.offered === 'function' && mcpInjectedNames.includes('switchboard')) docs.offered();
         mcpLaunchRows = injection && Array.isArray(injection.externalRows) ? injection.externalRows : [];
         // The same re-check as after the resources hook above, for the same reason: the await can straddle a
         // quit or a second open of this session. Give back what was built and do not use it.

@@ -16,7 +16,8 @@
 // in `docs/specs/30-pi-native.md`.
 //
 // INPUT (step B of #568). A text field, not keystrokes into a PTY. Enter sends a turn — main queues it behind
-// a running one, against its own busy state; Ctrl/Cmd+Enter STEERS a running turn (delivered between its tool calls); Escape stops it. The skill,
+// a running one, against its own busy state; Ctrl/Cmd+Enter STEERS a running turn (delivered between its tool calls); Escape stops it,
+// on a second press unless `conversationConfirmStop` is off (#994). The skill,
 // plan, handoff and variable pickers open here on the same shortcuts as in a terminal, and what they pick
 // lands in this field through `insertResolvedText` (terminal/terminal-context-menu.js), which asks the
 // entry for a conversation before it reaches for a PTY.
@@ -120,13 +121,17 @@ function createConversationView(getSession, container) {
   const status = document.createElement('div');
   status.className = 'conversation-status';
   // The session line (#691): the context fill, the model and the working state on the left, what runs in the
-  // background on the right as buttons that open the Background list.
+  // background on the right as buttons that open the Background list, the documentation tools' coverage last (#996).
   const statusText = document.createElement('span');
   statusText.className = 'conversation-status-text';
   const bgChips = document.createElement('span');
   bgChips.className = 'conversation-bg-chips';
   status.appendChild(statusText);
   status.appendChild(bgChips);
+  const docsEl = document.createElement('span');
+  docsEl.className = 'conversation-docs';
+  docsEl.hidden = true;
+  status.appendChild(docsEl);
   const bgPop = document.createElement('div');
   bgPop.className = 'conversation-bg-pop';
   bgPop.hidden = true;
@@ -160,7 +165,10 @@ function createConversationView(getSession, container) {
   const fileInsertAt = () => typeof appGlobalSettings !== 'undefined' && !!appGlobalSettings
     && appGlobalSettings.conversationFileInsert === 'at';
   const keyFor = (steer) => (steer === enterSteers() ? 'Enter' : `${mod}+Enter`);
-  const composerPlaceholder = () => `Message the agent — / for commands, @ for files. Enter sends, Shift+Enter adds a line; while a turn runs ${keyFor(true)} steers it and ${keyFor(false)} queues. Esc stops it`;
+  // Stop and Escape ask for a second press unless the setting turns that off (#994), read at the moment of use.
+  const confirmStop = () => !(typeof appGlobalSettings !== 'undefined' && appGlobalSettings
+    && appGlobalSettings.conversationConfirmStop === false);
+  const composerPlaceholder = () => `Message the agent — / for commands, @ for files. Enter sends, Shift+Enter adds a line; while a turn runs ${keyFor(true)} steers it and ${keyFor(false)} queues. ${confirmStop() ? 'Esc twice' : 'Esc'} stops it`;
   input.placeholder = composerPlaceholder();
   // The key that reaches an open question card from anywhere in the view (#704).
   const CARD_KEY = 'Alt+A';
@@ -178,7 +186,23 @@ function createConversationView(getSession, container) {
   };
   const sendBtn = makeButton('Send', 'Send (Enter)', () => submit('prompt'));
   const steerBtn = makeButton('Steer', '', () => submit('steer'));
-  const stopBtn = makeButton('Stop', 'Stop the running turn (Esc)', () => stop());
+  const stopBtn = makeButton('Stop', '', () => pressStop());
+  stopBtn.classList.add('conversation-stop');
+  // After a click the focus is on the button, so Escape has to work here too (#994). A held Enter or Space does not
+  // repeat the click. An open popover is closed first, as from the input.
+  stopBtn.addEventListener('keydown', (e) => {
+    if (e.repeat) { e.preventDefault(); return; }
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (view.modelOpen) closeModelPop();
+    else if (view.idleOpen) closeIdlePop();
+    else if (!bgPop.hidden) closeBackground();
+    else pressStop();
+  });
+  // Says the armed state to a screen reader; a changed button label alone is not announced.
+  const stopSaid = document.createElement('span');
+  stopSaid.className = 'visually-hidden';
+  stopSaid.setAttribute('role', 'status');
   // A `!` line runs in the project's shell instead of going to the agent as a prompt (#643, #786), and its output
   // goes to the agent afterwards (#788). While the input holds one, the composer says so, the way the CLI's own
   // prompt changes for its shell mode (`renderShellMode`).
@@ -218,6 +242,7 @@ function createConversationView(getSession, container) {
   composer.appendChild(fileField);
   composer.appendChild(inputFrame);
   composer.appendChild(actions);
+  composer.appendChild(stopSaid);
   // `/` commands, their arguments and `@` paths (#643, session/composer-completion.js). What it offers is the
   // backend's answer through main; the session id is read at call time, because a re-key moves it.
   const completion = typeof createComposerCompletion === 'function'
@@ -1078,6 +1103,58 @@ function createConversationView(getSession, container) {
   // of what the abort in main was built for.
   const somethingRunning = () => !!view.busy || view.localCommands.size > 0;
 
+  // The two-step Stop (#994): the first press arms for a few seconds, the second one stops. A press right after
+  // arming is a double click, not an answer, and is measured by time: `event.detail` would go on refusing quick
+  // deliberate clicks.
+  const STOP_ARMED_MS = 3000;
+  const STOP_DOUBLE_PRESS_MS = 500;
+  let stopArmedAt = null;
+  let stopArmTimer = null;
+  // Send stands below when Stop goes, so a turn that ends between the two presses would put Send under the second
+  // click, and a draft would go out. Stop's place stays empty for as long as the question would have stood.
+  let stopSlotTimer = null;
+
+  function renderStopButton() {
+    const armed = stopArmedAt !== null;
+    stopBtn.textContent = armed ? 'Stop again?' : 'Stop';
+    stopBtn.classList.toggle('armed', armed);
+    stopBtn.title = armed ? 'Press again to stop (Esc)'
+      : confirmStop() ? 'Stop the running turn: press twice (Esc)' : 'Stop the running turn (Esc)';
+    // Written only on a change: a live region rewritten by every redraw would be read out again.
+    const said = armed ? 'Press Stop or Escape again to stop.' : '';
+    if (stopSaid.textContent !== said) stopSaid.textContent = said;
+  }
+
+  function disarmStop() {
+    if (stopArmedAt === null) return;
+    clearTimeout(stopArmTimer);
+    const left = stopArmedAt + STOP_ARMED_MS - Date.now();
+    stopArmedAt = null;
+    clearTimeout(stopSlotTimer);
+    stopSlotTimer = left > 0 && !disposed ? setTimeout(releaseStopSlot, left) : null;
+    renderStopButton();
+  }
+
+  function releaseStopSlot() {
+    stopSlotTimer = null;
+    renderComposer();
+  }
+
+  function pressStop() {
+    if (!somethingRunning()) return;
+    if (confirmStop()) {
+      if (stopArmedAt === null) {
+        stopArmedAt = Date.now();
+        stopArmTimer = setTimeout(disarmStop, STOP_ARMED_MS);
+        renderStopButton();
+        return;
+      }
+      if (Date.now() - stopArmedAt < STOP_DOUBLE_PRESS_MS) return;
+    }
+    disarmStop();
+    stop();
+  }
+
   async function stop() {
     if (!somethingRunning()) return;
     let res;
@@ -1125,7 +1202,11 @@ function createConversationView(getSession, container) {
     steerBtn.title = `Deliver between the running turn's tool calls (${keyFor(true)})`;
     steerBtn.style.display = view.busy && !off ? '' : 'none';
     steerBtn.disabled = sending;
-    stopBtn.style.display = somethingRunning() && !off ? '' : 'none';
+    const stoppable = somethingRunning() && !off;
+    if (!stoppable) disarmStop();
+    stopBtn.style.display = stoppable || (stopSlotTimer !== null && !off) ? '' : 'none';
+    stopBtn.style.visibility = stoppable ? '' : 'hidden';
+    renderStopButton();
     composer.classList.toggle('disabled', off);
     // While a card waits on the user it stands in the input's place (#704, P1): the input and its Send and Steer
     // go, what was typed stays in it for later, and Stop stays — the turn can still be stopped from here.
@@ -1251,7 +1332,8 @@ function createConversationView(getSession, container) {
         }
       }
     }
-    if (e.key === 'Escape' && somethingRunning()) { e.preventDefault(); stop(); return; }
+    // A held Escape neither arms nor confirms (#994).
+    if (e.key === 'Escape' && somethingRunning()) { e.preventDefault(); if (!e.repeat) pressStop(); return; }
     // Shift+Tab switches the permission mode, as in the TUI (#696) — only where the backend has modes, so
     // anywhere else it keeps moving the focus back as in any text field.
     if (e.key === 'Tab' && e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && view.canSwitchMode && !view.exited) {
@@ -3296,10 +3378,13 @@ function createConversationView(getSession, container) {
           view.context = { ...view.context, baseline: false };
           if (typeof sessionSidebarContextChanged === 'function') sessionSidebarContextChanged(view.session.sessionId);
         }
+        // A question about the turn that was running is not one about the next (#994).
+        if (!!op.busy !== view.busy) disarmStop();
         view.busy = !!op.busy;
         // A maintenance turn leaves the suggestion where it is, as main does (spec 45, O4).
         if (view.busy && view.suggestion && !op.maintenance) setSuggestion(null);
         if (!view.busy) refreshIdleMaintenance();
+        if (!view.busy && docsFailed) { docsFailed = false; docsAsked = false; showDocsStatus(); }
         if (!view.busy) { view.busySince = null; view.tools.clear(); renderActivity(); }
         renderStatus();
         break;
@@ -3409,6 +3494,37 @@ function createConversationView(getSession, container) {
     });
   }
 
+  // What the documentation tools can search (#996, spec 59): asked once, after the snapshot is drawn, and never waited
+  // for. Main answers null for a session that was not given the tools. The answer stays when the session ends, like the
+  // context fill and the model.
+  let docsAsked = false;
+  let docsFailed = false;   // asked again as the next turn ends: a count that ran into its time limit must not stand for good
+  async function showDocsStatus() {
+    if (docsAsked) return;
+    docsAsked = true;
+    const id = view.session.sessionId;
+    let res;
+    try { res = await window.api.getSessionDocsStatus(id); } catch { return; }
+    if (disposed) return;
+    // A runtime that names its own session can re-key it meanwhile. The answer is still this session's; none may only
+    // mean that main no longer knew the old id.
+    if (!res && view.session.sessionId !== id) { docsAsked = false; showDocsStatus(); return; }
+    if (!res) return;
+    docsFailed = !res.ok;
+    const warns = docsStatusWarns(res);
+    const text = docsStatusText(res);
+    const short = document.createElement('span');
+    short.setAttribute('aria-hidden', 'true');
+    short.textContent = ['Docs', res.ok ? res.files : null, warns ? '!' : null].filter((part) => part !== null).join(' ');
+    const said = document.createElement('span');
+    said.className = 'visually-hidden';
+    said.textContent = `Documentation tools: ${text}`;
+    docsEl.replaceChildren(short, said);
+    docsEl.title = text;
+    docsEl.classList.toggle('hot', warns);
+    docsEl.hidden = false;
+  }
+
   // The conversation so far comes from the running session itself — the transcript is the truth, and
   // there is no second log in this window to fall out of step with it.
   async function attach() {
@@ -3463,6 +3579,7 @@ function createConversationView(getSession, container) {
     for (const n of Array.isArray(res.notices) ? res.notices : []) if (n && n.text) notice(n.level, n.text);
     if (fileRestore && view.entries.some(e => e && e.restorePoint)) fileRestore.offerPending();
     toEnd();
+    showDocsStatus();
     // What happened after the snapshot was taken, in order. Older ops are already in it.
     const since = Number(res.seq) || 0;
     // An `unsent` hand-back is never part of a snapshot, so its number decides nothing: a refusal that
@@ -3528,6 +3645,8 @@ function createConversationView(getSession, container) {
     },
     dispose: () => {
       disposed = true;
+      disarmStop();
+      clearTimeout(stopSlotTimer);
       reportDraft(false);
       document.removeEventListener('visibilitychange', onWindowVisibility);
       document.removeEventListener('idle-pause-changed', onIdlePauseChanged);

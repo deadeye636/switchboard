@@ -1,7 +1,8 @@
 'use strict';
 // docs-reader.js — the reader behind the `docs` MCP tools (#973, spec 59): one per registration, project-scoped, read-only.
 // Free of Electron and of the app database. The tools (`src/servers/docs-tools.js`) get `search`, `section`,
-// `outline` and `release`. The project's settings page asks `status` over one IPC channel (`get-docs-status`).
+// `outline` and `release`. The project's settings page asks `status` over one IPC channel (`get-docs-status`), the session line
+// of a running session over another (`get-session-docs-status`, #996): the readers of the launches that were given the tools.
 //
 // The work happens in `src/workers/docs-worker.js`, one worker per project root, shared by every reader of that root. It
 // starts with the first call, ends when idle for IDLE_MS or when its last reader is released, and `stop()` ends all of them
@@ -49,6 +50,7 @@ let ctx = {};
 let stopped = false;
 let nextId = 1;
 const pool = new Map();   // root key -> { root, users: Set, worker, pending: Map<id, { finish, arm }>, idle }
+const offered = new Set();   // the readers of running sessions that were given the tools, oldest first
 
 function init(context) {
   stop();
@@ -251,8 +253,11 @@ async function folderProblem(root, folder) {
 
 // --- the readers --------------------------------------------------------------------------------------
 
-/** One registration's reader: `search`, `section`, `outline`, `status`, each `{ ok, … }` or `{ ok: false, text }`, and `release`. */
-function createDocsReader({ projectPath } = {}) {
+/**
+ * One registration's reader: `search`, `section`, `outline`, `status`, each `{ ok, … }` or `{ ok: false, text }`, and `release`.
+ * The launch calls `offered` once its CLI was really given the tools; `sessionId` answers the id the session has now.
+ */
+function createDocsReader({ projectPath, sessionId } = {}) {
   const user = {};
   let entry = null;
   let released = false;
@@ -297,7 +302,9 @@ function createDocsReader({ projectPath } = {}) {
     return rel ? call(op, { file: rel, ...more }) : Promise.resolve(refused('badFile'));
   };
 
-  return {
+  const self = {
+    sessionId,
+    offered() { if (!released && typeof sessionId === 'function') offered.add(self); },
     search: ({ query } = {}) => call('search', { query: String(query || '') }),
     section: ({ file, line } = {}) => onFile('section', file, { line: Number(line) }),
     outline: ({ file } = {}) => onFile('outline', file),
@@ -305,9 +312,11 @@ function createDocsReader({ projectPath } = {}) {
     release() {
       if (released) return;
       released = true;
+      offered.delete(self);
       leave('closed');
     },
   };
+  return self;
 }
 
 // --- the settings page --------------------------------------------------------------------------------
@@ -339,9 +348,24 @@ async function projectStatus(projectPath) {
   }
 }
 
+// --- the session line ---------------------------------------------------------------------------------
+
+/**
+ * The same numbers for a running session, through its own reader: `null` when it was not given the tools (or is gone).
+ * The id comes from a window and is only compared.
+ */
+async function sessionStatus(sessionId) {
+  const reader = [...offered].reverse().find((r) => r.sessionId() === sessionId);
+  if (!reader) return null;
+  const res = await reader.status();
+  if (!offered.has(reader)) return null;
+  return res.ok ? { ok: true, files: res.files, notes: res.notes } : res;
+}
+
 /** @param {Electron.IpcMain} ipc */
 function registerIpc(ipc) {
   ipc.handle('get-docs-status', (_e, projectPath) => projectStatus(projectPath));
+  ipc.handle('get-session-docs-status', (_e, sessionId) => sessionStatus(sessionId));
   ipc.handle('check-docs-folders', (_e, projectPath, list) => checkFolders(projectPath, list));
 }
 
@@ -350,6 +374,7 @@ function stop() {
   stopped = true;
   const ending = [...pool.values()].map((entry) => endWorker(entry, 'closed'));
   pool.clear();
+  offered.clear();
   return Promise.all(ending);
 }
 

@@ -192,6 +192,17 @@ measured), so the transcript cannot always tell the turn-hold that a turn is owe
 lines it wrote while a turn ran (`agentRpc.turnQueueOf`), and the turn-hold asks that before the row's own
 `readTurnQueue`.
 
+**Stop takes two presses (#994).** The first click on Stop, or the first Escape, stops nothing: the button reads
+"Stop again?" for 3 seconds, a live region says so to a screen reader, and a second click or Escape in that time
+stops. The two can be mixed. A press within 500 ms of the first is a double click and is ignored; the time decides,
+not the click count. A held Escape neither asks nor confirms. The question is dropped when the turn ends or another
+one starts, when nothing runs any more, when the session ends and when the view is closed. Escape still goes to an
+open list, popover, suggestion or card first, so a card that arrives between the two presses takes the second one
+and refuses. When the turn ends between them, Stop's place stays empty until the 3 seconds are over, so that Send does
+not move under the second click. It is the same for a running `!` shell line and for every backend the
+view drives. The Stop on a single task or shell line in the lists stays one press. The global setting
+`conversationConfirmStop` (default on) turns the question off.
+
 Stop sends an `interrupt` control request. The process stays, and the running turn ends with an ordinary
 `result` of subtype `error_during_execution`, the same shape a turn that really failed has. The decoder
 hears the lines the core writes (`noteSent`) and draws that result as "Stopped." only when a Stop went out
@@ -607,7 +618,7 @@ because that runtime has nothing finer.
 - **Stop per line** is `agent-stop-shell-line(sessionId, lineId)` in `src/app/agent-rpc.js`. For a line this app
   runs it ends exactly that line and leaves a running turn and the other lines alone. For a runtime's line (Pi) it
   sends the runtime's one shell abort, and only while the clicked line itself still runs, so a Stop on a line that has
-  just ended aborts nothing else. The composer's Stop and Escape still end everything.
+  just ended aborts nothing else. The composer's Stop and Escape still end everything, after their second press (#994).
 
 ### When nobody writes next (#788)
 
@@ -757,7 +768,7 @@ What the view draws from it, since #691:
   handoff threshold the sidebar's health badge uses (spec 28). Asked with `get_context_usage` at the start,
   after every settled turn, and during a turn at most 1.5 s after each finished entry (`contextCommand` +
   `contextFromResponse` + `contextDuringTurn` on the `rpc` half, #697); the model id is shown as the TUI names
-  it (`claude-haiku-4-5-…` → `Haiku 4.5`).
+  it (`claude-haiku-4-5-…` → `Haiku 4.5`). At its far right, what the documentation tools can search (#996, spec 59).
 - **Background buttons** beside it, `2 shells` / `1 agent`, only while something runs, from the `tasks` op the
   decoder sends for every `background_tasks_changed`, plus the foreground agents running in the turn (#768,
   below). A click opens the Background list: per task its

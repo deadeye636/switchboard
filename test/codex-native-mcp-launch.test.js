@@ -230,19 +230,32 @@ test('the context tools (#963): their object reaches the registration and is rel
 test('the documentation tools (#973): their reader reads the folder the session runs in and is released with it', async () => {
   const ctx = setup();
   const built = [];
-  ctx.createDocsReader = (scope) => { const d = { scope, released: 0, release() { this.released++; } }; built.push(d); return d; };
+  ctx.createDocsReader = (scope) => { const d = { scope, given: 0, released: 0, offered() { this.given++; }, release() { this.released++; } }; built.push(d); return d; };
   spawn.init(ctx);
   assert.equal((await open('cn-docs-1', { discoveryTools: false, docsTools: true })).ok, true);
   const reg = ctx.registered.at(-1);
   assert.deepEqual(reg.groups, ['docs']);
   assert.equal(reg.docs, built[0]);
   assert.equal(built[0].scope.projectPath, CWD);
+  assert.equal(built[0].given, 1, 'the session line may show it (#996)');
+  assert.equal(built[0].scope.sessionId(), 'cn-docs-1');
   fakePty.exit(0);
   assert.equal(built[0].released, 1);
 
   await open('cn-docs-2', { discoveryTools: false });
   await open('cn-docs-3', { discoveryTools: false, docsTools: true, spawnedBy: 'parent-session' });
   assert.equal(built.length, 1, 'neither without the option nor for a child');
+});
+
+test('the session line shows no documentation when the app\'s server did not reach the launch (#996)', async () => {
+  const ctx = setup();
+  let given = 0;
+  ctx.createDocsReader = () => ({ offered() { given++; }, release() {} });
+  ctx.registerMcpHttpSession = async () => null;
+  spawn.init(ctx);
+  assert.equal((await open('cn-docs-4', { discoveryTools: false, docsTools: true })).ok, true);
+  assert.ok(!ctx.agentSpawns.at(-1).args.some((a) => a.includes('mcp_servers.switchboard')));
+  assert.equal(given, 0);
 });
 
 test('a factory that answers null leaves the reader without access and the session starts', async () => {

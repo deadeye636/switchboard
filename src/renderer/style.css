@@ -3530,7 +3530,10 @@ html body .terminal-container.conversation-container:not(.visible) {
 .conversation-composer-mode[hidden] { display: none; }
 /* The `@` completion stands on the composer's top edge too; in shell mode it stands above the tag. */
 .conversation-composer.shell-mode .composer-completion { bottom: calc(100% + 9px); }
-.conversation-composer-actions { display: flex; flex-direction: column; gap: 6px; }
+/* A fixed width, so Stop's armed label (#994) moves neither the buttons nor the input. */
+.conversation-composer-actions { display: flex; flex-direction: column; gap: 6px; width: 96px; }
+.new-session-secondary-btn.conversation-stop { padding-left: 4px; padding-right: 4px; white-space: nowrap; }
+.new-session-secondary-btn.conversation-stop.armed { color: #f0a0a0; border-color: #e06060; background: rgba(224,96,96,0.16); font-weight: 700; }
 /* The "+" in front of the input (#920) and its menu, which stands on the composer's top edge like the completion. */
 .new-session-secondary-btn.conversation-composer-plus {
   flex: none;
@@ -3613,8 +3616,11 @@ html body .terminal-container.conversation-container:not(.visible) {
 .conversation-status { display: flex; align-items: center; gap: 10px; }
 /* The padding is room for a control's border and focus ring at the edges, where `overflow: hidden` would cut them
    (a button's own `margin: 0 -4px` reaches past the box); the negative margin keeps the line where it was. */
-.conversation-status-text { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; padding: 4px 8px; margin: -4px -8px; }
+.conversation-status-text { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; padding: 4px 8px; margin: -4px -8px; }
 .conversation-status-sep { color: #45455a; }
+/* The documentation tools' coverage (#996), last on the line. Its large shrink factor makes it give way before the rest. */
+.conversation-docs { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-docs.hot { color: #e0a040; }
 .conversation-ctx { display: inline-flex; align-items: center; gap: 6px; }
 .conversation-ctx-meter { width: 46px; height: 5px; border-radius: 3px; background: rgba(255,255,255,0.08); overflow: hidden; }
 .conversation-ctx-meter i { display: block; height: 100%; background: #7c8cff; }

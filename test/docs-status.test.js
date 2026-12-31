@@ -50,7 +50,7 @@ test('the request of the settings page: counted, then its worker ends', async (t
   const workers = setup(t);
   const handlers = {};
   reader.registerIpc({ handle: (channel, fn) => { handlers[channel] = fn; } });
-  assert.deepEqual(Object.keys(handlers), ['get-docs-status', 'check-docs-folders']);
+  assert.deepEqual(Object.keys(handlers), ['get-docs-status', 'get-session-docs-status', 'check-docs-folders']);
   const handler = handlers['get-docs-status'];
   const res = await handler({}, project(t));
   assert.equal(res.ok, true);
@@ -90,6 +90,44 @@ test('a project that is not on the list is refused; a network share is refused b
   assert.equal(workers.length, 0);
   setup(t, { projectAllowed: undefined });
   assert.equal((await reader.projectStatus(dir)).text, reader.MSG.unknownProject);
+});
+
+// #996: the session line asks for a running session's own reader.
+function sessionHandler() {
+  const handlers = {};
+  reader.registerIpc({ handle: (channel, fn) => { handlers[channel] = fn; } });
+  return (id) => handlers['get-session-docs-status']({}, id);
+}
+
+test('session: with the tools it answers from that launch\'s folder, without them null', async (t) => {
+  // A project list that knows nothing: a git worktree is not on it, and the answer does not depend on it.
+  setup(t, { projectAllowed: () => false });
+  const ask = sessionHandler();
+  const worktree = project(t, { 'one.md': '# One\n' });
+  const given = reader.createDocsReader({ projectPath: worktree, sessionId: () => 's1' });
+  assert.equal(await ask('s1'), null, 'a reader whose launch did not get the tools');
+  given.offered();
+  const res = await ask('s1');
+  assert.deepEqual([res.ok, res.files], [true, 1]);
+  assert.deepEqual(Object.keys(res), ['ok', 'files', 'notes']);
+  for (const other of ['s2', '', undefined]) assert.equal(await ask(other), null);
+});
+
+test('session: a re-key moves the answer to the new id; an ended session has none', async (t) => {
+  setup(t);
+  const ask = sessionHandler();
+  let id = 'launch';
+  const given = reader.createDocsReader({ projectPath: project(t), sessionId: () => id });
+  given.offered();
+  id = 'named';
+  assert.equal(await ask('launch'), null);
+  assert.equal((await ask('named')).files, 2);
+  const late = ask('named');
+  given.release();
+  assert.equal(await late, null, 'released while counting');
+  assert.equal(await ask('named'), null);
+  given.offered();
+  assert.equal(await ask('named'), null, 'a released reader is not offered again');
 });
 
 // The real settings window, as test/settings-app-tools.test.js loads it.
