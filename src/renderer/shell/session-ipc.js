@@ -245,8 +245,8 @@ window.rekeySessionState = function (oldId, newId) {
       if (!entry.element.contains(event.target)) superseded = true;
     };
     document.addEventListener('focusin', noteNewFocus, true);
-    // panesView.rekeySession queues its rebuild above. That rebuild parks and re-adopts the container,
-    // which makes Chromium drop a textarea's focus to body. Queue behind it, and only take the caret
+    // panesView.rekeySession queues a render above. A rebuild that moves the container
+    // makes Chromium drop a textarea's focus to body. Queue behind it, and only take the caret
     // back when the re-key left it nowhere (or it is still inside this same conversation). Remember
     // a later focus explicitly, because the pane rebuild can detach that other control and make body
     // active too; a caller that deliberately moved on after this function returned still wins.

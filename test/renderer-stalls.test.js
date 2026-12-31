@@ -13,6 +13,44 @@ test('a report becomes one line naming the window and the work inside the task',
     /^\[renderer-stall\] detached \(hidden\) window blocked ~700ms; work started in that task: nothing noted$/);
 });
 
+test('a report says how much conversation the window held, as numbers only (#998)', () => {
+  const tail = (report) => rendererStalls.stallLine({ ms: 700, work: ['w'], ...report }, 'main').split('in that task: ')[1];
+  assert.equal(tail({ conversations: 6, shownEntries: 2000 }), 'w; open conversations: 6, entries in the shown one: 2000');
+  assert.equal(tail({ conversations: 2 }), 'w; open conversations: 2', 'a terminal is the one shown');
+  assert.equal(tail({ conversations: 0 }), 'w');
+  assert.equal(tail({ conversations: 'my project', shownEntries: 5 }), 'w', 'anything but a count is dropped');
+  assert.equal(tail({ conversations: 1, shownEntries: -1 }), 'w; open conversations: 1');
+});
+
+test('the window counts its conversations and the entries of the shown one when a stall is reported (#998)', () => {
+  const vm = require('node:vm');
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src/renderer/shell/stall-report.js'), 'utf8');
+  const sent = [];
+  let report;
+  const window = {
+    PerformanceObserver: class { constructor(fn) { report = fn; } observe() {} },
+    api: { reportRendererStall: (r) => sent.push(r) },
+  };
+  const conversation = (n, visible = true) => ({
+    conversation: { entryCount: () => n },
+    element: { getClientRects: () => (visible ? [{}] : []) },
+  });
+  const context = vm.createContext({ window, performance, document: { visibilityState: 'visible' } });
+  vm.runInContext(source, context);
+  const stall = () => report({ getEntries: () => [{ startTime: 0, duration: 900 }] });
+  stall();   // before app.js has run there is nothing to count, and the stall is reported all the same
+  context.openSessions = new Map([['a', conversation(40)], ['b', conversation(7)], ['t', { terminal: {} }]]);
+  context.activeSessionId = 'b';
+  stall();
+  context.activeSessionId = 't';
+  stall();
+  context.openSessions.set('c', conversation(99, false));   // a plan tab stands in front of it
+  context.activeSessionId = 'c';
+  stall();
+  assert.deepEqual(sent.map((r) => [r.ms, r.conversations, r.shownEntries]),
+    [[900, undefined, undefined], [900, 2, 7], [900, 2, undefined], [900, 3, undefined]]);
+});
+
 test('a report that is not one logs nothing, and a hostile one is capped', () => {
   for (const bad of [null, 'x', {}, { ms: 'soon' }, { ms: -5 }, { ms: Infinity }]) {
     assert.equal(rendererStalls.stallLine(bad, 'main'), null);

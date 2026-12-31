@@ -57,6 +57,8 @@ Consequences that are easy to break:
 - **`views/panes-view.js` parks every hosted element at home before it rebuilds** `#terminals`.
   Anything still inside the old pane DOM is destroyed by `replaceChildren` — and these are singletons,
   so that would take the app's only preview panel with it.
+- **A render that finds nothing to move moves nothing** (#998, `unchangedPanes`), so nothing may rely on a render
+  re-parenting an element. What a body holds is decided in `paneContentOf` alone, which building and comparing share.
 - **Closing the tab has to close the VIEW**, and there are **two routes**, the same two the viewers'
   own header buttons use: `close: 'admin'` → `closeAdminView()` for the surfaces a SIDEBAR TAB drives
   (Projects, Variables, Activity), the viewer teardown for the rest. Hiding an admin surface without

@@ -6,6 +6,8 @@
 // into the body of the pane that owns its tab. Moving the live container is what
 // grid mode already does (grid-view.js `wrapInGridCard` / `unwrapGridCards`), so
 // no terminal is ever rebuilt or reattached — it changes parent and gets refitted.
+// Only a render that changes the structure moves anything: one that finds every body
+// already holding what it should (a tab switch) updates classes, strips and bars (#998).
 //
 // Inside one pane the containers stack exactly as tabs mode stacks them: all
 // mounted and painted, the active one raised by z-index (see the CSS). That is
@@ -184,8 +186,8 @@ window.__sessionDragId = null;
 
   // --- Where a hosted view was scrolled to, across a rebuild (#458) ----------------------------
   //
-  // Every render builds a fresh `pane-body` and moves the hosted elements into it, and a tab that is
-  // not on top is additionally `display: none` (`.pane-hosted-hidden`). Both take the scroll offset:
+  // A rebuild makes a fresh `pane-body` and moves the hosted elements into it, and a tab that is
+  // not on top is `display: none` (`.pane-hosted-hidden`) after any render. Both take the scroll offset:
   // an element out of the DOM has none to keep, and one without a layout box has nowhere to keep it.
   // So a preview scrolled to line 100 came back at line 1 on the next tab switch.
   //
@@ -488,31 +490,101 @@ window.__sessionDragId = null;
     queueMicrotask(() => { renderQueued = false; render(); });
   }
 
+  // What the last rebuild put on screen: the root it built, the shape of the tree it was built from, and
+  // each leaf's pane element. `unchangedPanes` compares against it (#998).
+  let builtRoot = null;
+  let builtShape = '';
+  const builtPanes = new Map(); // leaf id → pane element
+
+  // The panes and their parts, by way of `builtPanes`. A selector over `#terminals` (or one that finds nothing in a
+  // pane) walks every entry of every open conversation, and a render asks about ten times (#998).
+  const childOf = (el, className) => [...el.children].find((child) => child.classList.contains(className)) || null;
+  const panesOnScreen = () => [...builtPanes.values()];
+  const stripsOnScreen = () => panesOnScreen().map((pane) => childOf(pane, 'pane-strip')).filter(Boolean);
+  const tabsOnScreen = () => stripsOnScreen().flatMap((strip) => [...strip.querySelectorAll('.session-tab')]);
+
+  // The sizes belong to the shape: a sash resize only changes the tree and leaves the drawing to `render`.
+  const shapeOf = (node) => (PaneTree.isLeaf(node)
+    ? node.id
+    : [node.orientation, node.children.map((child) => [child.size, shapeOf(child)])]);
+  const treeShape = () => JSON.stringify(shapeOf(tree));
+
+  /**
+   * The panes on screen when a render has nothing to move (#998), or null when it has to rebuild.
+   *
+   * A tab switch used to build the whole tree anew and move every open session's container into it, hidden
+   * tabs included, so it took longer with every conversation open. Whether that is needed is read off the DOM
+   * rather than from what the caller changed: each body has to hold exactly the elements `buildPane` would put
+   * there, in that order. Anything else (a drop hint, a container mounted a moment ago) means a rebuild.
+   */
+  function unchangedPanes() {
+    if (!builtRoot || terminalsEl.children.length !== 1 || terminalsEl.firstElementChild !== builtRoot) return null;
+    if (treeShape() !== builtShape) return null;
+    const kept = [];
+    for (const leaf of PaneTree.leaves(tree)) {
+      const pane = builtPanes.get(leaf.id);
+      const body = pane && childOf(pane, 'pane-body');
+      if (!body) return null;
+      const content = paneContentOf(leaf);
+      const wanted = content.items.filter((item) => !item.slot);
+      if (body.children.length !== wanted.length + (content.needsEmpty ? 1 : 0)) return null;
+      if (wanted.some((item, i) => body.children[i] !== item.el)) return null;
+      if (content.needsEmpty && !body.lastElementChild.classList.contains('pane-empty')) return null;
+      // A review in a conversation's message area is not a child of the body (#913), so it is asked for there.
+      if (content.items.some(({ el, slot }) => slot && (el.parentElement !== slot || otherReviewsIn(slot, el).length))) return null;
+      kept.push({ pane, body, leaf, content });
+    }
+    return kept;
+  }
+
+  /** The render that moves nothing: which tab is on top, which pane is active, and the strips and bars. */
+  function updatePanes(kept) {
+    for (const { pane, body, leaf, content } of kept) {
+      pane.classList.toggle('pane-active', leaf.id === activeLeafId);
+      labelBody(body, leaf);
+      for (const item of content.items) {
+        if (item.hosted) markHosted(item);
+        // A rebuild takes the caret away by moving the element that has it. Here it would stay in the tab that
+        // just went behind, and what is typed next would go to a session nobody sees.
+        if (!item.onTop && item.el.contains(document.activeElement)) document.activeElement.blur();
+      }
+      if (content.needsEmpty) body.lastElementChild.replaceWith(buildEmptyState(leaf, content.activeTab));
+    }
+    refreshPaneChrome();
+  }
+
   function render() {
     if (!enabled || !tree) return;
     // A rebuild replaces every sash, so a drag in flight has already lost the element it was
     // holding. End it here — before the tree is walked, so the size it dragged to is the one drawn
     // — instead of leaving the gesture and its `pane-sashing` body class behind (#345).
     if (endSashDrag) endSashDrag();
-    // Same reasoning for an inline rename (#358): the rebuild below replaces every action bar, so an
+    // Same reasoning for an inline rename (#358): both branches below replace every action bar, so an
     // open edit has already lost the element it was typed into. `refreshChrome` can step around one; a
-    // full render cannot, because the tree itself changed. Committing rather than discarding — the text
-    // is the user's, and the alternative is a sentence that vanishes when a tab opens somewhere.
+    // render cannot, because the bar may now belong to another tab. Committing rather than discarding —
+    // the text is the user's, and the alternative is a sentence that vanishes when a tab opens somewhere.
     if (window.isSessionRenaming?.()) window.endSessionRename?.(true);
     adoptOrphans();
-    // Before anything moves (#458). Both steps below take a hosted element out of the DOM, and a
-    // scroll offset does not survive that — see `scrollStateOf` for why it is the only part of a
-    // hosted view that has to be carried by hand.
+    // Before anything moves or is hidden (#458). A scroll offset survives neither — see `scrollStateOf`
+    // for why it is the only part of a hosted view that has to be carried by hand.
     captureHostedScroll();
-    // Park every view element at home first. The rebuild below re-adopts the ones
-    // that still have a tab; anything left inside the old pane DOM would be
-    // destroyed with it by replaceChildren — and these are singletons, so that
-    // would take the app's only preview panel with it.
-    releaseAllViewElements();
-    const root = buildNode(tree, []);
-    // The containers were moved into the fresh panes above, so what is left in
-    // #terminals is the previous (now empty) pane scaffolding.
-    terminalsEl.replaceChildren(root);
+    const kept = unchangedPanes();
+    window.noteRendererWork?.(kept ? 'panes-render:in-place' : 'panes-render:rebuild');
+    if (kept) {
+      updatePanes(kept);
+    } else {
+      // Park every view element at home first. The rebuild below re-adopts the ones
+      // that still have a tab; anything left inside the old pane DOM would be
+      // destroyed with it by replaceChildren — and these are singletons, so that
+      // would take the app's only preview panel with it.
+      releaseAllViewElements();
+      builtPanes.clear();
+      builtRoot = buildNode(tree, []);
+      builtShape = treeShape();
+      // The containers were moved into the fresh panes above, so what is left in
+      // #terminals is the previous (now empty) pane scaffolding.
+      terminalsEl.replaceChildren(builtRoot);
+    }
     // The zoom lives on the DOM, not in the tree, so a rebuild has to re-assert it — and drop it
     // when the pane it pointed at is no longer there (#350).
     applyZoom();
@@ -551,7 +623,7 @@ window.__sessionDragId = null;
     // window, which titles itself.
     if (typeof window.updateDetachedWindowTitle === 'function') window.updateDetachedWindowTitle();
     // LAST, and it has to be last (#425). `show()` only schedules this render, so the caller's
-    // `terminal.focus()` runs while the tree is still the old one — and the rebuild below it moves the
+    // `terminal.focus()` runs while the tree is still the old one — and a rebuild moves the
     // terminal's container into its pane. A focused element that is re-parented is blurred by the DOM,
     // so the caret ended up nowhere and typing went into the void. It "worked sometimes" precisely when
     // the node happened not to move: switching tabs inside the pane that already held it.
@@ -776,41 +848,24 @@ window.__sessionDragId = null;
   }
 
 
-  function buildPane(leaf) {
-    const pane = document.createElement('div');
-    pane.className = 'pane' + (leaf.id === activeLeafId ? ' pane-active' : '');
-    pane.dataset.paneId = leaf.id;
-
-    pane.appendChild(buildStrip(leaf));
-    if (toolsPlacement === 'bar') {
-      const bar = buildActionBar(leaf);
-      if (bar) pane.appendChild(bar);
-    }
-
-    const body = document.createElement('div');
-    body.className = 'pane-body';
-    // The panel the tab list controls (#351). Labelled by whichever tab is on top, so a screen
-    // reader moving into the body is told what it is looking at.
-    body.setAttribute('role', 'tabpanel');
-    if (leaf.activeTabId) body.setAttribute('aria-labelledby', domTabId(leaf.id, leaf.activeTabId));
+  /**
+   * What a pane's body holds, in order. The one answer for `buildPane`, which puts it there, and for
+   * `unchangedPanes`, which asks whether it is there already (#998). Reads only.
+   */
+  function paneContentOf(leaf) {
+    const items = [];
     // Whether the tab on top is showing a review. A dormant session draws the launch placeholder, and
     // the placeholder is built last — so it painted over an open review, at full size, with nothing
     // hidden and nothing thrown (#403). The review wins that rect while it is open.
     let activeReview = false;
     for (const tab of leaf.tabs) {
+      const onTop = tab.id === leaf.activeTabId;
       if (isViewTab(tab)) {
         // The element follows its TAB, active or not — parked out of sight when
         // the pane shows something else. Leaving it behind on a switch would hand
         // it to the next replaceChildren.
         const host = hostElementFor(tab.kind, tab.ref);
-        if (host) {
-          // An instanced element has no home to go back to: it is created with its tab and destroyed
-          // with it. Remembering one would send it to a slot that was never its.
-          if (!isInstancedKind(tab.kind)) rememberHome(tab.kind, host);
-          host.classList.add('pane-hosted');
-          host.classList.toggle('pane-hosted-hidden', tab.id !== leaf.activeTabId);
-          body.appendChild(host);
-        }
+        if (host) items.push({ el: host, onTop, hosted: true, kind: tab.kind });
         continue;
       }
       const sessionId = sessionOfTab(tab);
@@ -823,27 +878,15 @@ window.__sessionDragId = null;
         : null;
       const entry = openSessions.get(sessionId);
       if (review) {
-        review.classList.add('pane-hosted');
-        review.classList.toggle('pane-hosted-hidden', tab.id !== leaf.activeTabId);
         // A session driven over a pipe has a composer the user answers in (#913): its review is hosted in the
         // conversation's message area, which ends above the composer and follows its height by layout. A
         // terminal session keeps the full-pane overlay (#398). Decided by the entry (no terminal, a
         // conversation view), never by a backend id.
         const slot = entry && entry.conversation && entry.conversation.reviewSlot;
-        review.classList.toggle('pane-review-above-composer', !!slot);
-        // The slot outlives a render (it is part of the session's container), unlike the pane body. A review
-        // paged away from or displaced by another one would stay in it, invisible but reachable and answerable
-        // by keyboard, so only the current one is kept. The others are re-hosted when they come back: answering
-        // is tied to `panelTabs`, not to the DOM.
-        if (slot) {
-          for (const other of [...slot.children]) {
-            if (other !== review && other.classList.contains('pane-review-above-composer')) other.remove();
-          }
-        }
-        (slot || body).appendChild(review);
-        if (tab.id === leaf.activeTabId) activeReview = true;
+        items.push({ el: review, onTop, hosted: true, slot });
+        if (onTop) activeReview = true;
       }
-      if (entry) body.appendChild(entry.element); // moves the live container, xterm and all
+      if (entry) items.push({ el: entry.element, onTop });
     }
     // A tab whose session is not mounted is not an error: the saved layout
     // outlives the sessions in it, and the restore may not have reopened this
@@ -855,14 +898,61 @@ window.__sessionDragId = null;
     // What brings the placeholder back is `closePanelTab` re-rendering when a review goes — including
     // the case where the review was not the session's shown entry, which is the branch that pairs with
     // this one. Without that pairing, skipping the placeholder here leaves the rect empty.
-    if ((!leaf.tabs.length || !activeMounted) && !activeReview) {
-      body.appendChild(buildEmptyState(leaf, activeTab));
+    const needsEmpty = (!leaf.tabs.length || !activeMounted) && !activeReview;
+    return { items, activeTab, needsEmpty };
+  }
+
+  function markHosted({ el, onTop, slot }) {
+    el.classList.add('pane-hosted');
+    el.classList.toggle('pane-hosted-hidden', !onTop);
+    el.classList.toggle('pane-review-above-composer', !!slot);
+  }
+
+  const otherReviewsIn = (slot, review) => [...slot.children]
+    .filter((el) => el !== review && el.classList.contains('pane-review-above-composer'));
+
+  // The panel the tab list controls (#351). Labelled by whichever tab is on top, so a screen
+  // reader moving into the body is told what it is looking at.
+  function labelBody(body, leaf) {
+    if (leaf.activeTabId) body.setAttribute('aria-labelledby', domTabId(leaf.id, leaf.activeTabId));
+    else body.removeAttribute('aria-labelledby');
+  }
+
+  function buildPane(leaf) {
+    const pane = document.createElement('div');
+    pane.className = 'pane' + (leaf.id === activeLeafId ? ' pane-active' : '');
+    pane.dataset.paneId = leaf.id;
+    builtPanes.set(leaf.id, pane);
+
+    pane.appendChild(buildStrip(leaf));
+    if (toolsPlacement === 'bar') {
+      const bar = buildActionBar(leaf);
+      if (bar) pane.appendChild(bar);
     }
+
+    const body = document.createElement('div');
+    body.className = 'pane-body';
+    body.setAttribute('role', 'tabpanel');
+    labelBody(body, leaf);
+    const { items, activeTab, needsEmpty } = paneContentOf(leaf);
+    for (const item of items) {
+      // An instanced element has no home to go back to: it is created with its tab and destroyed
+      // with it. Remembering one would send it to a slot that was never its.
+      if (item.kind && !isInstancedKind(item.kind)) rememberHome(item.kind, item.el);
+      if (item.hosted) markHosted(item);
+      // The slot outlives a render (it is part of the session's container), unlike the pane body. A review
+      // paged away from or displaced by another one would stay in it, invisible but reachable and answerable
+      // by keyboard, so only the current one is kept. The others are re-hosted when they come back: answering
+      // is tied to `panelTabs`, not to the DOM.
+      if (item.slot) for (const other of otherReviewsIn(item.slot, item.el)) other.remove();
+      (item.slot || body).appendChild(item.el); // for a session: moves the live container, xterm and all
+    }
+    if (needsEmpty) body.appendChild(buildEmptyState(leaf, activeTab));
     // Clicking anywhere in a pane makes it the one a sidebar click fills (O7).
     body.addEventListener('mousedown', () => focusPane(leaf.id), true);
     pane.appendChild(body);
 
-    wireDropZones(pane, body, leaf.id);
+    wireBodyDrop(body, leaf.id);
     return pane;
   }
 
@@ -1113,6 +1203,7 @@ window.__sessionDragId = null;
       e.preventDefault();
       openPaneMenu({ x: e.clientX, y: e.clientY }, leaf.id);
     });
+    wireStripDrop(strip, list, leaf.id);
     return strip;
   }
 
@@ -1781,8 +1872,8 @@ window.__sessionDragId = null;
       // Let the render the focus may have queued settle, then take the element that exists NOW — the one
       // this closure captured is the one the rebuild just threw away.
       queueMicrotask(() => {
-        const fresh = terminalsEl.querySelector(
-          '.pane[data-pane-id="' + leaf.id + '"] .pane-actionbar-name');
+        const pane = builtPanes.get(leaf.id);
+        const fresh = pane && childOf(pane, 'pane-actionbar')?.querySelector('.pane-actionbar-name');
         if (fresh && typeof window.startSessionRename === 'function') {
           window.startSessionRename(fresh, sessionId);
         }
@@ -1809,7 +1900,7 @@ window.__sessionDragId = null;
   // Fold the tools away in a pane too narrow to carry them (they stay reachable
   // in the `…` menu). Measured after layout, so it survives a sash drag too.
   function updateToolsOverflow() {
-    for (const pane of terminalsEl.querySelectorAll('.pane')) {
+    for (const pane of panesOnScreen()) {
       pane.classList.toggle('pane-narrow', pane.clientWidth > 0 && pane.clientWidth < TOOLS_MIN_PANE_WIDTH);
     }
   }
@@ -1817,7 +1908,7 @@ window.__sessionDragId = null;
   // Show the scroll arrows and the tab list only when the tabs actually overflow — the same test
   // tabs mode makes, so a pane with three tabs does not grow chrome it has no use for.
   function updateStripOverflow() {
-    for (const strip of terminalsEl.querySelectorAll('.pane-strip')) {
+    for (const strip of stripsOnScreen()) {
       const list = strip.querySelector('.session-tabs-list');
       const controls = strip.querySelector('.session-tabs-controls');
       if (!list || !controls) continue;
@@ -1830,8 +1921,8 @@ window.__sessionDragId = null;
   // was the action bar. Runs after a rebuild — which is also what resets the scroll offset, so this
   // never fights a position the user still has.
   function revealActiveTabs() {
-    for (const list of terminalsEl.querySelectorAll('.pane-strip .session-tabs-list')) {
-      const active = list.querySelector('.session-tab.active');
+    for (const strip of stripsOnScreen()) {
+      const active = strip.querySelector('.session-tabs-list .session-tab.active');
       if (active && typeof active.scrollIntoView === 'function') {
         active.scrollIntoView({ inline: 'nearest', block: 'nearest' });
       }
@@ -1952,7 +2043,7 @@ window.__sessionDragId = null;
       }
       return;
     }
-    // The active terminal just changed parent, and a moved WebGL canvas keeps a
+    // The active terminal may just have been revealed or moved, and its WebGL canvas keeps a
     // texture atlas another terminal may have grown meanwhile (#118).
     const active = mounted.find((m) => m.leafId === activeLeafId && m.active);
     if (active && active.entry.webglAddon && typeof forceRepaint === 'function') forceRepaint(active.entry);
@@ -2041,7 +2132,7 @@ window.__sessionDragId = null;
     const leaving = activeLeafId;
     activeLeafId = leafId;
     dropEmptyPaneLeft(leaving);
-    for (const pane of terminalsEl.querySelectorAll('.pane')) {
+    for (const pane of panesOnScreen()) {
       pane.classList.toggle('pane-active', pane.dataset.paneId === leafId);
     }
     // Focus follows the pane: the session shown there becomes the active one, so
@@ -2988,7 +3079,7 @@ window.__sessionDragId = null;
   /** Is this point inside some pane's strip? Then that strip reads it, not the container's band. */
   function insideAnyStrip(point) {
     if (!terminalsEl) return false;
-    for (const strip of terminalsEl.querySelectorAll('.pane-strip')) {
+    for (const strip of stripsOnScreen()) {
       if (hits(strip, point.clientX, point.clientY)) return true;
     }
     return false;
@@ -3063,7 +3154,7 @@ window.__sessionDragId = null;
     // event; this is the same rule for the probe, which has no event to claim.
     const outer = insideAnyStrip(point) ? null : outerZoneAt(point);
     if (outer) return { kind: 'root', zone: outer };
-    for (const pane of terminalsEl.querySelectorAll('.pane')) {
+    for (const pane of panesOnScreen()) {
       const leafId = pane.dataset.paneId;
       if (!leafId) continue;
       const strip = pane.querySelector('.pane-strip');
@@ -3101,8 +3192,8 @@ window.__sessionDragId = null;
     // in grid mode too, where this view is not even running. `detach-window.js` owns that one.
     if (placement.kind === 'window') { clearDropFeedback(); return; }
     if (placement.kind === 'root') { showOuterHint(placement.zone); return; }
-    const pane = terminalsEl.querySelector('.pane[data-pane-id="' + placement.leafId + '"]');
-    const body = pane && pane.querySelector('.pane-body');
+    const pane = builtPanes.get(placement.leafId);
+    const body = pane && childOf(pane, 'pane-body');
     if (!body) { clearDropFeedback(); return; }
     if (placement.kind === 'split') { clearOuterHint(); showDropHint(body, placement.zone); return; }
     clearOuterHint();
@@ -3142,45 +3233,44 @@ window.__sessionDragId = null;
     return dropSessionInto(sessionId, placement.leafId, placement.index, opts);
   }
 
-  function wireDropZones(pane, body, leafId) {
-    // The strip's empty space takes a tab too — aiming at the tab row is the
-    // obvious gesture, and without this it would land nowhere.
-    const strip = pane.querySelector('.pane-strip');
-    if (strip) {
-      const list = strip.querySelector('.session-tabs-list');
-      strip.addEventListener('dragover', (e) => {
-        if (!isOurDrag(e)) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        // Claimed here, exactly as the drop below is (#436). Letting it bubble put the container's
-        // 36 px band over the strip's own 10 px sliver, so the hint was drawn from one reading and
-        // the drop performed the other.
-        e.stopPropagation();
-        // A sliver of the outer band reaches into the strip (#376) so the TOP edge of the area is
-        // sayable at all — the strip covers it everywhere else. Only a sliver: the strip is a target
-        // in its own right and the tabs have to stay easier to hit than the band above them.
-        const outer = stripOuterZoneAt(list, e);
-        if (outer) showOuterHint(outer);
-        else { clearOuterHint(); showTabCaret(list, endCaretEdge(list)); }
-      });
-      strip.addEventListener('dragleave', (e) => {
-        if (!strip.contains(e.relatedTarget)) { clearTabCaret(); clearOuterHint(); }
-      });
-      strip.addEventListener('drop', (e) => {
-        if (!isOurDrag(e)) return;
-        e.preventDefault();
-        const sessionId = isSessionDrag(e) ? window.__sessionDragId : null;
-        const outer = stripOuterZoneAt(list, e);
-        clearDropFeedback();
-        e.stopPropagation(); // handled here — the container's outer-band listener must not repeat it
-        if (outer) {
-          if (sessionId) dropSessionIntoRootSplit(sessionId, outer);
-          else applyRootSplitMove(drag, outer);
-        } else if (sessionId) dropSessionInto(sessionId, leafId, -1);
-        else applyMove(drag, leafId, -1);
-      });
-    }
+  // The strip's empty space takes a tab too — aiming at the tab row is the
+  // obvious gesture, and without this it would land nowhere. Wired where the strip is
+  // built, because it is replaced without its pane (`refreshPaneChrome`).
+  function wireStripDrop(strip, list, leafId) {
+    strip.addEventListener('dragover', (e) => {
+      if (!isOurDrag(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      // Claimed here, exactly as the drop below is (#436). Letting it bubble put the container's
+      // 36 px band over the strip's own 10 px sliver, so the hint was drawn from one reading and
+      // the drop performed the other.
+      e.stopPropagation();
+      // A sliver of the outer band reaches into the strip (#376) so the TOP edge of the area is
+      // sayable at all — the strip covers it everywhere else. Only a sliver: the strip is a target
+      // in its own right and the tabs have to stay easier to hit than the band above them.
+      const outer = stripOuterZoneAt(list, e);
+      if (outer) showOuterHint(outer);
+      else { clearOuterHint(); showTabCaret(list, endCaretEdge(list)); }
+    });
+    strip.addEventListener('dragleave', (e) => {
+      if (!strip.contains(e.relatedTarget)) { clearTabCaret(); clearOuterHint(); }
+    });
+    strip.addEventListener('drop', (e) => {
+      if (!isOurDrag(e)) return;
+      e.preventDefault();
+      const sessionId = isSessionDrag(e) ? window.__sessionDragId : null;
+      const outer = stripOuterZoneAt(list, e);
+      clearDropFeedback();
+      e.stopPropagation(); // handled here — the container's outer-band listener must not repeat it
+      if (outer) {
+        if (sessionId) dropSessionIntoRootSplit(sessionId, outer);
+        else applyRootSplitMove(drag, outer);
+      } else if (sessionId) dropSessionInto(sessionId, leafId, -1);
+      else applyMove(drag, leafId, -1);
+    });
+  }
 
+  function wireBodyDrop(body, leafId) {
     body.addEventListener('dragover', (e) => {
       if (!isOurDrag(e)) return;
       // preventDefault is what makes this a drop target at all — the terminal
@@ -3490,7 +3580,7 @@ window.__sessionDragId = null;
   //
   // The gesture outlives the element it starts on, so its listeners must too (#345). They used to
   // hang on the SASH, and the only thing that removed `pane-sashing` from <body> was its `pointerup`
-  // — while every `render()` does `replaceChildren` and takes the sash with it. A background session
+  // — while every rebuild does `replaceChildren` and takes the sash with it. A background session
   // ending mid-drag (destroySession → dropSession → scheduleRender) was enough: the sash died before
   // it could be released, the class stayed, and `body.pane-sashing .terminal-container` kept
   // `pointer-events: none` on every terminal for the rest of the window's life. Nothing was
@@ -3535,6 +3625,7 @@ window.__sessionDragId = null;
       const preview = PaneTree.resizeSash(tree, path, index, pending);
       const previewBranch = PaneTree.nodeAt(preview, path);
       if (!branch || !previewBranch) return;
+      builtShape = ''; // these sizes are drawn past `render`, so the next one cannot trust what it built (#998)
       const kids = Array.from(branchEl.children).filter((c) => !c.classList.contains('pane-sash'));
       previewBranch.children.forEach((child, i) => {
         if (kids[i]) kids[i].style.flexGrow = String(child.size); // the long form — see `buildNode`
@@ -3642,6 +3733,8 @@ window.__sessionDragId = null;
     document.body.classList.remove('display-mode-panes');
     tree = null;
     activeLeafId = null;
+    builtRoot = null;
+    builtPanes.clear();
 
     // The side panel sizes itself from its own state; hosting it in a pane took
     // its width and its resize handle away, and nothing else re-applies them.
@@ -3686,8 +3779,8 @@ window.__sessionDragId = null;
     const leaving = activeLeafId;
     activeLeafId = leaf.id;
     dropEmptyPaneLeft(leaving);
-    // The caret belongs to the session being shown, and it has to be claimed AFTER the render that is
-    // about to move its container — see `applyPendingFocus` (#425).
+    // The caret belongs to the session being shown, and it has to be claimed AFTER the render that
+    // may move its container — see `applyPendingFocus` (#425).
     requestFocus(sessionId);
     scheduleRender();
     persist();
@@ -3774,7 +3867,7 @@ window.__sessionDragId = null;
     // Terminal tabs only. The selector used to take the view tabs too (#352) — they carry no
     // `data-session-id`, so every status tick ran `sessionMap.get(undefined)` once per view tab and
     // then stripped the status classes off an element that never had one.
-    const tabs = terminalsEl.querySelectorAll('.pane-strip .session-tab[data-session-id]');
+    const tabs = tabsOnScreen().filter((tab) => tab.dataset.sessionId);
     if (!tabs.length) return false;
     const runtime = (typeof getSessionRuntimeState === 'function') ? getSessionRuntimeState() : {};
     const statusClasses = (typeof SESSION_STATUS_CLASSES !== 'undefined') ? SESSION_STATUS_CLASSES : [];
@@ -3810,13 +3903,22 @@ window.__sessionDragId = null;
   // exits has to drop its stop button).
   function refreshChrome() {
     if (!enabled || !tree) return;
-    for (const pane of terminalsEl.querySelectorAll('.pane')) {
+    refreshPaneChrome();
+    // A chrome refresh rebuilds the strips, which resets their scroll offset — so the active tab has
+    // to be brought back into view here too, not only after a full render.
+    updateStripChrome();
+  }
+
+  // The rebuild itself, shared with a render that moves nothing (`updatePanes`), which settles the
+  // overflow and the scroll offset later, once the layout is final.
+  function refreshPaneChrome() {
+    for (const pane of panesOnScreen()) {
       const leaf = PaneTree.leaves(tree).find((l) => l.id === pane.dataset.paneId);
-      const strip = pane.querySelector('.pane-strip');
+      const strip = childOf(pane, 'pane-strip');
       if (!leaf || !strip) continue;
       pane.replaceChild(buildStrip(leaf), strip);
       refreshEmptyState(pane, leaf);
-      const bar = pane.querySelector('.pane-actionbar');
+      const bar = childOf(pane, 'pane-actionbar');
       if (toolsPlacement !== 'bar') {
         if (bar) bar.remove();
         continue;
@@ -3829,11 +3931,8 @@ window.__sessionDragId = null;
       const next = buildActionBar(leaf);
       if (bar && next) pane.replaceChild(next, bar);
       else if (bar) bar.remove();
-      else if (next) pane.insertBefore(next, pane.querySelector('.pane-body'));
+      else if (next) pane.insertBefore(next, childOf(pane, 'pane-body'));
     }
-    // A chrome refresh rebuilds the strips, which resets their scroll offset — so the active tab has
-    // to be brought back into view here too, not only after a full render.
-    updateStripChrome();
   }
 
   // The placeholder of an unmounted tab says whether its session is running, and that answer can change
@@ -3845,7 +3944,8 @@ window.__sessionDragId = null;
   // only when the answer it was drawn for is no longer the answer; a pane whose body holds a mounted
   // session is never touched.
   function refreshEmptyState(pane, leaf) {
-    const empty = pane.querySelector('.pane-body > .pane-empty');
+    const body = childOf(pane, 'pane-body');
+    const empty = body && childOf(body, 'pane-empty');
     const sessionId = empty && empty.dataset.sessionId;
     if (!sessionId) return;
     if ((sessionIsLive(sessionId) ? '1' : '0') === empty.dataset.live) return;
@@ -3920,7 +4020,7 @@ window.__sessionDragId = null;
   // so "which pane is to my left" has one answer whether you are moving the focus or a tab.
   function neighbourPaneId(direction) {
     if (!enabled || !tree) return null;
-    const panes = [...terminalsEl.querySelectorAll('.pane')];
+    const panes = panesOnScreen();
     if (panes.length < 2) return null;
     const at = panes.findIndex((p) => p.dataset.paneId === activeLeafId);
     if (at < 0) return null;
@@ -3996,7 +4096,7 @@ window.__sessionDragId = null;
   }
 
   function refreshSelectionUi() {
-    for (const el of terminalsEl.querySelectorAll('.pane-strip .session-tab')) {
+    for (const el of tabsOnScreen()) {
       el.classList.toggle('selected', selectedTabIds.has(el.dataset.tabId));
     }
     renderSelectionBar();
@@ -4128,9 +4228,9 @@ window.__sessionDragId = null;
   // projection of the state rather than the state itself.
   function markMoveModePane() {
     if (!enabled) return;
-    for (const pane of terminalsEl.querySelectorAll('.pane-move-mode')) pane.classList.remove('pane-move-mode');
+    for (const pane of panesOnScreen()) pane.classList.remove('pane-move-mode');
     if (!tabMoveMode) return;
-    const pane = terminalsEl.querySelector('.pane[data-pane-id="' + activeLeafId + '"]');
+    const pane = builtPanes.get(activeLeafId);
     if (pane) pane.classList.add('pane-move-mode');
   }
 
@@ -4200,7 +4300,7 @@ window.__sessionDragId = null;
     const on = !!zoomedLeafId && PaneTree.leaves(tree || null).some((l) => l.id === zoomedLeafId);
     if (!on) zoomedLeafId = null;
     terminalsEl.classList.toggle('pane-zoomed', on);
-    for (const pane of terminalsEl.querySelectorAll('.pane')) {
+    for (const pane of panesOnScreen()) {
       pane.classList.toggle('pane-zoom-target', on && pane.dataset.paneId === zoomedLeafId);
     }
   }

@@ -13,7 +13,11 @@
 // A PLAIN CLASSIC SCRIPT in an IIFE, loaded early in index.html so the breadcrumb exists before anything
 // calls it. Callers reach it as `window.noteRendererWork?.(…)`, so a page without this file costs nothing.
 //
+// How much conversation the window holds goes with it (#998), as two numbers: how many are open and how many
+// entries the shown one has. Never a name or an id.
+//
 //   preload                  reportRendererStall
+//   app.js                   openSessions, activeSessionId (read when a stall is reported)
 (function () {
   'use strict';
 
@@ -50,6 +54,17 @@
     return seen.slice(-8);
   }
 
+  function conversationLoad() {
+    if (typeof openSessions === 'undefined') return null;
+    // A viewer or a page can stand in front of the active session: only one that is laid out is on screen.
+    const active = openSessions.get(activeSessionId);
+    const shown = active?.element?.getClientRects().length ? active : null;
+    return {
+      conversations: [...openSessions.values()].filter((entry) => entry.conversation).length,
+      shownEntries: shown?.conversation?.entryCount(),
+    };
+  }
+
   const Observer = window.PerformanceObserver;
   if (typeof Observer !== 'function') return;
   try {
@@ -61,6 +76,7 @@
             ms: Math.round(entry.duration),
             work: workIn(entry),
             hidden: document.visibilityState === 'hidden',
+            ...conversationLoad(),
           });
         } catch { /* an older main process */ }
       }

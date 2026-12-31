@@ -350,7 +350,7 @@ function createConversationView(getSession, container) {
   // with no height says nothing about where the user is, so it neither sets nor clears this.
   let stuck = true;
   // Where a reader who scrolled away was. A hidden tab loses its scroll position (measured in the app: back at
-  // 0 after a tab switch), and in panes mode every render re-parents the containers, which drops it too — so
+  // 0 after a tab switch), and in panes mode a rebuild re-parents the containers, which drops it too — so
   // the place is kept here and put back when the log is shown again.
   let readerTop = 0;
   // Whether the log is on screen (#723). The CLASS is asked first and decides alone when it says no: a hidden
@@ -3634,6 +3634,7 @@ function createConversationView(getSession, container) {
     apply, attach, markExited, insertText,
     // What the session sidebar reads (#817, spec 43).
     context: () => view.context,
+    entryCount: () => view.entries.length, // for a stall report (#998, shell/stall-report.js)
     tasks: () => (view.exited ? [] : view.tasks),
     exited: () => !!view.exited,
     // Called from outside `apply` too (a launch error, `writeEntryError`), so it follows the end the same way.

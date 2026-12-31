@@ -1945,7 +1945,7 @@ function showSession(sessionId) {
 
   // Panes mode (#309): the pane tree owns the layout, so showing a session means
   // activating its tab in the pane that holds it (or adopting it into the active
-  // pane). panes-view then moves the container, refits and repaints — the branches
+  // pane). panes-view then puts it on top, refits and repaints — the branches
   // below are the single-view/grid paths and must not also run.
   // A MODE GATE, not a return-if-true (#352). `show()` answers false when the session is not
   // mounted, and this used to fall through into the single-view branch below — which calls
@@ -1970,7 +1970,7 @@ function showSession(sessionId) {
       // to dispose a microtask later.
       forceRepaint(entry); // stale atlas heal on reveal (#118); no-op on the DOM renderer
       // NO `terminal.focus()` here, and putting one back would recreate #425. `show()` above only
-      // SCHEDULES the render, so a focus taken now is against the old tree — and the render then moves
+      // SCHEDULES the render, so a focus taken now is against the old tree — and the render may then move
       // this terminal's container into its pane, which blurs whatever was focused inside it. panes-view
       // claims the caret itself once it has finished moving things (`applyPendingFocus`).
     }

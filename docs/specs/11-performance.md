@@ -305,16 +305,28 @@ observes the window's `longtask` entries, and each of 500 ms or more is sent to 
 which validates it and logs:
 
 ```
-[renderer-stall] main window blocked ~1240ms; work started in that task: show-session:conversation, conversation-reset:1130
+[renderer-stall] main window blocked ~1240ms; work started in that task: show-session:conversation, conversation-reset:1130; open conversations: 6, entries in the shown one: 1130
 ```
 
-The breadcrumbs are `window.noteRendererWork(label)`: the view switch (`showSession`), the draw of a whole
+The end of the line says how much conversation the window held (#998), in numbers only; a window with no
+conversation open leaves it out, and one that shows something else leaves out the entries.
+
+The breadcrumbs are `window.noteRendererWork(label)`: the view switch (`showSession`), the panes view's render
+(`panes-render:in-place` or `panes-render:rebuild`, below), the draw of a whole
 conversation (`reset`, with its entry count), a conversation op as it arrives (`conversation-op:<op>`), a
 sidebar render (`sidebar-render`) and a terminal write (`terminal-write`). A report names those that started
 inside the task or up to 50 ms before it, because xterm parses a write in a task of its own right after the
 call. A report naming none came from somewhere not yet instrumented. `(hidden)` after the window says the
 window was not visible when the task was reported; the first reading found stalls of up to five seconds in a
 hidden window, with nothing noted, before these breadcrumbs existed.
+
+**A tab switch in the panes view moves nothing (#998).** Every render built the pane tree anew and moved the
+container of every open session into it, hidden tabs included, so a switch cost more with every conversation
+open: 110 to 123 ms with one, 737 to 817 ms with ten, at 2000 entries each. `render()` now asks first whether
+every pane already holds what it should, and then only updates classes, strips and bars
+(`panes-render:in-place`). The same switch now blocks for less than 50 ms with one to six conversations open and for
+56 ms at most with ten; 2 to 4 ms of it are script. `panes-render:rebuild` in a stall line means something was really moved: a session
+mounted, a split, a resize, a review. [Spec 16](16-panes-mode.md) §5 has the criterion.
 
 ## A spawned CLI's first frame is a performance surface this app can break (#560, #567)
 

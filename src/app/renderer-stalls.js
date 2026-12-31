@@ -21,6 +21,8 @@ const MAX_MS = 600_000;
 const MIN_GAP_MS = 2000;
 const lastBySender = new WeakMap();
 
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
 /** The log line for one report, or null for a report that is not one. Exported for the test. */
 function stallLine(report, windowLabel) {
   if (!report || typeof report !== 'object') return null;
@@ -33,7 +35,13 @@ function stallLine(report, windowLabel) {
     // Every control character, not only line breaks: an escape sequence or a separator would reach the file.
     .map(l => l.slice(0, MAX_LABEL).replace(/[\x00-\x1f\x7f\u2028\u2029]+/g, ' '));
   const where = `${windowLabel}${report.hidden === true ? ' (hidden)' : ''}`;
-  return `[renderer-stall] ${where} window blocked ~${Math.round(ms)}ms; work started in that task: ${work.length ? work.join(', ') : 'nothing noted'}`;
+  // How much conversation the window held (#998). A window with none says nothing about it.
+  let load = '';
+  if (isCount(report.conversations) && report.conversations > 0) {
+    load = `; open conversations: ${report.conversations}`;
+    if (isCount(report.shownEntries)) load += `, entries in the shown one: ${report.shownEntries}`;
+  }
+  return `[renderer-stall] ${where} window blocked ~${Math.round(ms)}ms; work started in that task: ${work.length ? work.join(', ') : 'nothing noted'}${load}`;
 }
 
 function windowLabelOf(sender) {
