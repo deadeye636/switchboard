@@ -115,8 +115,11 @@ jobs:
       - name: Download all artifacts
         uses: actions/download-artifact@v8
         with:
-          path: dist
-          merge-multiple: true
+          # One folder per artifact, never merged here: a merge drops a file of the same name silently (#993).
+          path: downloads
+
+      - name: Collect release assets
+        run: node scripts/collect-release-assets.js downloads dist
 
       - name: Create GitHub release
         env:

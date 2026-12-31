@@ -53,11 +53,14 @@ verified nothing.
 ## Pushing a tag ALREADY builds the release — never `gh release create`
 
 `.github/workflows/build.yml` fires on `push` of a `v*` tag and builds **all three platforms**, then
-creates the release as a **draft** and uploads 19 assets: the Windows installer, the macOS
-`.dmg`/`.zip` (arm64 + x64), the Linux AppImage/`.deb`/pacman — **and the `latest*.yml` files**
+creates the release as a **draft** and uploads 20 assets: the Windows installer, the macOS
+`.dmg`/`.zip` (arm64 + x64), the Linux AppImage/`.deb`/pacman (x64 + arm64) — **and the `latest*.yml` files**
 electron-builder writes beside them. The app itself has no auto-updater any more (`docs/development.md`
 says why), so nothing in it reads those files today; they stay because the workflow uploads them and a
 release is expected to carry the same set every time.
+
+The `publish` job fails, naming the files, when two build jobs produced the same file name
+(`scripts/collect-release-assets.js`, #993).
 
 It also accepts a **manual run** (`workflow_dispatch`) with a `platform` choice — `all`, `mac`, `win`
 or `linux`, defaulting to `mac`. That is the one way to build macOS from a Windows machine, and it is

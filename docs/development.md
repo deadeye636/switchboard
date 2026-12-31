@@ -168,6 +168,8 @@ Renaming avoids the file conflict that would block installing both. Only the pac
 changes — the app is called Switchboard everywhere a user sees it. Uninstall with
 `sudo pacman -R switchboard-doctly`.
 
+The file is `switchboard-doctly-<version>-x64.pacman` or `switchboard-doctly-<version>-aarch64.pacman`.
+
 ### Code signing
 
 Releases from this repository are **unsigned**. To sign your own build, set:
