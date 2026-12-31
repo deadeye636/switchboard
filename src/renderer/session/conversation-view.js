@@ -64,6 +64,12 @@ const CONVERSATION_PARTIAL_PAUSE_FACTOR = 4;
 const CONVERSATION_PARTIAL_MIN_MS = 60;
 const CONVERSATION_PARTIAL_MAX_MS = 400;
 
+// What piled up in a conversation nobody could see (#998): so much of it is drawn at once when it is shown, by number and
+// by time, and the rest in slices of the time below.
+const CONVERSATION_SHOW_FIRST = 50;
+const CONVERSATION_SHOW_FIRST_MS = 40;
+const CONVERSATION_SHOW_SLICE_MS = 15;
+
 function conversationToolName(view, id) {
   const lists = [view.entries, view.partial ? [view.partial] : []];
   for (const list of lists) {
@@ -479,9 +485,9 @@ function createConversationView(getSession, container) {
   if (typeof ResizeObserver === 'function') {
     new ResizeObserver(() => { restore(); renderJump(); tick(); }).observe(log);
   }
-  // Shown again, by either of the two signals below: what arrived meanwhile is drawn once, and the reader is put
+  // Shown again, by either of the two signals below: what arrived meanwhile is drawn (`showDeferred`), the reader put
   // back. `follow` after `restore`, because the entries just drawn take their real height a frame later.
-  const reveal = () => { if (drawable()) { flushDeferred(); flushPartial(); } fitInput(); restore(); follow(); renderJump(); tick(); };
+  const reveal = () => { if (drawable()) { showDeferred(); flushPartial(); } fitInput(); restore(); follow(); renderJump(); tick(); };
   // …and shown again without changing size (#723): a hidden container keeps its box now, so the observer above
   // does not fire on a tab switch. The `.visible` class is what both display modes set on show — panes, and
   // grid in its single view and on its cards.
@@ -624,33 +630,66 @@ function createConversationView(getSession, container) {
 
   function insertEntryEl(index, el) {
     if (!el) return;
-    // Before the partial/activity/asks tail, which always stays at the bottom of the log.
-    log.insertBefore(el, partialEl);
+    // Before the next entry on screen: what piled up is drawn from the end (`showDeferred`). Otherwise before the
+    // partial/activity/asks tail, which always stays at the bottom of the log.
+    let next = index + 1;
+    while (next < view.entries.length && !view.elements[next]) next++;
+    log.insertBefore(el, view.elements[next] || partialEl);
   }
 
   // What arrived while the view could not be seen (#723). The entries are kept as they arrive; only their
   // drawing waits: the indices whose element is missing or out of date, and whether the streaming entry is.
   // Measured with a stream of ops, building them in a covered window cost 6.5 times what it costs in view.
-  // Drawn once by `flushDeferred` when the view is shown again — and before anything else is inserted into the
-  // log, so the order the ops arrived in is the order on screen.
+  // `showDeferred` draws it when the view is shown again: at once what the reader is looking at, the end or the place
+  // they had scrolled to, and the rest in slices, so a conversation that got hundreds of entries does not block the
+  // window (#998). `flushDeferred` draws all of it. A notice, a shell line and whatever looks for an entry's element
+  // call it first, so the order the ops arrived in is the order on screen; an entry that arrives while slices run
+  // needs no more than its place at the end.
   const deferred = new Set();
   let partialDeferred = false;
-  function flushDeferred() {
-    if (!deferred.size && !partialDeferred) return;
-    const indices = [...deferred].sort((a, b) => a - b);
-    deferred.clear();
-    for (const index of indices) {
-      const old = view.elements[index];
-      const fresh = renderOne(index);
-      // An index never drawn (`undefined`, not the `null` of an entry that draws nothing) is one appended
-      // meanwhile; they are in order, so each goes at the end.
-      if (old === undefined) { view.elements[index] = fresh; insertEntryEl(index, fresh); continue; }
-      if (fresh) old.replaceWith(fresh);
-      view.elements[index] = fresh || old;
-    }
+  let deferredTimer = null;   // the next slice, while there is one
+  function drawDeferred(index) {
+    deferred.delete(index);
+    const old = view.elements[index];
+    const fresh = renderOne(index);
+    // An index never drawn is `undefined`, not the `null` of an entry that draws nothing.
+    if (old === undefined) { view.elements[index] = fresh; insertEntryEl(index, fresh); return; }
+    if (fresh) old.replaceWith(fresh);
+    view.elements[index] = fresh || old;
+  }
+  function settleDeferred() {
     if (partialDeferred) { partialDeferred = false; renderPartial(); }
     // `promptIndices` skips an entry that has no element yet and does not come back for it.
     promptCache.entries = null;
+  }
+  function flushDeferred() {
+    clearTimeout(deferredTimer);
+    deferredTimer = null;
+    if (!deferred.size && !partialDeferred) return;
+    for (const index of [...deferred].sort((a, b) => a - b)) drawDeferred(index);
+    settleDeferred();
+  }
+  function drawSomeDeferred(count, ms) {
+    const start = performance.now();
+    const indices = [...deferred].sort((a, b) => a - b);
+    for (let n = 0; indices.length && n < count && (n === 0 || performance.now() - start < ms); n++) drawDeferred(stuck ? indices.pop() : indices.shift());
+    settleDeferred();
+    if (deferred.size) deferredTimer = setTimeout(nextDeferredSlice, 0);
+  }
+  function showDeferred() {
+    if (deferredTimer) return;
+    if (deferred.size || partialDeferred) drawSomeDeferred(CONVERSATION_SHOW_FIRST, CONVERSATION_SHOW_FIRST_MS);
+  }
+  function nextDeferredSlice() {
+    deferredTimer = null;
+    if (disposed || !drawable()) return;   // hidden again: `reveal` goes on with it
+    window.noteRendererWork?.(`conversation-deferred:${deferred.size}`);
+    // A key or the wheel can have moved the log a moment ago; the scroll event that clears `stuck` comes with the next
+    // frame. A slice must not take that back.
+    const moved = shown() && log.scrollTop !== endTop && log.scrollHeight - log.scrollTop - log.clientHeight >= 2;
+    drawSomeDeferred(Infinity, CONVERSATION_SHOW_SLICE_MS);
+    if (!moved) follow();
+    renderJump();
   }
 
   // --- A sent message, until the runtime plays it back (#694) ---
@@ -816,7 +855,7 @@ function createConversationView(getSession, container) {
     const index = view.entries.push(entry) - 1;
     conversationNoteResults(view.results, entry);
     const hidden = !drawable();
-    if (!hidden) flushDeferred();
+    if (!hidden && !deferredTimer) flushDeferred();   // while slices run, this entry goes below them
     flushPartial();
     const resultIds = conversationResultIds(entry);
     if (resultIds) {
@@ -826,7 +865,7 @@ function createConversationView(getSession, container) {
         const owner = conversationOwnerIndex(view, id);
         if (owner < 0) continue;
         // Its call is drawn again with every result: once on show, however many arrived meanwhile.
-        if (hidden) { deferred.add(owner); continue; }
+        if (hidden || deferred.has(owner)) { deferred.add(owner); continue; }
         const old = view.elements[owner];
         const fresh = renderOne(owner);
         if (old && fresh) old.replaceWith(fresh);
@@ -937,6 +976,7 @@ function createConversationView(getSession, container) {
   }
   // The log moves, not its ancestors (as the pinned prompt does).
   function jumpToEntry(index) {
+    if (drawable()) flushDeferred();
     const el = view.elements[index];
     if (el && el.isConnected) log.scrollTop += el.getBoundingClientRect().top - log.getBoundingClientRect().top;
   }
@@ -957,6 +997,8 @@ function createConversationView(getSession, container) {
     view.elements = [];
     view.results = new Map();
     deferred.clear();
+    clearTimeout(deferredTimer);
+    deferredTimer = null;
     // A re-mount re-reads the conversation from the runtime, and a finished shell line is in it as an
     // ordinary entry — so nothing here may still claim an index into the list just thrown away.
     view.localCommands.clear();
@@ -2555,6 +2597,7 @@ function createConversationView(getSession, container) {
   // An agent opens where a click on its subagent row opens it: its own transcript, tailed while it runs. Until
   // the scan has seen that row, the call that started the agent is the next best place, and the view says so.
   function openAgent(subagentId, toolUseId) {
+    if (drawable()) flushDeferred();
     const row = subagentRowFor(subagentId);
     if (row && typeof showSubagentTranscript === 'function') {
       closeBackground();
@@ -2574,6 +2617,7 @@ function createConversationView(getSession, container) {
   // Its "Open in tab" leads on to `openAgent`. A task the backend named its subagent for needs no card on screen;
   // one it did not goes through its call's card. When nothing can be shown, `openAgent` answers as before.
   function openAgentInline(subagentId, toolUseId) {
+    if (drawable()) flushDeferred();
     const el = toolUseId ? log.querySelector(`.jsonl-agent-expandable[data-tool-use-id="${CSS.escape(toolUseId)}"]`) : null;
     if (subagentId && typeof openAgentOverlay === 'function') {
       closeBackground();
@@ -3710,6 +3754,7 @@ function createConversationView(getSession, container) {
       disarmStop();
       clearTimeout(stopSlotTimer);
       clearTimeout(partialTimer);
+      clearTimeout(deferredTimer);
       reportDraft(false);
       document.removeEventListener('visibilitychange', onWindowVisibility);
       document.removeEventListener('idle-pause-changed', onIdlePauseChanged);

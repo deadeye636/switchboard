@@ -349,8 +349,15 @@ container of every open session into it, hidden tabs included, so a switch cost 
 open: 110 to 123 ms with one, 737 to 817 ms with ten, at 2000 entries each. `render()` now asks first whether
 every pane already holds what it should, and then only updates classes, strips and bars
 (`panes-render:in-place`). The same switch now blocks for less than 50 ms with one to six conversations open and for
-56 ms at most with ten; 2 to 4 ms of it are script. `panes-render:rebuild` in a stall line means something was really moved: a session
-mounted, a split, a resize, a review. [Spec 16](16-panes-mode.md) §5 has the criterion.
+56 ms at most with ten; 2 to 4 ms of it are script. `panes-render:rebuild` in a stall line means something was really
+moved: a session mounted, a split, a resize, a review. [Spec 16](16-panes-mode.md) §5 has the criterion.
+
+**What arrived in a hidden conversation is drawn in slices (#998).** It was drawn in one go when the conversation was
+shown: 324 to 728 ms for 800 entries. `showDeferred` in `src/renderer/session/conversation-view.js` now draws the end at
+once, up to 50 entries or 40 ms, and the rest from there upwards in slices of 15 ms; a reader who had scrolled up gets
+the entries below their place first. The longest block for 800 entries is 69 ms. A notice, a shell
+line or a jump to an entry in the meantime draws the rest at once. `conversation-deferred:<left>` in a
+stall line is such a slice.
 
 **The conversation view sets the pace of a streamed turn (#1000).** The main process sends the turn's newest
 state every 60 ms, and the view used to draw every one of them, so they queued up as soon as a drawing took

@@ -439,6 +439,106 @@ test('a hidden conversation draws nothing as ops arrive, and draws them in order
   assert.match(log.querySelector('.conversation-partial').textContent, /stream 4/, 'the last state of the streamed turn');
 });
 
+// #998: hundreds of entries that arrived while hidden are not drawn in one go. A drawing takes 5 ms here.
+async function piledUp(count) {
+  const h = fakeClock(setup());
+  const conv = h.entry.conversation;
+  const log = h.entry.element.querySelector('.conversation-log');
+  let clock = 0;
+  h.w.performance.now = () => clock;
+  const real = h.ctx.renderJsonlEntry;
+  h.withResult = [];
+  h.ctx.renderJsonlEntry = (e, results, ...a) => { clock += 5; h.withResult.push(...results.keys()); return real(e, results, ...a); };
+  const text = (t) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: t }] } });
+  const show = async (on) => { h.entry.element.classList.toggle('visible', on); await new Promise((r) => setImmediate(r)); };
+  conv.apply({ op: 'append', entry: text('n0') });
+  await show(false);
+  for (let i = 1; i <= count; i++) conv.apply({ op: 'append', entry: text(`n${i}`) });
+  const drawn = () => [...log.children].filter((c) => /jsonl-entry/.test(c.className)).map((c) => (c.textContent.match(/n\d+|the notice/) || [''])[0]);
+  const all = (n) => Array.from({ length: n + 1 }, (_, i) => `n${i}`);
+  return Object.assign(h, { conv, log, text, show, drawn, all, work: () => clock });
+}
+
+test('what piled up while hidden is drawn from its end, then in slices (#998)', async () => {
+  const h = await piledUp(60);
+  await h.show(true);
+  assert.deepEqual(h.drawn(), ['n0', ...h.all(60).slice(-8)], 'the end at once, for 40 ms');
+  let last = h.work();
+  for (let i = 0; h.drawn().length < 61; i++) {
+    assert.ok(i < 40, 'it gets there');
+    h.pass(1);
+    assert.ok(h.work() - last <= 15, 'no slice is longer than its time');
+    last = h.work();
+  }
+  assert.deepEqual(h.drawn(), h.all(60), 'in order');
+});
+
+test('what comes while the slices run goes below them, and a notice draws the rest first (#998)', async () => {
+  const h = await piledUp(60);
+  await h.show(true);
+  h.conv.apply({ op: 'append', entry: h.text('n61') });
+  assert.equal(h.drawn().length, 10, 'one more entry does not draw all the others');
+  assert.equal(h.drawn().at(-1), 'n61');
+  h.conv.apply({ op: 'notice', level: 'info', text: 'the notice' });
+  assert.deepEqual(h.drawn(), [...h.all(61), 'the notice']);
+  h.pass(100);
+  assert.deepEqual(h.drawn(), [...h.all(61), 'the notice'], 'and nothing is drawn twice');
+});
+
+test('a result for a call that is still waiting is drawn with the call, once (#998)', async () => {
+  const h = await piledUp(1);
+  const use = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'n2', name: 'Bash', input: {} }] } };
+  h.conv.apply({ op: 'append', entry: use });
+  for (let i = 3; i <= 60; i++) h.conv.apply({ op: 'append', entry: h.text(`n${i}`) });
+  await h.show(true);
+  h.conv.apply({ op: 'append', entry: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'n2', content: 'the output' }] } } });
+  assert.equal(h.drawn().length, 9, 'the result alone draws nothing');
+  for (let i = 0; i < 60; i++) h.pass(1);
+  assert.deepEqual(h.drawn(), h.all(60));
+  assert.deepEqual(h.withResult, ['n2']);
+});
+
+test('a slice leaves the reader where they are: scrolled up before, or by a key just now (#998)', async () => {
+  const h = await piledUp(60);
+  let top = 0;
+  const height = () => 1000 + 100 * h.drawn().length;
+  Object.defineProperty(h.log, 'clientHeight', { configurable: true, get: () => 300 });
+  Object.defineProperty(h.log, 'scrollHeight', { configurable: true, get: height });
+  Object.defineProperty(h.log, 'scrollTop', { configurable: true, get: () => top, set: (v) => { top = Math.max(0, Math.min(v, height() - 300)); } });
+  await h.show(true);
+  h.pass(1);
+  assert.equal(top, height() - 300, 'a reader at the end stays there');
+  h.key({ key: 'Home', ctrlKey: true });   // its scroll event comes with the next frame
+  h.pass(1);
+  assert.equal(top, 0, 'the slice does not take the key back');
+  h.log.dispatchEvent(new h.w.Event('scroll'));
+  for (let i = 0; i < 60; i++) h.pass(1);
+  assert.deepEqual([top, h.drawn()], [0, h.all(60)]);
+  await h.show(false);
+  for (let i = 61; i <= 120; i++) h.conv.apply({ op: 'append', entry: h.text(`n${i}`) });
+  await h.show(true);
+  assert.deepEqual(h.drawn(), h.all(68), 'what comes next for this reader is drawn first');
+});
+
+test('hidden again between two slices, it stops and goes on when shown; a reset throws the rest away (#998)', async () => {
+  const h = await piledUp(60);
+  await h.show(true);
+  await h.show(false);
+  h.pass(100);
+  assert.equal(h.drawn().length, 9, 'nothing is drawn while hidden');
+  h.conv.apply({ op: 'append', entry: h.text('n61') });
+  await h.show(true);
+  assert.equal(h.drawn().at(-1), 'n61');
+  for (let i = 0; i < 60; i++) h.pass(1);
+  assert.deepEqual(h.drawn(), h.all(61));
+  await h.show(false);
+  for (let i = 0; i < 30; i++) h.conv.apply({ op: 'append', entry: h.text('n9') });
+  await h.show(true);
+  h.conv.apply({ op: 'reset', entries: [h.text('n1')] });
+  h.pass(100);
+  assert.deepEqual(h.drawn(), ['n1']);
+});
+
 test('a notice while hidden lands after the entries that arrived before it', async () => {
   const h = setup();
   const conv = h.entry.conversation;
