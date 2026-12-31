@@ -1334,8 +1334,8 @@ set per mode; `promptSuggestionsOff` is this backend's own and stays under its i
 - **With the terminal Claude backend off and claude-native on**, nothing shows project meta, usage or live
   owners. Each is answered once, by the terminal backend, which reads the same files (see the capability
   notes in `src/backends/claude-native/index.js`).
-- **The redraw rate on a streamed turn** is not measured. The stream is about 40 small events a second
-  (measured, and cheap for the pipe); what the view's redraw costs at that rate is still open.
+- **The redraw of a streamed turn** is paced by the view, not by the stream (#1000). The stream is about 40 small
+  events a second (measured, and cheap for the pipe); [spec 11](11-performance.md) has how the view keeps up.
 - **The version floor is the measured version.** Features are not detected from the `system/init`
   capabilities list, which would be the finer check.
 

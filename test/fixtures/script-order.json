@@ -116,6 +116,7 @@
     "file-restore.js",
     "servers-dialog.js",
     "docs-status-text.js",
+    "streamed-entry.js",
     "conversation-view.js",
     "sidebar-groups.js",
     "session-changes-rows.js",

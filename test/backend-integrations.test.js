@@ -268,6 +268,7 @@ const ALLOWED_BINDINGS = {
   'src/renderer/session/issue-preview-dialog.js': [],
   'src/renderer/jsonl/document-card.js': [],
   'src/renderer/jsonl/document-viewer.js': [],
+  'src/renderer/session/streamed-entry.js': [],
   'src/renderer/session/conversation-view.js': [],
   'src/renderer/session/session-sidebar.js': [],
   'src/renderer/views/stats-chart.js': [],

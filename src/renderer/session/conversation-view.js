@@ -30,7 +30,8 @@
 // formatBinding (shell/shortcuts.js — the chords the menu shows), setIcon (lib/icons.js — its icon), composerFilePath and composerPathToken (session/composer-completion.js, #699, #922 —
 // how a pasted or dropped file is named, by the setting `conversationFileInsert`), richPasteSegments / richPasteImageBytes / MAX_RICH_IMAGES (lib/rich-paste.js,
 // #779 — a pasted mail with its pictures), showBranchTreeDialog (session/branch-tree-dialog.js, #646), createFileRestore
-// (session/file-restore.js, #924 — the button on a prompt, its question and the undo), openSessionServers
+// (session/file-restore.js, #924 — the button on a prompt, its question and the undo), createStreamedEntry
+// (session/streamed-entry.js, #1000 — the turn being streamed, read when a view is built), openSessionServers
 // (session/servers-dialog.js, #728),
 // clearTerminalAttentionNotice (terminal/terminal-attention-notice.js, #666), terminalRightClickMode
 // (terminal/terminal-context-menu.js, #690), sessionHealthOptions (app.js, #691 — the handoff threshold
@@ -56,6 +57,12 @@ const CONVERSATION_PIN_BAND_PX = 44;
 // How much of a running tool's live output is shown. The whole output lands in the tool block when the
 // tool finishes; this is only the "it is doing something" view.
 const CONVERSATION_TOOL_TAIL_LINES = 12;
+
+// The pause after a drawing of the turn being streamed (#1000): this many times what the drawing took, within the two
+// bounds. The lower one is how often the main process sends a state (`PARTIAL_INTERVAL_MS` in src/app/agent-rpc.js).
+const CONVERSATION_PARTIAL_PAUSE_FACTOR = 4;
+const CONVERSATION_PARTIAL_MIN_MS = 60;
+const CONVERSATION_PARTIAL_MAX_MS = 400;
 
 function conversationToolName(view, id) {
   const lists = [view.entries, view.partial ? [view.partial] : []];
@@ -436,29 +443,34 @@ function createConversationView(getSession, container) {
   // its real height in a later rendering update, which moves no box the ResizeObserver watches. So a reader at
   // the end is followed once more two frames on, or a tall entry would stay cut off until the next one arrived.
   let followFrame = 0;
+  // Where the view last put a reader who is at the end. The scroll event of that comes in the next frame, and the
+  // content can have grown by then: the finished entry that replaces the streamed one takes its height just before
+  // it. At this place nobody has scrolled away, whatever the distance to the end is (#1000).
+  let endTop = -1;
+  const goToEnd = () => { log.scrollTop = log.scrollHeight; endTop = log.scrollTop; };
   const follow = () => {
     if (!(stuck && shown())) return;
-    log.scrollTop = log.scrollHeight;
+    goToEnd();
     if (followFrame) return;
     const frame = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (f) => setTimeout(f, 16);
     followFrame = frame(() => frame(() => {
       followFrame = 0;
-      if (stuck && shown()) log.scrollTop = log.scrollHeight;
+      if (stuck && shown()) goToEnd();
     }));
   };
   const restore = () => {
     if (!shown()) return;
-    if (stuck) log.scrollTop = log.scrollHeight;
+    if (stuck) goToEnd();
     else if (log.scrollTop !== readerTop) log.scrollTop = readerTop;
   };
   function toEnd() {
     stuck = true;
-    log.scrollTop = log.scrollHeight;
+    goToEnd();
     renderJump();
   }
   log.addEventListener('scroll', () => {
     if (!shown()) return;
-    stuck = atBottom();
+    stuck = atBottom() || (stuck && log.scrollTop === endTop);
     readerTop = log.scrollTop;
     renderJump();
   });
@@ -469,7 +481,7 @@ function createConversationView(getSession, container) {
   }
   // Shown again, by either of the two signals below: what arrived meanwhile is drawn once, and the reader is put
   // back. `follow` after `restore`, because the entries just drawn take their real height a frame later.
-  const reveal = () => { if (drawable()) flushDeferred(); fitInput(); restore(); follow(); renderJump(); tick(); };
+  const reveal = () => { if (drawable()) { flushDeferred(); flushPartial(); } fitInput(); restore(); follow(); renderJump(); tick(); };
   // …and shown again without changing size (#723): a hidden container keeps its box now, so the observer above
   // does not fire on a tab switch. The `.visible` class is what both display modes set on show — panes, and
   // grid in its single view and on its cards.
@@ -550,6 +562,9 @@ function createConversationView(getSession, container) {
     subagentIdFor, openSubagent: (subagentId, toolUseId) => openAgent(subagentId, toolUseId),
   };
 
+  // The turn being streamed: only its end is drawn again (#1000).
+  const streamed = createStreamedEntry(partialEl, drawContext);
+
   // Files back to before a prompt (#924): main stamps the prompts that can be gone back to.
   const fileRestore = typeof createFileRestore !== 'function' ? null : createFileRestore({
     session: getSession,
@@ -591,6 +606,7 @@ function createConversationView(getSession, container) {
   // search stops at any prompt, the folded maintenance prompt included, which stays folded) lose the mark and are drawn
   // again in place.
   function unfoldMaintenanceReplies() {
+    streamed.forget();
     if (drawable()) flushDeferred();
     for (let i = view.entries.length - 1; i >= 0; i--) {
       const entry = view.entries[i];
@@ -801,6 +817,7 @@ function createConversationView(getSession, container) {
     conversationNoteResults(view.results, entry);
     const hidden = !drawable();
     if (!hidden) flushDeferred();
+    flushPartial();
     const resultIds = conversationResultIds(entry);
     if (resultIds) {
       view.elements[index] = null;
@@ -927,6 +944,7 @@ function createConversationView(getSession, container) {
   function reset(entries) {
     // A breadcrumb for a renderer stall report (shell/stall-report.js): a whole conversation is drawn here.
     window.noteRendererWork?.(`conversation-reset:${Array.isArray(entries) ? entries.length : 0}`);
+    flushPartial();
     for (const el of view.elements) if (el) el.remove();
     // A message still waiting to be played back belongs to the conversation just replaced (#694).
     for (const p of view.pendingSends.slice()) dropPendingSend(p);
@@ -952,13 +970,39 @@ function createConversationView(getSession, container) {
     // A streamed turn sends its whole text again with every delta; a hidden view draws the last one on show.
     if (!drawable()) { partialDeferred = true; return; }
     partialDeferred = false;
-    partialEl.replaceChildren();
-    if (!view.partial) return;
-    const el = renderJsonlEntry(view.partial, new Map(), drawContext);
-    if (el) {
-      el.classList.add('conversation-streaming');
-      partialEl.appendChild(el);
-    }
+    // A drawing out of the timer has no op beside it that a renderer stall report could name.
+    window.noteRendererWork?.('conversation-partial');
+    streamed.draw(view.partial);
+  }
+
+  // The view sets the pace of a streamed turn (#1000). The main process sends every state, and drawing each one queued
+  // them up as soon as a drawing took longer than the gap between two. So a state that arrives during the pause after a
+  // drawing only replaces the one that waits, and the pause grows with what the drawing took, the layout `follow` or
+  // `renderJump` forces included. A timer, not an animation frame: a covered window gets no frames.
+  let partialTimer = null;     // the pause after a drawing, while it runs
+  let partialWaiting = false;  // a newer state arrived during it
+  function drawPartial() {
+    clearTimeout(partialTimer);
+    partialTimer = null;
+    partialWaiting = false;
+    const start = performance.now();
+    renderPartial();
+    follow();
+    renderJump();
+    if (!view.partial || !drawable()) return;
+    const pause = Math.min(CONVERSATION_PARTIAL_MAX_MS, Math.max(CONVERSATION_PARTIAL_MIN_MS, CONVERSATION_PARTIAL_PAUSE_FACTOR * (performance.now() - start)));
+    partialTimer = setTimeout(() => { partialTimer = null; flushPartial(); }, pause);
+  }
+  function takePartial(entry) {
+    view.partial = entry;
+    // The end of the turn does not wait: its finished entry follows, and the text would be on screen twice.
+    if (entry && partialTimer) partialWaiting = true;
+    else drawPartial();
+  }
+  // Before anything that must not meet an outdated drawing. A shell line and a notice do not need it: a chatty shell
+  // line beside a reply would undo the pause with every chunk.
+  function flushPartial() {
+    if (partialWaiting) drawPartial();
   }
 
   function renderActivity() {
@@ -3341,7 +3385,7 @@ function createConversationView(getSession, container) {
         appendEntry(op.entry);
         break;
       case 'unfold': unfoldMaintenanceReplies(); break;
-      case 'partial': view.partial = op.entry || null; renderPartial(); break;
+      case 'partial': takePartial(op.entry || null); return; // follows the end itself, when it draws
       case 'tool': {
         // When it started is kept across its updates, for the elapsed time on its row (#691).
         const prev = view.tools.get(op.id);
@@ -3665,6 +3709,7 @@ function createConversationView(getSession, container) {
       disposed = true;
       disarmStop();
       clearTimeout(stopSlotTimer);
+      clearTimeout(partialTimer);
       reportDraft(false);
       document.removeEventListener('visibilitychange', onWindowVisibility);
       document.removeEventListener('idle-pause-changed', onIdlePauseChanged);

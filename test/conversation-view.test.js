@@ -16,6 +16,7 @@ const SHELL_STATUS_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'rend
 const APPROVAL_CARD_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'approval-card.js'), 'utf8');
 
 const DOCS_TEXT_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'lib', 'docs-status-text.js'), 'utf8');
+const STREAMED_ENTRY_SRC = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'session', 'streamed-entry.js'), 'utf8');
 
 // How a file is named in the text (#699) — the completion's own helper, taken on its own so the list the
 // completion opens stays out of these tests.
@@ -96,6 +97,7 @@ function setup({ attachAnswer, imageInput, rightClick, clipboard = '', diskPaths
   ctx.MAX_RICH_IMAGES = richPaste.MAX_RICH_IMAGES;
   vm.runInContext(SHELL_STATUS_SRC, ctx);
   vm.runInContext(APPROVAL_CARD_SRC, ctx);
+  vm.runInContext(STREAMED_ENTRY_SRC, ctx);
   vm.runInContext(SRC, ctx);
   const entry = vm.runInContext("createConversationEntry({ sessionId: 's1', projectPath: '/p' })", ctx);
   // On screen, as `showSession` leaves the view it shows: `.visible` is what the view asks (#723). A test of a
@@ -453,6 +455,169 @@ test('a notice while hidden lands after the entries that arrived before it', asy
   assert.match(order[0], /before/);
   assert.equal(order[1], 'the notice');
   assert.match(order[2], /after/);
+});
+
+// #1000: the view sets the pace of a streamed turn. A drawing takes `cost` ms here, on a clock the test moves.
+function paced({ cost = 10 } = {}) {
+  const h = fakeClock(setup());
+  const conv = h.entry.conversation;
+  const log = h.entry.element.querySelector('.conversation-log');
+  const slot = log.querySelector('.conversation-partial');
+  let height = 1000;
+  let scrollTop = 0;
+  Object.defineProperty(log, 'clientHeight', { configurable: true, get: () => 300 });
+  Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => height });
+  Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => scrollTop, set: (v) => { scrollTop = v; } });
+  let clock = 0;
+  h.w.performance.now = () => clock;
+  h.draws = [];
+  h.cost = cost;
+  const real = h.ctx.renderJsonlEntry;
+  h.ctx.renderJsonlEntry = (e, ...rest) => { clock += h.cost; h.draws.push(e.message.content[0].text); return real(e, ...rest); };
+  const entry = (t) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: t }] } });
+  return Object.assign(h, {
+    conv, log, slot, entry,
+    partial: (t) => conv.apply({ op: 'partial', entry: t == null ? null : entry(t) }),
+    append: (t) => conv.apply({ op: 'append', entry: entry(t) }),
+    grow: (px) => { height = px; },
+    at: () => scrollTop,
+    scrollTo: (px) => { scrollTop = px; log.dispatchEvent(new h.w.Event('scroll')); },
+  });
+}
+
+test('a streamed turn: its end does not count as the reader scrolling away (#1000)', () => {
+  const h = paced();
+  // As a browser does it: a place beyond the end is moved to the end, and the scroll event comes in the next frame.
+  let top = 0;
+  let height = 1000;
+  Object.defineProperty(h.log, 'scrollHeight', { configurable: true, get: () => height });
+  Object.defineProperty(h.log, 'scrollTop', { configurable: true, get: () => top, set: (v) => { top = Math.max(0, Math.min(v, height - 300)); } });
+  const scrolled = () => h.log.dispatchEvent(new h.w.Event('scroll'));
+  h.partial('a long reply');
+  scrolled();
+  assert.equal(top, 700);
+  height = 300;            // the streamed text is gone, the finished entry has no height yet
+  h.partial(null);
+  h.append('a long reply');
+  assert.equal(top, 0);
+  height = 1100;           // it takes its height in the frame that also delivers the event
+  scrolled();
+  h.append('the next one');
+  assert.equal(top, 800, 'still followed');
+  top = 200;               // and a reader who does scroll away is left there
+  scrolled();
+  h.append('one more');
+  assert.equal(top, 200);
+});
+
+test('a streamed turn: the first state is drawn at once, then only the newest after a pause (#1000)', () => {
+  const h = paced();
+  h.partial('a');
+  assert.deepEqual(h.draws, ['a']);
+  for (const t of ['ab', 'abc', 'abcd']) h.partial(t);
+  assert.deepEqual(h.draws, ['a'], 'what arrives during the pause waits');
+  h.pass(59);
+  assert.deepEqual(h.draws, ['a'], 'a quick drawing still pauses for 60 ms');
+  h.pass(1);
+  assert.deepEqual(h.draws, ['a', 'abcd'], 'and only the newest one is drawn');
+  h.pass(1000);
+  assert.deepEqual(h.draws, ['a', 'abcd'], 'nothing new, nothing drawn');
+  h.partial('abcde');
+  assert.deepEqual(h.draws.at(-1), 'abcde', 'after the pause the next one is drawn at once again');
+});
+
+test('a streamed turn: the pause grows with what the drawing took, up to 400 ms (#1000)', () => {
+  for (const [cost, pause] of [[50, 200], [1000, 400]]) {
+    const h = paced({ cost });
+    h.partial('a');
+    h.partial('b');
+    h.pass(pause - 1);
+    assert.deepEqual(h.draws, ['a'], `${cost} ms`);
+    h.pass(1);
+    assert.deepEqual(h.draws, ['a', 'b'], `${cost} ms`);
+  }
+});
+
+test('a streamed turn: its end, an entry and a reset do not wait, and nothing is drawn afterwards (#1000)', () => {
+  let h = paced();
+  h.partial('a');
+  h.partial('ab');
+  h.partial(null);
+  assert.equal(h.slot.childElementCount, 0, 'gone at once');
+  h.append('abc');
+  h.pass(5000);
+  assert.deepEqual(h.draws, ['a', 'abc'], 'the waiting state is dropped');
+  assert.equal(h.slot.childElementCount, 0);
+
+  h = paced();
+  h.partial('finished and running');
+  h.partial('running');
+  h.append('finished');
+  assert.match(h.slot.textContent, /"running"/, 'the entry does not meet the state that still held its text');
+  h.pass(5000);
+  assert.deepEqual(h.draws, ['finished and running', 'running', 'finished']);
+
+  h = paced();
+  h.partial('a');
+  h.partial('ab');
+  h.conv.apply({ op: 'reset', entries: [h.entry('kept')] });
+  assert.deepEqual(h.draws, ['a', 'ab', 'kept']);
+  h.pass(5000);
+  assert.deepEqual(h.draws, ['a', 'ab', 'kept']);
+});
+
+test('a streamed turn: a chatty shell line beside it does not undo the pause (#1000)', () => {
+  const h = paced();
+  h.partial('a');
+  h.partial('ab');
+  h.ctx.renderJsonlEntry = ((draw) => (e, ...rest) => (e._localCmd ? h.w.document.createElement('div') : draw(e, ...rest)))(h.ctx.renderJsonlEntry);
+  h.conv.apply({ op: 'localCommand', id: 'c1', command: 'ls', output: 'x', status: 'running' });
+  h.conv.apply({ op: 'localCommand', id: 'c1', output: 'xy', status: 'running' });
+  assert.deepEqual(h.draws, ['a']);
+  h.pass(60);
+  assert.deepEqual(h.draws, ['a', 'ab']);
+  // Ended, or its elapsed timer keeps the test file running.
+  h.conv.apply({ op: 'localCommand', id: 'c1', output: 'xy', status: 'done' });
+});
+
+test('a streamed turn: a delayed drawing keeps a reader at the end there and leaves one who scrolled up alone (#1000)', () => {
+  const h = paced();
+  h.partial('a');
+  assert.equal(h.at(), 1000);
+  h.partial('ab');
+  h.grow(1500);
+  h.pass(60);
+  assert.equal(h.at(), 1500, 'followed after the delayed drawing');
+  h.scrollTo(200);
+  h.partial('abc');
+  h.partial('abcd');
+  h.grow(2000);
+  h.pass(60);
+  assert.equal(h.draws.at(-1), 'abcd');
+  assert.equal(h.at(), 200);
+});
+
+test('a streamed turn: hidden during the pause it draws nothing, shown again it has the newest state, disposed none (#1000)', async () => {
+  const h = paced();
+  h.partial('a');
+  h.partial('ab');
+  const { classList } = h.log.closest('.conversation-container');
+  classList.remove('visible');
+  h.pass(60);
+  h.partial('abc');
+  assert.deepEqual(h.draws, ['a'], 'nothing while hidden');
+  classList.add('visible');
+  h.conv.reveal();
+  assert.deepEqual(h.draws, ['a', 'abc']);
+  // Shown again before the pause is over: the state that waited is there at once.
+  h.partial('abcd');
+  h.partial('abcde');
+  h.conv.reveal();
+  assert.deepEqual(h.draws.at(-1), 'abcde');
+  h.partial('abcdef');
+  h.conv.dispose();
+  h.pass(5000);
+  assert.deepEqual(h.draws.at(-1), 'abcde', 'a disposed view draws nothing any more');
 });
 
 // A covered or minimised window: `.visible` stays, `document.hidden` turns true. The view reads no layout and

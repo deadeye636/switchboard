@@ -110,7 +110,7 @@ Entries have the shape the Message History viewer already draws, produced by Pi'
 (`src/backends/pi/transcript-view.js`), so a live session and its history look the same. The one addition
 is a partial: `message_update` carries a delta and no snapshot, so the turn being streamed is assembled
 by `contentIndex`. It is sent at most every 60 ms, and anything else that happens flushes it first, so
-nothing is reordered.
+nothing is reordered. How often it is drawn is the view's decision ([spec 11](11-performance.md), #1000).
 
 ### State and identity
 
@@ -378,7 +378,8 @@ backend declares `transport` to `createConversationEntry`. That entry carries `t
 site that assumed an xterm checks for one: fit, repaint, WebGL, font (the family only — the size scales the
 conversation through `--conversation-scale` since #720), theme, focus, the grid's
 scrollback, the exit banner, the launch-error writes (`writeEntryError`). The view draws entries with
-`renderJsonlEntry` and `buildToolResultMap`, and redraws a tool call when its result arrives.
+`renderJsonlEntry` and `buildToolResultMap`, and redraws a tool call when its result arrives. The turn being streamed is
+drawn by `session/streamed-entry.js`, which builds only its end again ([spec 11](11-performance.md), #1000).
 
 `backends-list` carries `transport` to the renderer. `pageKeyTarget`, `newlineKeySequence` and
 `altScreenWheel` are deliberately absent on this backend, because they are answers for an xterm it never mounts, and the

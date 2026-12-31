@@ -314,6 +314,7 @@ conversation open leaves it out, and one that shows something else leaves out th
 The breadcrumbs are `window.noteRendererWork(label)`: the view switch (`showSession`), the panes view's render
 (`panes-render:in-place` or `panes-render:rebuild`, below), the draw of a whole
 conversation (`reset`, with its entry count), a conversation op as it arrives (`conversation-op:<op>`), a
+drawing of the turn being streamed (`conversation-partial`), a
 sidebar render (`sidebar-render`) and a terminal write (`terminal-write`). A report names those that started
 inside the task or up to 50 ms before it, because xterm parses a write in a task of its own right after the
 call. A report naming none came from somewhere not yet instrumented. `(hidden)` after the window says the
@@ -327,6 +328,28 @@ every pane already holds what it should, and then only updates classes, strips a
 (`panes-render:in-place`). The same switch now blocks for less than 50 ms with one to six conversations open and for
 56 ms at most with ten; 2 to 4 ms of it are script. `panes-render:rebuild` in a stall line means something was really moved: a session
 mounted, a split, a resize, a review. [Spec 16](16-panes-mode.md) §5 has the criterion.
+
+**The conversation view sets the pace of a streamed turn (#1000).** The main process sends the turn's newest
+state every 60 ms, and the view used to draw every one of them, so they queued up as soon as a drawing took
+longer than that: the window was busy with nothing else, and the text on screen fell behind. Now a state that
+arrives during the pause after a drawing only replaces the one waiting, so the view is never more than one
+drawing behind. The pause is four times what the last drawing took, the forced layout included, and at least 60 and
+at most 400 ms (`drawPartial` in `src/renderer/session/conversation-view.js`). The end of the turn, an entry
+and a reset do not wait. The main process cannot set this pace, because it does not know how long a drawing takes.
+
+**And only the end of that turn is drawn again** (`src/renderer/session/streamed-entry.js`). A finished Markdown
+block keeps its DOM nodes, so a selection in it, the sideways scroll of a code block and an opened thinking block
+survive the next state. The last two blocks stay open, and what is settled ends at a blank line, because text added at
+the end can still change a block before the last one. The text is read from the start again when it does not go
+on from the last one, when it holds a link definition (any block may refer to it), and when it holds raw HTML, which
+can swallow what follows it and is drawn as one piece with the rest. A tag that is still being typed counts as raw
+HTML until its `>` arrives. The result has to be the DOM `renderJsonlEntry` builds for the
+same text; `test/streamed-entry.test.js` compares the two at every growth step. One long list, table or code block is one
+block and is drawn again whole while it grows. The output of a `!` line has a path of its own and is not part of this.
+
+Measured with 2000 entries above the reply and a new state every 60 ms, two rounds each: 19 to 33 % of the main thread at
+10, 20 and 40 KB, and the last state on screen after 32 to 99 ms. Before, 67 to 98 % at 10 KB and 100 % at 40 KB, where
+the last state came 9 s late.
 
 ## A spawned CLI's first frame is a performance surface this app can break (#560, #567)
 

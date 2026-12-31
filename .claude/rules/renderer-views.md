@@ -11,6 +11,7 @@ paths:
   - "src/renderer/bookmarks/bookmarks-view.js"
   - "src/renderer/shell/away-overview-view.js"
   - "src/renderer/session/conversation-view.js"
+  - "src/renderer/session/streamed-entry.js"
   - "src/renderer/style.css"
 ---
 
@@ -108,6 +109,14 @@ for the keyboard. Spec 46 has the rest.
   widen it to another kind without asking.
 
 Spec 33 has the rest.
+
+## A streamed turn is drawn by a second path that must give the same DOM (#1000)
+
+`session/streamed-entry.js` draws the turn being streamed: finished Markdown blocks keep their nodes, only the end is built
+again. A change to how `renderJsonlEntry` draws a text or a content block (`jsonl/jsonl-viewer.js`), or a new option for
+`marked` or DOMPurify there, has to hold in it too; `test/streamed-entry.test.js` compares both at every growth step, so
+a new kind of text goes into its list. What decides that a block is settled is argued in the file. When and how often it is drawn is `drawPartial` in `session/conversation-view.js`
+(spec 11).
 
 ## A transcript image path loads a LOCAL file or nothing (#77)
 
