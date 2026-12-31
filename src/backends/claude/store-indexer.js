@@ -16,7 +16,7 @@
 const path = require('path');
 const fs = require('fs');
 const { Worker } = require('worker_threads');
-const { getFolderIndexMtimeMs, getFolderIndexState } = require('../../index/folder-index-state');
+const { getFolderIndexState } = require('../../index/folder-index-state');
 const { deriveProjectPath } = require('../../session/derive-project-path');
 // #199 step 5.2a (F1/F2): the PURE Claude parse-loops + their shared incremental memo live in the
 // Electron-free leaf folder-parse.js. store-indexer re-imports them so there is ONE implementation the
@@ -364,7 +364,11 @@ function* claudeFileSteps(session, { skip } = {}) {
 //   { deletedId }                                   — the file vanished; its row was deleted on main. Main
 //                                                     notes the id for the delete-epoch guard.
 //   { filePath, folder, projectPath, parentSessionId } — post this to the worker to parse + apply.
-function refreshFilePrepare(folder, relFilename) {
+//
+// `walk` is an empty object the caller makes per folder and flush and drops with it (#997): the walk of the folder is made at most once
+// for all the files of a flush, and only when one of them needs it. An older walk claims less than a new one, so at worst a sweep looks at
+// the folder once too often. Whether the folder MAY be stamped is asked for every file: the one before may have handed it over.
+function refreshFilePrepare(folder, relFilename, walk = {}) {
   if (!claudeEnabled()) return null;
   const folderPath = path.join(PROJECTS_DIR, folder);
   const rel = relFilename.split(/[\\/]/).filter(Boolean);
@@ -381,10 +385,10 @@ function refreshFilePrepare(folder, relFilename) {
     // open it again, and the sighting map is in memory only: a session that starts in a removed project while
     // the app runs and is only stamped here would never reach the #575 bring-back, not even after a restart.
     // The START comes from the transcript's head, never from the recency; a head that cannot say gives null.
-    const sighting = noteRemovedSighting(projectPath, filePath, folderPath);
+    const sighting = noteRemovedSighting(projectPath, filePath, folderPath, walk);
     // No start found in an existing transcript: leave the stamp alone, so the next cold start reads the
     // folder's heads again instead of trusting a stamp that hides this session (L3).
-    if (sighting.stamp) stampFolderUnlessHandedOver(folder, projectPath, folderPath);
+    if (sighting.stamp) stampFolderUnlessHandedOver(folder, projectPath, folderPath, walk);
     // `sighted` asks the caller for the registry sync: it is what acts on a sighting (see postFile).
     return sighting.isNew ? { sighted: true } : null;
   }
@@ -404,12 +408,12 @@ function refreshFilePrepare(folder, relFilename) {
     }
     if (ownedElsewhere(sessionId)) sessionId = null;
     if (sessionId) applyIndexResults({ deleteIds: [sessionId] });
-    stampFolderUnlessHandedOver(folder, projectPath, folderPath);
+    stampFolderUnlessHandedOver(folder, projectPath, folderPath, walk);
     return { deletedId: sessionId || null };
   }
   // Stamp the folder as indexed-as-of-now up front so the reconcile sweep doesn't jump in with a full
   // refresh while the off-thread read is pending — exactly as refreshFile does inline.
-  stampFolderUnlessHandedOver(folder, projectPath, folderPath);
+  stampFolderUnlessHandedOver(folder, projectPath, folderPath, walk);
   return { filePath, folder, projectPath, parentSessionId };
 }
 
@@ -422,12 +426,12 @@ function refreshFilePrepare(folder, relFilename) {
 // has nothing to report, but a transcript that exists and whose head names no timestamp yet (a brand-new
 // session) must NOT be stamped over, or the next cold start would trust the stamp and that session could
 // never bring the project back (L3). `isNew`: a start later than any reported this run.
-function noteRemovedSighting(projectPath, filePath, folderPath) {
+function noteRemovedSighting(projectPath, filePath, folderPath, walk) {
   let exists = false;
   try { exists = fs.statSync(filePath).isFile(); } catch { /* gone: the delete branch is the next one */ }
   if (!exists) return { stamp: true, isNew: false };
   const startedAt = sessionStartedAt(filePath);
-  const newestMs = getFolderIndexMtimeMs(folderPath);
+  const newestMs = folderStateOnce(walk, folderPath).mtimeMs;
   const prev = getStoreProjectPaths().get(projectPath) || null;
   noteStoreProject(projectPath, newestMs ? new Date(newestMs).toISOString() : null, startedAt);
   return {
@@ -485,10 +489,11 @@ function endApplying(folder, state) {
   const left = applying.get(folder) - 1;
   if (left > 0) applying.set(folder, left); else applying.delete(folder);
 }
-function stampFolderUnlessHandedOver(folder, projectPath, folderPath) {
+const folderStateOnce = (walk, folderPath) => (walk.state ||= getFolderIndexState(folderPath));
+function stampFolderUnlessHandedOver(folder, projectPath, folderPath, walk) {
   if (handedOver.has(folder) || applying.has(folder)) return;
-  const now = getFolderIndexState(folderPath);
-  setFolderMeta(folder, projectPath, now.mtimeMs, now.size);
+  const state = folderStateOnce(walk, folderPath);
+  setFolderMeta(folder, projectPath, state.mtimeMs, state.size);
 }
 // A copy at post time: the reconcile worker examines every folder it is sent, the ones that tripped (a reply)
 // and the ones whose gate proved them current (no reply), so the whole posted set is released on apply.

@@ -29,6 +29,7 @@ function maxJsonlMtime(dir, acc) {
         const stat = fs.statSync(full);
         if (stat.mtimeMs > acc.max) acc.max = stat.mtimeMs;
         acc.size += stat.size;
+        acc.transcripts++;
       } catch { acc.complete = false; }
     } else if (entry.isDirectory()) {
       maxJsonlMtime(full, acc);
@@ -36,16 +37,16 @@ function maxJsonlMtime(dir, acc) {
   }
 }
 
-// { mtimeMs, size, complete }: the folder's index mtime, the total size of its transcripts, and whether every directory and transcript under it could
-// be read. `complete: false` means the number may be too low (a failed stat on a nested `.jsonl`, an
+// { mtimeMs, size, complete, transcripts }: the folder's index mtime, the total size of its transcripts, whether every directory and transcript
+// under it could be read, and how many transcripts were (for the log). `complete: false` means the number may be too low (a failed stat on a nested `.jsonl`, an
 // unreadable subdirectory, or the folder itself gone): do not call the folder "current" on it. The size is null then:
 // what is missing in it would look like a change.
 function getFolderIndexState(folderPath) {
-  const acc = { max: 0, size: 0, complete: true };
+  const acc = { max: 0, size: 0, complete: true, transcripts: 0 };
   try {
     acc.max = fs.statSync(folderPath).mtimeMs;
   } catch {
-    return { mtimeMs: 0, size: null, complete: false };
+    return { mtimeMs: 0, size: null, complete: false, transcripts: 0 };
   }
 
   // Session files are appended in place, which updates the file mtime but often leaves the
@@ -53,7 +54,7 @@ function getFolderIndexState(folderPath) {
   // the subagent transcripts nested below the folder (#199 step 2).
   maxJsonlMtime(folderPath, acc);
 
-  return { mtimeMs: acc.max, size: acc.complete ? acc.size : null, complete: acc.complete };
+  return { mtimeMs: acc.max, size: acc.complete ? acc.size : null, complete: acc.complete, transcripts: acc.transcripts };
 }
 
 /**

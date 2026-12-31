@@ -85,7 +85,8 @@ function setSlowWorkLog(log, slowMs) {
 /**
  * Record that `label` is about to run on this thread. Cheap enough for every IPC call. Returns `done()`,
  * which measures the span since this call and logs it at info when it reached `slowMs`; calling it is
- * optional, and it logs nothing until `startLoopLagMonitor` has been handed a logger.
+ * optional, and it logs nothing until `startLoopLagMonitor` has been handed a logger. `done(detail)` adds how much
+ * work it was, in numbers: never a path or a name.
  */
 function noteWork(label) {
   const at = performance.now();
@@ -95,9 +96,9 @@ function noteWork(label) {
   if (last && last.label === label) last.at = at;
   else _notes.push({ label, at });
   if (_notes.length > NOTE_RING_SIZE) _notes.shift();
-  return () => {
+  return (detail) => {
     const ms = performance.now() - at;
-    if (slowWork.log && ms >= slowWork.slowMs) slowWork.log.info(`[slow-work] ${label} held the main thread ${Math.round(ms)}ms`);
+    if (slowWork.log && ms >= slowWork.slowMs) slowWork.log.info(`[slow-work] ${label} held the main thread ${Math.round(ms)}ms${detail ? ` (${detail})` : ''}`);
     return ms;
   };
 }

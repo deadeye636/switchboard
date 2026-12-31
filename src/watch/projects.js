@@ -72,8 +72,9 @@ function startProjectsWatcher() {
       transitions();
       // Each changed transcript is parsed off-thread (postFile does the DB pre-work on main).
       const prepare = noteWork('index:file-prepare');
-      for (const rel of relSet) ctx.indexWorker.postFile(folder, rel);
-      prepare();
+      const walk = {};   // what one walk of this folder found, for all its files and for this flush only (#997)
+      for (const rel of relSet) ctx.indexWorker.postFile(folder, rel, { walk });
+      prepare(`files: ${relSet.size}, transcripts walked: ${walk.state ? walk.state.transcripts : 0}`);
     }
 
     // Folder-level events (top-level add/remove) → full folder refresh. A reconcile covers both the

@@ -375,11 +375,11 @@ function doPostReconcile({ force = false, gate = false, backendIds = null } = {}
 // the removed short-circuit, the vanished-file delete, the up-front folder stamp — runs on main via
 // storeIndexer.refreshFilePrepare; then the parse is posted. F2: parseClaudeFile runs in the worker; the
 // #60 rename straddle + sink run on the reply. Returns a Promise that resolves once applied (or immediately
-// when the event was fully handled by the pre-work — nothing to parse).
-function postFile(folder, relFilename, { immediate = false } = {}) {
+// when the event was fully handled by the pre-work — nothing to parse). `walk`: see refreshFilePrepare.
+function postFile(folder, relFilename, { immediate = false, walk } = {}) {
   if (isAppQuitting()) return Promise.resolve();
   let prep;
-  try { prep = storeIndexer.refreshFilePrepare(folder, relFilename); } catch (err) {
+  try { prep = storeIndexer.refreshFilePrepare(folder, relFilename, walk); } catch (err) {
     // The database refused it (#951). Nothing else tells of this change, and a neighbour's append would stamp the folder over it.
     log.warn(`[index-worker] a changed file could not be prepared: ${err?.code || err?.message || err}`);
     storeIndexer.lookAgain(folder);

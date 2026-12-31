@@ -107,11 +107,14 @@ longer prints — see "Observability" below for what does.
   in-flight + one trailing sweep), a re-check of `isRemovedProject` fresh at apply, and a debounced file-lane
   `projects-changed` push. **DB writes stay on main** (single writer, no `SQLITE_BUSY`); crash → respawn with
   an empty memo (self-healing, full == incremental per #194/#200); quit → terminate-then-close.
-  - **Measured, live install:** the `gate=214 ms`/tick stat walk left the main thread entirely — main now
+  - **Measured, live install:** the sweep's `gate=214 ms`/tick stat walk left the main thread — for a sweep main now
     only posts (`[index-worker] post reconcile … clone~33f/741rows postMs=0`), the compact staleness snapshot
     clones in **~0–1 ms** (fable's "measure the clone" corrective: it is not relocated, it is gone), and
     `get-projects` stays ~50–64 ms. Verified on-screen: session counts identical, xterm input responsive.
     `await window.api.indexWorkerStatus()` → `{alive, pending}` confirms the worker is live.
+  - **The file lane kept the same walk on main (#997).** `refreshFilePrepare` stamps the folder of every changed transcript, and each
+    stamp walked the whole folder: 73 ms for one changed file and 425 to 542 ms for eight, in a folder of 1750 transcripts. The files
+    of one watcher flush share one walk now (`walk`, made in `src/watch/projects.js` and dropped with the flush).
   - **Cleanup:** once validated, the `SWITCHBOARD_INDEX_WORKER` flag and the runtime-dead inline parse
     (`reconcileCacheFromFilesystem`, `refreshFile`, `refreshAllBackendSessions`, the inline `queueIndexSweep`
     body) were removed — one path, no toggle; git history (`6605aef`, pre-worker) is the fallback.
@@ -127,7 +130,7 @@ longer prints — see "Observability" below for what does.
 ### Known gaps / follow-ups
 
 - **RESOLVED by step 5** — the reconcile + parse + the recursive `getFolderIndexMtimeMs` gate walk
-  (`gate=214 ms`/tick) no longer run on the main thread; they run in the persistent index worker. The
+  (`gate=214 ms`/tick) no longer run on the main thread; they run in the persistent index worker (the file lane's own walk: #997, above). The
   `[perf] reconcile … gate=` line is gone from main (main logs `[index-worker] post … postMs~0` instead).
 - **RESOLVED by [#208]** — the Axis-B store watcher no longer parses on main. `startBackendWatchers`'
   per-store-change flush now posts `indexWorker.postReconcile()` (the worker scans the whole ready+enabled
@@ -286,6 +289,9 @@ by name at info:
 ```
 [slow-work] ipc:get-projects held the main thread 850ms
 ```
+
+`done(detail)` adds how much work it was, in numbers only: `index:file-prepare` says how many changed files the flush had and how many
+transcripts it walked for them (#997).
 
 Every IPC handler is measured this way (`noteIpcCalls`), and so is the application of an index-worker reply.
 For an async handler only the part before its first `await` is measured, because that is the part that
