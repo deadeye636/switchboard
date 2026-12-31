@@ -239,8 +239,11 @@ function beginProjectGlide(newSidebar) {
       if (!tops.has(el.id) || typeof el.animate !== 'function') continue;
       const dy = tops.get(el.id) - el.getBoundingClientRect().top;
       if (Math.abs(dy) < 1) continue;
-      el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
+      const glide = el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }],
         { duration: PROJECT_GLIDE_MS, easing: 'ease-out' });
+      // Drops the glint of its working rows for as long as it moves (style.css, `title-glint`).
+      el.classList.add('gliding');
+      if (glide) glide.onfinish = () => el.classList.remove('gliding');
     }
   };
 }

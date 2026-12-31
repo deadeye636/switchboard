@@ -66,7 +66,7 @@ header still carries the new-session, hide and delete buttons.
 is replaced as a whole on each answer and returns at once when `#stats-content` is not shown. Do not route it through
 the session sidebar's render path (spec 48).
 
-## Motion is paid for BY THE FRAME, wherever it is, and by PLACE is the only lever (#519)
+## Motion is paid for BY THE FRAME, wherever it is (#519, #999)
 
 An animation that Blink cannot accelerate recalculates style on the main thread every frame for as long
 as it runs — and it runs whether or not anybody can see it. Measured on a live instance, across the
@@ -74,32 +74,43 @@ pipeline rather than style alone: about 1.9 s of rendering work per 20 s with th
 shimmer and icon blink going, against ~0.3 s with them off. Paint was the biggest line of it and never
 showed up in a style-only reading.
 
-Four things were measured before the rule below was settled on, and each killed an obvious fix:
+What was measured, and which obvious fix each result killed:
 
 - **The spinner IS composited.** `LayerTree.compositingReasons` answers `ActiveTransformAnimation`, the
-  pi icon answers `ActiveOpacityAnimation`. Choosing a different property fixes nothing, and the first
-  attempt paused the one animation that was already free while leaving the two that were not.
+  pi icon answers `ActiveOpacityAnimation`. The first attempt paused the one animation that was already
+  free while leaving the two that were not.
 - **A composited animation still recalculates style per frame** — by design: Blink ticks a main-thread
   copy so the element's computed style stays in step with the compositor.
+- **The property decides what a frame costs** (#999). A painted animation makes the
+  browser check the visibility of every entry in each frame: the title glint as a `background-position` and
+  the tab halo as a `box-shadow` took 31 to 35 % of a core each with 2000 entries on screen. By `transform`
+  and `opacity` they take 3 to 4 % and 1.5 to 2.5 %. A pseudo-element updates the main thread about four times as
+  often as a real element. `test/endless-animations.test.js` holds the property.
 - **One running animation costs what five cost** (69.9 recalculations a second against 72-77 for five,
   0.8 with none). So reducing the NUMBER of animated indicators saves nothing; the static-dot and
   animate-only-the-focused-row options were both weighed against a benefit that does not exist.
 - **Selector complexity is not it either.** The row's dot, reached through five compound selectors and
   three negations, cost 135 µs per element; a probe `div` with one class nothing else targets cost 142.
 
-So the rule is **pause by PLACE, never by property**: everything inside a row nobody can see stops.
-`.session-item.offscreen > .session-row *` and `body.window-hidden #sidebar-content *` /
-`.sidebar-tab *` in style.css, `animation-play-state: paused` so a row scrolled back resumes mid-spin.
+So there are two rules. **What runs endlessly moves by `transform` and `opacity`.** And **pause by PLACE, never by
+property**: everything inside a row nobody can see stops.
+`.session-item.offscreen > .session-row *` and `body.window-hidden` over `#sidebar-content`, `.sidebar-tab` and
+`.session-tab` in style.css, `animation-play-state: paused` so a row scrolled back resumes mid-spin. With
+`*::before` and `*::after` beside each `*`, and `!important`: an `animation` shorthand in a more specific rule sets
+the play state back to running (#999).
 A new decorative animation inside a session row is covered on the day it is written; do not "tidy" that
 into a list of the animations that exist today.
 
-Three parts that look redundant and are not:
+Four parts that look redundant and are not:
 
 - **`visibilitychange`, not focus.** A window can sit unfocused in plain view, and a spinner frozen
   there reads as a session that stopped working.
 - **`preserveSidebarState` carries `.offscreen` across a render.** The observer re-delivers after
   morphdom, but a frame or two later — long enough for every paused animation in the sidebar to start up
   again, twice per render.
+- **The strip of the title glint blends with `darken`**, so it needs the row's ground behind it. A row drawn at half
+  strength (archived, dragged, a missing project, a soft lineage link) or in a project that glides is a group of its
+  own and gets no strip.
 - **`> .session-row`**, like every state rule in that file: a row CONTAINS other rows, each observed on
   its own, and a nested row still on screen must not be paused by the head it sits under.
   `test/sidebar-nested-row-scoping.test.js` catches the descendant form.

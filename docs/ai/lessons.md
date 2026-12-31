@@ -826,8 +826,10 @@ error is one an instrument invited.
 What finally settled the design question was a measurement nobody had thought to take: **one running
 animation costs what five cost** (69.9 recalculations per second against 72-77 for five, and 0.8 with
 none). So reducing the NUMBER of animated indicators — the static dot, animating only the focused row —
-would have saved nothing, and both had been weighed as if they would. The only lever is zero animations in
-a region, which is what the shipped fix does for rows nobody can see.
+would have saved nothing, and both had been weighed as if they would. The lever was zero animations in
+a region, which is what the shipped fix does for rows nobody can see. With a long conversation open the
+property turned out to matter as well: a painted animation cost a third of a core, the same motion by
+`transform` a tenth of that (#999).
 
 The rule that comes out of it: **before optimising an animation, ask Blink whether it is on the
 compositor, and before comparing two durations, prove the two runs were in the same state.** Both take

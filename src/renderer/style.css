@@ -2010,43 +2010,66 @@ body.pixel-session-icon .sidebar-tab.pi-phase-work .pi-work .pi-frame-b { animat
   to { transform: rotate(360deg); }
 }
 
-/* An animation that is not composited costs a style recalculation per frame for as long as it runs, and
-   it runs whether or not anybody can see it. Controlled A/B on a live instance, same two spinning dots
-   and one shimmering name in every run: 963 and 909 ms of `UpdateLayoutTree` per 20 s with the motion,
-   647 and 663 ms with it off. So the motion is around 280 ms per 20 s — real, and about a seventh of
-   what a first, uncontrolled reading claimed.
-   NAMED PROPERTIES ARE THE WRONG THING TO LIST HERE, which is what that first reading got wrong. It
-   paused the busy spinner, and the spinner turns out to be the one animation Blink DOES composite —
-   `LayerTree.compositingReasons` answers `ActiveTransformAnimation` for its layer, and its trace record
-   carries `compositeFailed: 0`. The main-thread cost sat in the animations nobody had looked at: the
-   subagent pulse on a `status-running` dot and the pi icon's blink, both opacity, neither composited.
-   So this pauses BY PLACE, not by property: everything inside a row nobody can see. A future animation
-   is covered on the day it is written, and no one has to re-derive which properties Blink accelerates.
+/* What motion costs (#519, #999). An animation the compositor cannot run is painted on the main thread in every
+   frame, whether or not anybody can see it, and each of those frames also makes the browser check every entry of the
+   open conversation (`content-visibility`, #723). Three rows with a glint that moved `background-position` took a
+   third of a core with 2000 entries open. So what runs for as long as a session works moves by `transform` and
+   `opacity` alone; it still updates the main thread some 15 times a second, about four times as often on a
+   pseudo-element as on an element of its own.
+   This pauses BY PLACE, not by property: everything inside a row nobody can see, its pseudo-elements by name because
+   `*` does not match them. A future animation is covered on the day it is written. `!important` because an
+   `animation` shorthand in a more specific rule sets the play state back to running, which is how the glint of a row
+   out of view was never paused.
    Paused rather than stopped — `animation-play-state` keeps the frame it was on, so a row scrolled back
    into view resumes mid-spin instead of restarting.
    `.offscreen` is set by the sidebar's visibility observer, `.window-hidden` on <body> while the whole
    window is minimised or covered. `> .session-row` for the reason every state rule here carries it: a
    row CONTAINS other rows (a folded lineage ancestor, a subagent), each observed on its own, and a
    nested row still on screen must not be paused by the head it sits under. */
-body.window-hidden #sidebar-content *,
-body.window-hidden .sidebar-tab *,
-.session-item.offscreen > .session-row * {
-  animation-play-state: paused;
+body.window-hidden :is(#sidebar-content, .sidebar-tab, .session-tab) *,
+body.window-hidden :is(#sidebar-content, .sidebar-tab, .session-tab) *::before,
+body.window-hidden :is(#sidebar-content, .sidebar-tab, .session-tab) *::after,
+.session-item.offscreen > .session-row *,
+.session-item.offscreen > .session-row *::before,
+.session-item.offscreen > .session-row *::after {
+  animation-play-state: paused !important;
 }
 
-/* `> .session-row` so a busy head does not run the shimmer on the idle rows nested under it (#288). */
+/* The glint on a working session's title: a strip with two blue edges crosses it, then rests outside it for the
+   larger part of the cycle. `darken` tints the light letters and leaves the dark row as it is, so the strip needs no
+   colour from the row, whatever state that is in. Its place without an animation is the resting one, which is also
+   where `prefers-reduced-motion` leaves it.
+   `> .session-row` so a busy head does not run the glint on the idle rows nested under it (#288). */
 .session-item.cli-busy:not(.needs-attention) > .session-row .session-summary {
-  background: linear-gradient(110deg, #f0f0ff 44%, #4fc3f7 48%, #ffffff 50%, #4fc3f7 52%, #f0f0ff 56%);
-  background-size: 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: shimmer-text 3s linear infinite;
+  position: relative;
+  color: #f0f0ff;
+}
+.session-item.cli-busy:not(.needs-attention) > .session-row .session-summary::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -100%;
+  width: 300%;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 44%, #4fc3f7 48%, transparent 50%, #4fc3f7 52%, transparent 56%);
+  mix-blend-mode: darken;
+  transform: translateX(33.3%);
+  animation: title-glint 4s linear infinite;
 }
 
-@keyframes shimmer-text {
-  0% { background-position: 200% 0; }
-  100% { background-position: -100% 0; }
+/* A row drawn at half strength, or in a project that is on the move, is a group of its own with nothing behind the
+   letters to blend with: the strip would show as a bar. */
+:is(.dragging, .gliding) .session-summary::after,
+.session-item.archived-item > .session-row .session-summary::after,
+.session-item.disabled > .session-row .session-summary::after,
+.session-lineage-ancestors > .session-item.lineage-soft > .session-row .session-summary::after {
+  content: none !important;
+}
+
+@keyframes title-glint {
+  0% { transform: translateX(-33.3%); }
+  40%, 100% { transform: translateX(33.3%); }
 }
 
 /* ---- Session info ---- */
@@ -10018,18 +10041,16 @@ body.grid-dragging .grid-card-header {
 }
 /* The one tab-specific difference, and it is about legibility rather than taste (#500): the sidebar
    pulses the dot's OPACITY, which reads because the row gives it whitespace to fade into. At 7 px in a
-   dense strip that motion is invisible, so the tab breathes the HALO instead — same colour, same 1.4 s,
-   the movement carried by something big enough to see. Because the animation owns `box-shadow` here, the
-   declared one is only what paints with no animation at all — so it matches the keyframe's resting 1px,
-   which is also where `prefers-reduced-motion` lands the dot (that rule collapses the animation to one
-   0.001ms pass, it does not remove it). A 2px declaration would name a halo nothing ever draws. */
+   dense strip that motion is invisible, so the tab breathes dot and halo together in SIZE — same colour, same
+   1.4 s, between 9 and 13 px. By `transform`: the same breath through `box-shadow` was painted on the main thread
+   in every frame (#999). Without an animation it is the sidebar's halo, still. */
 .session-tab.subagent-active .session-tab-dot.status-dot:not(.status-busy):not(.status-needs-attention):not(.status-unpaired) {
-  box-shadow: 0 0 0 1px var(--status-subagent);
+  box-shadow: 0 0 0 2px var(--status-subagent);
   animation: pulse-halo-tab 1.4s ease-in-out infinite;
 }
 @keyframes pulse-halo-tab {
-  0%, 100% { box-shadow: 0 0 0 1px var(--status-subagent); opacity: 1; }
-  50%      { box-shadow: 0 0 0 3px var(--status-subagent); opacity: 0.7; }
+  0%, 100% { transform: scale(0.85); opacity: 1; }
+  50%      { transform: scale(1.2);  opacity: 0.7; }
 }
 .session-tab-label { overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 .session-tab-close {
@@ -12004,7 +12025,7 @@ body.pane-sashing .terminal-container { pointer-events: none; }
 .pc-works .pc-step[aria-current] .pc-step-mark { color: transparent; background: none; }
 .pc-spin-waits { border-color: #e5c07b; animation: none; }
 @keyframes pc-turn { to { transform: rotate(360deg); } }
-body.window-hidden .pc-spin, body.window-hidden .pc-step-mark { animation-play-state: paused; }
+body.window-hidden .pc-spin, body.window-hidden .pc-step-mark { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) { .pc-spin, .pc-works .pc-step[aria-current] .pc-step-mark { animation: none; } }
 .pc-run-head.pc-ask .pc-run-state { font-weight: 600; color: #e5c07b; }
 .pc-run-head.pc-ask .pc-work { color: #c0c0d2; white-space: normal; }
