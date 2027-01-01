@@ -129,6 +129,7 @@ moving them buys churn).
 - `task-worktree.js` — the checkouts the app creates for a writing task; spec 41
 - `timeline.js` — what happened to a session; the one writer of that record (#396)
 - `turn-hold.js` — holds an "agent finished" that is about to be wrong (#495)
+- `usage-limits.js` — what an agent is told about the usage limits, from the last poll only; spec 56
 - `usage-windows.js` — the usage windows of the Stats page and their projection; spec 48
 - `variables.js` — saved variables and the materialization of their secrets; spec 12
 - `vcs-ignore.js` — whether a directory will be committed, asked before suggesting one; spec 25

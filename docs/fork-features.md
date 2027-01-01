@@ -559,11 +559,13 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   installed `ssh` does the work. A host asks on first use (allow once, always in this project, always everywhere, deny), a production host
   before every action; an unknown host key is confirmed by its fingerprint, a changed one is refused. The questions and calls show in
   the Flow tab. Spec: [`specs/53-ssh-hosts.md`](specs/53-ssh-hosts.md).
-- **Own context and compaction (#963)** — an opt-in `contextTools` launch option on Claude, Codex and Pi, in the terminal and the GUI, adds a
+- **Own context and compaction (#963)** — an opt-in `contextTools` launch option on Claude, Codex, Pi and agy, in the terminal and the GUI, adds a
   `context` group to the session's own MCP endpoint. `contextStatus` answers the sidebar's figures with their age, and "unknown" where a
   value is not known. `requestCompaction` compacts a GUI session after the running turn and then sends a prompt the agent wrote for itself,
   marked as such. The setting `agentCompaction` is off, ask or automatic, global and per project. Clicked on the demo with Claude Haiku;
-  Codex and Pi were tested against stand-ins only. Spec: [`specs/56-session-context.md`](specs/56-session-context.md).
+  Codex and Pi were tested against stand-ins only. Since #1008 `usageLimits` tells a Claude, Codex or agy session how much of the usage
+  limits is left and when they reset, from the status bar's reading, so that it can pause in time. Spec:
+  [`specs/56-session-context.md`](specs/56-session-context.md).
 - **Documentation by section (#973)** — an opt-in `docsTools` launch option on Claude, Codex, agy and Pi, in the terminal and the GUI,
   adds a `docs` group to the session's own MCP endpoint: `searchDocs` (at most five sections), `readDocSection` and `docOutline`. It reads
   the Markdown files of the folder the session is started in that git knows or would add, through a full-text index held in memory by a

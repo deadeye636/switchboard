@@ -1338,7 +1338,7 @@ async function openTerminalBody(sessionId, projectPath, isNew, sessionOptions) {
             const currentId = () => { try { return (session && session.realSessionId) || sessionId; } catch { return sessionId; } };
             try {
               part = factory({
-                tag: terminalTag, projectPath, sessionId: currentId,
+                tag: terminalTag, projectPath, sessionId: currentId, backendId: backend.id,
                 getWindow: () => (ctx.windowForSession ? ctx.windowForSession(currentId()) : ctx.getMainWindow()),
               });
             } catch (err) { ctx.log.warn(`[spawn] the ${group} tools could not be built: ${err && err.name}`); }

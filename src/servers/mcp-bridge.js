@@ -18,7 +18,7 @@ const { reviewTools, REVIEW_TOOL_NAMES, run: runReviewTool } = require('./review
 const { taskTools, TASK_TOOL_NAMES, run: runTaskTool } = require('./task-tools');
 const { BROWSER_TOOLS, BROWSER_TOOL_NAMES, run: runBrowserTool } = require('./browser-tools');
 const { SSH_TOOLS, SSH_TOOL_NAMES, run: runSshTool } = require('./ssh-tools');
-const { CONTEXT_TOOLS, CONTEXT_TOOL_NAMES, run: runContextTool } = require('./context-tools');
+const { contextToolsFor, CONTEXT_TOOL_NAMES, run: runContextTool } = require('./context-tools');
 const { CHECK_TOOLS, CHECK_TOOL_NAMES, run: runCheckTool } = require('./check-tools');
 const { DOCS_TOOLS, DOCS_TOOL_NAMES, run: runDocsTool } = require('./docs-tools');
 
@@ -137,7 +137,8 @@ const TOOL_GROUPS = {
   discovery: DISCOVERY_TOOLS,
   browser: BROWSER_TOOLS,
   ssh: SSH_TOOLS,
-  context: CONTEXT_TOOLS,
+  // What the session's backend can answer (spec 56).
+  context: (entry) => contextToolsFor(entry.context),
   check: CHECK_TOOLS,
   docs: DOCS_TOOLS,
   // Built per registration: `startReview`'s `backend` enum is the runner's targets when the list is asked (spec 39).

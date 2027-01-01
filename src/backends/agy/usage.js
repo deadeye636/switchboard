@@ -29,7 +29,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { formatResetTime } = require('../usage-format');
+const { formatResetTime, resetIso } = require('../usage-format');
 const localUsage = require('./local-usage');
 
 // gemini-cli's PUBLIC installed-app OAuth client (open source: google-gemini/gemini-cli, packages/core
@@ -186,6 +186,7 @@ function mapModelBucket(b, i) {
     label: short + suffix,
     percent,
     reset: b && b.resetTime ? formatResetTime(b.resetTime) : null,
+    resetsAt: resetIso(b && b.resetTime),
     tier: tierForReset(b && b.resetTime),
     bar: false,                         // set on exactly one bucket below
     cardLabel: card + suffix,
@@ -273,6 +274,7 @@ function transformQuotaSummaryResponse(raw) {
         label: `${groupLabel} ${cadence.label}`,
         percent: Math.max(0, Math.min(100, Math.floor((1 - fraction) * 100))),
         reset: bucket?.resetTime ? formatResetTime(bucket.resetTime) : (bucket?.description || null),
+        resetsAt: resetIso(bucket?.resetTime),
         tier: cadence.tier || tierForReset(bucket?.resetTime),
         bar: false,
         cardLabel: `${groupLabel} ${cadence.label}`,

@@ -1,5 +1,6 @@
 'use strict';
 // What a session's own agent may ask about its context (#963, spec 56): how full it is, and a compaction of itself after its turn.
+// The usage limits of its account (#1008) hang on the same object; they come from `usage-limits.js`.
 //
 // The figures are the ones the session sidebar draws: a session driven over a pipe has its runtime's live fill, any other what the
 // index holds. Where both are known the newer reading counts, because a runtime that reports its fill only between turns (Pi) would
@@ -245,9 +246,11 @@ function track({ edge, handle, confirmed = null, cause = null }) {
 
 /**
  * The tools' side of ONE session. `tag` is its terminal's, `sessionId()` its id now.
- * status() -> { figures, canRequest, note }; requestCompaction({ followUp }) -> { ok, text }
+ * status() -> { figures, canRequest, note }; requestCompaction({ followUp }) -> { ok, text }; usageLimits() as `usage-limits.js`
+ * answers it. Without `readsContext` the first two are missing, without `usageLimits` the third: a tool that could only answer
+ * "unknown" is not offered.
  */
-function forSession({ tag, projectPath, sessionId, getWindow }) {
+function forSession({ tag, projectPath, sessionId, getWindow, readsContext = true, usageLimits = null }) {
   const consent = ctx.consent.forSession({ getWindow, tag: `context ${tag}` });
   let released = false;
 
@@ -340,7 +343,8 @@ function forSession({ tag, projectPath, sessionId, getWindow }) {
   }
 
   return {
-    status, requestCompaction,
+    ...(readsContext ? { status, requestCompaction } : {}),
+    ...(usageLimits ? { usageLimits } : {}),
     release() { released = true; consent.release(); },
   };
 }

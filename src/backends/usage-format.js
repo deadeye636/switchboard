@@ -7,7 +7,7 @@
 //     observedAt: <ISO> | null,         // when a NON-live figure was actually true. null when live.
 //     buckets: [ { key, label, percent, reset, tier, bar, cardLabel,
 //                  resetsAt, windowMinutes } ],   // machine-readable twins of `reset` and the label: ISO string | null,
-//                                                 // minutes | null. Claude and Codex fill them (#883); a backend that
+//                                                 // minutes | null. Claude and Codex fill both (#883), agy the reset (#1008); a backend that
 //                                                 // cannot leaves them absent or null, never guessed.
 //     quota: { percent, used, limit, currency } | null,   // a credit pool beside the buckets
 //     _error | _rateLimited | ...       // a state the bar renders, never a throw

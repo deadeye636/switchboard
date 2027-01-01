@@ -68,11 +68,17 @@ function sshTools({ approval }) {
   };
 }
 
-/** contextTools (#963, spec 56). `approval`: the CLI's own approval step, as a clause. */
-function contextTools({ approval }) {
+/**
+ * contextTools (#963, #1008, spec 56). `approval`: the CLI's own approval step, as a clause. `limits`: whether the app reads this CLI's
+ * usage limits; `limitsOnly`: whether that is all it can answer, because the context of this CLI cannot be read.
+ */
+function contextTools({ approval, limits = true, limitsOnly = false }) {
+  const only = limitsOnly ? ' Here only usageLimits is offered, because Switchboard cannot read how full this CLI\'s context is.'
+    : limits ? '' : ' Here usageLimits is not offered, because Switchboard does not read the limits of this CLI.';
   return {
-    description: 'Lets the agent see how full its own context is and ask for a compaction.',
-    more: `${bodyOf('contextTools')} ${OFFER}, and ${approval}.`,
+    description: limitsOnly ? 'Lets the agent see how much of your usage limits is left.'
+      : `Lets the agent see ${limits ? 'its context and your usage limits,' : 'how full its own context is'} and ask for a compaction.`,
+    more: `${bodyOf('contextTools')}${only} ${OFFER}, and ${approval}.`,
   };
 }
 

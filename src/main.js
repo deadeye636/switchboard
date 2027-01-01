@@ -1340,6 +1340,15 @@ function resolveSpawnEnv(bundle, source, sessionId, options = {}) {
 // No backend id appears here. A backend that can report usage says so on its descriptor; everything
 // below derives from that, which is what lets Antigravity arrive later as a folder and nothing else.
 const usageSampler = require('./app/usage-windows').createSampler();
+// What a session's agent may ask about these limits (#1008, spec 56): the last answer below, never a fetch of its own.
+const usageLimits = require('./app/usage-limits');
+usageLimits.init({
+  readers: () => backends.usageReaders(),
+  accountOf: (backendId) => { const owner = backends.cliOwnerOf(backends.get(backendId)); return owner && owner.usage ? owner.id : null; },
+  isTemplate: (backendId) => !!(backends.get(backendId) || {}).isProfile,
+  stored: (backendId) => getSetting(`usage:lastSuccessful:${backendId}`),
+  sampler: usageSampler,
+});
 async function collectUsage() {
   const capable = backends.usageReaders();
   if (capable.length === 0) return { backends: [] };
@@ -1388,6 +1397,7 @@ async function collectUsage() {
     result.response.reportsWindows = b.reportsUsageWindows === true;
     // The in-memory sampler of the Stats page's usage windows (#883, E3): fed here, once per poll, nothing persisted.
     if (result.response.reportsWindows) usageSampler.record(result.response, Date.now());
+    usageLimits.record(result.response);
     if (result.cacheValue) {
       try { setSetting(cacheKey, result.cacheValue); }
       catch (err) { log.warn(`[usage] ${b.id}: failed to persist cache`, err?.message || String(err)); }
@@ -2752,8 +2762,12 @@ spawn.init({
   createBrowser: (scope) => browserService.forSession(scope),
   // #954: and its SSH hosts.
   createSsh: (scope) => sshService.forSession(scope),
-  // #963: and what it may ask about its own context.
-  createSessionContext: (scope) => sessionContext.forSession(scope),
+  // #963: and what it may ask about its own context; #1008: and about its usage limits, each where its backend can answer.
+  createSessionContext: (scope) => sessionContext.forSession({
+    ...scope,
+    readsContext: backendCapabilities.normalizeAnswer(((backends.get(scope.backendId) || {}).capabilities || {}).contextFill).state !== 'no',
+    usageLimits: usageLimits.forBackend(scope.backendId),
+  }),
   // #973: and the reader of its project's documentation.
   createDocsReader: (scope) => docsReader.createDocsReader(scope),
   // #964: and the project check it runs, when it was started as one.

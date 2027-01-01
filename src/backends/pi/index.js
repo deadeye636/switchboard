@@ -198,7 +198,7 @@ const configFields = [
   { id: 'sshTools', label: 'Offer the SSH tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.sshTools({ approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
   { id: 'contextTools', label: 'Offer the context tools', type: 'toggle', default: false, appliesAt: 'spawn',
-    ...appToolTexts.contextTools({ approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
+    ...appToolTexts.contextTools({ approval: 'each call arrives at the approval gate in Pi (GUI)', limits: false }) },
   { id: 'docsTools', label: 'Offer the documentation tools', type: 'toggle', default: false, appliesAt: 'spawn',
     ...appToolTexts.docsTools({ approval: 'each call arrives at the approval gate in Pi (GUI)' }) },
 ];
