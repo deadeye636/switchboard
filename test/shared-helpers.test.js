@@ -15,6 +15,8 @@ test('the shared servers of Codex, agy and Hermes are known, whichever session h
     '"X:\\a home\\venv\\Scripts\\python.exe" -m hermes_cli.main gateway run',
     'codex.exe -c a=b --config "c=d e" app-server daemon pid-update-loop',
     'python.exe -m hermes_cli.main --profile w gateway run',
+    'codex.exe -c "model_reasoning_effort=\\"low\\"" app-server --listen unix:// --managed-daemon',
+    'codex.exe -c "mcp_servers.a.args=[\\"x y\\"]" app-server daemon pid-update-loop',
   ]) assert.equal(isSharedHelper(line), true, line);
 });
 
@@ -36,4 +38,15 @@ test('a session of the same CLI, its other programs and what an agent starts are
     'bash -c "python -m hermes_cli.main gateway run"',
     'bash -c "npm run dev"',
   ]) assert.equal(isSharedHelper(line), false, line);
+});
+
+// #1006: an option readable in two ways doubled the time with each one; about 25 took seconds.
+test('a long crafted command line is answered at once', () => {
+  const from = Date.now();
+  for (const [start, part] of [
+    ['codex.exe ', '-c "" '], ['codex.exe ', '-c "\\"" '], ['codex.exe -c "', '\\!'], ['codex.exe ', '--config -c '],
+    ['agy.exe ', '--a="" '], ['agy.exe ', '--a= '],
+    ['python -m hermes_cli.main ', '-- -a '], ['python -m hermes_cli.main ', '--a b '], ['python -m hermes_cli.main ', '--a=-b '],
+  ]) assert.equal(isSharedHelper(`${start}${part.repeat(2000)}!`), false, part);
+  assert.ok(Date.now() - from < 1000, `${Date.now() - from} ms`);
 });

@@ -457,6 +457,16 @@ test('H1: %(prefix) and an include behind another header are not let through', (
   assert.equal(withConfig(t, '[core] [includeIf "gitdir:x"] path = extra\n'), true);
 });
 
+test('#1006: a crafted header is read at once, and an escaped quote stays inside its header', (t) => {
+  const from = Date.now();
+  assert.equal(withConfig(t, '["' + '\\!'.repeat(20000) + '\n'), false);
+  assert.equal(withConfig(t, '[a "x\\"] y"] excludesFile = //host.invalid/share/x\n'), true);
+  for (const c of ['\u2028', '\u2029', '\r', '!', '"']) {
+    assert.equal(withConfig(t, `[a "=\\${c}"] [core] excludesFile = //host.invalid/share/x\n`), true, JSON.stringify(c));
+  }
+  assert.ok(Date.now() - from < 2000);
+});
+
 test('H2: a remote on a file server does not leave the repository out', (t) => {
   assert.equal(withConfig(t, '[remote "origin"]\n\turl = //nas.invalid/git/x.git\n\tpushURL = //nas.invalid/git/x.git\n'), false);
   assert.equal(withConfig(t, '[url "//nas.invalid/git/"]\n\tinsteadOf = //old.invalid/git/\n\tpushInsteadOf = //old.invalid/git/\n'), false);

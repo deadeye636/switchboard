@@ -184,8 +184,9 @@ function configNamesNetwork(dir) {
       if (!line || line[0] === '#' || line[0] === ';') return false;
       // Several headers can stand on one line, so an include is looked for anywhere in a line that starts with one.
       if (line[0] === '[' && /\[\s*include/i.test(line)) return true;
+      // `[^]`, not `.`: git lets a backslash escape a line separator too, and a header that stays on the line hides its value.
       while (line[0] === '[') {
-        const rest = line.replace(/^\[(?:"(?:\\.|[^"])*"|[^\]"])*\]/, '').trim();
+        const rest = line.replace(/^\[(?:"(?:\\[^]|[^"\\])*"|[^\]"])*\]/, '').trim();
         if (rest === line) break;
         line = rest;
       }

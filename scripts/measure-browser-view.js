@@ -86,7 +86,7 @@ function serve() {
       if (req.url === '/sw.js') { res.setHeader('content-type', 'text/javascript'); return res.end(`self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',e=>e.waitUntil(clients.claim()));self.addEventListener('fetch',e=>{if(e.request.mode==='navigate')e.respondWith(new Response('<p>from the worker</p>',{headers:{'content-type':'text/html'}}))})`); }
       if (req.url === '/redirect') { res.writeHead(302, { location: `${OTHER()}/target` }); return res.end(); }
       if (req.url === '/login') res.setHeader('set-cookie', ['dated=1; Max-Age=86400', 'session-only=1']);
-      return res.end(`<!doctype html><title>page</title><body style="margin:0;background:rgb(0,200,0)"><p>${req.url}</p>
+      return res.end(`<!doctype html><title>page</title><body style="margin:0;background:rgb(0,200,0)"><p>${req.url.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</p>
         <button id="b" onclick="window.n=(window.n||0)+1;console.log('clicked')">Go</button><input id="i" aria-label="Name">
         <a id="link" href="${OTHER()}/link">link</a> <a id="redirect" href="/redirect">redirect</a>
         <form method="post" action="${OTHER()}/form"><input type="hidden" name="a" value="42"><button id="form">Send</button></form>`);

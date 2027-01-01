@@ -280,8 +280,8 @@ async function turn(threadId, label, text, policy) {
   const codex = resolveCodex();
   const env = { ...process.env, CODEX_HOME: home, ...inj.env };
   if (process.platform === 'win32') {
-    // A shell because Codex is a `.cmd` shim; each argument is quoted and its double quotes escaped.
-    const q = (a) => `"${a.replace(/"/g, '\\"')}"`;
+    // A shell because Codex is a `.cmd` shim; each argument is quoted, its double quotes escaped and the backslashes before one doubled.
+    const q = (a) => `"${a.replace(/(\\*)("|$)/g, (_m, slashes, quote) => slashes + slashes + (quote ? '\\"' : ''))}"`;
     child = spawn(`${q(codex)} app-server ${inj.args.map(q).join(' ')}`, { shell: true, cwd: work, env, stdio: ['pipe', 'pipe', 'ignore'] });
   } else {
     child = spawn(codex, ['app-server', ...inj.args], { cwd: work, env, stdio: ['pipe', 'pipe', 'ignore'] });
