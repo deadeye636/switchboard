@@ -293,7 +293,7 @@
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Tasks and issues shown in the session sidebar</span>${help}</div>
                     <div class="settings-description">Rows per list before Show more, from 5 to 200.</div>
-                    <div class="settings-more">Counts for the tasks and for the issues separately. At most 100 issues are read from GitHub or GitLab at a time, whatever is set here.</div>
+                    <div class="settings-more">Counts for the tasks and for the issues separately. Issues are read from GitHub or GitLab 100 at a time, and &quot;Show more&quot; reads the next ones when it needs them.</div>
                   </div>
                   <div class="settings-field-control">
                     <input type="number" class="settings-input settings-input-compact" id="sv-session-sidebar-task-rows" min="5" max="200" value="${sessionSidebarTaskRowsValue}">

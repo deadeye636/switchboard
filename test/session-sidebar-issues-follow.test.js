@@ -22,7 +22,7 @@ const until = async (cond) => {
   await settle();
 };
 
-const QUERY = { state: 'open', assignee: false, author: false };
+const QUERY = { state: 'open', assignee: false, author: false, label: '', sort: 'newest' };
 const OLD = 3 * 60 * 1000;
 
 async function open(extra = {}) {
@@ -407,8 +407,8 @@ test('a filter change that moves the query follows under the new query', async (
 
 // #897: past the cap, the text is searched by the forge too, once per text, and the finds join the list.
 function capped(projectPath, query) {
-  const base = { enabled: true, ok: true, provider: 'GitHub', limit: 100, query, supports: { state: true, assignee: true, author: true } };
-  if (query && query.search) return { ...base, issues: [{ number: 500, title: 'A crash far back', labels: [], author: 'a', state: 'open' }] };
+  const base = { enabled: true, ok: true, provider: 'GitHub', limit: 100, total: 943, next: 'page2', query, supports: { state: true, assignee: true, author: true } };
+  if (query && query.search) return { ...base, total: 1, next: null, issues: [{ number: 500, title: 'A crash far back', labels: [], author: 'a', state: 'open' }] };
   return { ...base, issues: Array.from({ length: 100 }, (_, i) => ({ number: i + 1, title: `Issue ${i + 1}`, labels: [], author: 'a', state: 'open' })) };
 }
 const typeIssueText = (h, text) => {

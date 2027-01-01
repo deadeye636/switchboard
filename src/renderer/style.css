@@ -3252,6 +3252,10 @@ body.restoring-sessions #restore-progress { display: flex; }
 .ssb-search-clear[hidden] { display: none; }
 .ssb-search-clear:hover, .ssb-search-clear:focus-visible { color: #b0b0c4; }
 .ssb-more { display: block; width: 100%; margin-top: 2px; font-size: 11px; text-align: left; }
+/* #1004: the issues can be hundreds of rows; one out of view costs no layout. That clips what is painted outside a row, so
+   the focus ring goes inside. */
+.ssb-issue-list > .ssb-item { content-visibility: auto; contain-intrinsic-size: auto 22px; }
+.ssb-issue-list > .ssb-item :focus-visible { outline-offset: -2px; }
 /* #874: the bar sits under the headline; the order select stays narrow beside the text. */
 .ssb-sort { flex: 0 1 auto; max-width: 34%; }
 .ssb-issue-search:focus,
@@ -11874,6 +11878,8 @@ body.pane-sashing .terminal-container { pointer-events: none; }
 .tv-issues-toggle { width: auto; padding: 0 10px; font-size: 12px; }
 .tv-issues-toggle[aria-pressed="true"] { background: rgba(97, 175, 239, 0.15); color: #61afef; border-color: rgba(97, 175, 239, 0.35); }
 .tv-issues .tv-card { margin-bottom: 8px; padding-bottom: 10px; }
+/* #1004: hundreds of cards can be loaded; one out of view costs no layout. */
+.tv-issue { content-visibility: auto; contain-intrinsic-size: auto 96px; }
 .tv-issue-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .tv-issue-label {
   font-size: 10px;

@@ -65,9 +65,13 @@ function setup({ failing = false, remote = 'https://github.com/o/r.git' } = {}) 
     execFile: (file, args, options, cb) => {
       if (file === 'git') { setImmediate(() => cb(null, `${remote}\n`, '')); return {}; }
       if (state.cliThrows) throw new Error('spawn');
-      if (args[0] === 'api') { state.names++; setImmediate(() => cb(null, '{"username":"me"}', '')); return {}; }
+      if (args[1] === 'user') { state.names++; setImmediate(() => cb(null, '{"username":"me"}', '')); return {}; }
+      if (/\/labels\?/.test(args.at(-1))) { state.labels = (state.labels || 0) + 1; setImmediate(() => cb(null, '[{"name":"bug"}]', '')); return {}; }
       state.reads.push(args.join(' '));
-      setImmediate(() => (state.failing ? cb({ code: 1 }, '', 'boom') : cb(null, '[]', '')));
+      const list = args[1] === 'graphql'
+        ? JSON.stringify({ data: { repository: { issues: { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] } }, ...(/search\(/.test(args.join(' ')) ? { search: { issueCount: 0, pageInfo: {}, nodes: [] } } : {}) } })
+        : 'HTTP/2.0 200 OK\nX-Total: 0\nX-Next-Page: \n\n[]';
+      setImmediate(() => (state.failing ? cb({ code: 1 }, '', 'boom') : cb(null, list, '')));
       return {};
     },
     isUserAway: () => state.away,
@@ -295,6 +299,7 @@ test('GitLab: a tick does not look the user name up again, a forced read does', 
   await clk.advance(FOCUSED_MS);
   assert.equal(state.reads.length, 3);
   assert.equal(state.names, 1, 'two ticks, one lookup');
+  assert.equal(state.labels, 1, 'and the project\'s labels are read once too');
   await forgeIssues.listIssues('<project>', mine, { force: true });
   assert.equal(state.names, 2, 'the Reload buttons refresh it');
   forgeIssues.stop();

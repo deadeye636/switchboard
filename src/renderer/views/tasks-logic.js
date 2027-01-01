@@ -65,8 +65,24 @@ function matchRank(words, tiers) {
   return -1;
 }
 
+// An issue's three texts in lower case, kept with the issue: with many pages loaded (#1004) every keystroke would
+// otherwise fold every description again. An issue object is never changed after it was read.
+const issueTexts = new WeakMap();
+function foldedIssue(i) {
+  let texts = issueTexts.get(i);
+  if (!texts) {
+    const fold = (parts) => '\n' + parts.filter(Boolean).join('\n').toLowerCase();
+    const near = fold(['#' + i.number, i.title]);
+    texts = [near, near + fold([i.author, ...(i.labels || [])]), fold([i.body])];
+    issueTexts.set(i, texts);
+  }
+  return texts;
+}
 function issueMatchRank(i, words) {
-  return matchRank(words, [['#' + i.number, i.title], [i.author, ...(i.labels || [])], [i.body]]);
+  const texts = foldedIssue(i);
+  if (words.every((w) => texts[0].includes(w))) return 0;
+  if (words.every((w) => texts[1].includes(w))) return 1;
+  return words.every((w) => texts[1].includes(w) || texts[2].includes(w)) ? MATCH_IN_TEXT : -1;
 }
 
 function taskMatchRank(t, words) {
@@ -102,7 +118,7 @@ function taskMatchNote(task, text) {
 }
 
 // --- Issue filters (#830, spec 42) ---
-// The stored half of a project's issue filter: what goes to the CLI (state, the two "me" toggles) and the label.
+// The stored half of a project's issue filter, all of which goes to the forge (the label and the order since #1004).
 // The free text is never stored. It lives in its own settings row, `forgeIssueFilter:<owner>`, outside the project
 // blob: the project settings window replaces that blob on Save and would erase it, and a filter is view state, not
 // a setting that cascades. `<owner>` is `settingsOwnerPath`, so a worktree shares its project's filter.
@@ -133,16 +149,21 @@ function normalizeIssueFilter(value) {
   };
 }
 
-// What main is asked for; the label and the text stay in the window.
+// What main is asked for; the text stays in the window. The label and the order are part of it (#1004): a list is read in
+// pages, and only the forge can filter and order the issues of a page nobody has read.
 function issueQueryOf(filter) {
   const f = normalizeIssueFilter(filter);
-  return { state: f.state, assignee: f.assignee, author: f.author };
+  return { state: f.state, assignee: f.assignee, author: f.author, label: f.label, sort: f.sort };
+}
+function issueQueryMoved(a, b) {
+  return JSON.stringify(issueQueryOf(a)) !== JSON.stringify(issueQueryOf(b));
 }
 
-// The labels to offer: those of the issues that were read, sorted, once each. A stored label the list no longer
-// carries is kept in front, so the choice the list is filtered by is always on screen and can be taken back.
-function issueLabels(issues, keep) {
-  const set = new Set();
+// The labels to offer: the project's own (`known`, the answer's `labels`) and those of the issues that were read, sorted,
+// once each. A stored label neither carries is kept in front, so the choice the list is filtered by is always on
+// screen and can be taken back.
+function issueLabels(issues, keep, known) {
+  const set = new Set(known || []);
   for (const i of issues || []) for (const l of i.labels || []) if (typeof l === 'string' && l) set.add(l);
   const list = [...set].sort((a, b) => a.localeCompare(b));
   if (typeof keep === 'string' && keep && !set.has(keep)) list.unshift(keep);
@@ -174,21 +195,116 @@ async function patchIssueFilter(api, ownerPath, patch) {
   return readIssueFilter(api, ownerPath);
 }
 
-// "N of M": how many match out of how many were read, with a "+" when the read hit the cap and there may be more.
-function issueCountLabel(shown, read, limit) {
-  const capped = Number.isFinite(limit) && limit > 0 && read >= limit;
-  return `${shown} of ${read}${capped ? '+' : ''}`;
+// --- The pages of a list (#1004, spec 42) ---
+// Main answers one page: `issues`, `total` (every issue of the query, null when the forge does not say) and `next` (where
+// the next page starts, null at the end). A window puts the pages it asked for together here.
+
+// There are issues of the query nobody has read: more pages, or more than the forge hands out at all (`reach`).
+const issuesUnread = (answer) => answer.next != null || !!answer.reach;
+
+// "N of M": M is every issue of the query on the forge. With a text and issues nobody has read, N was found in those read.
+function issueCountLabel(shown, answer, text) {
+  const read = answer.issues.length;
+  const total = Number.isFinite(answer.total) ? String(Math.max(answer.total, read)) : `${read}${answer.next != null ? '+' : ''}`;
+  return `${shown}${issuesUnread(answer) && searchWords(text).length ? ` found in ${read}` : ''} of ${total}`;
 }
 
-// The free text the forge should search as well (#897), or ''. Only when the list read reached its cap: below it the
-// issues read are all there are, and the local filter has already seen every one. Two characters at least, so one
-// keystroke does not start a CLI.
+// Told apart by the web address, because a search may bring another repository's #12 (see `issueRowsWithSearch`).
+const issueKeyOf = (i) => i.url || `#${i.number}`;
+const sameIssueList = (a, b) => a.source === b.source && a.repo === b.repo && JSON.stringify(issueQueryOf(a.query)) === JSON.stringify(issueQueryOf(b.query));
+
+// Where the pages read began: `starts`, the first one named 'first' (main's FIRST_PAGE), and `next` after them. Where the
+// forge counts its pages from the top (`counted`: GitLab, and GitHub's search) an issue that left the list pulls every
+// later one up, and the next page would begin behind some nobody has read. `shift` is how far the issues after the pages
+// read have moved; the answer is the page that holds the first of them, which may be one that was read before.
+function issuePageAt(held, shift) {
+  const starts = [...(held.starts || ['first']), held.next];
+  const read = starts.length - 1;
+  const at = Math.max(0, Math.min(read, Math.floor(read + shift / (held.limit || 100))));
+  return { next: starts[at], starts: starts.slice(0, at) };
+}
+
+// `held` with one more page at its end, each issue once; `held` itself when the page does not follow on it any more
+// (`after` is where the page was asked to start). A counted page that has moved is not added: the list then names the
+// page before as its next. After some steps back that brought nothing the page is added as it is, so a forge whose pages
+// name different totals cannot hold the list up.
+const ISSUE_STEPS_BACK = 5;
+function appendIssuePage(held, page, after) {
+  if (!held || !held.ok || held.next !== after || !sameIssueList(held, page)) return held;
+  // A later page may say no total (GitLab above 10,000 issues): then there is nothing to compare.
+  const back = held.back || 0;
+  if (held.counted && Number.isFinite(page.total) && page.total < held.total && back < ISSUE_STEPS_BACK) {
+    return { ...held, ...issuePageAt(held, page.total - held.total), total: page.total, paged: true, back: back + 1 };
+  }
+  // Least recently updated first: an issue that was touched after it was read comes again on a later page, which is its place now.
+  let issues = held.issues;
+  if (issueQueryOf(held.query).sort === 'updated_oldest') {
+    const again = new Map(page.issues.map((i) => [issueKeyOf(i), i.updatedAt]));
+    issues = issues.filter((i) => !(again.get(issueKeyOf(i)) > i.updatedAt));
+  }
+  const seen = new Set(issues.map(issueKeyOf));
+  const added = page.issues.filter((i) => !seen.has(issueKeyOf(i)));
+  // A page at a time, so the first keystroke does not have to do it for all of them.
+  added.forEach(foldedIssue);
+  return {
+    ...held,
+    issues: issues.concat(added),
+    back: added.length ? 0 : back,
+    total: page.total ?? held.total,
+    next: page.next,
+    starts: [...(held.starts || ['first']), after],
+    paged: true,
+  };
+}
+
+// A first page read again, in front of the later pages a window holds, so a refresh does not fold the list. The fresh page
+// is the truth for its own stretch: an issue held there that it does not carry has left the list. What comes after it is
+// kept. Where that cannot be right the fresh page stands alone, and "Show more" reads on from it: the pages and the total
+// disagree, or so much is new on top that the fresh page does not reach down to where the list held began.
+function mergeIssuePages(held, fresh) {
+  if (!held || !held.ok || !held.paged || !held.issues.length || !fresh.issues.length || fresh.next == null || !sameIssueList(held, fresh)) return fresh;
+  const { sort } = issueQueryOf(fresh.query);
+  const field = sort === 'updated' || sort === 'updated_oldest' ? 'updatedAt' : 'createdAt';
+  const up = sort === 'oldest' || sort === 'updated_oldest';
+  const edge = fresh.issues[fresh.issues.length - 1][field];
+  if (!up && edge > held.issues[0][field]) return fresh;
+  const now = new Set(fresh.issues.map(issueKeyOf));
+  const before = new Set(held.issues.map(issueKeyOf));
+  const rest = held.issues.filter((i) => !now.has(issueKeyOf(i)));
+  const tail = rest.filter((i) => (up ? i[field] >= edge : i[field] <= edge));
+  const issues = fresh.issues.concat(tail);
+  if (Number.isFinite(fresh.total) && (issues.length > fresh.total || (held.next == null && !fresh.reach && issues.length < fresh.total))) return fresh;
+  let place = { next: held.next, starts: held.starts };
+  if (fresh.counted && held.next != null) {
+    const came = fresh.issues.filter((i) => !before.has(issueKeyOf(i))).length;
+    const gone = rest.length - tail.length;
+    const left = Number.isFinite(held.total) && Number.isFinite(fresh.total) ? Math.max(gone, held.total + came - fresh.total) : gone;
+    place = issuePageAt(held, came - left);
+  }
+  return { ...fresh, issues, ...place, paged: true };
+}
+
+// The list on screen while another label or order of it is read: the same issues, filtered and ordered here. Null when
+// the issues held cannot say (another state or toggle, or a list that was narrowed to another label).
+function issuePreviewOf(answer, filter) {
+  if (!answer || !answer.ok || !answer.query) return null;
+  const had = issueQueryOf(answer.query);
+  const want = issueQueryOf(filter);
+  if (had.state !== want.state || had.assignee !== want.assignee || had.author !== want.author) return null;
+  if (had.label && had.label !== want.label) return null;
+  return { ...answer, preview: true };
+}
+
+// Pages one click reads at most. It takes one or two; a list that keeps moving must not keep a click reading.
+const ISSUE_PAGES_PER_CLICK = 6;
+
+// The free text the forge should search as well (#897), or ''. Only while there are issues nobody has read: without them
+// the local filter has already seen every one. Two characters at least, so one keystroke does not start a CLI.
 const FORGE_SEARCH_MIN = 2;
 function forgeSearchText(answer, text) {
   const t = typeof text === 'string' ? text.trim() : '';
-  if (t.length < FORGE_SEARCH_MIN || !answer || answer.ok !== true || !Array.isArray(answer.issues)) return '';
-  const capped = Number.isFinite(answer.limit) && answer.limit > 0 && answer.issues.length >= answer.limit;
-  return capped ? t : '';
+  if (t.length < FORGE_SEARCH_MIN || !answer || answer.ok !== true || answer.preview || !Array.isArray(answer.issues)) return '';
+  return issuesUnread(answer) ? t : '';
 }
 
 // The issues to show: those read, filtered here by text and label, then what the forge's own search found that is not
@@ -197,12 +313,12 @@ function forgeSearchText(answer, text) {
 // which must not stand in for this one's.
 function issueRowsWithSearch(loaded, found, filter) {
   const f = filter && typeof filter === 'object' ? filter : { text: filter };
-  const keyOf = (i) => i.url || `#${i.number}`;
-  const rows = filterIssues(loaded, f);
-  const seen = new Set(rows.map(keyOf));
+  // A copy: without a text or a label `filterIssues` answers the list itself.
+  const rows = filterIssues(loaded, f).slice();
+  const seen = new Set(rows.map(issueKeyOf));
   for (const i of filterIssues(found || [], { label: f.label })) {
-    if (seen.has(keyOf(i))) continue;
-    seen.add(keyOf(i));
+    if (seen.has(issueKeyOf(i))) continue;
+    seen.add(issueKeyOf(i));
     rows.push(i);
   }
   return rows;
@@ -215,7 +331,9 @@ function issueSearchNote(search, added, provider) {
   const where = provider || 'the forge';
   if (search.loading) return ` · searching ${where}…`;
   if (search.ok !== true) return ` · the search on ${where} failed`;
-  return added ? ` · ${added} more found on ${where}` : ` · nothing more on ${where}`;
+  // One page of the search is read; when it found more than that, say so.
+  const part = search.next != null && Number.isFinite(search.total) ? ` (${search.issues.length} of ${search.total} matches read)` : '';
+  return (added ? ` · ${added} more found on ${where}` : ` · nothing more on ${where}`) + part;
 }
 
 // Filter by status ('all' or a specific status) and by the words of a text over title, note, quote, project and
@@ -300,6 +418,11 @@ if (typeof module !== 'undefined' && module.exports) {
     issueFilterKey,
     normalizeIssueFilter,
     issueQueryOf,
+    issueQueryMoved,
+    ISSUE_PAGES_PER_CLICK,
+    appendIssuePage,
+    mergeIssuePages,
+    issuePreviewOf,
     issueLabels,
     issueCountLabel,
     forgeSearchText,

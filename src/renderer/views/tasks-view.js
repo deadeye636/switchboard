@@ -8,8 +8,9 @@
 // returnToTerminal (app.js), showControlToast, trapControlDialogFocus, dialogOfKey (control-dialogs.js),
 // filterTasks, filterIssues, sortTasks, nextTaskStatus, taskStatusLabel, taskScopeLabel,
 // TASK_STATUS_ORDER, and for the issue filters (#830) normalizeIssueFilter, issueQueryOf, issueLabels,
-// issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT, and for the forge search (#897)
-// forgeSearchText, issueRowsWithSearch, issueSearchNote (tasks-logic.js), settingsOwnerPath
+// issueCountLabel, readIssueFilter, patchIssueFilter, ISSUE_FILTER_EVENT, for the forge search (#897)
+// forgeSearchText, issueRowsWithSearch, issueSearchNote, and for the pages (#1004) issueQueryMoved, appendIssuePage,
+// issuePreviewOf, ISSUE_PAGES_PER_CLICK (tasks-logic.js), settingsOwnerPath
 // (shared/worktree-path.js), window.bookmarksTags.openSessionAt (bookmarks-tags.js), window.api (preload).
 
 (function () {
@@ -33,12 +34,18 @@
   let issueFilter = normalizeIssueFilter(null);
   let issueText = '';
   let issueSupports = null;
-  // The forge's own search of the free text when the list read reached its cap (#897): `{ text, loading }`, then the
+  // The forge's own search of the free text while there are issues nobody has read (#897): `{ text, loading }`, then the
   // text with the list's answer. Asked once per text after a pause in typing; a newer text or a new list drops it.
   let issueSearch = null;
   let issueSearchTimer = null;
   let issueSearchAsked = 0;
   const ISSUE_SEARCH_DELAY_MS = 400;
+  // The cards drawn (#1004): a click on "Show more" adds as many again and reads the next page when it needs one.
+  const ISSUE_CARDS = 100;
+  let issuesShown = ISSUE_CARDS;
+  let issuePaging = false;
+  let issuePageError = '';
+  let issuesFrom = '';   // the remote and the provider the list on screen was asked with
 
   // Open task counts (open + in_progress) for the sidebar: per session (card
   // badge) and per project (project-header icon highlight).
@@ -263,10 +270,10 @@
       <div class="tv-card tv-issue"${closed ? ' data-status="dropped"' : ''}>
         ${closed ? '<div class="tv-statuscol"><span class="tv-status tv-status-dropped">Closed</span></div>' : ''}
         <div class="tv-main">
-          <div class="tv-title">#${escapeHtml(String(i.number))} ${escapeHtml(i.title)}</div>
+          <div class="tv-title">${escapeHtml(i.repo || '')}#${escapeHtml(String(i.number))} ${escapeHtml(i.title)}</div>
           ${i.labels.length ? `<div class="tv-issue-labels">${i.labels.map((l) => `<span class="tv-issue-label">${escapeHtml(l)}</span>`).join('')}</div>` : ''}
           ${meta ? `<div class="tv-meta">${meta}</div>` : ''}
-          ${i.body.trim() ? `<details class="tv-issue-body"><summary>Description</summary><div class="tv-note">${escapeHtml(i.body)}</div></details>` : ''}
+          ${i.body.trim() ? `<details class="tv-issue-body" data-number="${escapeHtml(String(i.number))}" data-url="${escapeHtml(i.url)}"><summary>Description</summary><div class="tv-note"></div></details>` : ''}
         </div>
         <div class="tv-actions">
           ${i.url ? `<button data-action="open-issue" data-url="${escapeHtml(i.url)}" title="Open in the browser">↗</button>` : ''}
@@ -281,8 +288,29 @@
     return p && typeof settingsOwnerPath === 'function' ? settingsOwnerPath(p) : (p || '');
   }
 
-  // The cards and the count, which a keystroke in the issue filter redraws without touching the filter row.
-  function issueListParts() {
+  // This view lists the issues newest first; the order stored with the filter is the sidebar's.
+  const issueQuery = () => issueQueryOf({ ...issueFilter, sort: 'newest' });
+
+  // There is a next page to read: not with a text entered (the forge's own search covers the rest) or under a preview.
+  function issuesCanPage() {
+    return !!(issues && issues.ok && !issues.preview && issues.next != null && !issueText.trim());
+  }
+
+  // The button under the cards, which also stands for the issues nobody has read yet (#1004).
+  function issueMoreHtml(have) {
+    const shown = Math.min(issuesShown, have);
+    const paged = issuesCanPage();
+    const left = paged ? (Number.isFinite(issues.total) ? Math.max(1, issues.total - shown) : null) : have - shown;
+    let note = '';
+    if (issuePageError) note = `<div class="tv-empty">${escapeHtml(issuePageError)}</div>`;
+    else if (!paged && left <= 0 && issues.reach && issues.next == null) note = `<div class="tv-empty">${escapeHtml(issues.provider)} hands out only the first ${issues.reach} of this list.</div>`;
+    if (left !== null && left <= 0) return note;
+    return note + `<button type="button" class="tv-refresh tv-issues-toggle" data-action="issues-more"${issuePaging ? ' disabled' : ''}>${issuePaging ? 'Loading…' : `Show more${left === null ? '' : ` (${left} left)`}`}</button>`;
+  }
+
+  // The cards and the count, which a keystroke in the issue filter redraws without touching the filter row. `from` skips
+  // the cards on screen already, for "Show more".
+  function issueListParts(from = 0) {
     if (!issues || issues.loading) return { count: '', list: '<div class="tv-empty">Loading issues…</div>' };
     if (!issues.ok) return { count: '', list: `<div class="tv-empty">${escapeHtml(issues.message || 'The issues could not be read.')}</div>` };
     const filter = { text: issueText, label: issueFilter.label };
@@ -291,18 +319,18 @@
     // The finds join in the list's own order, newest first, as the forge answers the list.
     const rows = search && search.ok === true ? sortTasks(issueRowsWithSearch(issues.issues, search.issues, filter), 'newest') : local;
     const word = ISSUE_STATE_WORDS[issueFilter.state] || '';
-    const count = issueCountLabel(rows.length, issues.issues.length, issues.limit) + (word ? ` ${word}` : '')
+    const count = issues.preview ? 'reading…' : issueCountLabel(local.length, issues, issueText) + (word ? ` ${word}` : '')
       + issueSearchNote(search, rows.length - local.length, issues.provider);
     const none = issueFilter.state === 'closed' ? 'No closed issues.' : issueFilter.state === 'all' ? 'No issues.' : 'No open issues.';
-    const list = rows.length ? rows.map(issueCardHtml).join('')
-      : `<div class="tv-empty">${issues.issues.length ? 'No issues match the filter.' : none}</div>`;
+    const list = rows.length ? rows.slice(from, issuesShown).map(issueCardHtml).join('') + issueMoreHtml(rows.length)
+      : `<div class="tv-empty">${issues.preview ? 'Loading issues…' : issues.issues.length || issueFilter.label ? 'No issues match the filter.' : none}</div>`;
     return { count, list };
   }
 
   // State and the two toggles go to the CLI; a toggle the provider cannot answer is not drawn (#830).
   function issueFiltersHtml() {
     const supports = (issues && issues.ok && issues.supports) || issueSupports || {};
-    const labels = issueLabels(issues && issues.ok ? issues.issues : [], issueFilter.label);
+    const labels = issueLabels(issues && issues.ok ? issues.issues : [], issueFilter.label, issues && issues.ok ? issues.labels : null);
     const states = [['open', 'Open'], ['closed', 'Closed'], ['all', 'Open and closed']];
     // A stored "on" the provider can no longer answer stays visible, so it can be seen and switched off.
     const toggle = (field, label) => (supports[field] === true || issueFilter[field]
@@ -330,8 +358,60 @@
       </details>`;
   }
 
-  // Ask the forge to search the free text too, once per text after a pause (#897). Nothing when the list read was not
-  // capped, or the text is too short: the issues read are then all there is to filter.
+  // The next cards under those on screen, and the next page first when the issues read are used up (#1004).
+  async function showMoreIssues() {
+    if (issuePaging || !issues || !issues.ok || issues.preview) return;
+    const before = issuesShown;
+    const asked = issuesAsked;
+    issuePageError = '';
+    issuesShown = before + ISSUE_CARDS;
+    if (!issuesCanPage() || issues.issues.length >= issuesShown) { appendIssueCards(); return; }
+    issuePaging = true;
+    appendIssueCards();
+    for (let n = 1; issuePaging; n++) {
+      const after = issues.next;
+      let page = null;
+      try { page = await window.api.forgeIssuesList(scopeFilter.projectPath, issueQueryOf(issues.query), { after }); } catch { /* said below */ }
+      // Another list is on its way or on screen: its load has reset all of this.
+      if (asked !== issuesAsked) return;
+      const longer = page && page.enabled && page.ok ? appendIssuePage(issues, page, after) : issues;
+      // With a text entered meanwhile the list on screen is another question: a failure is not about it.
+      if (longer === issues && issueText.trim()) { issuePaging = false; appendIssueCards(); return; }
+      if (longer === issues) {
+        issuePageError = (page && page.message) || (page && page.ok ? 'The list has changed. Reload the issues.' : 'The next issues could not be read.');
+        if (issuesShown === before + ISSUE_CARDS) issuesShown = before;
+      }
+      issues = longer;
+      issuePaging = !issuePageError && n < ISSUE_PAGES_PER_CLICK && issuesCanPage() && issues.issues.length < issuesShown;
+      appendIssueCards();
+    }
+  }
+
+  // Only the new cards are drawn. Without a text the cards on screen are always the first ones of the list; with one the
+  // list is drawn again.
+  function appendIssueCards() {
+    const list = viewer.querySelector('.tv-issues-list');
+    const drawn = list ? list.querySelectorAll('.tv-issue').length : 0;
+    if (!drawn || issueText.trim()) { refreshIssueList(); return; }
+    while (list.lastElementChild && !list.lastElementChild.classList.contains('tv-issue')) list.lastElementChild.remove();
+    const parts = issueListParts(drawn);
+    list.insertAdjacentHTML('beforeend', parts.list);
+    const count = viewer.querySelector('.tv-issues-count');
+    if (count) count.textContent = parts.count;
+    // The button that had the caret was replaced.
+    if (!document.activeElement || document.activeElement === document.body) {
+      const more = list.querySelector('[data-action="issues-more"]:not([disabled])');
+      if (more) more.focus({ preventScroll: true });
+    }
+  }
+
+  function resetIssueRows() {
+    issuesShown = ISSUE_CARDS;
+    issuePageError = '';
+  }
+
+  // Ask the forge to search the free text too, once per text after a pause (#897). Nothing when every issue was read, or
+  // the text is too short: the issues read are then all there is to filter.
   function scheduleIssueSearch() {
     clearTimeout(issueSearchTimer);
     const want = forgeSearchText(issues, issueText);
@@ -350,7 +430,7 @@
     issueSearch = { text: want, loading: true };
     refreshIssueList();
     let answer = null;
-    try { answer = await window.api.forgeIssuesList(projectPath, { ...issueQueryOf(issueFilter), search: want }, {}); } catch { answer = null; }
+    try { answer = await window.api.forgeIssuesList(projectPath, { ...issueQuery(), search: want }, {}); } catch { answer = null; }
     if (asked !== issueSearchAsked) return;
     issueSearch = { text: want, ...(answer && answer.enabled ? answer : { ok: false }) };
     refreshIssueList();
@@ -367,7 +447,7 @@
 
   // Stored, then told to this window's session sidebar; a change of what the CLI is asked reads again.
   async function changeIssueFilter(patch) {
-    const before = issueQueryOf(issueFilter);
+    const before = issueQuery();
     issueFilter = normalizeIssueFilter({ ...issueFilter, ...patch });
     const owner = issueOwner();
     try {
@@ -380,8 +460,7 @@
     }
     if (issueOwner() !== owner) return;
     window.dispatchEvent(new CustomEvent(ISSUE_FILTER_EVENT, { detail: { owner, filter: issueFilter, from: 'tasks-view' } }));
-    const after = issueQueryOf(issueFilter);
-    if (before.state !== after.state || before.assignee !== after.assignee || before.author !== after.author) loadIssues(false, true);
+    if (issueQueryMoved(before, issueQuery())) loadIssues(false, true);
     else refreshIssueList();
   }
 
@@ -395,6 +474,8 @@
     clearTimeout(issueSearchTimer);
     issueSearchAsked++;
     issueSearch = null;
+    issuePaging = false;
+    resetIssueRows();
     if (!projectPath || !window.api.forgeIssuesList) { issues = null; return; }
     let answer = null;
     try {
@@ -406,9 +487,12 @@
         if (asked !== issuesAsked) return;
         issueFilter = stored;
       }
-      issues = { loading: true };
+      // Another label of the list on screen: its issues stay, filtered here, until the forge has answered (#1004).
+      const from = JSON.stringify([effective.forgeRemote, effective.forgeProvider]);
+      issues = (from === issuesFrom && issuePreviewOf(issues, { ...issueFilter, sort: 'newest' })) || { loading: true };
+      issuesFrom = from;
       refreshBody();
-      answer = await window.api.forgeIssuesList(projectPath, issueQueryOf(issueFilter), { force: force === true });
+      answer = await window.api.forgeIssuesList(projectPath, issueQuery(), { force: force === true });
     } catch (err) {
       answer = { enabled: true, ok: false, message: err.message };
     }
@@ -586,12 +670,19 @@
   // Capture: `toggle` does not bubble. A filter keystroke redraws the group, so its state has to live here.
   viewer.addEventListener('toggle', (e) => {
     if (e.target.classList && e.target.classList.contains('tv-issues')) issuesOpen = e.target.open;
+    // A description is drawn when it is opened: with hundreds of cards (#1004) their texts are most of what a redraw costs.
+    if (e.target.open && e.target.matches && e.target.matches('.tv-issue-body')) {
+      const { number, url } = e.target.dataset;
+      const found = [...((issues && issues.issues) || []), ...((issueSearch && issueSearch.issues) || [])].find((i) => String(i.number) === number && i.url === url);
+      e.target.querySelector('.tv-note').textContent = found ? found.body : '';
+    }
   }, true);
 
   // The issue filters (#830). Delegated, because the row is redrawn with every answer.
   viewer.addEventListener('input', (e) => {
     if (!e.target.matches || !e.target.matches('.tv-issues-search')) return;
     issueText = e.target.value;
+    resetIssueRows();
     refreshIssueList();
     scheduleIssueSearch();
   });
@@ -604,10 +695,9 @@
   window.addEventListener(ISSUE_FILTER_EVENT, (e) => {
     const d = e.detail || {};
     if (d.from === 'tasks-view' || !scopeFilter.projectPath || d.owner !== issueOwner() || viewer.style.display === 'none') return;
-    const before = issueQueryOf(issueFilter);
+    const before = issueQuery();
     issueFilter = normalizeIssueFilter(d.filter);
-    const after = issueQueryOf(issueFilter);
-    if (before.state !== after.state || before.assignee !== after.assignee || before.author !== after.author) loadIssues(false, true);
+    if (issueQueryMoved(before, issueQuery())) loadIssues(false, true);
     else refreshBody();
   });
 
@@ -616,6 +706,7 @@
     if (!btn) return;
     const action = btn.dataset.action;
     if (action === 'open-issue') { window.api.openExternal(btn.dataset.url); return; }
+    if (action === 'issues-more') { showMoreIssues(); return; }
     if (action === 'issue-toggle') {
       const field = btn.dataset.field;
       if (field === 'assignee' || field === 'author') changeIssueFilter({ [field]: !issueFilter[field] });

@@ -9,8 +9,8 @@
 //   - the user being away (presence) pauses the reads: the timer only looks again once a minute, it starts no CLI;
 //   - ONE timer per project and query, however many sidebars follow it. It reads once and tells every follower with
 //     `forge-issues-updated`; each window then asks the list as it always does and is answered from that one read.
-//     A tick costs one list read (GitHub: one `gh`; GitLab: one `glab`, plus the user-name lookup only when the query
-//     filters by "opened by me" and the name is not cached).
+//     A tick costs one read of the list's FIRST page, however many pages a window has loaded (#1004; GitHub: one `gh`;
+//     GitLab: one `glab`, plus the user name and the project's labels while they are not cached).
 // Any real read of a followed list, the Reload button's included, restarts the clock (`noteRead`).
 // The timer's read is NOT forced: an answer under 30 s old, or a read still in flight, serves it, so a tick and a window's
 // own re-read never start two CLIs.
@@ -42,7 +42,7 @@ function createFollowers({
 
   const senderKeyOf = (sender) => (sender && sender.id != null ? sender.id : 'main');
   const followerKeyOf = (sender, id) => `${senderKeyOf(sender)}\0${id}`;
-  const groupKeyOf = (projectPath, q) => JSON.stringify([projectPath, q.state, q.assignee, q.author]);
+  const groupKeyOf = (projectPath, q) => JSON.stringify([projectPath, q.state, q.assignee, q.author, q.label, q.sort]);
 
   function intervalOf(g) {
     let base = Infinity;

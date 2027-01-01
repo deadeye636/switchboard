@@ -1,6 +1,6 @@
 # 42 — A project's GitHub and GitLab issues in Tasks & notes
 
-Issues #816 and #830 (the filters). Status: **built**. The code is `src/app/forge-issues.js`; the views are
+Issues #816, #830 (the filters) and #1004 (the pages and the total). Status: **built**. The code is `src/app/forge-issues.js`; the views are
 `src/renderer/views/tasks-view.js` and `src/renderer/session/session-sidebar.js`, with their shared pure half in
 `src/renderer/views/tasks-logic.js`.
 
@@ -52,33 +52,78 @@ parse.
 - **The description is plain text.** Issue text is foreign. Rendering it as Markdown would also let an image in an issue
   make the app fetch from another host. A link in an issue is opened only through the card's own button, and only an
   http or https URL gets one.
-- **At most 100 per query.** The count shows `N of 100+` when the limit was reached. Until #830 the list held open
-  issues only; the state is now a filter (below).
+- **100 issues per page, and the next page only on a click** (#1004, "Pages and the total" below). Until #1004 the first
+  100 were all there was, and the count said `100+`. Until #830 the list held open issues only; the state is now a filter.
+
+## Pages and the total (#1004)
+
+- **The count is the forge's.** `100 of 943 closed`: read so far, and every issue of the filter. With a text entered and
+  issues nobody has read it says `3 found in 100 of 943 closed`. Where the forge names no total it stays `100 of 100+`.
+- **"Show more" reads on.** It shows the rows already read first. When those are used up it asks main for the page after
+  them, one CLI start each, and never ahead of the click. The button says `Loading…` and is off meanwhile. A page that
+  cannot be read leaves the list, says why, and the click can be repeated. With a text entered nothing is paged, because the
+  forge's own search covers the rest (#897).
+- **Label and order are part of the query**, or they would hold only for the pages read: "Oldest" used to show the oldest of
+  the newest 100. Main's cache and the refresh timer therefore go by them too. While another label or order is read, the
+  issues held stand in, filtered and ordered in the window, and the count says `reading…` (`issuePreviewOf`).
+- **The label choice has the project's own labels**, the first 100, with those of the issues read.
+- **GitHub: `gh api graphql`**, because `gh issue list` has no page and says no total. One call answers the rows, the total,
+  the cursor of the next page and the project's labels. The two "me" toggles and the text go through the GraphQL search:
+  `filterBy: { createdBy: "@me" }` answers 0 issues without an error, and `assignee: "@me"` is refused. The search hands out
+  1000 rows at most; its total is right beyond that, and the list says so at its end.
+- **A renamed GitHub repository.** With the old name in the remote GitHub still answers the list, but its search finds nothing
+  and says no error. Every answer therefore carries the repository's name of today; a search that went by another one is
+  asked once more, and main remembers the name until the app ends.
+- **GitLab: `glab api -i projects/:id/issues`**, whose headers carry the total and the next page. Above 10,000 issues GitLab
+  leaves the total out, and `issues_statistics` answers it with a second call. The labels are one more call per project,
+  kept until a Reload.
+- **Main keeps first pages only.** A later page belongs to the window that asked (`options.after` of `forge-issues-list`, the
+  `next` of the page before), so an answer never carries more than one page over IPC.
+- **A refresh reads the first page and keeps the later ones** (`mergeIssuePages`). The fresh page is the truth for its own
+  stretch; what comes after its last issue stays. Where that cannot be right the list starts over at the fresh page: the
+  pages and the total disagree, or so much is new that the fresh page does not reach down to where the list held began. A
+  Reload always starts over.
+- **Pages counted from the top move.** GitLab's pages and those of GitHub's search are numbers, not places: when an issue
+  leaves the list, every later one moves up, and the next page would begin behind some nobody has read. The list keeps
+  where its pages began (`starts`), sees the move in the total, and reads the page before again (`issuePageAt`). One click
+  reads six pages at most. GitHub's own list has a cursor that names a place and needs none of this.
+- **Cost, measured** in the demo instance with this repository's 943 closed issues, all pages loaded (2027-01-01). A page took
+  1 to 7 s, nearly all of it `gh` and the network, and no page brought a long task in the window. Main's event loop was held
+  for at most 21 ms per page, process starts included. In the Tasks view the longest redraw after a keystroke was 43 ms.
+  In the sidebar a keystroke took at most 19 ms and a refresh 7 to 16 ms, 40 ms the first time. What keeps it there: a click or
+  a refresh draws only the rows that are not on screen as they should be (`sidebarDrawRows`), a row out of view has no
+  layout (`content-visibility`), a card's description is drawn when it is opened, and each issue's text is folded for the
+  search once. Drawing all 943 sidebar rows from scratch takes 40 to 70 ms; that happens only when the group is opened again
+  with that many rows shown.
 
 ## Filters (#830)
 
 Decisions are on the issue (three comments of 2026-11-09). What was built:
 
-- **Hybrid.** The state (open, closed, all) and the two toggles "Assigned to me" and "Opened by me" go to the CLI as
-  arguments, because the list is capped and a closed issue or someone else's would never reach a local filter. The
-  free text and the label filter what was read, in the window.
+- **Hybrid.** The state (open, closed, all), the two toggles "Assigned to me" and "Opened by me" and, since #1004, the label
+  and the order go to the forge, because a list is read in pages and an issue on a later page never reaches a local
+  filter. The free text filters what was read, in the window.
 - **The free text is words (#950).** Every word has to occur, in any order, ignoring case, in the number, title, labels,
   author or description (a task: title, project and session name, note, quote). The Tasks view and the sidebar share
   the rule (`issueMatchRank` and `taskMatchRank` in `src/renderer/views/tasks-logic.js`). Until then the whole text was
   one substring, so "sidebar search" did not find "Search in the sidebar".
-- **Past the cap, the forge searches the text too (#897).** When the list read reached its 100 and the free text holds two
+- **While there are issues nobody has read, the forge searches the text too (#897).** When the free text holds two
   characters or more, the Tasks view and the session sidebar ask main once per text, 400 ms after the last keystroke,
-  for the same query plus `search`. gh gets `--search=<text>`, glab `--search=<text> --in=title,description`: one
-  argument each, joined to its flag so a text that starts with a dash stays a value; control characters are dropped and
-  the text is capped at 200 characters (`normalizeQuery`). The loaded issues are filtered at once as before; what the
-  forge found and was not among them joins the list, filtered by the label only, because the forge matched the text by
-  its own rules (GitHub search syntax, GitLab's word search). The count then says `· searching GitHub…`, `· N more found
-  on GitHub`, `· nothing more on GitHub` or that the search failed. A search is its own answer in main's cache, is never
-  followed by the refresh timer and does not restart a followed list's clock. Below the cap nothing extra runs. Nothing
-  is stored (the rejected alternative was a local store of every issue).
-- **Each toggle is one argument.** gh takes `--assignee @me` and `--author @me`. glab takes `--assignee=@me`, but its
-  `--author` documents a user name only, so "Opened by me" first reads the name with `glab api user --hostname
-  <host>`, once per binary and host. Without a name the answer says `supports.author: false`, no `--author` is sent,
+  for the same query plus `search`. GitHub gets it as the last words of the search, after the fixed ones, so an unclosed quote
+  cannot swallow those; GitLab as `search` with `in=title,description`. It is always the value of a named field, so a text
+  that starts with a dash is no flag; control characters are dropped and the text is capped at 200 characters
+  (`normalizeQuery`). The loaded issues are filtered at once as before; what the forge found and was not among them joins
+  the list, filtered by the label only, because the forge matched the text by its own rules (GitHub search syntax,
+  GitLab's word search). The count then says `· searching GitHub…`, `· N more found on GitHub`, `· nothing more on GitHub` or
+  that the search failed, and `(100 of 131 matches read)` when the search found more than its one page. A search is its own
+  answer in main's cache, is never followed by the refresh timer and does not restart a followed list's clock. Once every
+  issue was read nothing extra runs. Nothing is stored (the rejected alternative was a local store of every issue).
+- **An issue of another repository** comes up when the text names one (`repo:owner/name`, GitHub only). It is shown, inserted
+  and copied as `owner/name#12`, opens its own page, and has no preview, because that reads by number from this project's
+  repository (#1004; until then two rows with one number answered as one).
+- **The two toggles.** GitHub's search knows `assignee:@me` and `author:@me`. GitLab takes `scope=assigned_to_me`; one scope
+  holds only one of the two, so "Opened by me" goes by `author_username` and first reads the name with `glab api user
+  --hostname <host>`, once per binary and host. Without a name the answer says `supports.author: false`, no author is sent,
   and the toggle is not drawn; a toggle stored as on stays visible, pressed, so it can be switched off. The reload
   button reads the name again, which picks up a login or an account switch made in a terminal.
 - **One cache, in main.** `listIssues(projectPath, query, { force })` holds one answer per project, query, remote,
@@ -100,10 +145,9 @@ Decisions are on the issue (three comments of 2026-11-09). What was built:
 - **Both views in one window follow each other** through a window event. Another window reads the row the next time its
   list loads; there is no live push across windows, because the only broadcast there is reruns every window's global
   settings for a click on a filter.
-- **The count reads "N of M"**: how many match out of how many were read, with a `+` when the read hit the cap. A
-  closed issue carries a "Closed" mark whenever the list can hold one.
-- **The label choice** offers the labels of the issues that were read; a stored label the list no longer carries stays
-  on offer so it can be taken back.
+- **The count reads "N of M"** (see "Pages and the total"). A closed issue carries a "Closed" mark whenever the list can hold one.
+- **The label choice** offers the project's labels and those of the issues that were read; a stored label neither carries
+  stays on offer so it can be taken back.
 - **In the sidebar** a text field and a "Filter" button hold the row; the button opens a popover with the state, the
   label and the toggles, and Escape closes it. The project view shows all of them in one row, with a text field of its
   own (the tasks' field filters the tasks only).
@@ -124,12 +168,13 @@ Decisions are on the issue (three comments of 2026-11-09). What was built:
   Escape closes the filter popover as before.
 - **30 rows per list, then "Show more" (#950).** The global setting `sessionSidebarTaskRows` (5 to 200) holds for the
   tasks and the issues, each list on its own; "Show more" adds as many again and moves the caret to the first new
-  row. Another text, filter or order starts over, a refresh does not. The other sidebar groups keep their fixed 30, and
-  the 100 issues read per query are a different limit.
+  row. Another text, filter or order starts over, a refresh does not. The other sidebar groups keep their fixed 30. Issues
+  are read 100 at a time, and "Show more" reads the next ones when its rows need them (#1004). The Tasks view draws 100
+  cards and adds 100 per click.
 - **A preview** hover button on an issue row (the click still inserts the issue id). It reads one issue with its
   comments on the click, never ahead of it — `forge-issue-read`, `readIssue(projectPath, number)`: gh `issue view
   --json`, GitLab two `glab api` GETs (the issue and its notes, system notes left out), because `glab issue view
-  --output json` documents no comments. The GitLab path is not yet measured against a live instance. The issue is
+  --output json` documents no comments. The issue is
   drawn as Markdown (`issuePreviewMarkdown`), read-only.
   - **It opens in an overlay (#950)**, `src/renderer/session/issue-preview-dialog.js`: a control dialog that shows at once
     and fills when the read is done, or says why it failed. Escape, a click outside and × close it, and the caret goes
@@ -172,8 +217,8 @@ Decided by the owner (2026-11-17, issue comments); what was built:
   cached path (NOT forced: an answer under 30 s old, or a read still in flight, serves it, so a tick and a window's
   own re-read never start two lists, whichever comes first) and sends `forge-issues-updated` { projectPath, query } to
   each window that follows; the window asks the list again without `force`, and main's cache answers. What a tick costs:
-  GitHub one `gh issue list`; GitLab one `glab issue list`, and the cached user name is kept (only "Opened by me" needs
-  one, and only the Reload buttons look it up again). Two sidebars, in one window or two, share that one start. A
+  one read of the first page, however many pages a window holds (#1004); on GitLab the cached user name and labels are kept
+  (only the Reload buttons look them up again). Two sidebars, in one window or two, share that one start. A
   re-read the window makes on its own (tab or layout change, focus, a different active session; only the session that
   became active) carries `background`: main declines it while the user is away and answers what it holds, or nothing.
   A failed read counts as one failure however it failed. Same follow/unfollow
@@ -222,13 +267,27 @@ For #950 (2026-12-23), in an isolated demo instance with this repository as the 
 Escape, "Show more", the setting applied from the settings window, and the overlay with its three ways to close and "Open
 as tab" were clicked. The list was below 100 issues, so the forge's own search was covered by tests only.
 
+For #1004 (2027-01-01), read calls only. GitHub: this repository, every page of its 943 closed issues, in the demo instance.
+GitLab: a public project without a login, and a project of 1377 issues on a self-hosted instance with one, both through the
+app's own read path. There every page was read, each issue once; the totals agreed with `issues_statistics` for open, closed,
+all and both "me" toggles, and for eight labels with what was counted in the pages. A page took about 1.4 s. The single
+read answered too (#874).
+
 ## Known gaps
 
 - `forge-issues-list` and `forge-issue-read` take a project path from the window and do not check it is a registered
   project. They refuse a foreign network path, and a local one only ever reaches `git -C` and a read.
 - The preview reads at most 100 comments (`COMMENT_LIMIT`; GitLab one page of 100 notes, system notes dropped after the
   read) and does not say when an issue has more.
-- The GitLab single read (#874, two `glab api` GETs) has not been run against a live GitLab.
+- Since #1004 the GitLab list goes by `--hostname` like the single read, so an instance under a sub-path or a port is not
+  measured. The statistics call answers the same total as the list, but a project above 10,000 issues, which needs it, was
+  not at hand.
+- The same goes for an instance over plain http: the list no longer hands the CLI a URL, so the CLI's own setting for the
+  host decides the protocol.
+- An issue that was closed on a later page stays on screen after a refresh until a Reload, unless the total gives it away.
+- Counted pages in the two ascending orders: an issue that leaves while another one joins at the end keeps the total, so the
+  move is not seen and one issue can be missing until a Reload. The same for GitLab above 10,000 issues, whose later
+  pages say no total.
 - A filter change in one window shows in another window only when that window's list next loads (see "Filters").
 - `glab api user --hostname` with a host that carries a port was not measured (the self-hosted host measured at #830
   runs on the default port).

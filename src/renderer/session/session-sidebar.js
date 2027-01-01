@@ -249,11 +249,17 @@ function sidebarRowActions(kind, src) {
   const s = src || {};
   return (SIDEBAR_ROW_ACTIONS[kind] || []).filter((a) => {
     if (kind === 'issue' && a === 'open') return !!s.url;
-    if (kind === 'issue' && a === 'preview') return s.number != null;
+    // The preview reads by number from this project's repository, so another one's issue (`repo`) has none.
+    if (kind === 'issue' && a === 'preview') return s.number != null && !s.repo;
     if (kind === 'handoff') return !!s.filePath;
     if (kind === 'skill' && a === 'edit') return !!s.id;
     return true;
   });
+}
+
+// An issue's short name: `#12`, or `owner/repo#12` for one a search brought from another repository.
+function sidebarIssueRef(src) {
+  return src.number != null ? `${src.repo || ''}#${src.number}` : '';
 }
 
 // What the row inserts. A handoff is its path (no template on a click, owner decision on #822); the skill and task
@@ -268,7 +274,7 @@ function sidebarInsertText(kind, src, { plain = false, template = '', helpers = 
   };
   switch (kind) {
     case 'task': return h.taskInsertText ? h.taskInsertText(src, template, plain) : String(src.title || '').trim();
-    case 'issue': return src.number != null ? `#${src.number}` : '';
+    case 'issue': return sidebarIssueRef(src);
     case 'handoff': return src.filePath || '';
     case 'skill': return h.skillInsertText ? h.skillInsertText(src, template) : (src.invocation || '');
     default: return '';
@@ -280,7 +286,7 @@ function sidebarCopyText(kind, src) {
   if (!src) return '';
   switch (kind) {
     case 'task': return String(src.title || '').trim();
-    case 'issue': return src.number != null ? `#${src.number}` : '';
+    case 'issue': return sidebarIssueRef(src);
     case 'handoff': return src.filePath || '';
     default: return '';
   }
@@ -291,7 +297,7 @@ function sidebarRowModel(kind, src, meta = '', index = 0) {
   const s = src || {};
   switch (kind) {
     case 'task': return { kind, key: `task:${s.id}`, main: s.title || '', meta: meta || (s.status === 'in_progress' ? 'In progress' : ''), tip: 'Insert the task', actions: sidebarRowActions(kind, s) };
-    case 'issue': return { kind, key: `issue:${s.number}`, main: `#${s.number} ${s.title || ''}`, meta, tip: 'Insert the issue id', actions: sidebarRowActions(kind, s) };
+    case 'issue': return { kind, key: `issue:${s.repo || ''}${s.repo ? '#' : ''}${s.number}`, main: `${sidebarIssueRef(s)} ${s.title || ''}`, meta, tip: 'Insert the issue id', actions: sidebarRowActions(kind, s) };
     case 'handoff': return { kind, key: `handoff:${s.filePath || ''}`, main: s.title || s.label || s.filename || '', meta, tip: 'Insert the path', actions: sidebarRowActions(kind, s) };
     case 'skill': return { kind, key: `skill:${s.filePath || `#${index}`}`, main: s.name || '', meta, tip: 'Insert the skill', actions: sidebarRowActions(kind, s) };
     default: return null;
@@ -602,12 +608,6 @@ function sidebarIssueOwner(projectPath) {
   return typeof settingsOwnerPath === 'function' ? settingsOwnerPath(projectPath) : projectPath;
 }
 
-function sidebarIssueQueryMoved(a, b) {
-  const x = issueQueryOf(a);
-  const y = issueQueryOf(b);
-  return x.state !== y.state || x.assignee !== y.assignee || x.author !== y.author;
-}
-
 // The sort choices of the bar (#874), the modes of `sortTasks`, for the tasks and the issues alike.
 const SIDEBAR_SORTS = [['newest', 'Newest'], ['oldest', 'Oldest'], ['updated', 'Recently updated'], ['updated_oldest', 'Least recently updated']];
 
@@ -623,18 +623,140 @@ function sidebarRowsShown(entry, kind) {
 }
 function sidebarListHtml(entry, kind, rows, metaOf) {
   const shown = sidebarRowsShown(entry, kind);
-  const left = rows.length - shown;
   entry.sidebarRowLimitDrawn = sidebarTaskRowLimit();
   return rows.slice(0, shown).map((r) => sidebarItem(entry, kind, r, metaOf(r))).join('')
-    + (left > 0 ? `<button type="button" class="ssb-head-btn ssb-more" data-ssb="more" data-kind="${kind}">Show more (${left} left)</button>` : '');
+    + sidebarMoreHtml(entry, kind, rows.length, Math.min(shown, rows.length));
 }
-// The next rows, with the caret on the first of them: the button it was on is redrawn or gone.
-function sidebarShowMore(entry, kind) {
-  const before = sidebarRowsShown(entry, kind);
-  entry.sidebarRowsMore = { ...entry.sidebarRowsMore, [kind]: before };   // one more limit's worth
-  sidebarRedrawIssueList(entry);
-  const next = entry.sidebar.querySelectorAll(`.ssb-${kind}-list .ssb-row`)[before];
-  if (next) next.focus();
+// The button under a list. For the issues it also stands for those nobody has read yet (#1004): `left` then counts what
+// the forge has, and a click past the last row read asks for the next page.
+function sidebarMoreHtml(entry, kind, have, shown) {
+  const paged = kind === 'issue' && sidebarIssuesCanPage(entry);
+  const answer = entry.sidebarIssueAnswer;
+  const left = paged ? (Number.isFinite(answer.total) ? Math.max(1, answer.total - shown) : null) : have - shown;
+  const loading = kind === 'issue' && entry.sidebarIssuePaging;
+  let note = '';
+  if (kind === 'issue' && entry.sidebarIssuePageError) note = sidebarNote(entry.sidebarIssuePageError);
+  else if (kind === 'issue' && !paged && left <= 0 && answer && answer.reach && answer.next == null) {
+    note = sidebarNote(`${answer.provider} hands out only the first ${answer.reach} of this list.`);
+  }
+  if (left !== null && left <= 0) return note;
+  return note + `<button type="button" class="ssb-head-btn ssb-more" data-ssb="more" data-kind="${kind}"${loading ? ' disabled' : ''}>${loading ? 'Loading…' : `Show more${left === null ? '' : ` (${left} left)`}`}</button>`;
+}
+// There is a next page to read. Not with a text entered (the forge's own search covers what was not read, #897) and not
+// while the rows are only a preview of the list being read.
+function sidebarIssuesCanPage(entry) {
+  const answer = entry.sidebarIssueAnswer;
+  return !!(answer && answer.ok && !answer.preview && answer.next != null && !(entry.sidebarIssueText || '').trim());
+}
+// The next rows, with the caret on the first of them: the button it was on is redrawn or gone. Issues nobody has read
+// yet are read now, a page at a time and only as many as the rows need; the rows already read show at once.
+async function sidebarShowMore(entry, kind) {
+  if (kind === 'issue' && entry.sidebarIssuePaging) return;
+  const drawn = () => entry.sidebar.querySelectorAll(`.ssb-${kind}-list .ssb-row`);
+  const before = drawn().length;
+  const want = before + sidebarTaskRowLimit();
+  entry.sidebarRowsMore = { ...entry.sidebarRowsMore, [kind]: before };
+  const focusNext = () => { const next = drawn()[before]; if (next) next.focus(); return !!next; };
+  // Still the same look at the list: another text, filter or order has taken the added rows back.
+  const needs = () => !!entry.sidebarRowsMore && entry.sidebarRowsMore[kind] === before && sidebarIssuesCanPage(entry) && entry.sidebarIssueAnswer.issues.length < want;
+  // This click's own mark: `sidebarRowsStartOver` takes it away, and what the click was reading is then nobody's.
+  const mine = {};
+  if (kind === 'issue') { entry.sidebarIssuePageError = ''; entry.sidebarIssuePaging = needs() ? mine : null; }
+  sidebarShowRows(entry, kind);
+  let focused = focusNext();
+  for (let page = 1; kind === 'issue' && entry.sidebarIssuePaging === mine; page++) {
+    const error = await sidebarReadIssuePage(entry, mine);
+    if (entry.sidebarIssuePaging !== mine) return;
+    entry.sidebarIssuePageError = error;
+    entry.sidebarIssuePaging = !error && entry.sidebar && page < ISSUE_PAGES_PER_CLICK && needs() ? mine : null;
+    if (!entry.sidebar) return;
+    // The caret may have gone elsewhere while the page was read; only one that the button has lost is put on the new row.
+    const active = document.activeElement;
+    const free = !active || active === document.body || (active.classList.contains('ssb-more') && entry.sidebar.contains(active));
+    sidebarShowRows(entry, kind);
+    if (!focused && free) focused = focusNext();
+  }
+}
+// The rows due now, and the count that goes with them.
+function sidebarShowRows(entry, kind) {
+  sidebarDrawRows(entry, kind);
+  const count = kind === 'issue' && entry.sidebar.querySelector('.ssb-issue-count');
+  if (count) count.textContent = sidebarIssueListParts(entry, true).count;
+}
+// Reads the page after the issues held and adds it. Answers '' or why it could not. What the entry shows may have moved
+// while the CLI ran (another filter, a list that started over): `appendIssuePage` then leaves it alone.
+async function sidebarReadIssuePage(entry, mine) {
+  const projectPath = sidebarSessionOf(entry).projectPath;
+  const { query, next: after } = entry.sidebarIssueAnswer;
+  let page = null;
+  try { page = await window.api.forgeIssuesList(projectPath, issueQueryOf(query), { after }); } catch { /* said below */ }
+  if (entry.sidebarIssuePaging !== mine) return '';
+  if (!page || !page.enabled || !page.ok) return (page && page.message) || 'The next issues could not be read.';
+  const held = entry.sidebarIssueAnswer;
+  if (sidebarSessionOf(entry).projectPath !== projectPath || !held || held.preview) return '';
+  const next = appendIssuePage(held, page, after);
+  // Not added although the list still ends where the page begins: it is another list's (the remote was changed).
+  if (next === held && held.next === after) return 'The list has changed. Reload the issues.';
+  entry.sidebarIssueAnswer = next;
+  entry.sidebarIssueHeld = next;
+  return '';
+}
+// Brings a list up to date by drawing only the rows that are not on screen as they should be: the next ones after "Show
+// more", the new ones on top after a refresh. The data is compared, not the markup, because writing and parsing the markup
+// of hundreds of rows is what holds the window (#1004).
+function sidebarDrawRows(entry, kind) {
+  const list = entry.sidebar.querySelector(`.ssb-${kind}-list`);
+  if (!list) return;
+  const readable = kind !== 'issue' || (entry.sidebarIssueAnswer && entry.sidebarIssueAnswer.ok);
+  const all = !readable ? [] : kind === 'issue' ? sidebarIssueRows(entry) : sidebarTaskRows(entry);
+  const rowOf = (el) => (el.classList.contains('ssb-row') ? el : el.querySelector('.ssb-row'));
+  const was = [...list.children].filter(rowOf);
+  if (!all.length || !was.length) {
+    list.innerHTML = kind === 'issue' ? sidebarIssueListParts(entry).list : sidebarTaskListHtml(entry);
+    return;
+  }
+  const metaOf = sidebarRowMeta(entry, kind);
+  const now = all.slice(0, sidebarRowsShown(entry, kind));
+  const textOf = (el, cls) => { const part = el.querySelector(cls); return part ? part.textContent : ''; };
+  const same = (el, m) => textOf(el, '.ssb-row-main') === m.main && textOf(el, '.ssb-row-meta') === m.meta
+    && el.querySelectorAll('.ssb-act').length === m.actions.length;
+  const byKey = new Map(was.map((el) => [rowOf(el).dataset.key, el]));
+  if (!entry.sidebarRows) entry.sidebarRows = new Map();
+  // Each row with the element that already shows it, if one does.
+  const due = now.map((src) => {
+    const model = sidebarRowModel(kind, src, metaOf(src));
+    const el = byKey.get(model.key);
+    if (!el || !same(el, model)) return { src };
+    byKey.delete(model.key);
+    // A row that stays still answers a click with the issue as it was read last.
+    entry.sidebarRows.set(model.key, { kind, src });
+    return { src, el };
+  });
+  const stays = new Set(due.map((d) => d.el));
+  // What follows the rows (a note, the button) goes, and every row that is not one of them as it stands.
+  [...list.children].filter((el) => !stays.has(el)).forEach((el) => el.remove());
+  let at = list.firstElementChild;
+  let html = '';
+  const flush = () => {
+    if (html && at) at.insertAdjacentHTML('beforebegin', html);
+    else if (html) list.insertAdjacentHTML('beforeend', html);
+    html = '';
+  };
+  for (const { src, el } of due) {
+    if (!el) { html += sidebarItem(entry, kind, src, metaOf(src)); continue; }
+    flush();
+    if (el === at) at = el.nextElementSibling;
+    else list.insertBefore(el, at);
+  }
+  flush();
+  entry.sidebarRowLimitDrawn = sidebarTaskRowLimit();
+  list.insertAdjacentHTML('beforeend', sidebarMoreHtml(entry, kind, all.length, now.length));
+}
+// Another text, filter or order: the lists start from the setting's rows again.
+function sidebarRowsStartOver(entry) {
+  entry.sidebarRowsMore = null;
+  entry.sidebarIssuePaging = null;
+  entry.sidebarIssuePageError = '';
 }
 // The setting changed in another window (`reapplyGlobalSettings`, app.js).
 function sessionSidebarRowLimitChanged() {
@@ -644,17 +766,33 @@ function sessionSidebarRowLimitChanged() {
 }
 
 // The local tasks after the bar's text and order (#874). `entry.sidebarTaskRows` is what the last read found.
-function sidebarTaskListHtml(entry) {
-  const all = entry.sidebarTaskRows || [];
+function sidebarTaskRows(entry) {
   const filter = entry.sidebarIssueFilter || normalizeIssueFilter(null);
   const text = entry.sidebarIssueText || '';
-  const rows = rankTasks(sortTasks(filterTasks(all, { text }), filter.sort), text);
-  if (!rows.length) return sidebarNote(all.length ? 'No tasks match the filter.' : 'No open tasks.');
-  return sidebarListHtml(entry, 'task', rows, (t) => [t.status === 'in_progress' ? 'In progress' : '', taskMatchNote(t, text)].filter(Boolean).join(' · '));
+  return rankTasks(sortTasks(filterTasks(entry.sidebarTaskRows || [], { text }), filter.sort), text);
+}
+function sidebarTaskListHtml(entry) {
+  const rows = sidebarTaskRows(entry);
+  if (!rows.length) return sidebarNote((entry.sidebarTaskRows || []).length ? 'No tasks match the filter.' : 'No open tasks.');
+  return sidebarListHtml(entry, 'task', rows, sidebarRowMeta(entry, 'task'));
+}
+// The issues after the label, the text and the order, with what the forge's own search found.
+function sidebarIssueRows(entry) {
+  const filter = entry.sidebarIssueFilter || normalizeIssueFilter(null);
+  const search = sidebarHeldIssueSearch(entry);
+  return rankedIssueRows(entry.sidebarIssueAnswer.issues, search && search.ok === true ? search.issues : null,
+    { text: entry.sidebarIssueText || '', label: filter.label }, filter.sort);
+}
+// What stands beside a row of either list.
+function sidebarRowMeta(entry, kind) {
+  const text = entry.sidebarIssueText || '';
+  if (kind === 'task') return (t) => [t.status === 'in_progress' ? 'In progress' : '', taskMatchNote(t, text)].filter(Boolean).join(' · ');
+  const state = (entry.sidebarIssueFilter || normalizeIssueFilter(null)).state;
+  return (i) => [i.state === 'closed' && state !== 'open' ? 'closed' : '', issueMatchNote(i, text)].filter(Boolean).join(' · ');
 }
 
-// The rows and the count; a keystroke in the text field redraws only these.
-function sidebarIssueListParts(entry) {
+// The rows and the count; a keystroke in the text field redraws only these. `countOnly` leaves the rows undrawn.
+function sidebarIssueListParts(entry, countOnly = false) {
   const answer = entry.sidebarIssueAnswer;
   const filter = entry.sidebarIssueFilter || normalizeIssueFilter(null);
   if (!answer) return { count: '', list: sidebarNote('Loading…') };
@@ -662,14 +800,15 @@ function sidebarIssueListParts(entry) {
   const textFilter = { text: entry.sidebarIssueText || '', label: filter.label };
   const local = filterIssues(answer.issues, textFilter);
   const search = sidebarHeldIssueSearch(entry);
-  const rows = rankedIssueRows(answer.issues, search && search.ok === true ? search.issues : null, textFilter, filter.sort);
+  const rows = sidebarIssueRows(entry);
   const word = filter.state === 'all' ? '' : ` ${filter.state}`;
-  const count = issueCountLabel(rows.length, answer.issues.length, answer.limit) + word
+  const count = answer.preview ? 'reading…' : issueCountLabel(local.length, answer, textFilter.text) + word
     + issueSearchNote(search, rows.length - local.length, answer.provider);
+  if (countOnly) return { count, list: '' };
   const none = filter.state === 'closed' ? 'No closed issues.' : filter.state === 'all' ? 'No issues.' : 'No open issues.';
   const list = rows.length
-    ? sidebarListHtml(entry, 'issue', rows, (i) => [i.state === 'closed' && filter.state !== 'open' ? 'closed' : '', issueMatchNote(i, textFilter.text)].filter(Boolean).join(' · '))
-    : sidebarNote(answer.issues.length ? 'No issues match the filter.' : none);
+    ? sidebarListHtml(entry, 'issue', rows, sidebarRowMeta(entry, 'issue'))
+    : sidebarNote(answer.preview ? 'Loading…' : answer.issues.length || filter.label ? 'No issues match the filter.' : none);
   return { count, list };
 }
 
@@ -681,7 +820,7 @@ function sidebarIssueBarHtml(entry) {
   const filter = entry.sidebarIssueFilter || normalizeIssueFilter(null);
   const answer = entry.sidebarIssueAnswer;
   const supports = (answer && answer.ok && answer.supports) || entry.sidebarIssueSupports || {};
-  const labels = issueLabels(answer && answer.ok ? answer.issues : [], filter.label);
+  const labels = issueLabels(answer && answer.ok ? answer.issues : [], filter.label, answer && answer.ok ? answer.labels : null);
   const active = (filter.state !== 'open' ? 1 : 0) + (filter.assignee ? 1 : 0) + (filter.author ? 1 : 0) + (filter.label ? 1 : 0);
   const open = entry.sidebarIssuePopOpen === true;
   // A stored "on" the provider can no longer answer stays visible, so it can be seen and switched off.
@@ -739,7 +878,7 @@ function sidebarTasksGroupHtml(entry) {
     + (entry.sidebarIssuesOn === true ? sidebarIssuesBlockHtml(entry) : '');
 }
 
-// The forge's own search of the free text when the list read reached its cap (#897): asked once per text after a pause
+// The forge's own search of the free text while there are issues nobody has read (#897): asked once per text after a pause
 // in typing, never followed by main's refresh timer. `entry.sidebarIssueSearch` is `{ text, loading }`, then the text
 // with the answer, under the key of the project, the list's query and the text. A re-read of the same list (a refresh tick,
 // a background read) keeps it: only another project, query or text asks the forge again.
@@ -783,7 +922,7 @@ async function sidebarRunIssueSearch(entry, want) {
 // The text of the bar, typed or cleared (#950).
 function sidebarSetIssueText(entry, text) {
   entry.sidebarIssueText = text;
-  entry.sidebarRowsMore = null;
+  sidebarRowsStartOver(entry);
   const clear = entry.sidebar.querySelector('.ssb-search-clear');
   if (clear) clear.hidden = !text;
   sidebarRedrawIssueList(entry);
@@ -912,7 +1051,7 @@ async function sidebarReadIssues(entry, force, background = false) {
   // next becoming-active still re-reads. An answer main marks `held` (an old one, handed over while the user is away)
   // is drawn, but is not a read: the time it was read counts, or the one before. It is not drawn over a later failure.
   // Without a list on screen there is nothing to keep, and a background read shows its failure.
-  const listShown = !!(entry.sidebarIssueAnswer && entry.sidebarIssueAnswer.ok);
+  const listShown = sidebarIssuesRead(entry);
   if (entry.sidebarIssueReadToken === token && (issues === null || (background && listShown && !(issues && issues.enabled && issues.ok))
     || (issues && issues.held === true && issues.readAt < readAtBefore))) {
     entry.sidebarIssuesReadAt = readAtBefore;
@@ -920,18 +1059,30 @@ async function sidebarReadIssues(entry, force, background = false) {
   }
   const heldOnly = !!(issues && issues.held === true);
   if (entry.sidebarIssueReadToken !== token || !entry.sidebar || entry.sidebarIssueOwner !== owner || entry.sidebarIssuesOn !== true) return;
-  sidebarSetIssueAnswer(entry, issues, heldOnly ? readAtBefore : Date.now());
+  sidebarSetIssueAnswer(entry, issues, heldOnly ? readAtBefore : Date.now(), force === true);
   sidebarDrawIssues(entry);
 }
 
-// Two reads can end in another order than they began: the one that began later stays.
-function sidebarSetIssueAnswer(entry, issues, readAt) {
+// The list on screen is one that was read, not the preview of one that still is.
+function sidebarIssuesRead(entry) {
+  const answer = entry.sidebarIssueAnswer;
+  return !!(answer && answer.ok && !answer.preview);
+}
+
+// Two reads can end in another order than they began: the one that began later stays. An answer is a first page; the
+// later pages this sidebar has read stay behind it (#1004, `sidebarIssueHeld`), unless `startOver` (the Reload buttons).
+function sidebarSetIssueAnswer(entry, issues, readAt, startOver = false) {
   const shown = entry.sidebarIssueAnswer;
-  if (issues && issues.ok && shown && shown.ok && issues.source === shown.source && issues.readAt < shown.readAt) {
+  if (issues && issues.ok && sidebarIssuesRead(entry) && issues.source === shown.source && issues.readAt < shown.readAt) {
     entry.sidebarIssuesReadAt = shown.readAt;
     return;
   }
   entry.sidebarIssueAnswer = issues && issues.enabled ? issues : { ok: false, message: 'The issues could not be read.' };
+  if (entry.sidebarIssueAnswer.ok) {
+    if (startOver) sidebarRowsStartOver(entry);
+    else entry.sidebarIssueAnswer = mergeIssuePages(entry.sidebarIssueHeld, entry.sidebarIssueAnswer);
+    entry.sidebarIssueHeld = entry.sidebarIssueAnswer;
+  }
   if (entry.sidebarIssueAnswer.ok && entry.sidebarIssueAnswer.supports) entry.sidebarIssueSupports = entry.sidebarIssueAnswer.supports;
   entry.sidebarIssuesReadAt = entry.sidebarIssueAnswer.readAt || readAt;
 }
@@ -944,9 +1095,8 @@ function sidebarDrawIssues(entry) {
   const list = root.querySelector('.ssb-issue-list');
   if (!head || !list) return;
   const mark = sidebarFocusMark(root);
-  const parts = sidebarIssueListParts(entry);
-  head.outerHTML = sidebarIssueHeadHtml(entry, parts);
-  list.innerHTML = parts.list;
+  head.outerHTML = sidebarIssueHeadHtml(entry, sidebarIssueListParts(entry, true));
+  sidebarDrawRows(entry, 'issue');
   if (mark) sidebarRestoreFocus(root, mark);
 }
 
@@ -962,7 +1112,7 @@ async function sidebarKeptIssues(entry, shown) {
 async function sidebarIssuesCatchUp(entry) {
   const asked = sidebarIssuesDesired(entry);
   // Without an answer the group's own load is under way, and it asks for the kept list itself.
-  if (!asked || !entry.sidebarIssueAnswer) return;
+  if (!asked || !entry.sidebarIssueAnswer || entry.sidebarIssueAnswer.preview) return;
   // One switch can bring this twice (the tab's class and the active session): only the last one goes on.
   const token = (entry.sidebarIssueCatchUpToken || 0) + 1;
   entry.sidebarIssueCatchUpToken = token;
@@ -1021,10 +1171,10 @@ async function sidebarChangeIssueFilter(entry, patch) {
   }
   if (entry.sidebarIssueOwner !== owner) return; // the session moved to another project meanwhile
   entry.sidebarIssueFilter = next;
-  entry.sidebarRowsMore = null;
+  sidebarRowsStartOver(entry);
   // Only a stored change is announced: the other view must not show what the row does not hold.
   if (saved) window.dispatchEvent(new CustomEvent(ISSUE_FILTER_EVENT, { detail: { owner, filter: next, from: 'sidebar', sessionId: entry.session.sessionId } }));
-  if (sidebarIssueQueryMoved(before, next)) sidebarReloadTasksGroup(entry);
+  if (entry.sidebarIssuesOn === true && issueQueryMoved(before, next)) sidebarReloadTasksGroup(entry);
   else {
     const bar = entry.sidebar && entry.sidebar.querySelector('.ssb-issue-bar');
     if (bar) bar.outerHTML = sidebarIssueBarHtml(entry);
@@ -1044,8 +1194,8 @@ if (typeof window !== 'undefined') window.addEventListener('switchboard:issue-fi
     if (d.from === 'sidebar' && d.sessionId === entry.session.sessionId) continue;
     const before = entry.sidebarIssueFilter || normalizeIssueFilter(null);
     entry.sidebarIssueFilter = normalizeIssueFilter(d.filter);
-    entry.sidebarRowsMore = null;
-    if (sidebarIssueQueryMoved(before, entry.sidebarIssueFilter)) { sidebarReloadTasksGroup(entry); continue; }
+    sidebarRowsStartOver(entry);
+    if (entry.sidebarIssuesOn === true && issueQueryMoved(before, entry.sidebarIssueFilter)) { sidebarReloadTasksGroup(entry); continue; }
     const bar = entry.sidebar.querySelector('.ssb-issue-bar');
     if (bar) bar.outerHTML = sidebarIssueBarHtml(entry);
     sidebarRedrawIssueList(entry);
@@ -1518,8 +1668,10 @@ const SESSION_SIDEBAR_GROUPS = [
       if (entry.sidebarIssueOwner !== owner) {
         entry.sidebarIssueOwner = owner;
         entry.sidebarIssueText = '';
-        entry.sidebarRowsMore = null;
+        sidebarRowsStartOver(entry);
         entry.sidebarIssueSupports = null;
+        entry.sidebarIssueHeld = null;
+        entry.sidebarIssueAnswer = null;
       }
       entry.sidebarTaskRows = openTaskRows(res && res.tasks);
       entry.sidebarIssueFilter = stored;
@@ -1529,7 +1681,11 @@ const SESSION_SIDEBAR_GROUPS = [
       let html = sidebarTasksGroupHtml(entry);
       if (entry.sidebarIssuesOn) {
         if (entry.sidebarIssueAnswer && entry.sidebarIssueAnswer.ok && entry.sidebarIssueAnswer.supports) entry.sidebarIssueSupports = entry.sidebarIssueAnswer.supports;
-        entry.sidebarIssueAnswer = null;
+        // Another label or order of the list on screen: its issues stay, filtered and ordered here, until the forge has answered (#1004).
+        // Not those of another repository: the remote or the provider may have been changed in between.
+        const from = JSON.stringify([settings.forgeRemote, settings.forgeProvider]);
+        entry.sidebarIssueAnswer = force === true || entry.sidebarIssuesFrom !== from ? null : issuePreviewOf(entry.sidebarIssueAnswer, entry.sidebarIssueFilter);
+        entry.sidebarIssuesFrom = from;
         // The project's last list, which another session may have read (#992): shown at once, and enough while it is fresh.
         const kept = force === true ? null : await sidebarKeptIssues(entry);
         if (!current()) return html;
@@ -1551,7 +1707,7 @@ const SESSION_SIDEBAR_GROUPS = [
         // A read that failed leaves a good list on screen, and its age, so the next look reads again: the kept one, or one
         // that a Reload has brought meanwhile.
         const failed = !(issues && (issues.ok || issues.enabled === false));
-        if (!failed || !(entry.sidebarIssueAnswer && entry.sidebarIssueAnswer.ok)) sidebarSetIssueAnswer(entry, issues, Date.now());
+        if (!failed || !sidebarIssuesRead(entry)) sidebarSetIssueAnswer(entry, issues, Date.now(), force === true);
         // After this group is drawn: the search redraws the list it finds on screen.
         sidebarScheduleIssueSearch(entry);
         html = sidebarTasksGroupHtml(entry);

@@ -62,7 +62,7 @@ function setupSessionSidebar({ hidden = [], mergeFails = false, processUsage, op
     ...(issues ? {
       getEffectiveSettings: () => Promise.resolve({ forgeIssuesEnabled: issues.enabled !== false }),
       forgeIssuesList: (projectPath, query, options) => {
-        calls.issueLists.push({ projectPath, query: JSON.parse(JSON.stringify(query)), force: !!(options && options.force), background: !!(options && options.background) });
+        calls.issueLists.push({ projectPath, query: JSON.parse(JSON.stringify(query)), force: !!(options && options.force), background: !!(options && options.background), ...(options && options.after != null ? { after: options.after } : {}) });
         const answer = typeof issues.list === 'function' ? issues.list(projectPath, query, options) : issues.list;
         if (answer === null) return Promise.resolve(null);   // main declined a background read
         return Promise.resolve(answer || { enabled: true, ok: true, provider: 'GitHub', issues: [{ number: 1, title: 'First', labels: [], author: 'a', state: 'open' }], limit: 100, query, supports: { state: true, assignee: true, author: true }, web: { issues: 'https://example.org/issues', newIssue: 'https://example.org/issues/new' } });

@@ -13,9 +13,14 @@
 // search for a bare `gh` looks in the child's cwd before PATH, so a repository holding its own `gh.exe` would have
 // it run as soon as Tasks & notes opens. Measured under node and Electron. `-R` names the repository instead.
 //
-// The filters (#830): the state and the two "me" toggles go to the CLI, because the list is capped and a closed issue
-// or someone else's never reaches a local filter. One answer per project and query is held for a short while here,
-// so the sidebar, the Tasks view and every window share one CLI start. The text and the label filter in the window.
+// The filters (#830): the state, the two "me" toggles and, since #1004, the label and the order go to the forge, because
+// a list is read in pages and an issue on a later page never reaches a local filter. One answer per project and query is
+// held for a short while here, so the sidebar, the Tasks view and every window share one CLI start. The text filters in
+// the window.
+//
+// Pages (#1004): one CLI start per page. A first page says how many issues there are in all (`total`) and where the next
+// page starts (`next`, null at the end); the window hands `next` back as `options.after`. Only first pages are kept here:
+// the later ones belong to the window that asked for them, so an answer never carries more than one page over IPC.
 'use strict';
 
 const { execFile } = require('child_process');
@@ -23,7 +28,12 @@ const path = require('path');
 const { closeProbeStdin } = require('./terminal/shell-profiles');
 const { createFollowers } = require('./forge-issues-follow');
 
+// Issues per page, the most either forge hands out at once.
 const LIST_LIMIT = 100;
+// What a window names to read the first page again as one page among others, neither held nor kept (#1004).
+const FIRST_PAGE = 'first';
+// GitHub's search hands out this many rows at most, whatever its count says.
+const GITHUB_SEARCH_REACH = 1000;
 const BODY_LIMIT = 64 * 1024;
 const CLI_TIMEOUT_MS = 20000;
 const GIT_TIMEOUT_MS = 5000;
@@ -43,9 +53,20 @@ const timeOf = (v) => { const t = Date.parse(v); return Number.isFinite(t) ? t :
 const userName = (v) => (typeof v === 'string' && /^[\w.][\w.-]*$/.test(v) ? v : '');
 
 const STATES = ['open', 'closed', 'all'];
-// A search the forge runs itself (#897): the window's free text when the list it read reached the cap. One argument,
-// written as `--search=<text>` so a text that starts with a dash is never read as a flag; control characters are
-// dropped and the length is capped. No shell is involved (`execFile`).
+// The modes of `ISSUE_SORT_MODES` (views/tasks-logic.js) in each forge's words.
+const SORTS = {
+  newest: { field: 'created', dir: 'desc' },
+  oldest: { field: 'created', dir: 'asc' },
+  updated: { field: 'updated', dir: 'desc' },
+  updated_oldest: { field: 'updated', dir: 'asc' },
+};
+const LABEL_MAX = 1024;
+// A label is a value inside an argument; one with a control character is no label of either forge.
+// eslint-disable-next-line no-control-regex
+const labelOf = (v) => (typeof v === 'string' && v.length <= LABEL_MAX && !/[\u0000-\u001f\u007f]/.test(v) ? v : '');
+// A search the forge runs itself (#897): the window's free text while there are issues it has not read. It travels as the
+// value of a named field (GitHub) or of an encoded URL parameter (GitLab), so a text that starts with a dash is never read
+// as a flag; control characters are dropped and the length is capped. No shell is involved (`execFile`).
 const SEARCH_MAX = 200;
 function searchOf(v) {
   if (typeof v !== 'string') return '';
@@ -60,6 +81,8 @@ function normalizeQuery(query) {
     state: STATES.includes(q.state) ? q.state : 'open',
     assignee: q.assignee === true,
     author: q.author === true,
+    label: labelOf(q.label),
+    sort: Object.prototype.hasOwnProperty.call(SORTS, q.sort) ? q.sort : 'newest',
     ...(search ? { search } : {}),
   };
 }
@@ -72,6 +95,39 @@ function stateOf(v) {
   return '';
 }
 
+const GITHUB_ROW = 'number title state url body createdAt updatedAt author{login} labels(first:50){nodes{name}}';
+// A search can name another repository (`repo:` in the text), so its rows say whose they are.
+const GITHUB_FOUND = `${GITHUB_ROW} repository{nameWithOwner}`;
+const GITHUB_PAGE = `pageInfo{hasNextPage endCursor} nodes{${GITHUB_ROW}}`;
+const GITHUB_LABELS = 'labels(first:100,orderBy:{field:NAME,direction:ASC}){nodes{name}}';
+// The words of a GitHub search. The fixed ones come first, so an unclosed quote in the text cannot swallow them.
+function githubSearch(repo, query) {
+  const sort = SORTS[query.sort];
+  return [
+    `repo:${repo}`, 'is:issue',
+    ...(query.state === 'all' ? [] : [`state:${query.state}`]),
+    ...(query.assignee ? ['assignee:@me'] : []),
+    ...(query.author ? ['author:@me'] : []),
+    ...(query.label ? [`label:"${query.label.replace(/["\\]/g, '\\$&')}"`] : []),
+    `sort:${sort.field}-${sort.dir}`,
+    ...(query.search ? [query.search] : []),
+  ].join(' ');
+}
+// GitLab's list parameters, which `issues_statistics` takes as well.
+function gitlabFilter(query, me) {
+  return {
+    ...(query.label ? { labels: query.label } : {}),
+    ...(query.assignee ? { scope: 'assigned_to_me' } : { scope: 'all' }),
+    ...(query.author && userName(me) ? { author_username: me } : {}),
+    // Title and description, GitLab's own default for `in`, said out loud so a changed default does not change this.
+    ...(query.search ? { search: query.search, in: 'title,description' } : {}),
+  };
+}
+const gitlabProject = (parsed) => `projects/${encodeURIComponent(parsed.path)}`;
+const labelNames = (labels) => (Array.isArray(labels) ? labels : []).map((l) => l && l.name).filter((n) => typeof n === 'string' && n);
+
+// Per forge: `listArgs(parsed, query, me, after)` reads one page, `fromList(stdout)` is `{ rows, total, next }` of it, with
+// `labels` where the answer carries the project's own, or throws when it is no list. `isAfter` is what a page may start at.
 const FORGES = {
   github: {
     label: 'GitHub',
@@ -80,15 +136,44 @@ const FORGES = {
     login: 'gh auth login',
     // gh takes exactly OWNER/REPO, with the host in front for anything but github.com.
     repoArg: ({ host, path: repo }) => (repo.split('/').length !== 2 ? null : host === 'github.com' ? repo : `${host}/${repo}`),
-    // gh answers `@me` for both toggles itself, so it needs no name.
+    // The search answers `@me` for both toggles itself, so it needs no name.
     needsMe: false,
-    listArgs: (repo, query = normalizeQuery()) => [
-      'issue', 'list', '-R', repo, '--state', query.state, '-L', String(LIST_LIMIT),
-      ...(query.assignee ? ['--assignee', '@me'] : []),
-      ...(query.author ? ['--author', '@me'] : []),
-      ...(query.search ? [`--search=${query.search}`] : []),
-      '--json', 'number,title,labels,author,createdAt,updatedAt,url,body,state',
-    ],
+    isAfter: (after) => typeof after === 'string' && /^[\w+/=:-]{1,300}$/.test(after),
+    // GraphQL, because `gh issue list` has no page and says no total (#1004). The repository's own list wherever it can
+    // answer; the search for a text and for the two toggles, because `filterBy: { createdBy: "@me" }` answers nothing
+    // without an error. Values go in as variables (`-f`, which reads no file and no type), never into the query's text.
+    // `name` is the repository's name today, where it is known to differ from the remote's (see `readIssues`).
+    listArgs: ({ host, path: repo, name: current }, query = normalizeQuery(), me = '', after = null) => {
+      const [owner, name] = repo.split('/');
+      const labels = after ? '' : GITHUB_LABELS;
+      const searched = !!(query.search || query.assignee || query.author);
+      const sort = SORTS[query.sort];
+      const states = query.state === 'all' ? '[OPEN,CLOSED]' : `[${query.state.toUpperCase()}]`;
+      const text = searched
+        ? `query($owner:String!,$name:String!,$q:String!,$after:String){repository(owner:$owner,name:$name){nameWithOwner hasIssuesEnabled ${labels}} search(type:ISSUE,query:$q,first:${LIST_LIMIT},after:$after){issueCount pageInfo{hasNextPage endCursor} nodes{...on Issue{${GITHUB_FOUND}}}}}`
+        : `query($owner:String!,$name:String!,$label:[String!],$after:String){repository(owner:$owner,name:$name){nameWithOwner hasIssuesEnabled ${labels} issues(first:${LIST_LIMIT},after:$after,states:${states},filterBy:{labels:$label},orderBy:{field:${sort.field.toUpperCase()}_AT,direction:${sort.dir.toUpperCase()}}){totalCount ${GITHUB_PAGE}}}}`;
+      return [
+        'api', 'graphql', '--hostname', host, '-f', `query=${text}`, '-f', `owner=${owner}`, '-f', `name=${name}`,
+        ...(searched ? ['-f', `q=${githubSearch(current || repo, query)}`] : query.label ? ['-f', `label[]=${query.label}`] : []),
+        ...(after ? ['-f', `after=${after}`] : []),
+      ];
+    },
+    fromList: (stdout) => {
+      const data = JSON.parse(stdout).data;
+      const repository = data.repository || {};
+      const list = data.search || repository.issues;
+      const total = data.search ? list.issueCount : list.totalCount;
+      return {
+        rows: list.nodes,
+        total,
+        next: list.pageInfo.hasNextPage ? list.pageInfo.endCursor : null,
+        ...(typeof repository.nameWithOwner === 'string' ? { name: repository.nameWithOwner } : {}),
+        ...(repository.labels ? { labels: labelNames(repository.labels.nodes) } : {}),
+        // Its pages are counted from the top, so an issue that left the list moves every later one.
+        ...(data.search ? { counted: true, ...(total > GITHUB_SEARCH_REACH ? { reach: GITHUB_SEARCH_REACH } : {}) } : {}),
+        ...(repository.hasIssuesEnabled === false ? { refusal: 'This repository has its issues turned off.' } : {}),
+      };
+    },
     // One issue with its comments (#874).
     viewArgs: (repo, number) => [['issue', 'view', String(number), '-R', repo, '--json', 'number,title,state,labels,author,url,body,createdAt,comments']],
     fromView: ([issue]) => ({
@@ -103,13 +188,14 @@ const FORGES = {
     fromRow: (row) => ({
       number: row.number,
       title: row.title,
-      labels: Array.isArray(row.labels) ? row.labels.map((l) => l && l.name) : [],
+      labels: labelNames(row.labels && row.labels.nodes),
       author: row.author && row.author.login,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
       url: row.url,
       body: row.body,
       state: row.state,
+      repo: row.repository && row.repository.nameWithOwner,
     }),
   },
   gitlab: {
@@ -119,21 +205,45 @@ const FORGES = {
     login: 'glab auth login',
     // glab takes a full URL, which is also what names a self-hosted instance and a nested group.
     repoArg: ({ host, path: repo, http }) => `${http ? 'http' : 'https'}://${host}/${repo}`,
-    // glab's `--author` takes a user name and documents no `@me` (`--assignee` does), so "opened by me" needs the
-    // name first. Without one the toggle is left out.
+    // One `scope` holds one of the two toggles, so "opened by me" goes by user name and needs the name first. Without one
+    // the toggle is left out.
     needsMe: true,
     meArgs: (host) => ['api', 'user', '--hostname', host],
     meFrom: (stdout) => { try { return userName(JSON.parse(stdout).username); } catch { return ''; } },
-    listArgs: (repo, query = normalizeQuery(), me = '') => [
-      'issue', 'list', '-R', repo, '--output', 'json', '--per-page', String(LIST_LIMIT),
-      ...(query.state === 'closed' ? ['--closed'] : query.state === 'all' ? ['--all'] : []),
-      ...(query.assignee ? ['--assignee=@me'] : []),
-      ...(query.author && userName(me) ? [`--author=${me}`] : []),
-      // Title and description, glab's own default for `--in`, said out loud so a changed default does not change this.
-      ...(query.search ? [`--search=${query.search}`, '--in=title,description'] : []),
-    ],
+    isAfter: (after) => Number.isSafeInteger(after) && after > 1,
+    // The REST list with its headers (`-i`), because they carry the total and `glab issue list` does not say it (#1004).
+    listArgs: (parsed, query = normalizeQuery(), me = '', after = null) => {
+      const sort = SORTS[query.sort];
+      const params = new URLSearchParams({
+        per_page: String(LIST_LIMIT), page: String(after || 1),
+        ...(query.state === 'all' ? {} : { state: query.state === 'open' ? 'opened' : 'closed' }),
+        order_by: `${sort.field}_at`, sort: sort.dir,
+        ...gitlabFilter(query, me),
+      });
+      return ['api', '-i', '--hostname', parsed.host, `${gitlabProject(parsed)}/issues?${params}`];
+    },
+    fromList: (stdout) => {
+      const split = /\r?\n\r?\n/.exec(stdout);
+      if (!split) throw new Error('no headers');
+      const head = stdout.slice(0, split.index);
+      const number = (name) => { const m = new RegExp(`^${name}:[ \\t]*(\\d+)`, 'im').exec(head); return m ? Number(m[1]) : null; };
+      const rows = JSON.parse(stdout.slice(split.index).trim() || '[]');
+      if (!Array.isArray(rows)) throw new Error('no list');
+      return { rows, total: number('x-total'), next: number('x-next-page'), counted: true };
+    },
+    // GitLab leaves the total out of the headers above 10,000 issues; its statistics count them then.
+    totalArgs: (parsed, query, me) => ['api', '--hostname', parsed.host, `${gitlabProject(parsed)}/issues_statistics?${new URLSearchParams(gitlabFilter(query, me))}`],
+    totalFrom: (stdout, query) => {
+      try {
+        const n = JSON.parse(stdout).statistics.counts[query.state === 'open' ? 'opened' : query.state];
+        return Number.isFinite(n) ? n : null;
+      } catch { return null; }
+    },
+    // The project's labels are a read of their own here.
+    labelArgs: (parsed) => ['api', '--hostname', parsed.host, `${gitlabProject(parsed)}/labels?per_page=100`],
+    labelsFrom: (stdout) => { try { return labelNames(JSON.parse(stdout)); } catch { return []; } },
     // One issue and its notes through the REST API (#874): `glab issue view --output json` documents no comments in
-    // its JSON. System notes ("changed the label") are left out. Not yet measured against a live GitLab.
+    // its JSON. System notes ("changed the label") are left out.
     viewArgs: (repo, number, { host, path: project }) => {
       const base = `projects/${encodeURIComponent(project)}/issues/${number}`;
       return [['api', '--hostname', host, base], ['api', '--hostname', host, `${base}/notes?sort=asc&per_page=100`]];
@@ -189,8 +299,8 @@ function parseRemoteUrl(url) {
     return null;
   }
   host = host.toLowerCase();
-  // Each service's SSH-over-443 name is not where its web and its API live.
-  if (host === 'ssh.github.com') host = 'github.com';
+  // Each service's SSH-over-443 name is not where its web and its API live, and `www` has no API on GitHub.
+  if (host === 'ssh.github.com' || host === 'www.github.com') host = 'github.com';
   if (host === 'altssh.gitlab.com') host = 'gitlab.com';
   const segments = rawPath.replace(/\.git\/?$/i, '').split('/').filter(Boolean);
   if (segments.length < 2 || !segments.every((s) => /^[\w.~-]+$/.test(s) && !s.startsWith('-') && s !== '.' && s !== '..')) return null;
@@ -206,7 +316,8 @@ function providerForHost(host) {
   return null;
 }
 
-function normalizeRows(forge, rows) {
+// `own` is the project's repository path: an issue of another one carries `repo`, because its number alone names an issue here.
+function normalizeRows(forge, rows, own = '') {
   return (Array.isArray(rows) ? rows : []).map((row) => {
     const i = forge.fromRow(row || {});
     return {
@@ -219,6 +330,7 @@ function normalizeRows(forge, rows) {
       url: httpUrl(i.url),
       body: stringOr(i.body).slice(0, BODY_LIMIT),
       state: stateOf(i.state),
+      ...(own && stringOr(i.repo) && i.repo.toLowerCase() !== own.toLowerCase() ? { repo: i.repo } : {}),
     };
   }).filter((i) => i.number != null && i.title);
 }
@@ -254,16 +366,19 @@ function classifyFailure(forge, err, stderr) {
   }
   // glab's first line can be the bare word ERROR, with the reason below it.
   const line = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !/^(error|fatal|warning):?$/i.test(l)) || '';
-  const clean = withoutCredentials(line);
+  const clean = withoutCredentials(line).replace(new RegExp(`^${forge.cli}: `), '');
   // A web URL is useful and stays. Anything else that reads as a path does not.
   const pathLike = /(^|[^a-z])[a-z]:[\\/]|\\|file:\/|(^|[^\w:/.-])\.{0,2}~?\/{1,2}[\w.-]+|(^|\w):\/(?!\/)[\w.-]+/i.test(clean.replace(/\bhttps?:\/\/\S+/gi, ''));
   return { reason: 'failed', message: clean && !pathLike ? `${forge.cli}: ${clean.slice(0, 200)}` : `${forge.cli} could not read the issues.` };
 }
 
 let ctx;
-// Project and query to { at, promise }; a host's user name to { at, promise, name }. Both start empty with every init.
+// Project and query to { at, promise }; a host's user name and a project's labels to { at, promise, value }. All start
+// empty with every init.
 const answers = new Map();
-const names = new Map();
+const facts = new Map();
+// A project's remote (host and path) to the name its repository has today, where that is another one.
+const renamed = new Map();
 // Project and query to the last good answer (#992), the one used last at the end.
 const kept = new Map();
 // Who wants the list kept fresh (#882). Built with every init; the timers end in `stop()`.
@@ -272,7 +387,8 @@ function init(context) {
   if (followers) followers.stop();
   ctx = context;
   answers.clear();
-  names.clear();
+  facts.clear();
+  renamed.clear();
   kept.clear();
   followers = createFollowers({
     // NOT forced: a read of the last 30 s (a window's own, one still in flight) answers the timer, so a tick and a
@@ -314,25 +430,28 @@ function binaryFor(forge, globalSettings) {
   return binary;
 }
 
-// The user name glab's `--author` needs, once per binary and host. A failure is believed for a while, so a project
-// whose server cannot say is not asked again on every list; a name, once read, is kept. The reload button (`force`)
-// asks again, which is what picks up a login or an account switch made in a terminal.
-function nameFor(forge, file, host, force) {
-  const key = `${file}\0${host}`;
-  const held = names.get(key);
-  if (held && !force && (held.name || nowMs() - held.at < ME_RETRY_MS)) return held.promise;
-  const entry = { at: nowMs(), name: '' };
-  entry.promise = run(file, forge.meArgs(host), CLI_TIMEOUT_MS).then((res) => {
-    entry.name = res.err ? '' : forge.meFrom(res.stdout);
-    return entry.name;
+// Something a list needs beside its rows, read once: a failure is believed for a while, so a server that cannot say is not
+// asked again on every list; an answer, once read, is kept. The reload button (`force`) asks again, which is what picks
+// up a login or an account switch made in a terminal, and a new label.
+function factFor(key, file, args, from, none, force) {
+  const held = facts.get(key);
+  if (held && !force && (held.found || nowMs() - held.at < ME_RETRY_MS)) return held.promise;
+  const entry = { at: nowMs(), found: false };
+  entry.promise = run(file, args, CLI_TIMEOUT_MS).then((res) => {
+    const value = res.err ? none : from(res.stdout);
+    entry.found = value.length > 0;
+    return value;
   });
-  names.set(key, entry);
+  facts.set(key, entry);
   return entry.promise;
 }
+// The user name GitLab's `author_username` needs, per binary and host; the labels to offer, per project.
+const nameFor = (forge, file, host, force) => factFor(JSON.stringify(['me', file, host]), file, forge.meArgs(host), forge.meFrom, '', force);
+const labelsFor = (forge, file, parsed, force) => factFor(JSON.stringify(['labels', file, parsed.host, parsed.path]), file, forge.labelArgs(parsed), forge.labelsFrom, [], force);
 
 // What an answer belongs to. A changed remote, provider or binary is another answer.
 const answerKey = (projectPath, settings, globalSettings, q) => JSON.stringify([projectPath, settings.forgeRemote, settings.forgeProvider,
-  globalSettings.forgeGhPath, globalSettings.forgeGlabPath, q.state, q.assignee, q.author, q.search || '']);
+  globalSettings.forgeGhPath, globalSettings.forgeGlabPath, q.state, q.assignee, q.author, q.label, q.sort, q.search || '']);
 
 // Which settings a list was read with, for a window that still shows it when they have changed.
 const sourceOf = (settings) => JSON.stringify([settings.forgeRemote, settings.forgeProvider]);
@@ -371,6 +490,17 @@ async function listIssues(projectPath, query, options) {
   const globalSettings = ctx.getSetting('global') || {};
   const key = answerKey(projectPath, settings, globalSettings, q);
   const now = nowMs();
+  // A later page (#1004): the window's own, so it is neither kept nor a read of the followed list. Two asks in flight share one.
+  if (options && options.after != null) {
+    const pageKey = `${key}\0${options.after}`;
+    if (answers.has(pageKey)) return answers.get(pageKey).promise;
+    const reading = readIssues(projectPath, settings, globalSettings, q, false, options.after)
+      .then((answer) => (answer.ok ? { ...answer, source: sourceOf(settings) } : answer));
+    answers.set(pageKey, { at: now, promise: reading });
+    const done = () => { if (answers.get(pageKey) && answers.get(pageKey).promise === reading) answers.delete(pageKey); };
+    reading.then(done, done);
+    return reading;
+  }
   const held = answers.get(key);
   if (held && !(options && options.force === true) && now - held.at < CACHE_MS) return held.promise;
   // A re-read the window made on its own (a layout change, a focus, the active session) starts no CLI for a user who is
@@ -418,30 +548,58 @@ async function resolveRepo(projectPath, settings, globalSettings) {
   return { forge, repo, parsed, binary };
 }
 
-async function readIssues(projectPath, settings, globalSettings, query, force) {
+// One page: the first, or the one that starts at `after`, a `next` this module answered before.
+async function readIssues(projectPath, settings, globalSettings, query, force, after = null) {
   const refuse = (reason, message) => ({ enabled: true, ok: false, reason, message });
   const resolved = await resolveRepo(projectPath, settings, globalSettings);
   if (resolved.refused) return resolved.refused;
-  const { forge, repo, parsed, binary } = resolved;
+  const { forge, binary } = resolved;
+  const remoteKey = `${resolved.parsed.host}/${resolved.parsed.path}`.toLowerCase();
+  let parsed = renamed.has(remoteKey) ? { ...resolved.parsed, name: renamed.get(remoteKey) } : resolved.parsed;
+  const start = after === FIRST_PAGE ? null : after;
+  if (start != null && !forge.isAfter(start)) return refuse('failed', 'The list has changed. Reload the issues.');
   // The name is needed BEFORE the list only when the list filters by it; otherwise both run at once, so a slow
   // "who am I" does not hold up a list that does not use it.
   const naming = forge.needsMe ? nameFor(forge, binary.file, parsed.host, force) : Promise.resolve('');
+  const labelling = forge.labelArgs && after == null && !query.search ? labelsFor(forge, binary.file, parsed, force) : null;
   let me = '';
   let res;
   if (query.author) {
     me = await naming;
-    res = await run(binary.file, forge.listArgs(repo, me || !forge.needsMe ? query : { ...query, author: false }, me), CLI_TIMEOUT_MS);
+    res = await run(binary.file, forge.listArgs(parsed, me || !forge.needsMe ? query : { ...query, author: false }, me, start), CLI_TIMEOUT_MS);
   } else {
-    [me, res] = await Promise.all([naming, run(binary.file, forge.listArgs(repo, query, ''), CLI_TIMEOUT_MS)]);
+    [me, res] = await Promise.all([naming, run(binary.file, forge.listArgs(parsed, query, '', start), CLI_TIMEOUT_MS)]);
   }
   // What this provider can filter on; a toggle it cannot answer is left out of the window and out of the argv.
   const supports = { state: true, assignee: true, author: !forge.needsMe || !!me };
   const asked = supports.author ? query : { ...query, author: false };
   if (res.err) return { enabled: true, ok: false, ...classifyFailure(forge, res.err, res.stderr), provider: forge.label, web: webOf(forge, parsed) };
-  let rows;
-  try { rows = JSON.parse(res.stdout || '[]'); } catch { return refuse('failed', `${forge.cli} answered with something that is not a list of issues.`); }
+  const notAList = () => refuse('failed', `${forge.cli} answered with something that is not a list of issues.`);
+  let list;
+  try { list = forge.fromList(res.stdout); } catch { return notAList(); }
+  // GitHub follows a renamed repository for its list and not in its search, which then finds nothing and says no error.
+  // Every answer carries the name of today, so a search that went by an old one is asked once more.
+  const asName = (parsed.name || parsed.path).toLowerCase();
+  if (list.name && list.name.toLowerCase() !== asName) {
+    renamed.set(remoteKey, list.name);
+    parsed = { ...parsed, name: list.name };
+    if (list.counted) {
+      const again = await run(binary.file, forge.listArgs(parsed, asked, me, start), CLI_TIMEOUT_MS);
+      if (again.err) return { enabled: true, ok: false, ...classifyFailure(forge, again.err, again.stderr), provider: forge.label, web: webOf(forge, parsed) };
+      try { list = forge.fromList(again.stdout); } catch { return notAList(); }
+    }
+  }
+  if (list.refusal) return { ...refuse('failed', list.refusal), provider: forge.label, web: webOf(forge, parsed) };
+  const issues = normalizeRows(forge, list.rows, parsed.name || parsed.path);
+  let total = Number.isFinite(list.total) ? list.total : null;
+  if (total == null && after == null && forge.totalArgs) {
+    const counted = await run(binary.file, forge.totalArgs(parsed, asked, me), CLI_TIMEOUT_MS);
+    if (!counted.err) total = forge.totalFrom(counted.stdout, asked);
+  }
   return {
-    enabled: true, ok: true, provider: forge.label, repo: parsed.path, issues: normalizeRows(forge, rows),
+    enabled: true, ok: true, provider: forge.label, repo: parsed.path, issues, total, next: list.next ?? null,
+    ...(list.counted ? { counted: true } : {}), ...(list.reach ? { reach: list.reach } : {}),
+    ...(after == null ? { labels: list.labels || (labelling ? await labelling : []) } : {}),
     limit: LIST_LIMIT, query: asked, supports, web: webOf(forge, parsed),
   };
 }
@@ -503,5 +661,5 @@ function registerIpc(ipc) {
 module.exports = {
   init, registerIpc, stop, follow: (...a) => (followers ? followers.follow(...a) : { ok: false }), unfollow: (...a) => { if (followers) followers.unfollow(...a); },
   _followers: () => followers, listIssues, readIssue, checkCli,
-  parseRemoteUrl, providerForHost, normalizeRows, normalizeQuery, resolveBinary, classifyFailure, FORGES,
+  parseRemoteUrl, providerForHost, normalizeRows, normalizeQuery, resolveBinary, classifyFailure, FORGES, SORTS,
 };

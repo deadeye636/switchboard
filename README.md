@@ -446,7 +446,7 @@ selection, a message gutter, or the terminal's right-click menu. It keeps the qu
 jumps back to it.
 
 A project can also list its GitHub or GitLab issues there, read-only, through the `gh` or `glab` CLI, filtered by text,
-state, label and the issues assigned to or opened by you. This is off until you turn it on in Settings.
+state, label and the issues assigned to or opened by you. It shows how many there are in all and loads more on a click. This is off until you turn it on in Settings.
 
 ## Session sidebar
 

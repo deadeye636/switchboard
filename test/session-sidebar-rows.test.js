@@ -18,6 +18,7 @@ test('each kind offers only the buttons it can honour', () => {
   assert.deepEqual(sidebarRowActions('issue', { number: 3, url: 'https://x/3' }), ['preview', 'open', 'copy']);
   assert.deepEqual(sidebarRowActions('issue', { number: 3 }), ['preview', 'copy'], 'no url, no open');
   assert.deepEqual(sidebarRowActions('issue', {}), ['copy'], 'no number, no preview');
+  assert.deepEqual(sidebarRowActions('issue', { number: 3, url: 'https://x/3', repo: 'x/y' }), ['open', 'copy'], 'another repository\'s issue cannot be read by number');
   assert.deepEqual(sidebarRowActions('handoff', { filePath: '/h.md' }), ['open', 'copy']);
   assert.deepEqual(sidebarRowActions('handoff', {}), []);
   assert.deepEqual(sidebarRowActions('skill', { id: 'abc' }), ['edit']);
@@ -35,6 +36,8 @@ test('a task inserts its title and a reference; Shift the bare title', () => {
 test('an issue inserts and copies its id', () => {
   assert.equal(sidebarInsertText('issue', { number: 42, title: 't' }), '#42');
   assert.equal(sidebarCopyText('issue', { number: 42 }), '#42');
+  assert.equal(sidebarInsertText('issue', { number: 42, repo: 'x/y' }), 'x/y#42');
+  assert.equal(sidebarCopyText('issue', { number: 42, repo: 'x/y' }), 'x/y#42');
 });
 
 test('a handoff inserts its path, template or not (requirement 4)', () => {

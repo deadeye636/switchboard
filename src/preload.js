@@ -265,7 +265,8 @@ contextBridge.exposeInMainWorld('api', {
   onSettingsGoto: (cb) => ipcRenderer.on('settings-goto', (_e, goto) => cb(goto)),
   onSettingsChanged: (cb) => ipcRenderer.on('settings-changed', () => cb()),
   // #816: a project's forge issues, and whether the saved CLI path answers. #830: `query` is { state, assignee,
-  // author }, `options.force` skips main's short cache.
+  // author, label, sort }, `options.force` skips main's short cache. #1004: `options.after` is the `next` of the page before
+  // and answers that one later page.
   forgeIssuesList: (projectPath, query, options) => ipcRenderer.invoke('forge-issues-list', projectPath, query, options),
   // The project's last good list, whichever session read it, or null. Starts no CLI (#992). With `shown`, the
   // { readAt, source } of the list on screen, only a newer one, or { moved: true } when the remote or provider changed.

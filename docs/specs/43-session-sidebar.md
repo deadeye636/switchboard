@@ -93,7 +93,7 @@ It replaced the switch `sessionSidebarShared` of #892. A blob that has only that
   windows on one project share main's answer for 30 seconds per query (#830, spec 42). The sidebar's reload button asks
   again for every open group; a button in the issues subhead reads only the issues, forced.
   The issue filters sit under the subhead: a text field, and a "Filter" button whose popover holds the state, the label
-  and the two "me" toggles. How the text matches, its × and "Show more" (#950) are in spec 42. A control with the caret keeps it across the group's redraw (`data-ssb-focus`).
+  and the two "me" toggles. How the text matches, its ×, "Show more" (#950) and how it reads the next issues (#1004) are in spec 42. A control with the caret keeps it across the group's redraw (`data-ssb-focus`).
 - **Focus returns to the session** after a handoff insert, or Enter would press the row again, and after the sidebar is
   closed.
 - **The head has Reload only.** The session's toolbar button opens and closes the sidebar; a close button in the head
