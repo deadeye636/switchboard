@@ -568,7 +568,8 @@ becomes a **multi-CLI** one. Full spec: [`multi-llm.md`](multi-llm.md).
   adds a `docs` group to the session's own MCP endpoint: `searchDocs` (at most five sections), `readDocSection` and `docOutline`. It reads
   the Markdown files of the folder the session is started in that git knows or would add, through a full-text index held in memory by a
   worker thread. Since #974 `.rst` files count too, cut at their adorned headings, and a project can name folders in its settings that are
-  read although git ignores them, for instance a framework manual cloned into the project. Tested without a CLI. Spec: [`specs/59-code-and-doc-lookup.md`](specs/59-code-and-doc-lookup.md).
+  read although git ignores them, for instance a framework manual cloned into the project. Since #1005 the limits on files, size and
+  sections are settings, and folders can be excluded, both global and per project. Tested without a CLI. Spec: [`specs/59-code-and-doc-lookup.md`](specs/59-code-and-doc-lookup.md).
 - **Tasks on another backend (#804)** — an opt-in `taskTools` launch option on the callers that have `reviewTools`
   adds a `tasks` group to the session's own MCP endpoint: `startTask` answers an id and a branch at once, `taskResult`
   answers running, `needs-input` while a question waits, or the result, and since #942 `cancelTask` stops it (worktree

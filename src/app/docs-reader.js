@@ -20,11 +20,12 @@ const path = require('path');
 const { Worker } = require('worker_threads');
 const { isForeignNetworkPath, networkShareOf } = require('./network-path');
 const docsFolders = require('./docs-folders');
+const { DOCS_LIMITS } = require('../shared/docs-limits');
 
 const WORKER_FILE = path.join(__dirname, '..', 'workers', 'docs-worker.js');
 const RESOURCE_LIMITS = Object.freeze({ maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 32 });
-const TIMEOUT_MS = 15000;
-const MAX_WAIT_FACTOR = 3;   // times the time limit: the longest a call waits, however many other answers come
+const TIMEOUT_MS = 15000;   // without a sign of life from the worker; it gives one every second while it reads files
+const MAX_WAIT_FACTOR = 3;   // times the time limit: the longest a call waits, whatever signs of life come; the worker goes on
 const IDLE_MS = 5 * 60 * 1000;
 const MAX_FILE_NAME_CHARS = 1024;
 const MAX_LINK_HOPS = 40;
@@ -38,6 +39,7 @@ const MSG = Object.freeze({
   'left-out-tooLarge': 'This file is left out: it is over the size limit for one file. Read it as a file.',
   'left-out-overTotal': 'This file is left out: the documentation is over the total size limit. Read it as a file.',
   'left-out-overFiles': 'This file is left out: the project has more documentation files than the limit. Read it as a file.',
+  'left-out-excluded': 'This file is left out: the settings exclude its folder from the documentation tools. Read it as a file.',
   'left-out-unreadable': 'This file could not be read.',
   'no-section': 'No section at this line.',
   failed: 'The documentation could not be read. Try again.',
@@ -111,6 +113,7 @@ function workerOf(entry) {
   // Late events of a worker already dropped belong to nobody.
   const gone = () => { if (entry.worker === worker) { debug('the worker ended on its own'); endWorker(entry, 'failed'); } };
   worker.on('message', (m) => {
+    if (m && m.alive && entry.worker === worker) { for (const waiting of entry.pending.values()) waiting.arm(); return; }
     const call = m && entry.worker === worker && entry.pending.get(m.id);
     if (!call) return;
     entry.pending.delete(m.id);
@@ -124,7 +127,7 @@ function workerOf(entry) {
 }
 
 /** One request to the entry's worker: `{ result }` or `{ code }`. Never rejects. */
-function ask(entry, op, args, folders) {
+function ask(entry, op, args, settings) {
   return new Promise((resolve) => {
     clearTimeout(entry.idle);
     const id = nextId++;
@@ -162,7 +165,7 @@ function ask(entry, op, args, folders) {
         finish({ code: 'timeout' });
       }, limit * MAX_WAIT_FACTOR);
       if (last.unref) last.unref();
-      worker.postMessage({ id, op, args, folders });
+      worker.postMessage({ id, op, args, ...settings });
     } catch {
       entry.pending.delete(id);
       endWorker(entry, 'failed');
@@ -200,14 +203,19 @@ async function resolveLinks(folder) {
   return { code: 'failed' };
 }
 
-/** The folders the project names now, as stored: the worker decides what of it is a folder it reads. */
-function namedFolders(projectPath) {
-  try {
-    const list = typeof ctx.docsFolders === 'function' ? ctx.docsFolders(projectPath) : null;
-    return Array.isArray(list) ? list.slice(0, docsFolders.MAX_FOLDERS * 2) : [];
-  } catch {
-    return [];
-  }
+/**
+ * What the settings say for this project now (`ctx.docsSettings`), as stored: the folders it names, the folders it excludes and
+ * the limits. The worker decides what of it holds.
+ */
+function requestSettings(projectPath) {
+  let stored = null;
+  try { stored = typeof ctx.docsSettings === 'function' ? ctx.docsSettings(projectPath) : null; } catch { stored = null; }
+  const list = (key) => (Array.isArray(stored?.[key]) ? stored[key].slice(0, docsFolders.MAX_FOLDERS * 2) : []);
+  return {
+    folders: list(docsFolders.SETTING_KEY),
+    exclude: list(docsFolders.EXCLUDE_KEY),
+    limits: stored ? Object.fromEntries(DOCS_LIMITS.map(({ key }) => [key, stored[key]])) : null,
+  };
 }
 
 /**
@@ -229,6 +237,17 @@ async function checkFolders(projectPath, list) {
     // A project folder that is gone has nothing to look at: the names count, and every read checks the disk again.
     const wrong = problem || (found.path ? await folderProblem(found.path, folder) : '');
     if (wrong) return { ok: false, text: wrong };
+  }
+  return { ok: true, folders: docsFolders.normalizeFolders(list).folders };
+}
+
+/** The folders a settings page wants to exclude, in either scope: the same answer. Names only, the disk is not asked. */
+function checkExclude(list) {
+  if (!Array.isArray(list)) return { ok: false, text: 'The excluded folders were not understood.' };
+  if (list.length > docsFolders.MAX_FOLDERS) return { ok: false, text: `At most ${docsFolders.MAX_FOLDERS} excluded folders.` };
+  for (const entry of list) {
+    const { problem } = docsFolders.normalizeFolder(entry, { excluded: true });
+    if (problem) return { ok: false, text: problem };
   }
   return { ok: true, folders: docsFolders.normalizeFolders(list).folders };
 }
@@ -291,7 +310,7 @@ function createDocsReader({ projectPath, sessionId } = {}) {
       }
       entry.users.add(user);
     }
-    const { result, code } = await ask(entry, op, args, namedFolders(projectPath));
+    const { result, code } = await ask(entry, op, args, requestSettings(projectPath));
     if (released || stopped) return refused('closed');
     if (!result) return refused(code);
     return result.ok ? result : refused(result.code);
@@ -367,6 +386,7 @@ function registerIpc(ipc) {
   ipc.handle('get-docs-status', (_e, projectPath) => projectStatus(projectPath));
   ipc.handle('get-session-docs-status', (_e, sessionId) => sessionStatus(sessionId));
   ipc.handle('check-docs-folders', (_e, projectPath, list) => checkFolders(projectPath, list));
+  ipc.handle('check-docs-exclude', (_e, list) => checkExclude(list));
 }
 
 /** Ends every worker. Called in the teardown, before the database closes; answers once they are gone. */
@@ -378,4 +398,4 @@ function stop() {
   return Promise.all(ending);
 }
 
-module.exports = { init, registerIpc, projectStatus, checkFolders, createDocsReader, stop, relativeMarkdown, MSG, RESOURCE_LIMITS, TIMEOUT_MS, IDLE_MS };
+module.exports = { init, registerIpc, projectStatus, checkFolders, checkExclude, createDocsReader, stop, relativeMarkdown, MSG, RESOURCE_LIMITS, TIMEOUT_MS, IDLE_MS };

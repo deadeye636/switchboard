@@ -140,6 +140,9 @@ Below it, one comma-separated text field, the pattern of the plan folder names: 
 #974). It has no "Use global" box, the setting exists per project only. Save and Apply ask main to check the names before anything is
 written; a refused name stops the save with main's sentence. Apply draws the page again, so the line above is counted anew.
 
+The limits of the tools and the folders they leave out (#1005) follow there, with the "Use global default" box, and under Switchboard
+tools in the global window. The fields are written once for both, like those of idle maintenance.
+
 ## One short line per field, the reasons behind a "?" (#919)
 
 A field or note shows one short sentence under its label, at most 20 words. The reasons, edge cases and consent

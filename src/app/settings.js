@@ -42,6 +42,7 @@ const dialogDirs = require('./dialog-dirs');
 const { readableError } = require('./readable-error');
 const { settingsOwnerPath } = require('../shared/worktree-path');
 const docsFolders = require('./docs-folders');
+const { DOCS_LIMITS, docsLimitValue } = require('../shared/docs-limits');
 const { validateExternalMcpServers } = require('../shared/external-mcp-validate');
 const { SETTING_KEY: EXTERNAL_MCP_KEY, PRUNE_KEY: EXTERNAL_MCP_PRUNE_KEY } = require('./external-mcp');
 const { launchLayer, appToolLayer, cliGroups, sharedIdsOfGroup } = require('../shared/backend-modes');
@@ -94,6 +95,10 @@ const SETTING_DEFAULTS = {
   // May a session's own agent have it compacted (#963, spec 56): 'off' | 'ask' (the user confirms each request) | 'auto'. Any other
   // stored value reads as 'off'.
   agentCompaction: 'off',
+  // What the documentation tools index at most, and the project-relative folders they leave out (#1005, spec 59). Defaults and
+  // ranges: src/shared/docs-limits.js.
+  ...Object.fromEntries(DOCS_LIMITS.map(({ key, fallback }) => [key, fallback])),
+  docsExclude: [],
   // A project's GitHub or GitLab issues in Tasks & notes (#816): off until someone asks for them, because it
   // starts a CLI that talks to a server. The binary paths are not here: they are global only, see forge-issues.js.
   forgeIssuesEnabled: false,
@@ -543,6 +548,12 @@ function scrubBlobForDisk(value, { moveShared = true } = {}) {
     // A project's documentation folders (#974): only names that can be one are stored. Every read checks them again.
     const named = value && typeof value === 'object' ? value[docsFolders.SETTING_KEY] : undefined;
     if (named !== undefined) value = { ...value, [docsFolders.SETTING_KEY]: docsFolders.normalizeFolders(named).folders };
+    // The folders the tools leave out and their limits (#1005), in either scope. No value means "inherit" and stays away.
+    for (const key of [docsFolders.EXCLUDE_KEY, ...DOCS_LIMITS.map((l) => l.key)]) {
+      const given = value && typeof value === 'object' ? value[key] : undefined;
+      if (given === undefined || given === null) continue;
+      value = { ...value, [key]: key === docsFolders.EXCLUDE_KEY ? docsFolders.normalizeFolders(given).folders : docsLimitValue(key, given) };
+    }
     // …and the shared-launch-default move (#761, R6): an import or a form loaded before the startup move can
     // write a value back under a driver's id that its CLI group now stores once under the owner.
     const moved = moveShared ? moveSharedLaunchDefaults(value) : { value };
@@ -627,6 +638,14 @@ function persistSettingsBlob(key, value) {
 /** A project's stored blob by its owner path: the key is built here, from `settingsOwnerPath` (reflex 17). */
 function getProjectBlob(ownerPath) {
   return ctx.db.getSetting('project:' + settingsOwnerPath(ownerPath));
+}
+
+/** What the documentation tools read of the settings for a project (spec 59): the cascade, and the project's own folders. */
+function docsSettings(projectPath) {
+  const effective = effectiveSettings(projectPath);
+  const out = { [docsFolders.SETTING_KEY]: (getProjectBlob(projectPath) || {})[docsFolders.SETTING_KEY] };
+  for (const key of [docsFolders.EXCLUDE_KEY, ...DOCS_LIMITS.map((l) => l.key)]) out[key] = effective[key];
+  return out;
 }
 
 /** The write door for a project's blob by owner path: `persistSettingsBlob` (scrub, push), not `set-setting`. */
@@ -911,6 +930,7 @@ module.exports = {
   registerIpc,
   // main.js's spawn/terminal paths and its lifecycle call these.
   effectiveSettings,
+  docsSettings,
   migrateClaudeLaunchDefaults,
   migrateRetiredChoices,
   migrateSharedLaunchDefaults,

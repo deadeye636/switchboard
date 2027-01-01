@@ -203,6 +203,7 @@
     "settings-plugins.js",
     "sidebar-groups.js",
     "docs-status-text.js",
+    "docs-limits.js",
     "settings-global-html.js",
     "settings-panel.js",
     "settings-window.js"

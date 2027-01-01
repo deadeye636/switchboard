@@ -202,7 +202,7 @@
     // Idle maintenance (spec 45): the same fields in both windows, so they are written once. Defaults as in SETTING_DEFAULTS.
     const idleModeValue = fieldValue('idleMaintenanceMode', 'off');
     const idleModeOption = (value, label) => `<option value="${value}" ${idleModeValue === value ? 'selected' : ''}>${label}</option>`;
-    const idleNumberField = (field, id, label, description, fallback, min, max, more) => `
+    const numberField = (field, id, label, description, fallback, min, max, more) => `
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">${label}</span>${more ? help : ''}${useGlobalCheckbox(field)}</div>
@@ -213,6 +213,42 @@
                     <input type="number" class="settings-input" id="${id}" min="${min}" max="${max}" value="${escapeHtml(String(fieldValue(field, fallback)))}" ${fieldDisabled(field)}>
                   </div>
                 </div>`;
+    // What the documentation tools index at most and leave out (#1005, spec 59): the same fields in both windows.
+    const DOCS_LIMIT_TEXTS = {
+      docsMaxFiles: ['sv-docs-max-files', 'Documentation files at most', 'Files past this are not searched.', 'Files are taken in alphabetical order, the extra folders of a project last. A higher limit takes more memory while a session uses the tools, and makes the first search slower. A change to these fields applies at the next call of a tool.'],
+      docsMaxTotalMB: ['sv-docs-max-total', 'Documentation size at most, in MB', 'All files together; a file that no longer fits is left out.', 'One file of more than 1 MB is always left out.'],
+      docsMaxSections: ['sv-docs-max-sections', 'Documentation sections at most', 'A section reaches from one heading to the next.', 'Past the limit files are still read and outlined, but their sections are not found by a search.'],
+    };
+    const docsExcludeValue = fieldValue('docsExclude', []);
+    const docsToolFields = DOCS_LIMITS.map((l) => {
+      const [id, label, description, more] = DOCS_LIMIT_TEXTS[l.key];
+      return numberField(l.key, id, label, description, l.fallback, l.min, l.max, more);
+    }).join('') + `
+                <div class="settings-field">
+                  <div class="settings-field-info">
+                    <div class="settings-field-header"><span class="settings-label">Excluded documentation folders</span>${help}${useGlobalCheckbox('docsExclude')}</div>
+                    <div class="settings-description">Folders the documentation tools leave out, relative to the project folder.</div>
+                    <div class="settings-more">Separated by commas, for example a large vendor manual that hides your own documentation. Files in them are neither searched nor read by these tools and do not count against the limits; an agent can still open them as files. A list set globally applies to every project that has such a folder. A project's own list replaces it. A change applies at the next call of a tool.</div>
+                  </div>
+                  <div class="settings-field-control">
+                    <input type="text" class="settings-input" id="sv-docs-exclude" placeholder="vendor/manual, archive" value="${escapeHtml((Array.isArray(docsExcludeValue) ? docsExcludeValue : []).join(', '))}" autocomplete="off" spellcheck="false" ${fieldDisabled('docsExclude')}>
+                  </div>
+                </div>`;
+    function docsLimitReaders() {
+      return Object.fromEntries(DOCS_LIMITS.map(({ key }) => [key, () => docsLimitValue(key, settingsViewerBody.querySelector('#' + DOCS_LIMIT_TEXTS[key][0])?.value)]));
+    }
+    // The excluded folders as they may be stored, or null when main refused one: the page with the field is shown then.
+    async function checkedDocsExclude() {
+      const input = settingsViewerBody.querySelector('#sv-docs-exclude');
+      const names = (input?.value || '').split(',').map((s) => s.trim()).filter(Boolean);
+      if (!names.length) return [];
+      const checked = await window.api.checkDocsExclude(names);
+      if (checked && checked.ok) return checked.folders || names;
+      settingsViewerBody.querySelector(`.settings-nav-item[data-cat="${isProject ? 'project' : 'app-tools'}"]`)?.click();
+      showControlMessage({ title: 'Excluded documentation folders', message: (checked && checked.text) || 'The folders could not be checked.' });
+      return null;
+    }
+
     const runtimeWarmNote = runtimeWarm.length
       ? `<div class="settings-description settings-idle-runtime-warm">${runtimeWarm.map((r) => `${escapeHtml(r.label || r.backendId)}: ${escapeHtml(r.note)}`).join('<br>')} Compact stays Switchboard's.</div>`
       : '';
@@ -229,7 +265,7 @@
                       ${idleModeOption('off', 'Off')}${idleModeOption('warm', 'Keep warm')}${idleModeOption('compact', 'Compact only')}${idleModeOption('warm-compact', 'Warm then compact')}
                     </select>
                   </div>
-                </div>${idleNumberField('idleMaintenanceRefreshMinutes', 'sv-idle-refresh-minutes', 'Minutes between refreshes', 'Measured from the last turn; 0 uses the longest the CLI allows.', 0, 0, 60, 'A longer value than the CLI allows is refused, because the cache would already be cold.')}${idleNumberField('idleMaintenanceRefreshLimit', 'sv-idle-refresh-limit', 'Refreshes per idle period', 'A real turn of yours starts a new period; a refresh does not.', 3, 1, 10)}${idleNumberField('idleMaintenanceIdleMinutes', 'sv-idle-minutes', 'Minutes idle before Compact only', 'How long the session sits idle before it is compacted.', 10, 1, 1440)}${idleNumberField('idleMaintenanceCeilingMinutes', 'sv-idle-ceiling-minutes', 'Stop after minutes', 'No maintenance runs later than this after your last turn.', 180, 1, 1440)}
+                </div>${numberField('idleMaintenanceRefreshMinutes', 'sv-idle-refresh-minutes', 'Minutes between refreshes', 'Measured from the last turn; 0 uses the longest the CLI allows.', 0, 0, 60, 'A longer value than the CLI allows is refused, because the cache would already be cold.')}${numberField('idleMaintenanceRefreshLimit', 'sv-idle-refresh-limit', 'Refreshes per idle period', 'A real turn of yours starts a new period; a refresh does not.', 3, 1, 10)}${numberField('idleMaintenanceIdleMinutes', 'sv-idle-minutes', 'Minutes idle before Compact only', 'How long the session sits idle before it is compacted.', 10, 1, 1440)}${numberField('idleMaintenanceCeilingMinutes', 'sv-idle-ceiling-minutes', 'Stop after minutes', 'No maintenance runs later than this after your last turn.', 180, 1, 1440)}
                 <div class="settings-field">
                   <div class="settings-field-info">
                     <div class="settings-field-header"><span class="settings-label">Compact after a cold refresh</span>${help}${useGlobalCheckbox('idleMaintenanceBestEffortCompact')}</div>
@@ -860,7 +896,7 @@
             <div class="settings-field-info">
               <div class="settings-field-header"><span class="settings-label">Documentation tools</span>${help}</div>
               <div class="settings-description" id="sv-docs-status">Counting the documentation files…</div>
-              <div class="settings-more">Documentation is every Markdown (.md, .markdown) and reStructuredText (.rst) file of this project folder. Files that git ignores are left out, except in the folders named below; without git, folders with generated files are skipped. The files are read as they are at each call, so there is nothing to reindex. The tools are switched on per backend or under Switchboard tools.</div>
+              <div class="settings-more">Documentation is every Markdown (.md, .markdown) and reStructuredText (.rst) file of this project folder. Files that git ignores are left out, except in the extra folders named below; without git, folders with generated files are skipped. The files are read as they are at each call, so there is nothing to reindex. The tools are switched on per backend or under Switchboard tools.</div>
             </div>
           </div>
           <div class="settings-field">
@@ -872,7 +908,7 @@
             <div class="settings-field-control">
               <input type="text" class="settings-input" id="sv-docs-folders" placeholder="vendor-docs, manual" value="${escapeHtml((Array.isArray(current.docsFolders) ? current.docsFolders : []).join(', '))}" autocomplete="off" spellcheck="false">
             </div>
-          </div>
+          </div>${docsToolFields}
         </div>
 
         <div class="settings-section">
@@ -1163,7 +1199,7 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         handoffDirValue, handoffDirNamesValue, handoffInsertTemplateValue,
         submitSkillOnPickValue, fileClickTargetValue, markdownDefaultViewValue,
         editorToolbarModeValue, editorToolbarHtmlTagsValue, editorToolbarPlacementValue, editorToolbarVisibilityValue,
-        favoritesOwnListValue, gpuAccelValue, handoffPromptValue, planPromptValue, idleMaintenanceFields, agentCompactionField, appToolRowsHtml,
+        favoritesOwnListValue, gpuAccelValue, handoffPromptValue, planPromptValue, idleMaintenanceFields, agentCompactionField, appToolRowsHtml, docsToolFields,
         handoffReadPromptValue, help, isMacPlatform, isWinPlatform, logLevelValue, maxAgeValue,
         mouseModeValue, nextAttentionShortcutLabel, notifyEnabledValue, notifyOnReadyValue,
         pixelSessionIconValue, sidebarProjectSecondLineValue, contextFillHandoffPercentValue, showContextFillValue, showBackgroundTasksValue,
@@ -1399,6 +1435,8 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
           idleMaintenanceCeilingMinutes: 'sv-idle-ceiling-minutes',
           idleMaintenanceBestEffortCompact: 'sv-idle-best-effort',
           agentCompaction: 'sv-agent-compaction',
+          ...Object.fromEntries(DOCS_LIMITS.map(({ key }) => [key, DOCS_LIMIT_TEXTS[key][0]])),
+          docsExclude: 'sv-docs-exclude',
           planDir: 'sv-plan-dir',
           planDirNames: 'sv-plan-dir-names',
           skillsDir: 'sv-skills-dir',
@@ -1589,6 +1627,9 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
     }
     async function persistSettings() {
       let settings = {};
+      // Checked by main before anything is written (#1005); a project that uses the global list stores none.
+      const docsExclude = isProject && settingsViewerBody.querySelector('.use-global-cb[data-field="docsExclude"]')?.checked ? undefined : await checkedDocsExclude();
+      if (docsExclude === null) return false;
 
       if (isProject) {
         // The MCP servers list (#789) is checked BEFORE anything is written: an entry the launch would drop
@@ -1623,6 +1664,8 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
               forgeProvider: () => settingsViewerBody.querySelector('#sv-forge-provider').value || 'auto',
               forgeRemote: () => (settingsViewerBody.querySelector('#sv-forge-remote')?.value || '').trim() || 'origin',
               ...idleMaintenanceReaders(),
+              ...docsLimitReaders(),
+              docsExclude: () => docsExclude,
               planDir: () => (settingsViewerBody.querySelector('#sv-plan-dir')?.value || '').trim() || '.plans',
               planDirNames: () => readPlanDirNames(),
               handoffDir: () => (settingsViewerBody.querySelector('#sv-handoff-dir')?.value || '').trim() || '.handoffs',
@@ -1732,7 +1775,8 @@ ${window.settingsSsh ? window.settingsSsh.sectionHtml('project') : ''}
         // Empty means "use the default", so it is stored as an empty string rather than as the default
         // text — otherwise changing the default later would not reach anyone who had ever opened Settings.
         settings.planInsertTemplate = (settingsViewerBody.querySelector('#sv-plan-insert-template')?.value || '').trim();
-        for (const [field, read] of Object.entries(idleMaintenanceReaders())) settings[field] = read();
+        for (const [field, read] of Object.entries({ ...idleMaintenanceReaders(), ...docsLimitReaders() })) settings[field] = read();
+        settings.docsExclude = docsExclude;
         const svPlanDir = settingsViewerBody.querySelector('#sv-plan-dir');
         if (svPlanDir) settings.planDir = (svPlanDir.value || '').trim() || '.plans';
         if (settingsViewerBody.querySelector('#sv-plan-dir-names')) settings.planDirNames = readPlanDirNames();

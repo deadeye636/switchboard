@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('api', {
   getDocsStatus: (projectPath) => ipcRenderer.invoke('get-docs-status', projectPath),
   getSessionDocsStatus: (sessionId) => ipcRenderer.invoke('get-session-docs-status', sessionId),
   checkDocsFolders: (projectPath, list) => ipcRenderer.invoke('check-docs-folders', projectPath, list),
+  checkDocsExclude: (list) => ipcRenderer.invoke('check-docs-exclude', list),
   // …and the session that judges it: the last run, a new one, and what becomes of its findings.
   projectCheck: {
     state: (projectPath) => ipcRenderer.invoke('project-check-state', projectPath),

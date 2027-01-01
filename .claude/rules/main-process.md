@@ -49,7 +49,7 @@ moving them buys churn).
 - `dev-reload.js` — a dev run follows an edit under `src/`, after its sessions at work (#665, #975)
 - `dialog-dirs.js` — where a native file dialog opens (#843)
 - `discovery-reader.js` — the project-scoped reader behind the session-discovery tools; specs 35, 51
-- `docs-folders.js` — which ignored folders of a project the documentation tools may read; spec 59
+- `docs-folders.js` — which ignored folders of a project the documentation tools may read, and which folders they leave out; spec 59
 - `docs-reader.js` — the reader behind the documentation tools, and the status line of the project page and of a running session; spec 59
 - `documents.js` — opening a document an agent read, only a path its backend reported; spec 33
 - `external-links.js` — a link in any app window opens in the browser; every new window calls `keepLinksOutside`

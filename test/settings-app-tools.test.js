@@ -10,6 +10,7 @@ const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 const { pageScripts } = require('./helpers/page-scripts');
 const { APP_TOOL_GROUPS, APP_TOOL_CONSENT } = require('../src/shared/backend-modes');
+const { DOCS_LIMITS } = require('../src/shared/docs-limits');
 
 const REN = path.join(__dirname, '..', 'src', 'renderer');
 const TOOLED = {
@@ -66,7 +67,7 @@ test('the category lists one switch per group, all off on a fresh install, with 
     const inputs = [...h.window.document.querySelectorAll('.settings-cat[data-cat="app-tools"] .sv-app-tool')];
     assert.deepEqual(inputs.map(i => i.dataset.tool), APP_TOOL_GROUPS.map(g => g.id));
     assert.equal(inputs.some(i => i.checked), false);
-    assert.equal(h.$('.settings-nav-item[data-cat="app-tools"] .settings-nav-count').textContent, String(APP_TOOL_GROUPS.length));
+    assert.equal(h.$('.settings-nav-item[data-cat="app-tools"] .settings-nav-count').textContent, String(APP_TOOL_GROUPS.length + DOCS_LIMITS.length + 1));
     const more = (id) => h.$(`#sv-app-tool-${id}`).closest('.settings-field').querySelector('.settings-more').textContent;
     assert.ok(more('taskTools').includes(APP_TOOL_CONSENT.otherVendor) && more('taskTools').includes(APP_TOOL_CONSENT.taskNotSandbox));
     assert.match(more('browserTools'), /not a barrier/);

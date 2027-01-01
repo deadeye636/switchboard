@@ -348,7 +348,7 @@ setMcpPathGuard((p) => isForeignNetworkFile(p));
 // The reader behind the documentation tools (#973, spec 59); it asks the same network question.
 const docsReader = require('./app/docs-reader');
 // `skills` is required further down; the question is only asked once the app runs.
-docsReader.init({ isForeignNetworkPath: (p) => isForeignNetworkFile(p), projectAllowed: (p) => skills.projectAllowed(p), docsFolders: (p) => (settings.getProjectBlob(p) || {}).docsFolders, log });
+docsReader.init({ isForeignNetworkPath: (p) => isForeignNetworkFile(p), projectAllowed: (p) => skills.projectAllowed(p), docsSettings: (p) => settings.docsSettings(p), log });
 docsReader.registerIpc(ipcMain);
 
 // (getIndexedProjectRoots + isAllowedMemoryPath moved to src/app/plans-memory.js with the memory

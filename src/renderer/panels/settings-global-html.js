@@ -60,7 +60,7 @@
       projectAutoAddValue, projectSortValue, restoreSessionsValue, rightClickValue, expandToolOutputValue, conversationEnterWhileBusyValue, conversationConfirmStopValue, conversationFileInsertValue, sessionSidebarDefaultValue, sessionSidebarScopeValue, sessionSidebarTaskRowsValue, sessionSidebarGroupsHtml, spellCheckValue, spellCheckLanguagesValue, forgeEnabledValue, forgeProviderValue, forgeGhPathValue, forgeGlabPathValue, documentPreviewValue, documentPreviewMaxKBValue, documentPdfThumbnailsValue,
       runningInboxMinutesValue, runningInboxModeValue, scIsMac, scShortcuts, secretRefCleanupValue,
       secretRefSweepValue, shellProfileValue, shellProfiles,
-      appToolRowsHtml,
+      appToolRowsHtml, docsToolFields,
       awaySummaryValue,
       awayIdleMinutesValue,
       stickyAttentionInboxValue, subagentLiveStatusValue, showSubagentsValue, subagentLayoutValue, hasSubagentsValue,
@@ -407,6 +407,9 @@
             <section class="settings-cat" data-cat="app-tools">
               <div class="settings-cat-head"><h2>Switchboard tools</h2><p>Each switch applies to every backend that offers the group. A backend or a project can differ; a change takes effect at the next session start.</p></div>
               <div class="settings-section">${appToolRowsHtml}
+              </div>
+              <div class="settings-subhead">What the documentation tools index</div>
+              <div class="settings-section">${docsToolFields}
               </div>
             </section>
 

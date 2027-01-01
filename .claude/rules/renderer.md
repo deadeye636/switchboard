@@ -372,7 +372,7 @@ The modules **both processes load** — `attention-source`, `custom-launchers`, 
 `preview-kind`, `worktree-path` (#582), `convention-dir-name` (#630), `partial-args` (#664), `backend-modes` (#761: the CLI grouping, mode choices, shared launch fields, the picker default and, since #970, the app's tool groups, their consent sentences and their global layer), the Flow trio
 `flow-snapshot` / `flow-layout` / `flow-text` (#826: the neutral shape, the pure layout the Flow tab in `session/flow-view.js` draws, and the words the tab and every export in main (SVG, PDF pages, Mermaid) draw with; each adds one
 global and no helper name), `terminal-queries` (#887: the terminal queries taken out of output written into xterm a second
-time, by the main reattach replay and the renderer's hidden-tab drain), and two that only `settings.html` loads on the renderer side: `external-mcp-validate` (main's
+time, by the main reattach replay and the renderer's hidden-tab drain), and three that only `settings.html` loads on the renderer side: `docs-limits` (#1005: the documentation tools' limits, also read by main and the docs worker), `external-mcp-validate` (main's
 `external-mcp.js` and `external-mcp-check.js` validate with it too) and `mcp-addon-catalog` (main's `mcp-registry.js` and
 `windows.js`). The Backends panel, the welcome tour and the New Session picker read a CLI's modes from `backend-modes` (#761) and derive no
 group of their own. **List the directory rather than trusting this line.**

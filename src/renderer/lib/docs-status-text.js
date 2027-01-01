@@ -20,11 +20,12 @@
     const folders = (named.read > 0 ? ` ${count(named.files, 'file is', 'files are')} from ${count(named.read, 'named folder', 'named folders')}.` : '')
       + (named.missing > 0 ? ` ${count(named.missing, 'named folder is', 'named folders are')} missing.` : '')
       + (named.refused > 0 ? ` ${count(named.refused, 'named folder is', 'named folders are')} not read: a link, or not inside the project.` : '')
-      + (named.cut > 0 ? ` ${count(named.cut, 'named folder is', 'named folders are')} cut: not everything in it is searched.` : '');
+      + (named.cut > 0 ? ` ${count(named.cut, 'named folder is', 'named folders are')} cut: not everything in it is searched.` : '')
+      + (notes.excluded > 0 ? ` ${count(notes.excluded, 'folder is', 'folders are')} excluded.` : '');
     const cut = also + (notes.sectionsCut ? ' Not every section is searched.' : '') + (notes.listCut ? ' The folder was not walked completely.' : '') + folders;
     // "No documentation files" only when nothing was left unlooked at.
     if (!res.files && !out) {
-      return notes.unreadable > 0 || notes.reposLeftOut > 0 || notes.listCut || named.missing > 0 || named.refused > 0 || named.cut > 0
+      return notes.unreadable > 0 || notes.reposLeftOut > 0 || notes.listCut || named.missing > 0 || named.refused > 0 || named.cut > 0 || notes.excluded > 0
         ? `No documentation file can be searched.${cut}` : `This project has no documentation files.${folders}`;
     }
     const why = reasons.length === 1 ? reasons[0][1] : reasons.map(([key, words]) => `${notes[key]} ${words}`).join(', ');

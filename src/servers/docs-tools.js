@@ -52,6 +52,7 @@ function noteLines(notes) {
   if (n.sectionsCut) out.push('Note: the search does not cover every section: the project has more than the limit.');
   if (n.unreadable) out.push(`Note: ${n.unreadable} file(s) or folder(s) could not be read.`);
   if (n.reposLeftOut) out.push(`Note: repositories inside the folder that are left out: ${n.reposLeftOut}.`);
+  if (n.excluded) out.push(`Note: folders the settings exclude from these tools: ${n.excluded}. Read or search their files directly.`);
   const f = n.folders || {};
   if (f.missing) out.push(`Note: documentation folders the project names that are not there: ${f.missing}.`);
   if (f.refused) out.push(`Note: documentation folders the project names that are not read (a link, or not inside the project): ${f.refused}.`);

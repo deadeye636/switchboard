@@ -164,7 +164,7 @@ test('a worktree reads its own checkout with the project\'s folders, and a chang
   write(main, '.claude/worktrees/w1/vendor-docs/tree.md', '# yak\n');
   const stored = { [main]: ['vendor-docs'] };
   reader.init({
-    docsFolders: (p) => stored[settingsOwnerPath(p)],
+    docsSettings: (p) => ({ docsFolders: stored[settingsOwnerPath(p)] }),
     createWorker: (workerData, resourceLimits) => new Worker(WORKER, { workerData, resourceLimits }),
   });
   t.after(() => reader.stop());

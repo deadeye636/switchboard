@@ -196,7 +196,7 @@ session's own project, containment through `src/app/path-containment.js`, networ
 
 `src/servers/docs-tools.js` (the three tools), `src/app/docs-reader.js` (one per registration; refusals, sharing, teardown) and
 `src/workers/docs-worker.js` (list, parse, search; one per project root, index in memory). The bounds are named constants at the top of the
-worker.
+worker, but for the three a user can set (below).
 
 - Every call lists the files anew and compares size and times, so there is no watcher and nothing on disk.
 - A file reached through any link below the project root is not read, also when the link stays inside the project.
@@ -209,6 +209,28 @@ worker.
   when saved and again at every read: inside the project, no link, no network path, never the project itself. They are read after the
   project's own files, so a bound cuts them first, and the notes count the folders missing, refused and cut. A worktree takes its
   project's list and reads its own checkout. A change applies at the next call.
+- Three limits are settings, global and per project (#1005, `src/shared/docs-limits.js`): files (default 5000), total size (32 MiB) and
+  sections (40000). Before, they were fixed at 2000, 16 MiB and 20000. Files are taken in alphabetical order, so in a project with 3105
+  documentation files, 2479 of them a vendor manual below `.claude/`, the whole `docs/` folder was left out. They travel with every request
+  and are cut to their range again in the worker.
+- Their upper bounds (10000 files, 64 MiB, 100000 sections) are measured through the real reader in the app's runtime, with 10000 generated
+  files of 6.6 KB and ten sections each, every file with a character past Latin-1, in a git repository; one run each, Windows, local disk:
+
+  | Limits | First call | Later calls | Process memory |
+  |---|---|---|---|
+  | 5000 files, 32 MiB, 40000 sections (default) | 3.0 s | 1.6 s | +133 MB |
+  | 10000 files, 64 MiB, 100000 sections (highest) | 4.8 s | 1.6 to 1.7 s | +262 MB |
+
+  A later call looks at all 10000 files, also those past the limit. The project above, 3105 files and 18 MB, took 1.8 s and then 0.6 s.
+- The worker keeps the files as bytes, outside the JavaScript heap. Kept as strings, a text with one character past Latin-1 takes two bytes
+  per character, and the worker ran out of its 256 MB at the upper bounds.
+- Files the system has not opened before can take much longer: up to 60 s for 10000 were seen once, 30 s for 5000; the cause is not
+  known. So the worker gives a sign of life every second while it reads files, and the time limit of 15 s counts from the last one. A
+  call still ends after three times the limit; the worker of a running session goes on, so a later call finds the index built.
+- Folders can be excluded, global and per project (#1005, `docsExclude`): names relative to the project, checked like the named folders but
+  only compared with the files listed, never opened. An excluded folder is out of git's list, of every walk (which does not enter it), of the
+  repositories inside and of the named folders, so it costs nothing of a bound. The notes count the excluded folders that left something
+  out; that is no warning. Asking for a file in one answers why it is not read.
 - Measured with 1200 `.rst` files (9.6 MB, in a named folder) beside 300 Markdown files: first call 1.1 to 2.2 s, once 13.7 s on a cold
   start of the app's runtime; later calls 0.3 to 0.5 s; the main thread waits under 20 ms. In a later call the real-path check of each file
   takes the largest part (about 0.2 s for 1200), the git list, the walk and `lstat` together under 0.1 s.

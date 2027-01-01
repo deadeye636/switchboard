@@ -50,7 +50,7 @@ test('the request of the settings page: counted, then its worker ends', async (t
   const workers = setup(t);
   const handlers = {};
   reader.registerIpc({ handle: (channel, fn) => { handlers[channel] = fn; } });
-  assert.deepEqual(Object.keys(handlers), ['get-docs-status', 'get-session-docs-status', 'check-docs-folders']);
+  assert.deepEqual(Object.keys(handlers), ['get-docs-status', 'get-session-docs-status', 'check-docs-folders', 'check-docs-exclude']);
   const handler = handlers['get-docs-status'];
   const res = await handler({}, project(t));
   assert.equal(res.ok, true);
@@ -234,4 +234,64 @@ test('#974: the folder field shows the stored list, checks it through main befor
   doc.querySelector('#sv-apply-btn').click();
   await tick();
   assert.deepEqual([...saved.at(-1).docsFolders], ['vendor-docs', 'manual']);
+});
+
+// --- #1005: the limits and the excluded folders, in both scopes ---
+
+const DOCS_FIELDS = { docsMaxFiles: 'sv-docs-max-files', docsMaxTotalMB: 'sv-docs-max-total', docsMaxSections: 'sv-docs-max-sections', docsExclude: 'sv-docs-exclude' };
+
+test('#1005: a project shows the global values locked, and stores only what it sets itself', async (t) => {
+  const saved = [];
+  const page = await openProject(t, async () => ({ ok: true, files: 1, notes: NOTES }), {
+    getSetting: async (key) => (key === 'global' ? { docsMaxFiles: 700, docsExclude: ['manual'] } : {}),
+    checkDocsExclude: async (list) => ({ ok: true, folders: [...list] }),
+    setSetting: async (key, value) => { saved.push([key, value]); return { ok: true }; },
+  });
+  const doc = page.window.document;
+  const field = (key) => doc.querySelector(`#${DOCS_FIELDS[key]}`);
+  assert.deepEqual(Object.keys(DOCS_FIELDS).map((k) => [field(k).value, field(k).disabled]), [['700', true], ['32', true], ['40000', true], ['manual', true]]);
+  for (const key of ['docsMaxFiles', 'docsExclude']) {
+    const cb = doc.querySelector(`.use-global-cb[data-field="${key}"]`);
+    cb.checked = false;
+    cb.dispatchEvent(new page.window.Event('change'));
+    assert.equal(field(key).disabled, false, key);
+  }
+  field('docsMaxFiles').value = '99999';
+  field('docsExclude').value = '';
+  doc.querySelector('#sv-apply-btn').click();
+  await tick();
+  const [key, blob] = saved.at(-1);
+  assert.match(key, /^project:/);
+  assert.equal(blob.docsMaxFiles, 10000);
+  assert.deepEqual([...blob.docsExclude], [], 'an empty list of its own is a value: it lifts the global one');
+  assert.ok(!('docsMaxTotalMB' in blob) && !('docsMaxSections' in blob));
+});
+
+test('#1005: the global page has the same fields, and a refused folder stops the save', async (t) => {
+  const saved = [];
+  let answer = { ok: false, text: 'no' };
+  const page = await openProject(t, async () => null, {
+    getSetting: async () => ({}),
+    checkDocsExclude: async () => answer,
+    tagDefsList: async () => ({ ok: true, tags: [] }),
+    setSetting: async (key, value) => { saved.push([key, value]); return { ok: true }; },
+    mergeSetting: async (key, value) => { saved.push([key, value]); return { ok: true }; },
+  });
+  await page.window.openSettingsViewer('global');
+  await tick();
+  const doc = page.window.document;
+  const field = (key) => doc.querySelector(`[data-cat="app-tools"] #${DOCS_FIELDS[key]}`);
+  assert.deepEqual(Object.keys(DOCS_FIELDS).map((k) => [field(k).value, field(k).disabled]), [['5000', false], ['32', false], ['40000', false], ['', false]]);
+  field('docsExclude').value = '../x';
+  field('docsMaxTotalMB').value = '';
+  doc.querySelector('#sv-apply-btn').click();
+  await tick();
+  assert.equal(saved.length, 0);
+  assert.ok(doc.querySelector('.settings-cat[data-cat="app-tools"]').classList.contains('active'));
+  field('docsExclude').value = 'manual';
+  answer = { ok: true, folders: ['manual'] };
+  doc.querySelector('#sv-apply-btn').click();
+  await tick();
+  const blob = saved.find(([key]) => key === 'global')[1];
+  assert.deepEqual([blob.docsMaxFiles, blob.docsMaxTotalMB, blob.docsMaxSections, [...blob.docsExclude]], [5000, 32, 40000, ['manual']]);
 });
